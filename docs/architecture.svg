@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 460" width="1000" height="460" role="img" aria-label="Closed-Loop Dual-Track Architecture: KC-Eval and KC-Gen">
+  <defs>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#be123c"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas Card -->
+  <rect x="1" y="1" width="998" height="458" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+
+  <!-- Shared Domain Top Banner -->
+  <rect x="24" y="20" width="952" height="58" rx="10" fill="#0f172a"/>
+  <text x="44" y="44" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc">SHARED CHEERLEADING DOMAIN ONTOLOGY  (packages/shared-domain)</text>
+  <text x="44" y="64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#cbd5e1">Lower Loops (3-4)  x  Upper Poses (45deg/90deg + Snap)  x  Symmetry (Unison | Mirror-LR | Canon | Level)  x  8-Count Grid</text>
+
+  <!-- Connector arrows down from Shared Domain -->
+  <line x1="256" y1="78" x2="256" y2="100" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow-slate)"/>
+  <line x1="744" y1="78" x2="744" y2="100" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow-slate)"/>
+
+  <!-- Track A Panel (Left) -->
+  <rect x="24" y="104" width="464" height="278" rx="12" fill="#fff1f2" stroke="#fecdd3" stroke-width="1.5"/>
+  <text x="42" y="130" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="700" fill="#9f1239">TRACK A · KC-Eval (Any-Video Practice Coaching)</text>
+
+  <!-- Track A Box 1 -->
+  <rect x="42" y="144" width="428" height="48" rx="8" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+  <text x="56" y="164" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">1. Any Monocular Video + Audio Grid</text>
+  <text x="56" y="182" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Rehearsal / Stage / Online clips · Beat This! + All-In-One</text>
+
+  <line x1="256" y1="192" x2="256" y2="206" stroke="#be123c" stroke-width="1.4" marker-end="url(#arrow-crimson)"/>
+
+  <!-- Track A Box 2 -->
+  <rect x="42" y="208" width="428" height="48" rx="8" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+  <text x="56" y="228" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">2. 2-Tier Pose &amp; Floor (services/cv-extractor)</text>
+  <text x="56" y="246" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Tier A: Multi-HMR / GVHMR + SAM 2  |  Tier B: RTMPose + Homography</text>
+
+  <line x1="256" y1="256" x2="256" y2="270" stroke="#be123c" stroke-width="1.4" marker-end="url(#arrow-crimson)"/>
+
+  <!-- Track A Box 3 -->
+  <rect x="42" y="272" width="428" height="48" rx="8" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
+  <text x="56" y="292" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">3. Role-Graph Sync &amp; Formation (packages/kc-eval)</text>
+  <text x="56" y="310" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Mirror-LR / Canon transform · Hold Error (deg) vs. Snap (ms)</text>
+
+  <line x1="256" y1="320" x2="256" y2="334" stroke="#be123c" stroke-width="1.4" marker-end="url(#arrow-crimson)"/>
+
+  <!-- Track A Box 4 -->
+  <rect x="42" y="336" width="428" height="36" rx="8" fill="#9f1239"/>
+  <text x="256" y="358" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" font-weight="600" fill="#ffffff">Grounded Drill Cards · Top-Down Minimap · Ghost &amp; Mirror</text>
+
+  <!-- Track B Panel (Right) -->
+  <rect x="512" y="104" width="464" height="278" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.5"/>
+  <text x="530" y="130" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="700" fill="#1e40af">TRACK B · KC-Gen (Neuro-Symbolic Co-Creation)</text>
+
+  <!-- Track B Box 1 -->
+  <rect x="530" y="144" width="428" height="48" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="544" y="164" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">Stage 0 · Video-Bootstrapped Primitive Library</text>
+  <text x="544" y="182" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Zero-mocap GVHMR extraction -&gt; snap curves &amp; motion graph</text>
+
+  <line x1="744" y1="192" x2="744" y2="206" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#arrow-blue)"/>
+
+  <!-- Track B Box 2 -->
+  <rect x="530" y="208" width="428" height="48" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="544" y="228" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">Stage 1 · Music-Structure &amp; Motif Macro Planner</text>
+  <text x="544" y="246" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Beat This! + All-In-One -&gt; energy, symmetry &amp; Chorus motifs</text>
+
+  <line x1="744" y1="256" x2="744" y2="270" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#arrow-blue)"/>
+
+  <!-- Track B Box 3 -->
+  <rect x="530" y="272" width="428" height="48" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="544" y="292" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">Stage 2 · Factorized Sequencer &amp; Constraint Solver</text>
+  <text x="544" y="310" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Lower x Upper x Hungarian Paths · Stamina &amp; Freshman solver</text>
+
+  <line x1="744" y1="320" x2="744" y2="334" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#arrow-blue)"/>
+
+  <!-- Track B Box 4 -->
+  <rect x="530" y="336" width="428" height="36" rx="8" fill="#1e40af"/>
+  <text x="744" y="358" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" font-weight="600" fill="#ffffff">5-Track Orthogonal UI · 3D 3-POV Squad · 8-Count Club Sheet</text>
+
+  <!-- Bidirectional Closed-Loop Flywheel Footer -->
+  <rect x="24" y="396" width="952" height="44" rx="9" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="500" y="415" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" fill="#0f172a">CLOSED-LOOP FLYWHEEL  (apps/studio-web · Create -&gt; Teach -&gt; Practice)</text>
+  <text x="500" y="432" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">KC-Eval extracts club snap curves &amp; validates readability  &lt;---&gt;  KC-Gen exports target role graphs &amp; error benchmarks</text>
+</svg>
