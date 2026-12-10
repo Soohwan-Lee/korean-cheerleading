@@ -1,0 +1,36 @@
+# Implementation Roadmap
+
+> **Current Phase:** Architecture & Scaffolding — module boundaries, data contracts, and UI specifications are defined; runtime code implementation begins in Phase 0–1.
+
+## Phase 0 · Domain Calibration & Video Bootstrapping
+
+- Finalize canonical Korean university cheerleading vocabulary in `packages/shared-domain/`:
+  - 3–4 lower-body footwork loops (e.g., bounce, march, step-touch, V-step)
+  - 20–40 upper-body canonical poses with target joint-angle tolerances (e.g., High-V 45°, Low-V 45°, T 90°, Diagonal, Punch, Dagger, Clasp)
+  - Formation templates & symmetry operators (`Unison`, `Mirror-LR`, `Canon`, `Level`)
+- Run offline `GVHMR` / `Multi-HMR` extraction on ~20 reference clips to capture authentic snap-transition ease-out curves and transition probabilities without a motion-capture studio.
+
+## Phase 1 · Extraction Services & Shared Domain Contracts
+
+- **`packages/shared-domain`:** Define TypeScript/JSON schemas for `MotionDSLBar`, `PoseTrackResult`, `AudioAnalysisResult`, and `EvalReport`, plus symmetry inverse transforms.
+- **`services/audio-analyzer`:** Integrate `Beat This!` (beat/downbeat & 8-count bar alignment) and `All-In-One` (functional sections, RMS energy, onset density, self-similarity matrix).
+- **`services/cv-extractor`:** Implement the 2-tier monocular extractor (`Tier A`: `Multi-HMR`/`GVHMR` + `SAM 2`; `Tier B`: `RTMPose`/`YOLO-Pose` + `ByteTrack` + optional 4-point floor homography) outputting unified `PoseTrackResult` JSON.
+
+## Phase 2 · Dual-Track Core Engines
+
+- **`packages/kc-eval` (Track A):**
+  - Role- and symmetry-aware synchronization engine (`Unison`, `Mirror-LR`, `Canon`, `Level`)
+  - Separated **Hold Angular Error** (`°`) and **Snap Onset Latency** (`ms`) metrics
+  - Top-down formation geometry metrics (spacing uniformity, line straightness, L-R balance, path collisions)
+  - Grounded Drill Card synthesizer conditioned strictly on verified kinematic metrics
+- **`packages/kc-gen` (Track B):**
+  - Stage 1 Music-Structure Macro Planner (enforced Chorus motif consistency & section energy progression)
+  - Stage 2 Factorized Micro-Sequencer (transition-constrained motion graph + Hungarian formation matching + club constraints: stamina, freshman difficulty, sightline occlusion)
+  - Orthogonal partial-regeneration API & 8-count club sheet exporter
+
+## Phase 3 · Interactive Studio & Evaluation
+
+- **`apps/studio-web`:** Build the unified Next.js + Three.js workspace supporting:
+  - **Eval View:** Synced video player + Top-Down Formation Minimap + 8-Count Sync Strip + Grounded Drill Cards + Ghost Ideal / Mirror-Pair comparator
+  - **Gen View:** 5-track co-creation timeline (`Music Structure`, `Formation & Path`, `Symmetry Rule`, `Upper-Body Pose`, `Lower-Body Loop`), 3-POV Three.js squad preview (`Audience`, `Top-Down`, `Mirror`), and direct reference handoff to `KC-Eval`
+- **Verification & Studies:** Synthetic error-injection benchmark for `KC-Eval`, computational music-motion metrics (`BAS`, motif consistency, collision rate) for `KC-Gen`, and HCI user studies with university cheerleading club members.
