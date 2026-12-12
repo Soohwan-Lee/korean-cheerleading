@@ -6,6 +6,11 @@ export interface AudioClock {
   audioRef: RefObject<HTMLAudioElement | null>;
   /** Song time (s), refreshed every animation frame from the <audio> element; read this in rAF loops. */
   timeRef: RefObject<number>;
+  /**
+   * Runs `fn(t)` in the clock's own animation frame, right after `timeRef` is refreshed, so everything
+   * driven this way (count HUD, playhead) is computed from the same sample of `audio.currentTime`.
+   */
+  subscribe: (fn: (t: number) => void) => () => void;
   /** Same time as React state, throttled to ~10 Hz. */
   time: number;
   playing: boolean;
@@ -26,6 +31,7 @@ export interface AudioClock {
 export function useAudioClock(): AudioClock {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timeRef = useRef(0);
+  const subscribers = useRef(new Set<(t: number) => void>());
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
@@ -53,6 +59,7 @@ export function useAudioClock(): AudioClock {
         }
         previous = t;
         timeRef.current = t;
+        for (const fn of subscribers.current) fn(t);
         if (now - lastPush > 90) {
           lastPush = now;
           setTime(t);
@@ -89,6 +96,11 @@ export function useAudioClock(): AudioClock {
   // the page always renders the <audio> node, so the ref is set by the time effects run
   useEffect(() => attach(), [attach]);
 
+  const subscribe = useCallback((fn: (t: number) => void) => {
+    subscribers.current.add(fn);
+    return () => void subscribers.current.delete(fn);
+  }, []);
+
   const play = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -108,6 +120,7 @@ export function useAudioClock(): AudioClock {
     const d = Number.isFinite(audio.duration) ? audio.duration : t;
     audio.currentTime = Math.min(Math.max(0, t), d);
     timeRef.current = audio.currentTime;
+    for (const fn of subscribers.current) fn(audio.currentTime);
     setTime(audio.currentTime);
   }, []);
   const setRate = useCallback((r: number) => {
@@ -118,5 +131,5 @@ export function useAudioClock(): AudioClock {
     setRateState(r);
   }, []);
 
-  return { audioRef, timeRef, time, playing, duration, rate, play, pause, toggle, seek, setRate };
+  return { audioRef, timeRef, subscribe, time, playing, duration, rate, play, pause, toggle, seek, setRate };
 }

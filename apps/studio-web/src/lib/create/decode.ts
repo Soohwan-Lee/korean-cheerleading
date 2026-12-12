@@ -36,3 +36,23 @@ export function peaksPerSlice(samples: Float32Array, sampleRate: number, times: 
   const top = Math.max(...peaks, 1e-6);
   return peaks.map((p) => p / top);
 }
+
+/** Waveform columns for a time-linear axis: one normalised peak per pixel (sqrt-compressed so quiet parts stay visible). */
+export function waveformColumns(samples: Float32Array, sampleRate: number, pxPerSec: number, widthPx: number): Float32Array {
+  const out = new Float32Array(widthPx);
+  const perPx = sampleRate / pxPerSec;
+  let top = 1e-6;
+  for (let x = 0; x < widthPx; x++) {
+    const from = Math.floor(x * perPx);
+    const to = Math.min(samples.length, Math.floor((x + 1) * perPx));
+    let max = 0;
+    for (let i = from; i < to; i++) {
+      const v = Math.abs(samples[i]);
+      if (v > max) max = v;
+    }
+    out[x] = max;
+    if (max > top) top = max;
+  }
+  for (let x = 0; x < widthPx; x++) out[x] = Math.sqrt(out[x] / top);
+  return out;
+}
