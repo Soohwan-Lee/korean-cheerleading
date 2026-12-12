@@ -7,6 +7,7 @@ import {
   expandRoutine,
   formationPositions,
   interpolateArmAngles,
+  parseAudioAnalysis,
   parseRoutine,
   parseRoutineSession,
   routineRoleForMember,
@@ -230,4 +231,30 @@ test('assignFormationSlots eliminates crossed paths and minimizes total travel d
   const quadResult = assignFormationSlots(quadFrom, quadTo);
   assert.equal(quadResult.crossingPairs, 0);
   assert.equal(quadResult.improvedOverIdentity, true);
+});
+
+test('validates kc-audio-analysis-v1 contracts cleanly', () => {
+  const valid = {
+    schema: 'kc-audio-analysis-v1',
+    title: '질풍가도',
+    bpm: 152,
+    startSeconds: 0.35,
+    durationSeconds: 30,
+    bars: [
+      { barIndex: 0, startSeconds: 0.35, endSeconds: 3.5, section: 'intro', energy: 0.2, onsetDensity: 0.3, motifId: null },
+      { barIndex: 1, startSeconds: 3.5, endSeconds: 6.66, section: 'chorus', energy: 0.95, onsetDensity: 0.85, motifId: 'M1' },
+    ],
+  };
+  const parsed = parseAudioAnalysis(valid);
+  assert.equal(parsed.bpm, 152);
+  assert.equal(parsed.bars[1].motifId, 'M1');
+  assert.throws(() => parseAudioAnalysis({ ...valid, schema: 'wrong' }), TypeError);
+  assert.throws(
+    () =>
+      parseAudioAnalysis({
+        ...valid,
+        bars: [{ ...valid.bars[0], energy: 1.5 }],
+      }),
+    TypeError,
+  );
 });

@@ -5,9 +5,11 @@ import {
   auditRoutine,
   exportRoutineSheet,
   generateRoutine,
+  generateRoutineFromAudio,
   regenerateRoutineBar,
   type RoutinePresetId,
 } from "../src/index.ts";
+import type { AudioAnalysisResult } from "../../shared-domain/src/index.ts";
 
 test("generates deterministic 4-bar routines for all presets and passes audit", () => {
   for (const preset of Object.keys(ROUTINE_PRESETS) as RoutinePresetId[]) {
@@ -94,4 +96,34 @@ test("exportRoutineSheet includes all bars, section/formation info, and canon ta
   assert.match(sheet, /## 4마디/);
   assert.match(sheet, /\[파도 이어짐/);
   assert.match(sheet, /## 타당성 점검/);
+});
+
+test("generateRoutineFromAudio adapts sections, energy, and locks matching chorus motifs", () => {
+  const audio: AudioAnalysisResult = {
+    schema: "kc-audio-analysis-v1",
+    title: "질풍가도",
+    bpm: 152,
+    startSeconds: 0.35,
+    durationSeconds: 30,
+    bars: [
+      { barIndex: 0, startSeconds: 0.35, endSeconds: 3.51, section: "intro", energy: 0.12, onsetDensity: 0.2, motifId: null },
+      { barIndex: 1, startSeconds: 3.51, endSeconds: 6.66, section: "pre-chorus", energy: 0.52, onsetDensity: 0.9, motifId: null },
+      { barIndex: 2, startSeconds: 6.66, endSeconds: 9.82, section: "chorus", energy: 0.96, onsetDensity: 0.7, motifId: "M1" },
+      { barIndex: 3, startSeconds: 9.82, endSeconds: 12.98, section: "chorus", energy: 0.91, onsetDensity: 0.65, motifId: "M1" },
+    ],
+  };
+
+  const routine = generateRoutineFromAudio(audio, {
+    seed: "jippunggado-seed",
+    members: ["좌2", "좌1", "센터", "우1", "우2"],
+    difficulty: "advanced",
+  });
+
+  assert.equal(routine.bpm, 152);
+  assert.equal(routine.bars.length, 4);
+  assert.equal(routine.bars[1].pattern, "canon");
+  assert.deepEqual(routine.bars[2].upper, routine.bars[3].upper);
+  const audit = auditRoutine(routine);
+  assert.equal(audit.motifConsistent, true);
+  assert.equal(audit.ok, true);
 });

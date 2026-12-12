@@ -8,7 +8,9 @@ import {
   analyzeFormationTransition,
   expandRoutine,
   formationPositions,
+  parseAudioAnalysis,
   parseRoutine,
+  type AudioAnalysisResult,
   type FormationTemplate,
   type Routine,
   type RoutineBar,
@@ -96,6 +98,30 @@ export const CHEER_SET_PHRASES: readonly SetPhrase[] = [
     name: "피날레 크레스트",
     energy: "high",
     poses: ["t", "high-v", "touchdown", "high-v"],
+  },
+  {
+    id: "low-ready",
+    name: "로우 스타트",
+    energy: "low",
+    poses: ["neutral", "low-v", "clasp", "t"],
+  },
+  {
+    id: "stage-sweep",
+    name: "스테이지 스윕",
+    energy: "medium",
+    poses: ["diagonal-left", "t", "high-v", "clasp"],
+  },
+  {
+    id: "twin-punch",
+    name: "트윈 펀치 빌드",
+    energy: "high",
+    poses: ["punch-left", "punch-right", "high-v", "clasp"],
+  },
+  {
+    id: "victory-lock",
+    name: "빅토리 엔딩 홀드",
+    energy: "high",
+    poses: ["touchdown", "high-v", "t", "high-v"],
   },
 ];
 
@@ -425,6 +451,106 @@ export function generateRoutine(options: GenerateRoutineOptions): Routine {
   });
 
   return parseRoutine({ title, bpm, members, bars });
+}
+
+export interface GenerateFromAudioOptions {
+  seed: number | string;
+  members: readonly string[];
+  difficulty?: Difficulty;
+  title?: string;
+  maxBars?: number;
+}
+
+export function generateRoutineFromAudio(
+  audioInput: AudioAnalysisResult,
+  options: GenerateFromAudioOptions,
+): Routine {
+  const audio = parseAudioAnalysis(audioInput);
+  const difficulty = options.difficulty ?? "beginner";
+  const maxBars = options.maxBars ?? Math.min(8, audio.bars.length);
+  if (!Number.isInteger(maxBars) || maxBars < 1 || maxBars > 16) {
+    throw new RangeError("maxBars는 1부터 16 사이의 정수여야 합니다.");
+  }
+  const sourceBars = audio.bars.slice(0, maxBars);
+  const motifPhrases = new Map<string, RoutinePose[]>();
+  let lastPose: RoutinePose | undefined;
+  let prevFormation: FormationTemplate = "line";
+  let chorusCounter = 0;
+
+  const bars: RoutineBar[] = sourceBars.map((audioBar, barIndex) => {
+    const barRandom = seededRandom(options.seed, `audio-bar:${barIndex}`);
+    let formation: FormationTemplate = "line";
+    let pattern: RoutinePattern = "unison";
+    let waveDirection: WaveDirection | undefined;
+
+    if (audioBar.section === "intro" || audioBar.section === "verse") {
+      formation = audioBar.energy >= 0.35 ? "two-rows" : "line";
+      pattern = formation === "two-rows" ? "level" : "unison";
+    } else if (audioBar.section === "pre-chorus") {
+      formation = "diagonal";
+      pattern = barIndex + 1 < sourceBars.length ? "canon" : "level";
+      if (pattern === "canon") {
+        waveDirection = barIndex % 2 === 0 ? "left-to-right" : "center-out";
+      }
+    } else if (audioBar.section === "chorus") {
+      const chorusFormations: FormationTemplate[] = ["v-shape", "two-rows", "diamond", "v-shape"];
+      formation = chorusFormations[chorusCounter % chorusFormations.length];
+      pattern =
+        formation === "two-rows"
+          ? "level"
+          : chorusCounter % 2 === 0
+            ? "mirror"
+            : "alternating";
+      chorusCounter++;
+    } else {
+      formation = "diamond";
+      pattern = "mirror";
+    }
+
+    const transitionCounts =
+      barIndex === 0 ? 0 : safeTransitionCounts(prevFormation, formation, options.members.length, audio.bpm);
+    prevFormation = formation;
+
+    let upper: RoutinePose[];
+    if (audioBar.motifId && motifPhrases.has(audioBar.motifId)) {
+      upper = [...motifPhrases.get(audioBar.motifId)!];
+    } else {
+      const effectiveSection: SectionType =
+        audioBar.energy >= 0.72 ? "chorus" : audioBar.energy >= 0.4 ? "pre-chorus" : audioBar.section;
+      upper = composeUpperFromSetPhrases(
+        effectiveSection,
+        difficulty,
+        barRandom,
+        lastPose,
+        audioBar.motifId !== null,
+      );
+      if (audioBar.motifId) motifPhrases.set(audioBar.motifId, upper);
+    }
+    lastPose = upper[BAR_COUNTS - 1];
+
+    const lowerDifficulty: Difficulty =
+      difficulty === "advanced" && audioBar.energy >= 0.6 ? "advanced" : "beginner";
+    const lower = composeLowerFromLoops(lowerDifficulty, seededRandom(options.seed, `audio-lower:${barIndex}`));
+
+    const bar: RoutineBar = {
+      section: audioBar.section,
+      motifId: audioBar.motifId,
+      pattern,
+      formation,
+      transitionCounts,
+      upper,
+      lower,
+    };
+    if (waveDirection) bar.waveDirection = waveDirection;
+    return bar;
+  });
+
+  return parseRoutine({
+    title: options.title ?? `${audio.title} 응원단 안무`,
+    bpm: audio.bpm,
+    members: [...options.members],
+    bars,
+  });
 }
 
 type CountLocks = true | readonly number[] | undefined;

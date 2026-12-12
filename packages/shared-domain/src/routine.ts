@@ -1093,3 +1093,95 @@ export function parseRoutineSession(text: string): RoutineSession {
   }
   return validateRoutineSessionData(obj);
 }
+
+export interface AudioBarFeature {
+  barIndex: number;
+  startSeconds: number;
+  endSeconds: number;
+  section: SectionType;
+  energy: number;
+  onsetDensity: number;
+  motifId: string | null;
+}
+
+export interface AudioAnalysisResult {
+  schema: 'kc-audio-analysis-v1';
+  title: string;
+  bpm: number;
+  startSeconds: number;
+  durationSeconds: number;
+  bars: AudioBarFeature[];
+}
+
+export function parseAudioAnalysis(input: unknown): AudioAnalysisResult {
+  const obj = readPlainObject(
+    input,
+    ['schema', 'title', 'bpm', 'startSeconds', 'durationSeconds', 'bars'],
+    'AudioAnalysis',
+  );
+  if (obj.schema !== 'kc-audio-analysis-v1') {
+    throw new TypeError('AudioAnalysis schema must be kc-audio-analysis-v1');
+  }
+  if (typeof obj.title !== 'string' || obj.title.trim().length === 0) {
+    throw new TypeError('AudioAnalysis title must be a nonblank string');
+  }
+  if (typeof obj.bpm !== 'number' || !Number.isFinite(obj.bpm) || obj.bpm <= 0) {
+    throw new TypeError('AudioAnalysis bpm must be positive and finite');
+  }
+  if (typeof obj.startSeconds !== 'number' || !Number.isFinite(obj.startSeconds) || obj.startSeconds < 0) {
+    throw new TypeError('AudioAnalysis startSeconds must be non-negative and finite');
+  }
+  if (typeof obj.durationSeconds !== 'number' || !Number.isFinite(obj.durationSeconds) || obj.durationSeconds <= 0) {
+    throw new TypeError('AudioAnalysis durationSeconds must be positive and finite');
+  }
+  if (!Array.isArray(obj.bars) || obj.bars.length === 0 || obj.bars.length > MAX_ROUTINE_BARS) {
+    throw new TypeError(`AudioAnalysis bars must have 1..${MAX_ROUTINE_BARS} bars`);
+  }
+
+  const bars: AudioBarFeature[] = obj.bars.map((raw, idx) => {
+    const b = readPlainObject(
+      raw,
+      ['barIndex', 'startSeconds', 'endSeconds', 'section', 'energy', 'onsetDensity', 'motifId'],
+      `AudioBar[${idx}]`,
+    );
+    if (typeof b.barIndex !== 'number' || !Number.isInteger(b.barIndex) || b.barIndex < 0) {
+      throw new TypeError(`AudioBar[${idx}].barIndex must be a non-negative integer`);
+    }
+    if (typeof b.startSeconds !== 'number' || !Number.isFinite(b.startSeconds) || b.startSeconds < 0) {
+      throw new TypeError(`AudioBar[${idx}].startSeconds must be finite and non-negative`);
+    }
+    if (typeof b.endSeconds !== 'number' || !Number.isFinite(b.endSeconds) || b.endSeconds <= b.startSeconds) {
+      throw new TypeError(`AudioBar[${idx}].endSeconds must exceed startSeconds`);
+    }
+    if (!isToken(b.section, SECTION_TYPES)) {
+      throw new TypeError(`AudioBar[${idx}].section is invalid`);
+    }
+    if (typeof b.energy !== 'number' || !Number.isFinite(b.energy) || b.energy < 0 || b.energy > 1) {
+      throw new TypeError(`AudioBar[${idx}].energy must be in [0, 1]`);
+    }
+    if (typeof b.onsetDensity !== 'number' || !Number.isFinite(b.onsetDensity) || b.onsetDensity < 0 || b.onsetDensity > 1) {
+      throw new TypeError(`AudioBar[${idx}].onsetDensity must be in [0, 1]`);
+    }
+    if (b.motifId !== null && (typeof b.motifId !== 'string' || b.motifId.trim().length === 0)) {
+      throw new TypeError(`AudioBar[${idx}].motifId must be null or a nonblank string`);
+    }
+    return {
+      barIndex: b.barIndex,
+      startSeconds: b.startSeconds,
+      endSeconds: b.endSeconds,
+      section: b.section,
+      energy: b.energy,
+      onsetDensity: b.onsetDensity,
+      motifId: b.motifId === null ? null : b.motifId.trim(),
+    };
+  });
+
+  return {
+    schema: 'kc-audio-analysis-v1',
+    title: obj.title.trim(),
+    bpm: obj.bpm,
+    startSeconds: obj.startSeconds,
+    durationSeconds: obj.durationSeconds,
+    bars,
+  };
+}

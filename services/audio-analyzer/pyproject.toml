@@ -1,0 +1,10 @@
+[project]
+name = "kc-audio-analyzer"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "librosa>=0.11.0",
+    "numpy>=2.0.0",
+    "scipy>=1.14.0",
+    "soundfile>=0.12.1",
+]

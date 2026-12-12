@@ -1,20 +1,39 @@
 # `services/audio-analyzer`
 
-Python audio signal & music-structure service extracting metrical grids and functional sections into standardized `AudioAnalysisResult` JSON for both `KC-Eval` (video beat alignment) and `KC-Gen` (macro/micro choreography planning).
+Python audio signal & music-structure CLI extracting metrical 8-count bars, normalized RMS energy, percussive onset density, and Self-Similarity Matrix (SSM) Chorus motifs into standardized `kc-audio-analysis-v1` JSON for `KC-Gen` and `KC Studio`.
 
-> **Status:** Scaffolding only (no implementation code committed yet).
+## Run Locally
 
-## Analysis Pipeline
+Requires Python 3.12, `uv`, and `ffmpeg` (for `.mp3`/`.m4a`/`.flac` decoding). Keep copyrighted song files outside the repository (e.g., under `~/Desktop/KC-local/audio/`).
 
-1. **Metrical Grid (`Beat This!`):** Extracts tempo (BPM), beat timestamps, downbeats, and **8-count cheerleading bar boundaries** reliably even over crowd noise or rehearsal speaker recordings.
-2. **Functional Structure (`All-In-One`):** Segments songs into `intro`, `verse`, `pre-chorus`, `chorus`, `bridge`, and `outro` on demixed audio.
-3. **Energy & Motif Features:** Computes per-beat RMS energy, percussive onset strength (driving snap frequency), and an 8-count Self-Similarity Matrix (SSM) so `KC-Gen` locks matching killing motifs across repeated choruses.
-
-## Planned Structure
-
-```text
-services/audio-analyzer/
-├── README.md
-├── pipeline/         # Beat This!, All-In-One, and librosa energy/SSM extractors
-└── cli.py            # Planned CLI outputting AudioAnalysisResult JSON
+```sh
+uv run --project services/audio-analyzer --frozen python services/audio-analyzer/cli.py song.mp3 --max-bars 8 > audio-analysis.json
+uv run --project services/audio-analyzer --frozen python -m unittest discover -s services/audio-analyzer -p 'test_*.py'
 ```
+
+## Output Schema (`kc-audio-analysis-v1`)
+
+```json
+{
+  "schema": "kc-audio-analysis-v1",
+  "title": "track-name",
+  "bpm": 136.0,
+  "startSeconds": 0.42,
+  "durationSeconds": 32.5,
+  "bars": [
+    {
+      "barIndex": 0,
+      "startSeconds": 0.42,
+      "endSeconds": 3.95,
+      "section": "verse",
+      "energy": 0.34,
+      "onsetDensity": 0.28,
+      "motifId": null
+    }
+  ]
+}
+```
+
+## Future Upgrade Path
+
+- Replace/augment `librosa.beat.beat_track` and chroma+MFCC SSM segmentation with **`Beat This!`** (downbeat accuracy over noisy live/crowd recordings) and **`All-In-One`** (demixed functional structure labels).
