@@ -21,11 +21,11 @@ Rule (user, 2026-12-13): "실제로 쓸만하게. 한번에 다 하지 말고 �
 
 ## Web track (agent: web-rebuild)
 
-- [ ] W1 `/create` step 1: song list/upload + beat grid from `kc-analyze audio` (API runs it if missing, with progress) + `<audio>`-driven playback with count HUD and metronome. ✔ = 질풍가도 plays, counts tick exactly on beats (screenshot + timing log).
-- [ ] W2 Generation (selects/sequences A8 real snippets; until A8 exists, use a stub library) on the real 8-count grid (kc-gen upgrade, chorus motif reuse, energy → intensity, seed, per-bar regenerate/lock). ✔ = tests + generated sheet for 질풍가도 reads sensibly.
+- [~] W1 (provisional 7cba781/ec59978; dancers to be replaced by W3) `/create` step 1: song list/upload + beat grid from `kc-analyze audio` (API runs it if missing, with progress) + `<audio>`-driven playback with count HUD and metronome. ✔ = 질풍가도 plays, counts tick exactly on beats (screenshot + timing log).
+- [~] W2 (provisional 534df2a; dancers to be replaced by W3) Generation (selects/sequences A8 real snippets; until A8 exists, use a stub library) on the real 8-count grid (kc-gen upgrade, chorus motif reuse, energy → intensity, seed, per-bar regenerate/lock). ✔ = tests + generated sheet for 질풍가도 reads sensibly.
 - [ ] W3 **2D silhouette dancers driven by real mined keypoints** (A8 library): generated routine = sequence of real snippets time-warped onto the song's beats (snap lands on the count), blended at boundaries, placed on formation positions; rendered as clean, readable filled silhouettes (body volume around COCO-17 bones, head, pompoms), member colours, front view + top-view formation. Visual language consistent with the /analyze overlay (reference: AI돌분석가). 3D is optional later. ✔ = frame sequence looks like real people doing recognizable cheer moves on the beat.
-- [ ] W4 Editing lanes (구간/대형/패턴/상체/하체) + pose picker. ✔ = edit a count, see it in 3D, regenerate one bar.
-- [ ] W5 Export 8-count sheet (.md) + reference routine JSON. ✔ = files open and read well.
+- [~] W4 (provisional ec59978; dancers to be replaced by W3) Editing lanes (구간/대형/패턴/상체/하체) + pose picker. ✔ = edit a count, see it in 3D, regenerate one bar.
+- [~] W5 (provisional ec59978; dancers to be replaced by W3) Export 8-count sheet (.md) + reference routine JSON. ✔ = files open and read well.
 - [ ] W6 Run analysis from the web (upload video → background `kc-analyze video` job → progress → opens player). ✔ = full F1 without a terminal.
 - [ ] W7 Floor calibration UI (click 4 floor points → `reapply --floor`). ✔ = formation map becomes metric.
 - [ ] W8 Reference comparison in /analyze (generated routine or 정모션 clip). ✔ = F3.
