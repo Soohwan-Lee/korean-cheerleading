@@ -2,6 +2,11 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-12 · S0b · orchestrator — dispatch
+- Research done → `stack-2026.md` (RTMO via rtmlib, trackers BoT-SORT + offline stitching + ids.json, Beat This!, homography; avoid AGPL YOLO/boxmot as defaults) and the full-length reference section in `reference-aidol.md`.
+- Dispatched in parallel (Sonnet 5.5, high): **web-rebuild** (S1 contract types + S3 Next.js app in `apps/studio-web`, `packages/shared-domain/src/analysis-v3.ts`) and **analyzer** (S2 `services/analyzer`, CLI `kc-analyze`). Sample-list research pending → `/private/tmp/.../scratchpad/cheer-samples.tsv` (will be copied into `docs/rebuild/corpus.md`).
+- If you resume after an interruption: check `git log`, each agent's LOG entry, then continue the S-stage table in `PLAN.md`.
+
 ## 2026-12-12 · S0 · orchestrator (Claude Opus 5.5)
 - Reviewed v2; wrote `PLAN.md`, `CONTRACT.md`, `reference-aidol.md`.
 - Probe: `Beat This!` (`final0`, MPS, no DBN) installs on Py3.12 arm64 (torch 2.15). On local excerpts: 질풍가도 135 beats, median IBI → 157.9 BPM, 4 beats/bar; Returns 157.9 BPM. v2 librosa said 152 BPM → v2 grid was off. Runtime ~90 s for both incl. model download.
