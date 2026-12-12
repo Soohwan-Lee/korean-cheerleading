@@ -273,18 +273,10 @@ export function formationPositions(template: FormationTemplate, memberCount: num
   }
 
   if (template === 'two-rows') {
-    const frontCount = Math.ceil(memberCount / 2);
-    const backCount = memberCount - frontCount;
-    const sameCount = frontCount === backCount && frontCount > 1;
-    return Array.from({ length: memberCount }, (_, i) => {
-      if (i < frontCount) {
-        const base = spreadX(i, frontCount, frontCount <= 1 ? 0 : 0.72);
-        return { x: roundCoord(sameCount ? base - 0.08 : base), y: 0.25 };
-      }
-      const backIdx = i - frontCount;
-      const base = spreadX(backIdx, backCount, backCount <= 1 ? 0 : 0.72);
-      return { x: roundCoord(sameCount ? base + 0.08 : base), y: 0.75 };
-    });
+    return Array.from({ length: memberCount }, (_, i) => ({
+      x: spreadX(i, memberCount, 0.82),
+      y: i % 2 === 0 ? 0.25 : 0.75,
+    }));
   }
 
   if (template === 'diagonal') {
@@ -294,7 +286,7 @@ export function formationPositions(template: FormationTemplate, memberCount: num
     }));
   }
 
-  // diamond
+  // diamond (left-to-right lane order so transitions do not cross across stage)
   if (memberCount === 2) {
     return [
       { x: 0, y: 0.22 },
@@ -303,34 +295,37 @@ export function formationPositions(template: FormationTemplate, memberCount: num
   }
   if (memberCount === 3) {
     return [
-      { x: 0, y: 0.18 },
       { x: -0.62, y: 0.62 },
+      { x: 0, y: 0.18 },
       { x: 0.62, y: 0.62 },
+    ];
+  }
+  if (memberCount === 4) {
+    return [
+      { x: -0.72, y: 0.5 },
+      { x: 0, y: 0.84 },
+      { x: 0, y: 0.16 },
+      { x: 0.72, y: 0.5 },
     ];
   }
   if (memberCount === 5) {
     return [
-      { x: 0, y: 0.16 },
-      { x: -0.72, y: 0.5 },
-      { x: 0, y: 0.5 },
-      { x: 0.72, y: 0.5 },
+      { x: -0.75, y: 0.5 },
       { x: 0, y: 0.84 },
+      { x: 0, y: 0.16 },
+      { x: 0, y: 0.5 },
+      { x: 0.75, y: 0.5 },
     ];
   }
 
-  const points: StagePoint[] = [{ x: 0, y: 0.15 }];
+  const points: StagePoint[] = [{ x: -0.8, y: 0.5 }];
   const middleCount = memberCount - 2;
-  const leftCount = Math.ceil(middleCount / 2);
-  const rightCount = middleCount - leftCount;
-  for (let i = 0; i < leftCount; i++) {
-    const y = leftCount === 1 ? 0.5 : roundCoord(0.35 + (0.3 * i) / (leftCount - 1));
-    points.push({ x: leftCount > 2 && i === 1 ? -0.82 : -0.65, y });
+  for (let k = 0; k < middleCount; k++) {
+    const x = spreadX(k, middleCount, 0.42);
+    const y = (k + 1) % 2 === 0 ? 0.2 : 0.8;
+    points.push({ x, y });
   }
-  for (let i = 0; i < rightCount; i++) {
-    const y = rightCount === 1 ? 0.5 : roundCoord(0.35 + (0.3 * i) / (rightCount - 1));
-    points.push({ x: rightCount > 2 && i === 1 ? 0.82 : 0.65, y });
-  }
-  points.push({ x: 0, y: 0.85 });
+  points.push({ x: 0.8, y: 0.5 });
   return points;
 }
 

@@ -82,7 +82,7 @@ test('computes role transforms for unison, mirror, alternating, level, and wave 
   assert.equal(routineRoleForMember(sampleRoutine.bars[2], 1, 5).alternate, true);
 
   assert.equal(routineRoleForMember(sampleRoutine.bars[3], 0, 5).level, 'low');
-  assert.equal(routineRoleForMember(sampleRoutine.bars[3], 4, 5).level, 'high');
+  assert.equal(routineRoleForMember(sampleRoutine.bars[3], 1, 5).level, 'high');
 });
 
 test('expands multi-bar routine with cross-bar canon tail continuity and role transforms', () => {
@@ -106,9 +106,9 @@ test('expands multi-bar routine with cross-bar canon tail continuity and role tr
   assert.equal(expanded.cells[0][16]?.pose, 'touchdown');
   assert.equal(expanded.cells[1][16]?.pose, 'clasp');
 
-  // Bar 3 level on two-rows: front row (0) lowers high-v -> low-v, back row (4) keeps high-v
+  // Bar 3 level on two-rows: front row (0) lowers high-v -> low-v, back row (1) keeps high-v
   assert.equal(expanded.cells[0][24]?.pose, 'low-v');
-  assert.equal(expanded.cells[4][24]?.pose, 'high-v');
+  assert.equal(expanded.cells[1][24]?.pose, 'high-v');
 });
 
 test('generates well-spaced formation positions and detects unsafe transitions', () => {
