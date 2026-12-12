@@ -353,13 +353,14 @@ export function buildProvisionalLibrary(
     const perMember = new Map<string, number>();
     const picked: MotionSnippet[] = [];
     for (const c of all) {
+      // the caps only limit the automatic picks: a human-approved snippet (they sort first) is never dropped
+      if (!c.approved && picked.length >= o.perMove) break;
       const key = `${c.snippet.clipId}:${c.snippet.member}`;
       const used = perMember.get(key) ?? 0;
       if (!c.approved && used >= Math.max(3, Math.ceil(o.perMove / 6))) continue;
       perMember.set(key, used + 1);
       if (c.approved) report.approved++;
       picked.push(c.snippet);
-      if (picked.length >= o.perMove) break;
     }
     const mirror = mirrorRoutinePose(pose);
     moves.push({

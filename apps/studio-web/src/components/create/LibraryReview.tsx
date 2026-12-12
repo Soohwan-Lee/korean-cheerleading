@@ -67,12 +67,12 @@ function nextDigit(buffer: string, digit: string): { buffer: string; commit: num
 function StillImage({ snippet }: { snippet: MotionSnippet }) {
   const [failed, setFailed] = useState(false);
   return (
-    <div className="grid size-[148px] shrink-0 place-items-center overflow-hidden rounded-lg bg-black/60">
+    <div className="grid size-[176px] shrink-0 place-items-center overflow-hidden rounded-lg bg-black/60">
       {failed ? (
         <span className="px-3 text-center text-[11.5px] leading-snug text-faint">원본 영상 프레임을 만들지 못했어요</span>
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={stillUrl(snippet)} alt="" width={148} height={148} loading="lazy" decoding="async" className="size-full object-cover" onError={() => setFailed(true)} />
+        <img src={stillUrl(snippet)} alt="" width={176} height={176} loading="lazy" decoding="async" className="size-full object-cover" onError={() => setFailed(true)} />
       )}
     </div>
   );
@@ -106,7 +106,7 @@ function Card({ snippet, move, curation, focused, onFocus, onApprove, onReject, 
     >
       <div className="flex gap-2">
         <StillImage snippet={snippet} />
-        <div className="grid size-[148px] shrink-0 place-items-center overflow-hidden rounded-lg bg-black/40">
+        <div className="grid size-[176px] shrink-0 place-items-center overflow-hidden rounded-lg bg-black/40">
           <SnippetFigure snippet={snippet} frame={viewFraction(snippet) * (snippet.kp.length - 1)} />
         </div>
       </div>
@@ -543,7 +543,7 @@ export function LibraryReview() {
           {visible.length === 0 ? (
             <div className="panel p-8 text-center text-muted">{filter === 'pending' ? '이 동작은 모두 검수했어요. 다른 동작을 골라 주세요.' : '해당하는 조각이 없어요.'}</div>
           ) : (
-            <div ref={gridRef} className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))' }}>
+            <div ref={gridRef} className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(400px, 1fr))' }}>
               {move &&
                 visible.map((s) => (
                   <Card

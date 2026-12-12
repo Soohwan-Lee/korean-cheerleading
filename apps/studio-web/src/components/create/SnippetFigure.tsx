@@ -5,7 +5,7 @@ import type { MotionSnippet } from '@kc/shared-domain';
 import { paletteFor, silhouetteShapes } from '@/lib/create/silhouette';
 
 /** One frame of a library snippet as the same silhouette the stage draws (torso units, hip-mid at the origin, y up). */
-export const SnippetFigure = memo(function SnippetFigure({ snippet, frame, size = 148 }: { snippet: MotionSnippet; frame: number; size?: number }) {
+export const SnippetFigure = memo(function SnippetFigure({ snippet, frame, size = 176 }: { snippet: MotionSnippet; frame: number; size?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;

@@ -174,3 +174,16 @@ test("curation while building: an approved snippet survives the consensus filter
   const kept = buildProvisionalLibrary(input, { minQuality: 0.5, curation: { ...emptyCuration(), snippets: { [id]: { status: "approved" } } } });
   assert.ok(kept.library.moves.some((m) => m.snippets.some((s) => s.id === id)), "approved outlier is kept");
 });
+
+test("curation while building: approved snippets are exempt from the per-move cap", () => {
+  const same = Array.from({ length: 12 }, () => "t");
+  const clip = fakeClip(same, { members: [{ id: "m1", poses: same, dx: -400 }, { id: "m2", poses: same, dx: -130 }, { id: "m3", poses: same, dx: 130 }] });
+  const input = [{ clipId: "fake", analysis: clip }];
+  const all = buildProvisionalLibrary(input, { minQuality: 0.5, perMove: 100 }).library.moves.flatMap((m) => m.snippets);
+  assert.ok(all.length > 6);
+  const snippets = Object.fromEntries(all.slice(-4).map((s) => [s.id, { status: "approved" as const }]));
+  const capped = buildProvisionalLibrary(input, { minQuality: 0.5, perMove: 2, curation: { ...emptyCuration(), snippets } });
+  const kept = new Set(capped.library.moves.flatMap((m) => m.snippets.map((s) => s.id)));
+  for (const id of Object.keys(snippets)) assert.ok(kept.has(id), `${id} survives perMove=2`);
+  assert.equal(capped.report.approved, 4);
+});
