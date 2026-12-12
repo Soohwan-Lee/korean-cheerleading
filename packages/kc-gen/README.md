@@ -32,5 +32,5 @@ Beginner is the default difficulty. Both levels prevent direct high-V to low-V t
 packages/kc-gen/
 ├── README.md
 ├── src/              # Macro planner, graph sequencer, constraint solver, sheet exporter
-└── tests/            # Beat alignment, motif consistency, collision & stamina tests
+└── test/             # Generation, club sheet and evaluation handoff tests
 ```
