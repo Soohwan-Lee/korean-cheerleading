@@ -49,6 +49,11 @@ offset in milliseconds. Switch between reference and team consensus. Missing
 observations are excluded from their respective totals. Agreement can hide a
 shared mistake. The default 100 ms tolerance and difficulty rules are provisional.
 
+The separate [offline video diagnostic](services/cv-extractor/README.md) samples
+eight frames at a supplied tempo and reports visible arm directions. It does
+not identify members or feed the practice scores. Keep models, reports,
+recordings and rehearsal exports outside the checkout.
+
 ## Two Integrated Tracks
 
 The diagram and track descriptions below describe the research roadmap. The
@@ -77,7 +82,7 @@ Pure end-to-end 3D dance diffusion models (*EDGE*, *LODGE*, *TCDiff*, *FreeDance
 
 ---
 
-## Repository Architecture
+## Target Repository Architecture
 
 > See [the roadmap](docs/roadmap.md) for proposed extensions beyond the one-bar prototype.
 

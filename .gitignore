@@ -45,9 +45,15 @@ __pycache__/
 *.ckpt
 *.onnx
 *.safetensors
+*.task
 models/
 checkpoints/
 .cache/
+
+# Local rehearsal exports and frame diagnostics
+*frame-diagnostics*.json
+kc-studio-*.json
+kc-studio-8count*.md
 
 # Agent / editor scratch
 .omc/
