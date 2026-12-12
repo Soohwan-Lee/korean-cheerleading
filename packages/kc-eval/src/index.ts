@@ -219,3 +219,5 @@ export function evaluateObservations(
 
   return { mode, pattern, timingToleranceMs, cells, feedback, summary }
 }
+
+export * from './routine.ts'
