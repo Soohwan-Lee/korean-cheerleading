@@ -1,6 +1,13 @@
 # Implementation Roadmap
 
-> **Current Phase:** Architecture & Scaffolding — module boundaries, data contracts, and UI specifications are defined; runtime code implementation begins in Phase 0–1.
+> **Current phase** — One eight-count prototype. The shared TypeScript contract connects a seeded constraint solver, a role-specific sheet and an evaluator for manually observed poses and timing. The phases below describe longer-term goals.
+
+## Next validation steps
+
+1. Have a leader annotate intended roles and entrances independently of the observed performance. Include intentional mirror pairs, staggered entrances, occlusions and shared mistakes.
+2. Compare simultaneous voting, role-aligned voting and a supplied reference on the same observations. Report false corrections, missed errors and abstentions separately.
+3. Compare a common sheet and role-specific sheets for the same phrase. Record first independent performance, questions and role errors before introducing automated extraction.
+4. Benchmark video and beat extraction against the manual annotations before connecting either to feedback. Keep recordings and identifying labels outside this repository.
 
 ## Phase 0 · Domain Calibration & Video Bootstrapping
 

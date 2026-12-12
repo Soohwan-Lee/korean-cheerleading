@@ -30,7 +30,7 @@ Project proposals, literature reviews, system designs, evaluation plans, and bui
 
 ## Repository Layout & Current Phase
 
-- **Current phase:** `Architecture & Scaffolding` — folder contracts, roadmap, and documentation only (no runtime `.ts`/`.py` implementation committed yet).
+- **Current phase:** Local eight-count prototype. The layout below includes planned capabilities. Check package READMEs for implemented scope.
 - **Layout:**
   - `apps/studio-web/` — unified Next.js + Three.js coaching & co-creation studio
   - `packages/shared-domain/` — Motion DSL schema, symmetry operators (`Unison`, `Mirror-LR`, `Canon`, `Level`), formation templates

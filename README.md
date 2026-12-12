@@ -4,9 +4,9 @@
 
 # Korean Cheerleading Studio (`KC-Eval` · `KC-Gen`)
 
-**Symmetry-aware group synchronization coaching from any monocular video — paired with neuro-symbolic compositional choreography generation and 8-count club sheets.**
+**Draft an eight-count routine, share role-specific cues and review manually observed poses and timing.**
 
-[![Status](https://img.shields.io/badge/status-architecture%20%26%20scaffolding-black)](#research-boundaries--status)
+[![Status](https://img.shields.io/badge/status-local%20prototype-black)](#research-boundaries--status)
 [![Tracks](https://img.shields.io/badge/tracks-KC--Eval%20%2B%20KC--Gen-black)](#two-integrated-tracks)
 [![Target](https://img.shields.io/badge/target-UIST%20%2F%20CHI-black)](#research-positioning--2026-foundations)
 [![License](https://img.shields.io/badge/license-MIT-black)](LICENSE)
@@ -27,7 +27,32 @@ This dual-mission repository supports:
 
 ---
 
+## Run the local prototype
+
+Use Node.js 22.18 or newer. From the repository root run
+
+```sh
+npm ci
+npm test
+npm run typecheck
+npm run build
+npm run serve
+```
+
+Open [KC Studio](http://127.0.0.1:4173). Choose a pattern and generate a phrase.
+Lock a cue, regenerate, then export the Korean Markdown sheet. Keep the pattern
+locked to preserve how cues map to members. Canon entries are one beat apart
+and the preview stops at count eight.
+
+Try the synthetic example or enter an observed upper-body pose and a signed
+offset in milliseconds. Switch between reference and team consensus. Missing
+observations are excluded from their respective totals. Agreement can hide a
+shared mistake. The default 100 ms tolerance and difficulty rules are provisional.
+
 ## Two Integrated Tracks
+
+The diagram and track descriptions below describe the research roadmap. The
+current browser workflow uses a rule-based generator and manual observations.
 
 ### Track A · `KC-Eval` (Any-Video Synchronization &amp; Formation Coaching)
 
@@ -54,7 +79,7 @@ Pure end-to-end 3D dance diffusion models (*EDGE*, *LODGE*, *TCDiff*, *FreeDance
 
 ## Repository Architecture
 
-> **Current Phase:** Clean folder contracts and architectural specifications only (no runtime `.ts` or `.py` source files committed yet). See [docs/roadmap.md](docs/roadmap.md) for the staged implementation plan.
+> See [the roadmap](docs/roadmap.md) for proposed extensions beyond the one-bar prototype.
 
 ```text
 korean-cheerleading/
@@ -89,19 +114,19 @@ korean-cheerleading/
 
 ## Research Positioning &amp; 2026 Foundations
 
-| Domain | Key Prior Work | `KC-Eval` / `KC-Gen` Differentiation |
+| Domain | Selected prior work | Proposed research question |
 |---|---|---|
-| **HCI Movement Coaching &amp; XR Reflection** | *YouMove* (UIST '13), *MotionMA* (CHI '13), *SyncUp* (IMWUT '21), *DanXeReflect* (CHI '26 HM), *ViSTAR* (CHI '26) | Moves beyond single-user coaching or unison-only 2D heatmaps to **symmetry-aware multi-person Hold/Snap diagnostics** and **grounded drill cards** |
-| **HCI Choreography Co-Creation** | *DanceUnisoner* (IEICE '24), *DanceGen* (DIS '24), *ChoreoCraft* (CHI '25 HM), *Text2Tradition* (CHI '25) | Replaces VR-only or unstructured ideation with lightweight browser **5-track orthogonal co-editing** (Lower × Upper × Symmetry × Formation) and printable **8-count club sheets** |
-| **CV / 3D Human Recovery &amp; Coaching** | *WHAM* (CVPR '24), *Multi-HMR* (ECCV '24), *GVHMR* (SIGGRAPH Asia '24), *SAM 2* (ICLR '25), *BioCoach* (CVPRW '26) | Combines view-invariant 3D monocular recovery and occlusion tracking with **multi-dancer relational symmetry rules** |
-| **Music-to-Dance &amp; MIR** | *ChoreoMaster* (SIGGRAPH '21), *Bailando* (CVPR '22), *EDGE* / *GDanceR* (CVPR '23), *LODGE* (CVPR '24), *TCDiff* (AAAI '25), *FreeDance* (ICCV '25), *DuetGen* (SIGGRAPH '25), *All-In-One* (WASPAA '23), *Beat This!* (ISMIR '24) | Replaces opaque mocap tokens with a **video-bootstrapped symbolic Motion DSL** preserving crisp geometric holds, chorus motif consistency, and amateur difficulty constraints |
+| Movement coaching | [SyncUp](https://arxiv.org/abs/2107.13847), [DanXeReflect](https://hcirxiv.org/2026.chi.531/) | When do explicit role assignments reduce false corrections during staggered entrances? |
+| Choreography authoring | [DanceUnisoner](https://staff.aist.go.jp/m.goto/PAPER/TIEICE202403tsuchida.pdf), [ChoreoVis](https://onlinelibrary.wiley.com/doi/10.1111/cgf.15104) | Can a novice reconstruct a role without the author present? |
+| Pose and tracking | [DanceTrack](https://dancetrack.github.io/), [Multi-HMR](https://arxiv.org/abs/2402.14654) | When should the system withhold feedback due to occlusion or uncertain identity? |
+| Group generation | [EDGE](https://edge-dance.github.io/), [ChoreoStudio](https://arxiv.org/abs/2610.32325) | Which locked cues and roles survive edits and transfer to rehearsal? |
 
 ---
 
 ## Research Boundaries &amp; Status
 
-- **Completed:** Dual-track system architecture, 2026 literature synthesis, repository modularization, and shared data contract design.
-- **Not Yet Implemented / Evaluated:** Runtime code in `packages/`, `services/`, and `apps/`, real university club rehearsal datasets, synthetic error-injection benchmarks, and empirical user studies. All performance metrics and user study outcomes remain future evaluation targets.
+- **Implemented** — seeded phrase generation, cue locks, role expansion, Markdown export, manual comparison and synthetic integration tests.
+- **Open questions** — Can explicit roles prevent false corrections during a canon? Can new members learn the intended roles from a sheet? Neither question has been tested with clubs. Automatic end-to-end video scoring, music analysis and learned choreography generation remain future work.
 
 ---
 
