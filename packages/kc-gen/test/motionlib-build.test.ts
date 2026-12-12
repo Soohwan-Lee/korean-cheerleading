@@ -8,7 +8,7 @@ const fixture = parseMotionLib(JSON.parse(readFileSync(new URL("../../shared-dom
 const frameOf = (pose: string, i = 12) => fixture.moves.find((m) => m.pose === pose)!.snippets[0].kp[i];
 
 /** A fake analysed clip: one member holding `poses[b]` on beat b, drawn from the synthetic fixture at 100 px torso. */
-function fakeClip(poses: string[], opts: { conf?: number; torso?: number } = {}): AnalysisV3 {
+function fakeClip(poses: string[], opts: { conf?: number; torso?: number; members?: { id: string; poses: string[]; dx: number }[] } = {}): AnalysisV3 {
   const W = 1920;
   const H = 1080;
   const torso = opts.torso ?? 160;
@@ -18,12 +18,18 @@ function fakeClip(poses: string[], opts: { conf?: number; torso?: number } = {})
   for (let t = 0; t < beats[beats.length - 1]; t += 1 / 15) {
     const idx = Math.min(poses.length - 1, Math.max(0, Math.floor((t - 2 + 0.1) / period)));
     const f = frameOf(poses[idx]);
+    const roster = opts.members ?? [{ id: "m1", poses, dx: 0 }];
     frames.push({
       t,
-      people: [{ id: "m1", kp: f.map((p) => [(960 + p[0] * torso) / W, (700 - p[1] * torso) / H, opts.conf ?? 0.95]), occluded: false }],
+      people: roster.map((m) => {
+        const g = frameOf(m.poses[Math.min(m.poses.length - 1, idx)]);
+        return { id: m.id, kp: g.map((p) => [(960 + m.dx + p[0] * torso) / W, (700 - p[1] * torso) / H, opts.conf ?? 0.95]), occluded: false };
+      }),
     });
+    void f;
   }
-  return { source: { width: W, height: H, title: "fake" }, audio: { bpm: 150, beats }, members: [{ id: "m1" }], frames } as unknown as AnalysisV3;
+  const roster = opts.members ?? [{ id: "m1", poses, dx: 0 }];
+  return { source: { width: W, height: H, title: "fake" }, audio: { bpm: 150, beats }, members: roster.map((m) => ({ id: m.id })), frames } as unknown as AnalysisV3;
 }
 
 test("normalising puts the hip-mid at the origin with torso = 1 and y up", () => {
@@ -83,4 +89,29 @@ test("a clip whose people are tiny or unconfident contributes nothing", () => {
   const poses = ["t", "t", "t", "t", "t", "t", "t", "t", "t", "t", "t", "t"];
   assert.equal(buildProvisionalLibrary([{ clipId: "tiny", analysis: fakeClip(poses, { torso: 20 }) }]).library.moves.length, 0);
   assert.equal(buildProvisionalLibrary([{ clipId: "dim", analysis: fakeClip(poses, { conf: 0.2 }) }]).library.moves.length, 0);
+});
+
+test("leave-one-out consensus drops a member whose pose none of the others (nor their mirror) resemble", () => {
+  const same = Array.from({ length: 12 }, () => "t");
+  const odd = Array.from({ length: 12 }, () => "high-v");
+  const clip = fakeClip(same, {
+    members: [
+      { id: "m1", poses: same, dx: -400 },
+      { id: "m2", poses: same, dx: -130 },
+      { id: "m3", poses: same, dx: 130 },
+      { id: "m4", poses: odd, dx: 400 },
+    ],
+  });
+  const { library, report } = buildProvisionalLibrary([{ clipId: "fake", analysis: clip }], { minQuality: 0.5 });
+  const members = new Set(library.moves.flatMap((m) => m.snippets.map((s) => s.member)));
+  assert.ok(members.has("m1") && members.has("m2") && members.has("m3"));
+  assert.ok(!members.has("m4"), "the outlier is not in the library");
+  assert.ok(report.rejected.disagree > 0);
+});
+
+test("a lone member (nobody to agree with) needs a high quality to be kept", () => {
+  const poses = Array.from({ length: 12 }, () => "t");
+  const strict = buildProvisionalLibrary([{ clipId: "a", analysis: fakeClip(poses) }], { loneQuality: 0.999 });
+  assert.equal(strict.library.moves.length, 0);
+  assert.ok(strict.report.rejected.unverified > 0);
 });

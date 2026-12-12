@@ -2,6 +2,7 @@ import {
   MOTION_LIB_SCHEMA,
   POSE_ARM_ANGLES,
   ROUTINE_POSES,
+  mirrorMotionFrame,
   mirrorRoutinePose,
   type AnalysisV3,
   type MotionFrame,
@@ -31,9 +32,13 @@ export interface BuildOptions {
   maxLabelDeg?: number;
   /** keep a snippet only if its quality is at least this */
   minQuality?: number;
+  /** leave-one-out consensus: max arm-angle distance (deg) to the closest other member on the same beat */
+  maxLooDeg?: number;
+  /** with fewer than 3 members to compare against on that beat, only snippets with at least this quality are kept */
+  loneQuality?: number;
 }
 
-const DEFAULTS: Required<BuildOptions> = { stepsPerBeat: 12, minTorsoPx: 40, perMove: 40, maxLabelDeg: 30, minQuality: 0.55 };
+const DEFAULTS: Required<BuildOptions> = { stepsPerBeat: 12, minTorsoPx: 40, perMove: 40, maxLabelDeg: 30, minQuality: 0.55, maxLooDeg: 40, loneQuality: 0.85 };
 const LEAD = 0.25;
 
 type Frame17 = MotionKeypoint[];
@@ -185,13 +190,36 @@ export function snippetQuality(frames: MotionFrame[]): number {
 export interface ProvisionalReport {
   clips: number;
   windows: number;
-  rejected: { torso: number; incomplete: number; quality: number; unlabeled: number };
+  rejected: { torso: number; incomplete: number; quality: number; unlabeled: number; disagree: number; unverified: number };
   moves: { id: string; pose: string; snippets: number; clips: number }[];
 }
 
 interface Candidate {
   pose: RoutinePose;
   snippet: MotionSnippet;
+  /** mean hold frame, for the leave-one-out agreement check */
+  hold: MotionFrame;
+  /** clip + beat the window was cut at: members of the same group danced the same count */
+  group: string;
+}
+
+const ARM_KEYS = ["leftUpper", "leftForearm", "rightUpper", "rightForearm"] as const;
+
+/** Mean absolute arm-angle difference (deg) between two frames. */
+export function armDistanceDeg(a: MotionFrame, b: MotionFrame): number {
+  const x = armAnglesOf(a);
+  const y = armAnglesOf(b);
+  return mean(ARM_KEYS.map((k) => Math.abs(wrap180(x[k] - y[k]))));
+}
+
+/**
+ * Leave-one-out agreement: distance of `frame` to the closest of the OTHER members' frames on the same beat,
+ * also trying their mirror images (mirror / alternating patterns). Infinity when nobody else is there.
+ */
+export function looDistanceDeg(frame: MotionFrame, others: MotionFrame[]): number {
+  let best = Infinity;
+  for (const o of others) best = Math.min(best, armDistanceDeg(frame, o), armDistanceDeg(frame, mirrorMotionFrame(o)));
+  return best;
 }
 
 /** Builds the provisional library from analysed clips that have a measured beat grid. */
@@ -200,7 +228,7 @@ export function buildProvisionalLibrary(
   options: BuildOptions = {},
 ): { library: MotionLibrary; report: ProvisionalReport } {
   const o = { ...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) } as Required<BuildOptions>;
-  const report: ProvisionalReport = { clips: 0, windows: 0, rejected: { torso: 0, incomplete: 0, quality: 0, unlabeled: 0 }, moves: [] };
+  const report: ProvisionalReport = { clips: 0, windows: 0, rejected: { torso: 0, incomplete: 0, quality: 0, unlabeled: 0, disagree: 0, unverified: 0 }, moves: [] };
   const candidates: Candidate[] = [];
   const sequences = new Map<string, (RoutinePose | null)[]>();
   const sources: MotionLibrary["sources"] = [];
@@ -255,6 +283,8 @@ export function buildProvisionalLibrary(
         sequence.push(label.pose);
         candidates.push({
           pose: label.pose,
+          hold: averageFrame(holdFrames),
+          group: `${clipId}@${i}`,
           snippet: {
             id: `${clipId}:${member}:${b.toFixed(2)}`,
             clipId,
@@ -271,9 +301,24 @@ export function buildProvisionalLibrary(
     }
   }
 
+  // leave-one-out consensus: a pose the others on the same beat do not resemble (even mirrored) is most likely a tracking error
+  const groups = new Map<string, Candidate[]>();
+  for (const c of candidates) groups.set(c.group, [...(groups.get(c.group) ?? []), c]);
+  const accepted: Candidate[] = [];
+  for (const members of groups.values()) {
+    for (const c of members) {
+      const others = members.filter((m) => m !== c).map((m) => m.hold);
+      if (others.length >= 2) {
+        if (looDistanceDeg(c.hold, others) <= o.maxLooDeg) accepted.push(c);
+        else report.rejected.disagree++;
+      } else if (c.snippet.quality >= o.loneQuality) accepted.push(c);
+      else report.rejected.unverified++;
+    }
+  }
+
   // best snippets per pose, spread over clips/members
   const byPose = new Map<RoutinePose, Candidate[]>();
-  for (const c of candidates) byPose.set(c.pose, [...(byPose.get(c.pose) ?? []), c]);
+  for (const c of accepted) byPose.set(c.pose, [...(byPose.get(c.pose) ?? []), c]);
   const moves: MotionMove[] = [];
   for (const pose of ROUTINE_POSES) {
     const all = (byPose.get(pose) ?? []).sort((a, b) => b.snippet.quality - a.snippet.quality);
