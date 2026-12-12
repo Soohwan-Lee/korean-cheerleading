@@ -271,6 +271,55 @@ def pair_cost(a: Trk, b: Trk, fps: float, sig_a: np.ndarray, sig_b: np.ndarray, 
     return pos + 0.5 * size + 0.4 * shape + 0.5 * colour + 0.25 * max(gap, 0.0)
 
 
+def _is_dup_frame(ka: np.ndarray, ba: np.ndarray, kb: np.ndarray, bb: np.ndarray) -> bool:
+    """Two detections in one frame describe the same body: boxes coincide / one nests in the other at
+    similar scale, or confident keypoints sit on top of each other."""
+    if _box_iou(ba, bb) >= 0.45:
+        return True
+    aa = (ba[2] - ba[0]) * (ba[3] - ba[1])
+    ab = (bb[2] - bb[0]) * (bb[3] - bb[1])
+    x0, y0 = max(ba[0], bb[0]), max(ba[1], bb[1])
+    x1, y1 = min(ba[2], bb[2]), min(ba[3], bb[3])
+    inter = max(x1 - x0, 0.0) * max(y1 - y0, 0.0)
+    small, big = min(aa, ab), max(aa, ab)
+    if small > 0 and inter / small >= 0.85 and small / big >= 0.35:
+        return True
+    ok = (ka[:, 2] > 0.3) & (kb[:, 2] > 0.3)
+    if ok.sum() >= 5:
+        scale = max(np.sqrt(small), 1e-6)
+        d = np.linalg.norm(ka[ok, :2] - kb[ok, :2], axis=1).mean()
+        return bool(d < 0.12 * scale)
+    return False
+
+
+def drop_duplicate_tracklets(cands: list[Trk], min_frac: float = 0.5) -> tuple[list[Trk], dict[str, str]]:
+    """Remove tracklets that mostly shadow another one (same body detected twice for a long time).
+
+    Without this a "ghost" tracklet can occupy a member slot and lock the real person out.
+    The weaker of the pair (length x mean score) is dropped.
+    """
+    dropped: dict[str, str] = {}
+    order = sorted(cands, key=lambda t: -(len(t.f) * float(np.mean(t.score))))
+    kept: list[Trk] = []
+    for b in order:
+        dup_of = None
+        for a in kept:
+            common = np.intersect1d(a.f, b.f)
+            if len(common) < 5 or len(common) < min_frac * len(b.f):
+                continue
+            ia, ib = np.searchsorted(a.f, common), np.searchsorted(b.f, common)
+            hits = sum(_is_dup_frame(a.kp[i], a.box[i], b.kp[j], b.box[j]) for i, j in zip(ia, ib))
+            if hits / len(common) >= 0.6:
+                dup_of = a.id
+                break
+        if dup_of:
+            dropped[b.id] = f"duplicate-of-{dup_of}"
+        else:
+            kept.append(b)
+    kept.sort(key=lambda t: t.f0)
+    return kept, dropped
+
+
 def is_duplicate_overlap(a: Trk, b: Trk, iou_thr: float = 0.45, frac: float = 0.7, max_frames: int = 45) -> bool:
     """True if two time-overlapping tracklets are really one person detected twice (boxes coincide)."""
     common = np.intersect1d(a.f, b.f)
@@ -494,7 +543,7 @@ def dedupe_frames(frames: list[dict[str, Person]], iou_thr: float = 0.55) -> int
             for b in ids[i + 1 :]:
                 if a in gone or b in gone:
                     continue
-                if _iou(fr[a].box, fr[b].box) >= iou_thr:
+                if _iou(fr[a].box, fr[b].box) >= iou_thr or _is_dup_frame(fr[a].kp, fr[a].box, fr[b].kp, fr[b].box):
                     def key(k: str) -> tuple[int, float]:
                         return (1 if k.startswith("m") else 0, float(fr[k].kp[:, 2].mean()))
                     gone.add(min((a, b), key=key))
@@ -571,6 +620,8 @@ def resolve(raw: dict, fps: float, members: int | None = None, overrides: dict |
     times = [f["t"] for f in raw["frames"]]
     trks = build_trks(raw)
     cands, excluded = select_candidates(trks, n_frames, fps)
+    cands, dups = drop_duplicate_tracklets(cands)
+    excluded.update(dups)
     n_est = estimate_member_count(cands, n_frames)
     n = members if members else n_est
     slots, leftover, sf, sinfo = stitch(cands, n, n_frames, fps)

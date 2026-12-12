@@ -2,6 +2,11 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-13 · S2b · analyzer agent — corpus `batch` + generalization check
+- `kc-analyze batch <manifest.json>`: resumable (skips clips that already have `analysis.json`, `--force` redoes), continues after a failed clip, prints and writes `KC-local/library/batch-summary.{md,json}` (members, BPM, total/arm/leg/timing, grade counts, seconds). Video paths are resolved to absolute, so ids like `-a1BDL2Jjsw` work (pass `--only=-a1BDL2Jjsw`).
+- New: `drop_duplicate_tracklets` (a tracklet that mostly shadows a stronger one is dropped before slot seeding, so ghost detections can no longer occupy a member slot) and a stronger frame-level duplicate test (box nesting / keypoint overlap).
+- Run on 4 unseen performances (incl. the dash-id clip -a1BDL2Jjsw: 161 s, 9 members, 167 BPM, total 64.8, 10 min) (RTMO-m, CoreML, 15 fps; 4-10 min each): 2yP0YdrRn5w (114 s, 9 members, 150 BPM, total 59.4), C9er8zlV03g (100 s, 12 members, 167 BPM, total 63.1), UJlXXOm4xeg (128 s, 4 members, 158 BPM, total 62.7). All four pass `parseAnalysisV3`. Observed, not verified against ground truth: member counts were estimated automatically (UJlXXOm4xeg 4 matches the visible 4 dancers; the other two not hand-counted), 13-26 leftover tracklets per clip (coverage per member 55-90 % of frames), staggers/transitions are sparse, timing score is high (95-97) for every clip regardless of content, so it is not discriminative at 150-170 BPM. Scores are not comparable to human grading; nothing here is validated.
+
 ## 2026-12-13 · S2 · analyzer agent (Claude Opus 5.5) — `services/analyzer` v0.3.0
 **Built** (`services/analyzer`, uv, py3.12; README KO/EN + mermaid; legacy `audio-analyzer`/`cv-extractor` READMEs marked superseded)
 - CLI `kc-analyze`: `video` (cached stages; `--force`), `reapply <clipId>` (ids.json + judgements, no pose), `audio song.mp3` (beats/8-count/sections), `debug <clipId>` (skeleton+id frames to `KC-local/debug/<clipId>/`), `batch <manifest.json> [--kind performance] [--only ids]` (requested by orchestrator; clip id = manifest `id`, title = manifest `title`).

@@ -34,6 +34,61 @@ def _add_video(sub) -> None:
     v.add_argument("--copy", action="store_true", help="copy the video instead of symlinking")
 
 
+def _batch(args) -> int:
+    """Resumable corpus run: skips clips that already have analysis.json (unless --force),
+    continues after failures, prints + writes a summary table."""
+    import time
+
+    from .config import media_root
+    from .pipeline import Params, run_video
+
+    entries = json.loads(args.manifest.read_text())
+    only = set(args.only.split(",")) if args.only else None
+    rows = []
+    for e in entries:
+        if only and e["id"] not in only:
+            continue
+        if args.kind != "all" and e.get("kind") != args.kind:
+            continue
+        cid = e["id"]
+        out = library_dir(cid) / "analysis.json"
+        title = e.get("title") or cid
+        row = {"clipId": cid, "title": title, "status": "", "seconds": 0.0}
+        if out.exists() and not args.force:
+            row["status"] = "skipped (done)"
+        else:
+            print(f"=== {cid}  {title}", flush=True)
+            t0 = time.time()
+            try:
+                # absolute path: ids may start with '-'
+                run_video(Params(clip_id=cid, video=str((args.manifest.parent / e["file"]).resolve()), title=title,
+                                 fps=args.fps, pose_model=args.pose_model, force=args.force))
+                row["status"] = "ok"
+            except Exception as exc:  # noqa: BLE001 - keep the batch going
+                print(f"[batch] FAILED {cid}: {exc}", file=sys.stderr)
+                row["status"] = f"FAILED: {exc}"
+            row["seconds"] = round(time.time() - t0, 1)
+        if out.exists():
+            a = json.loads(out.read_text())
+            s_ = a["summary"]
+            row.update(members=len(a["members"]), duration=a["source"]["duration"], bpm=a["audio"]["bpm"], beats=a["pipeline"].get("beats"),
+                       total=s_["total"], arm=s_["arm"], leg=s_["leg"], timing=s_["timing"], grades=s_["gradeCounts"])
+        rows.append(row)
+    lines = ["| clip | status | members | dur s | BPM | total | arm | leg | timing | P/Gr/Go/M | sec |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        g = r.get("grades")
+        lines.append(f"| {r['clipId']} | {r['status'][:40]} | {r.get('members', '')} | {r.get('duration', '')} | {r.get('bpm', '')} | {r.get('total', '')} | "
+                     f"{r.get('arm', '')} | {r.get('leg', '')} | {r.get('timing', '')} | "
+                     f"{'/'.join(str(g[k]) for k in ('PERFECT', 'GREAT', 'GOOD', 'MISS')) if g else ''} | {r['seconds']} |")
+    table = "\n".join(lines)
+    print(table)
+    lib = media_root() / "library"
+    lib.mkdir(parents=True, exist_ok=True)
+    (lib / "batch-summary.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+    (lib / "batch-summary.md").write_text(table + "\n")
+    return 1 if any(r["status"].startswith("FAILED") for r in rows) else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="kc-analyze", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -54,7 +109,6 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--fps", type=float, default=15.0)
     b.add_argument("--pose-model", choices=["s", "m", "l"], default="m")
     b.add_argument("--force", action="store_true")
-    b.add_argument("--keep-going", action="store_true", help="continue after a failed clip (default)", default=True)
     d = sub.add_parser("debug", help="render skeleton+id debug frames to $KC_MEDIA_ROOT/debug/<clipId>/")
     d.add_argument("clip_id")
     d.add_argument("--times", type=float, nargs="*")
@@ -77,27 +131,7 @@ def main(argv: list[str] | None = None) -> int:
 
         reapply(args.clip_id, members=args.members, floor=args.floor, count_offset=args.count_offset)
     elif args.cmd == "batch":
-        from .pipeline import Params, run_video
-
-        entries = json.loads(args.manifest.read_text())
-        only = set(args.only.split(",")) if args.only else None
-        failed = []
-        for e in entries:
-            if only and e["id"] not in only:
-                continue
-            if args.kind != "all" and e.get("kind") != args.kind:
-                continue
-            video = args.manifest.parent / e["file"]
-            title = e.get("title") or e["id"]
-            print(f"=== {e['id']}  {title}", flush=True)
-            try:
-                run_video(Params(clip_id=e["id"], video=str(video), title=title, fps=args.fps, pose_model=args.pose_model, force=args.force))
-            except Exception as exc:  # noqa: BLE001 - keep the batch going, report at the end
-                print(f"[batch] FAILED {e['id']}: {exc}", file=sys.stderr)
-                failed.append(e["id"])
-        if failed:
-            print(f"[batch] failed: {', '.join(failed)}", file=sys.stderr)
-            return 1
+        return _batch(args)
     elif args.cmd == "audio":
         import tempfile
 

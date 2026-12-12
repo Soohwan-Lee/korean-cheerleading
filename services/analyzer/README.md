@@ -29,7 +29,8 @@ uv run kc-analyze video ~/Desktop/KC-local/samples/NeSFp4C3Hf4.mp4 \
 uv run kc-analyze reapply NeSFp4C3Hf4            # re-apply ids.json overrides + recompute judgements (no pose)
 uv run kc-analyze audio song.mp3 --out beats.json # beats / downbeats / 8-count grid / sections only
 uv run kc-analyze debug NeSFp4C3Hf4 -n 6          # skeleton + id overlay frames -> $KC_MEDIA_ROOT/debug/<clipId>/
-uv run kc-analyze batch ~/Desktop/KC-local/corpus/manifest.json   # whole corpus (kind=performance)
+uv run kc-analyze batch ~/Desktop/KC-local/corpus/manifest.json   # kind=performance; resumable (skips clips with analysis.json), keeps going on failure,
+                                                                  # writes library/batch-summary.{md,json}; --force / --kind all / --only=id1,id2 (use '=' for ids starting with '-')
 ```
 
 | Option | Meaning |
