@@ -115,6 +115,36 @@ class PoseDetector:
                 dets.append(d)
         return _merge_dets(dets, iou_thr=0.5)
 
+    def detect_band(self, frame_bgr: np.ndarray, band: tuple[float, float], overlap: float = 0.4,
+                    min_side: int = 320) -> list[Detection]:
+        """Full frame + square tiles along the stage band (normalised y range), each upscaled to the model
+        input. Dancers 80-150 px tall in a wide shot get 1.5-2x more pixels than in the letterboxed frame.
+        Detections cut by a tile border (not a frame border) are dropped; the rest is merged by box NMS."""
+        h, w = frame_bgr.shape[:2]
+        y0, y1 = band[0] * h, band[1] * h
+        side = int(np.clip(round((y1 - y0) * 1.15), min_side, min(h, w)))
+        ys = int(np.clip((y0 + y1) / 2 - side / 2, 0, h - side))
+        step = max(int(side * (1.0 - overlap)), 1)
+        xs = list(range(0, max(w - side, 0) + 1, step))
+        if xs[-1] != max(w - side, 0):
+            xs.append(max(w - side, 0))
+        dets = self._detect_full(frame_bgr)
+        margin = 4
+        for xo in xs:
+            crop = frame_bgr[ys : ys + side, xo : xo + side]
+            for d in self._detect_full(crop):
+                b = d.box
+                cut = ((b[0] < margin and xo > 0) or (b[2] > side - margin and xo + side < w)
+                       or (b[1] < margin and ys > 0) or (b[3] > side - margin and ys + side < h))
+                if cut:
+                    continue
+                d.kp[:, 0] += xo
+                d.kp[:, 1] += ys
+                d.box[[0, 2]] += xo
+                d.box[[1, 3]] += ys
+                dets.append(d)
+        return _merge_dets(dets, iou_thr=0.5)
+
     def _detect_full(self, frame_bgr: np.ndarray) -> list[Detection]:
         from rtmlib.tools.object_detection.post_processings import multiclass_nms
 
@@ -134,6 +164,29 @@ class PoseDetector:
             kp = np.concatenate([kps[k], kp_sc[k][:, None]], axis=1).astype(np.float32)
             out.append(Detection(kp=kp, box=d[:4].astype(np.float32), score=float(d[4])))
         return out
+
+
+def estimate_band(video: Path, times: list[float], det: "PoseDetector", n: int = 24, enhance: bool = True) -> tuple[float, float] | None:
+    """Stage band (normalised y range of the dancers) from full-frame detections on `n` frames spread over the clip."""
+    pick = [times[int(i)] for i in np.linspace(0, len(times) - 1, min(n, len(times)))]
+    cys, hs = [], []
+    for _, _, frame in ingest.iter_frames(video, pick):
+        h = frame.shape[0]
+        proc, _ = enhance_dark_stage(frame) if enhance else (frame, False)
+        for d in det._detect_full(proc):
+            bh = (d.box[3] - d.box[1]) / h
+            if d.score >= 0.4 and 0.05 <= bh <= 0.7:
+                cys.append((d.box[1] + d.box[3]) / 2 / h)
+                hs.append(bh)
+    if len(cys) < 8:
+        return None
+    # densest 70 % of the box centres = the stage band (audience heads / screens / lights fall outside it)
+    c = np.sort(np.array(cys))
+    k = max(int(0.7 * len(c)), 2)
+    i = int(np.argmin(c[k - 1 :] - c[: len(c) - k + 1]))
+    lo, hi = float(c[i]), float(c[i + k - 1])
+    pad = 0.8 * float(np.median(hs))
+    return (max(lo - pad, 0.0), min(hi + pad, 1.0))
 
 
 def _merge_dets(dets: list[Detection], iou_thr: float) -> list[Detection]:
@@ -167,12 +220,17 @@ def run_pose(
     score_thr: float = 0.25,
     enhance: bool = True,
     tiles: int = 1,
+    quality: str = "standard",
     log=print,
 ) -> dict:
     """Detect people on every sampled frame. Returns the `poses.raw.json` payload (no tracklets yet)."""
     w, h = meta["width"], meta["height"]
     times = ingest.sample_times(start, end, fps)
     det = PoseDetector(model=model, device=device, score_thr=score_thr)
+    band = None
+    if quality == "high":
+        band = estimate_band(video, times, det, enhance=enhance)
+        log(f"[pose] quality=high stage band y={band[0]:.2f}-{band[1]:.2f}" if band else "[pose] quality=high: no stage band found, using full frame + tiles")
     frames = []
     enhanced_frames = 0
     t_infer = 0.0
@@ -181,7 +239,7 @@ def run_pose(
         proc, was_enh = enhance_dark_stage(frame) if enhance else (frame, False)
         enhanced_frames += int(was_enh)
         t0 = time.time()
-        dets = det.detect(proc, tiles=tiles)
+        dets = det.detect_band(proc, band) if band else det.detect(proc, tiles=tiles if quality != "high" else 3)
         t_infer += time.time() - t0
         people = []
         for d in dets:
@@ -212,6 +270,8 @@ def run_pose(
             "enhancedFrames": enhanced_frames,
             "scoreThr": score_thr,
             "tiles": tiles,
+            "quality": quality,
+            "band": [round(band[0], 3), round(band[1], 3)] if band else None,
         },
         "timing": {
             "frames": len(frames),

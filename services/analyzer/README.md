@@ -41,7 +41,8 @@ uv run kc-analyze batch ~/Desktop/KC-local/corpus/manifest.json   # kind=perform
 | `--count-offset N` | shift which beat is count 1 (0-7) |
 | `--audio song.mp3 [--audio-offset s]` | take beats from an external song when the video has no audio |
 | `--bpm B [--beat-offset s]` | manual tempo grid |
-| `--tiles 2` | extra overlapping square detection tiles for small far dancers (2x slower) |
+| `--tiles 2` | extra overlapping square detection tiles over the whole long side (2x slower; also picks up audience, kept for experiments) |
+| `--quality high` | small/far dancers: finds the stage band (densest 70 % of person-box centres on 24 frames), then detects on overlapping square tiles of that band besides the full frame and merges by box NMS; tile-border-cut boxes are dropped. 3-5x slower pose stage (about 2 fps instead of 7-8 on an M3 Pro). Part of the pose cache key. Default stays `standard` |
 | `--pose-model s\|m\|l` | RTMO size (default `m`) |
 
 Videos **without an audio track** (e.g. clips downloaded video-only) fall back to a *motion-derived* tempo (autocorrelation of group wrist/ankle speed). It is flagged in `pipeline.beats`, **timing is not graded** in that case (the grid is fitted on the same stops), and it can be wrong — pass `--audio` or `--bpm` for real scores.

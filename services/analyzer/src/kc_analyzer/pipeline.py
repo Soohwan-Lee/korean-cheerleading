@@ -35,6 +35,7 @@ class Params:
     audio_offset: float = 0.0
     pose_model: str = "m"
     tiles: int = 1
+    quality: str = "standard"      # standard | high (stage-band tiles for small, far dancers; ~5x slower)
     force: bool = False
     copy: bool = False
     extra: dict = field(default_factory=dict)
@@ -122,12 +123,12 @@ def run_video(p: Params) -> dict:
     raw = None if p.force else library.read_json(raw_path)
     if raw is not None:
         same = (abs(raw["samplingFps"] - p.fps) < 1e-6 and abs(raw["span"][0] - start) < 1e-3 and abs(raw["span"][1] - end) < 1e-3
-                and raw["pipeline"].get("tiles", 1) == p.tiles and raw["pipeline"]["pose"].endswith(p.pose_model))
+                and raw["pipeline"].get("tiles", 1) == p.tiles and raw["pipeline"].get("quality", "standard") == p.quality and raw["pipeline"]["pose"].endswith(p.pose_model))
         if not same:
             log("[pose] cache parameters differ -> re-running pose")
             raw = None
     if raw is None:
-        raw = pose.run_pose(video, start, end, p.fps, meta, model=p.pose_model, tiles=p.tiles, log=log)
+        raw = pose.run_pose(video, start, end, p.fps, meta, model=p.pose_model, tiles=p.tiles, quality=p.quality, log=log)
         log(f"[pose] {raw['timing']} provider={raw['pipeline']['provider']}")
         raw["tracklets"] = track.build_tracklets(raw["frames"], p.fps, meta["width"], meta["height"])
         library.write_json_compact(raw_path, raw)
@@ -202,7 +203,7 @@ def finish(p: Params, clip: Path, meta: dict, raw: dict, t_all: float) -> dict:
     if title:
         source["title"] = title
     pipeline = {
-        "pose": f"{raw['pipeline']['pose']} ({raw['pipeline']['provider']}, tiles={raw['pipeline'].get('tiles', 1)})",
+        "pose": f"{raw['pipeline']['pose']} ({raw['pipeline']['provider']}, tiles={raw['pipeline'].get('tiles', 1)}, quality={raw['pipeline'].get('quality', 'standard')})",
         "tracker": "ByteTrack(trackers)+Hungarian tracklet stitching",
         "beats": beat_src,
         "floor": floor["method"] if floor else "none",
