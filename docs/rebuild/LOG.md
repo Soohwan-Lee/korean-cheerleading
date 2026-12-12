@@ -2,6 +2,12 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-13 · orchestrator checkpoint (before context compaction)
+- Process: one ticket at a time per agent; orchestrator reviews evidence (screenshots/numbers) before sending the next ticket. Running agents: **web-rebuild** (now: isValidClipId leading-dash fix → **W6** run analysis from the web), **analyzer** (now: roleExempt-as-suggestion → **A4** recall). Next analyzer order: A5 → A8 → A6 → A7. Next web after W6: W9 role-exempt confirmation UI, then W4/W5 re-base on real snippets, W7, W8. Then D1 README.
+- Accepted so far: A1, A2 (+robust_bpm fix 848e384), A3; W1, W3, W3b, W3c (W2/W4/W5 provisional).
+- User decisions (2026-12-13): generation must use **real human coordinates** shown at least as readable 2D silhouettes (3D dropped); small tickets, thorough even if slow; docs kept easy in Obsidian (vault restructured to `00 시작하기 / 10 응원단 기초 / 20 영상 평가 (Eval) / 30 안무 생성 (Gen) / 90 지난 버전 보관`, backup `KC-local/backups/kc-vault-261213-0241.zip`).
+- Open asks to user: review snippets in `/create/library` (18% curated); try F1 once W6 lands. Nothing pushed yet (~60 local commits) — do a full diff review + tests before pushing.
+
 ## 2026-12-13 · W3c · web-rebuild agent — 동작 조각 검수 (`/create/library`)
 **Built**
 - `hands-on-hips` (허리 손), 17th pose in `ROUTINE_POSES` / `POSE_ARM_ANGLES` / `POSE_KINEMATICS` / label tables / pose picker, so a mislabelled snippet can be relabelled instead of only rejected. Mirror-symmetric (tested). The provisional builder now also labels it by itself.
