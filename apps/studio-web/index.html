@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#13282e">
-  <title>KC Studio · 8카운트 안무</title>
+  <title>KC Studio · 한국 대학 치어리딩 안무·코칭 스튜디오</title>
   <link rel="stylesheet" href="./studio.css">
 </head>
 <body>
@@ -12,38 +12,50 @@
     <div class="frame header-content">
       <a class="brand" href="#top" aria-label="KC Studio 처음으로"><span class="brand-mark" aria-hidden="true"></span> KC Studio</a>
       <nav aria-label="작업 영역">
-        <a href="#settings">안무 설정</a>
-        <a href="#review">관찰·평가</a>
+        <a href="#stage">무대 프리뷰</a>
+        <a href="#score-panel">5-트랙 생성</a>
+        <a href="#review">코칭·평가</a>
       </nav>
     </div>
   </header>
 
   <main class="frame" id="top">
     <div class="intro">
-      <h1>8카운트 안무 실습실</h1>
-      <p>한 마디를 만들고, 팀 연습에서 관찰한 자세와 박자를 비교하세요.</p>
+      <h1>다중 마디 치어리딩 생성 · 코칭 스튜디오</h1>
+      <p>32카운트(4마디) 군무 초안을 대형·파도·모티프와 함께 생성하고, 가림 보류와 리더 의도를 반영해 연습을 점검하세요.</p>
     </div>
 
     <div class="workspace">
       <aside class="sidebar" id="settings" aria-labelledby="settings-title">
-        <h2 id="settings-title">안무 설정</h2>
+        <h2 id="settings-title">루틴 기본 설정</h2>
+
+        <div class="presets" role="group" aria-label="동아리 추천 프리셋">
+          <span class="preset-heading">빠른 프리셋</span>
+          <div class="preset-buttons">
+            <button class="secondary preset-btn" type="button" data-preset="elka-5-front">ELKA 5인 정면 (32카운트)</button>
+            <button class="secondary preset-btn" type="button" data-preset="wave-showcase">파도·2열 대형 (32카운트)</button>
+            <button class="secondary preset-btn" type="button" data-preset="standard-32">입문 4인 루틴 (32카운트)</button>
+          </div>
+        </div>
+
         <form id="settings-form">
+          <label>루틴 제목<input id="title-input" value="ELKA 스타일 5인 군무 32카운트" required></label>
           <div class="field-pair">
-            <label>템포 <span class="unit">BPM</span><input id="bpm" type="number" step="any" value="120" required></label>
+            <label>템포 <span class="unit">BPM</span><input id="bpm" type="number" step="any" value="128" required></label>
             <label>난이도<select id="difficulty"><option value="beginner">입문</option><option value="advanced">심화</option></select></label>
           </div>
           <div class="field-pair">
-            <label>팀 패턴<select id="pattern"><option value="unison">유니슨</option><option value="mirror" selected>좌우 미러</option><option value="canon">캐논</option></select></label>
-            <label>생성 시드<input id="seed" value="club-8" required></label>
+            <label>마디 수<select id="bar-count"><option value="2">2마디 (16박)</option><option value="4" selected>4마디 (32박)</option><option value="6">6마디 (48박)</option></select></label>
+            <label>생성 시드<input id="seed" value="elka-2026" required></label>
           </div>
-          <label>팀원 <span class="unit">쉼표 또는 줄바꿈</span><textarea id="members" rows="2" required>가, 나, 다, 라</textarea></label>
-          <button class="primary generate" type="submit">새 안무 만들기 <span aria-hidden="true">↗</span></button>
+          <label>팀원 <span class="unit">무대 왼쪽 → 오른쪽 순서</span><textarea id="members" rows="2" required>좌2, 좌1, 센터, 우1, 우2</textarea></label>
+          <button class="primary generate" type="submit">전체 마디 새로 생성 <span aria-hidden="true">↗</span></button>
           <p id="settings-message" class="message" role="status" aria-live="polite"></p>
         </form>
 
         <section class="session" aria-labelledby="session-title">
-          <h3 id="session-title">연습 기록</h3>
-          <p>JSON에 동작표와 직접 입력한 관찰값을 저장하세요.</p>
+          <h3 id="session-title">세션 저장·불러오기</h3>
+          <p>다중 마디 루틴(v2)과 관찰·의도 허용 기록을 JSON으로 저장하거나 기존 1마디(v1) 세션을 불러옵니다.</p>
           <div class="actions">
             <button id="save-session" class="secondary" type="button">JSON 저장</button>
             <button id="open-session" class="secondary" type="button">JSON 불러오기</button>
@@ -53,8 +65,8 @@
         </section>
 
         <details class="video">
-          <summary>연습 영상 열기</summary>
-          <p>이 브라우저에서 재생할 영상 파일을 선택하세요. 영상을 보면서 관찰값을 입력할 수 있습니다.</p>
+          <summary>연습 영상 열기 (참고 재생용)</summary>
+          <p>로컬 영상 파일을 열어 재생하면서 아래 관찰표를 수동으로 입력·검토할 수 있습니다. 자동 포즈 추출은 오프라인 연구 파이프라인(`services/cv-extractor`)에서 별도 진행 중입니다.</p>
           <label>영상 파일<input id="video-file" type="file" accept="video/*"></label>
           <video id="video-preview" controls playsinline hidden></video>
           <p id="video-message" class="message" role="status"></p>
@@ -63,48 +75,155 @@
       </aside>
 
       <div class="panels">
-        <section class="score panel" aria-labelledby="score-title">
+        <section class="stage-panel panel" id="stage" aria-labelledby="stage-title">
           <div class="section-header">
-            <div><h2 id="score-title">8카운트 동작표</h2><p id="score-meta"></p></div>
-            <div class="actions">
-              <button id="regenerate" class="secondary" type="button">잠금 적용해 다시 생성</button>
-              <button id="download" class="secondary" type="button">동작표 저장 <span aria-hidden="true">↓</span></button>
+            <div>
+              <h2 id="stage-title">무대 · 대형 라이브 프리뷰</h2>
+              <p id="playhead-label">1마디 · 절 · 1 / 32카운트</p>
+            </div>
+            <div class="actions transport">
+              <button id="step-prev" class="secondary" type="button" aria-label="이전 카운트">◀</button>
+              <button id="play-toggle" class="primary" type="button">재생</button>
+              <button id="step-next" class="secondary" type="button" aria-label="다음 카운트">▶</button>
             </div>
           </div>
-          <div class="scroll-region" tabindex="0" role="region" aria-label="기본 동작표 가로 스크롤">
-            <table class="counts track-grid" aria-label="기본 상체 및 하체 동작"><thead></thead><tbody id="tracks"></tbody></table>
+
+          <div class="transport-options">
+            <label class="checkbox"><input id="loop-bar" type="checkbox"> 선택 마디만 반복</label>
+            <label class="checkbox"><input id="metronome-toggle" type="checkbox" checked> 메트로놈 소리</label>
+            <label class="checkbox"><input id="overlay-toggle" type="checkbox" checked> 평가 오버레이 (고스트 목표·보류)</label>
           </div>
-          <div class="score-note"><p>동작을 눌러 해당 카운트를 잠그세요.</p><label class="checkbox"><input id="pattern-lock" type="checkbox" checked> 팀 패턴 잠금</label></div>
-          <p id="canon-note" class="grid-hint" hidden>캐논은 팀원마다 한 카운트씩 늦게 시작합니다. 8카운트를 넘어가는 동작은 이 표에서 생략합니다.</p>
+
+          <div class="stage-viewports">
+            <figure class="viewport-card">
+              <figcaption>정면 군무 프리뷰 (Audience View · 앞뒤 시야 반영)</figcaption>
+              <svg id="front-stage-svg" viewBox="0 0 540 220" role="img" aria-label="정면 군무 스켈레톤 프리뷰"></svg>
+            </figure>
+            <figure class="viewport-card">
+              <figcaption>대형 · 이동 동선 미니맵 (Top-Down 8m × 4m)</figcaption>
+              <svg id="topdown-stage-svg" viewBox="0 0 400 220" role="img" aria-label="무대 위 대형 및 이동 경로 미니맵"></svg>
+            </figure>
+          </div>
+
+          <div class="timeline-strip" id="bar-timeline" role="tablist" aria-label="마디별 타임라인"></div>
+        </section>
+
+        <section class="score panel" id="score-panel" aria-labelledby="score-title">
+          <div class="section-header">
+            <div><h2 id="score-title">선택 마디 5-트랙 편집 &amp; 동작표</h2><p id="score-meta"></p></div>
+            <div class="actions">
+              <button id="regenerate" class="secondary" type="button">잠금 적용해 선택 마디 재생성</button>
+              <button id="download" class="secondary" type="button">전체 동작표 저장 (.md) <span aria-hidden="true">↓</span></button>
+            </div>
+          </div>
+
+          <div class="bar-controls">
+            <label>팀 패턴
+              <select id="bar-pattern">
+                <option value="unison">유니슨 (전원 동일)</option>
+                <option value="mirror">좌우 미러</option>
+                <option value="alternating">사이사이 교차</option>
+                <option value="level">앞뒤 높이차</option>
+                <option value="canon">파도타기 (캐논)</option>
+              </select>
+            </label>
+            <label id="bar-wave-wrap">파도 방향
+              <select id="bar-wave-dir">
+                <option value="left-to-right">왼쪽 → 오른쪽</option>
+                <option value="right-to-left">오른쪽 → 왼쪽</option>
+                <option value="center-out">센터 → 양쪽</option>
+              </select>
+            </label>
+            <label>무대 대형
+              <select id="bar-formation">
+                <option value="line">1열 정렬</option>
+                <option value="v-shape">V자 대형</option>
+                <option value="two-rows">2열 교차</option>
+                <option value="diagonal">사선 대형</option>
+                <option value="diamond">다이아몬드</option>
+              </select>
+            </label>
+            <label>대형 이동 카운트
+              <select id="bar-transition">
+                <option value="0">0박 (유지)</option>
+                <option value="2">2카운트 이동</option>
+                <option value="3">3카운트 이동</option>
+                <option value="4">4카운트 이동</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="scroll-region" tabindex="0" role="region" aria-label="기본 동작표 가로 스크롤">
+            <table class="counts track-grid" aria-label="선택 마디 상체 및 하체 동작"><thead></thead><tbody id="tracks"></tbody></table>
+          </div>
+
+          <div class="score-note">
+            <p>카운트를 눌러 잠근 뒤 선택 마디만 재생성할 수 있습니다.</p>
+            <div class="actions">
+              <label class="checkbox"><input id="pattern-lock" type="checkbox" checked> 패턴 잠금</label>
+              <label class="checkbox"><input id="formation-lock" type="checkbox" checked> 대형 잠금</label>
+              <label class="checkbox"><input id="motif-sync" type="checkbox" checked> 후렴 모티프 동기화</label>
+            </div>
+          </div>
+
+          <div class="audit-strip" id="audit-strip" aria-live="polite"></div>
         </section>
 
         <section class="review panel" id="review" aria-labelledby="review-title">
           <div class="section-header review-header">
-            <div><h2 id="review-title">관찰·평가</h2><p id="mode-hint"></p></div>
+            <div><h2 id="review-title">Beyond-SyncUp 코칭 · 관찰 평가</h2><p id="mode-hint"></p></div>
             <fieldset class="segmented" aria-label="비교 기준">
               <label><input type="radio" name="mode" value="reference" checked><span>기준 안무</span></label>
               <label><input type="radio" name="mode" value="consensus"><span>팀 다수</span></label>
             </fieldset>
           </div>
+
           <div class="observation-bar">
             <p id="observation-status" role="status" aria-live="polite"></p>
-            <div class="actions"><button id="load-demo" class="quiet" type="button">합성 예시 불러오기</button><button id="reset-observations" class="quiet" type="button">관찰 초기화</button></div>
+            <div class="actions">
+              <button id="load-demo" class="quiet" type="button">시나리오 1: 파도 지연+가림</button>
+              <button id="load-retry-demo" class="quiet" type="button">시나리오 2: 교정 재시도</button>
+              <button id="reset-observations" class="quiet" type="button">관찰 초기화</button>
+            </div>
           </div>
-          <div class="metrics">
+
+          <div class="metrics-4">
             <div><span>자세 일치</span><strong id="pose-summary">—</strong></div>
-            <div><span>박자 허용 범위 <small id="timing-tolerance"></small></span><strong id="timing-summary">—</strong></div>
+            <div><span>박자 허용 <small id="timing-tolerance"></small></span><strong id="timing-summary">—</strong></div>
+            <div><span>대형 · 동선 알림</span><strong id="formation-summary">—</strong></div>
+            <div><span>보류 / 오경보 해제</span><strong id="safety-summary">—</strong></div>
           </div>
-          <p class="grid-hint">칸을 눌러 자세와 박자 편차를 기록하세요.</p>
+
+          <div class="wave-card" id="wave-card" hidden>
+            <h3>파도타기 3요소 분해 진단</h3>
+            <div class="wave-stats" id="wave-stats"></div>
+            <p id="wave-diagnosis"></p>
+          </div>
+
+          <div class="retry-bar">
+            <div class="actions">
+              <button id="snapshot-attempt1" class="secondary" type="button">현재 결과를 1차 시도로 저장</button>
+            </div>
+            <p id="retry-diff-summary">1차 시도를 저장한 뒤 관찰값을 수정하거나 시나리오 2를 불러오면 교정 변화를 비교합니다.</p>
+          </div>
+
+          <p class="grid-hint">선택 마디의 팀원×8카운트 칸을 눌러 관찰 자세·박자·신뢰도/가림 보류·리더 의도 허용을 기록하세요.</p>
           <div class="scroll-region" tabindex="0" role="region" aria-label="팀원별 관찰표 가로 스크롤">
             <table class="counts observation-grid" aria-label="팀원별 동작 및 평가"><thead></thead><tbody id="observations"></tbody></table>
           </div>
           <ul class="legend" aria-label="평가 상태 범례">
-            <li class="legend-match">자세 일치</li><li class="legend-mismatch">자세 불일치</li><li class="legend-unavailable">비교 자료 없음</li><li class="legend-late">박자 편차 초과</li>
+            <li class="legend-match">자세 일치</li>
+            <li class="legend-mismatch">자세 불일치</li>
+            <li class="legend-abstained">가림·신뢰도 보류</li>
+            <li class="legend-overridden">리더 의도 허용</li>
+            <li class="legend-unavailable">미기록·대기</li>
+            <li class="legend-late">박자 편차 초과</li>
           </ul>
+
           <div class="feedback">
-            <h3>연습 피드백</h3>
+            <h3>근거 기반 드릴 카드 (Drill Cards)</h3>
             <p id="feedback-empty"></p>
-            <ul id="feedback-list"></ul>
+            <ul id="feedback-list" class="drill-cards"></ul>
           </div>
         </section>
       </div>
@@ -113,12 +232,18 @@
 
   <dialog id="edit-dialog" aria-labelledby="edit-title">
     <form id="edit-form">
-      <h2 id="edit-title">관찰 기록</h2>
+      <h2 id="edit-title">관찰 및 리더 의도 기록</h2>
       <p id="edit-target"></p>
-      <p id="edit-example" class="field-help" hidden>이 칸의 합성 예시를 직접 입력한 값으로 바꿉니다.</p>
+      <p id="edit-example" class="field-help" hidden>이 칸의 합성 시나리오 값을 직접 입력값으로 바꿉니다.</p>
       <label>관찰 자세<select id="edit-pose" autofocus><option value="">자세 미기록</option></select></label>
-      <label>박자 편차 <span class="unit">ms</span><input id="edit-timing" type="number" step="any" placeholder="예: -120"></label>
-      <p class="field-help">음수는 이른 박자, 양수는 늦은 박자입니다. 빈칸은 미기록으로 남습니다.</p>
+      <div class="field-pair">
+        <label>박자 편차 <span class="unit">ms</span><input id="edit-timing" type="number" step="any" placeholder="예: -120"></label>
+        <label>검출 신뢰도 <span class="unit">0~1</span><input id="edit-confidence" type="number" min="0" max="1" step="0.05" placeholder="0.90"></label>
+      </div>
+      <p class="field-help">음수는 이른 박자, 양수는 늦은 박자입니다. 신뢰도 0.60 미만 또는 가림 체크 시 자동 감점을 보류합니다.</p>
+      <label class="checkbox"><input id="edit-occluded" type="checkbox"> 가림 / ID 교차 불확실 (자동 판정 보류)</label>
+      <label class="checkbox"><input id="edit-override" type="checkbox"> 리더 의도 변형으로 허용 (오경보 해제)</label>
+      <label id="edit-override-reason-wrap">의도 허용 사유<input id="edit-override-reason" type="text" placeholder="예: 센터 포인트 강조 변형"></label>
       <div class="dialog-actions">
         <button id="cancel-edit" class="quiet" type="button">취소</button>
         <button class="primary" type="submit">기록 저장</button>
