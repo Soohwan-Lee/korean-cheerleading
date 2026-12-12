@@ -17,6 +17,7 @@ export const ROUTINE_POSES = [
   'bow-arrow-right',
   'k-left',
   'k-right',
+  'hands-on-hips',
 ] as const;
 
 export const ROUTINE_STEPS = [
@@ -69,6 +70,8 @@ export const POSE_ARM_ANGLES: Record<RoutinePose, ArmPoseAngles> = {
   'bow-arrow-right': { leftUpper: 180, leftForearm: 10, rightUpper: 0, rightForearm: 0 },
   'k-left': { leftUpper: 135, leftForearm: 135, rightUpper: -135, rightForearm: -135 },
   'k-right': { leftUpper: -45, leftForearm: -45, rightUpper: 45, rightForearm: 45 },
+  // Elbows flared out and down, forearms folding back so the hands rest on the hips.
+  'hands-on-hips': { leftUpper: -125, leftForearm: -35, rightUpper: -55, rightForearm: -145 },
 };
 
 export interface PoseKinematicsInfo {
@@ -97,6 +100,7 @@ export const POSE_KINEMATICS: Record<RoutinePose, PoseKinematicsInfo> = {
   'bow-arrow-right': { label: '오른 활시위', hint: '오른팔은 옆으로 뻗고 왼팔은 브로큰 T로 접기', bentElbow: true, energy: 'medium', snapWindowFraction: 0.33 },
   'k-left': { label: 'K 왼하이', hint: '왼팔은 하이 V, 오른팔은 몸 앞으로 대각 크로스', bentElbow: false, energy: 'high', snapWindowFraction: 0.34 },
   'k-right': { label: 'K 오른하이', hint: '오른팔은 하이 V, 왼팔은 몸 앞으로 대각 크로스', bentElbow: false, energy: 'high', snapWindowFraction: 0.34 },
+  'hands-on-hips': { label: '허리 손', hint: '두 손을 허리에 얹고 팔꿈치를 옆으로 벌리기', bentElbow: true, energy: 'low', snapWindowFraction: 0.31 },
 };
 
 export interface StagePoint {
@@ -296,6 +300,7 @@ const ALTERNATE_POSE_MAP: Record<RoutinePose, RoutinePose> = {
   'bow-arrow-right': 'bow-arrow-left',
   'k-left': 'k-right',
   'k-right': 'k-left',
+  'hands-on-hips': 'clasp',
 };
 
 export function alternatePoseFor(pose: RoutinePose): RoutinePose {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { parseMotionLib, type AnalysisV3 } from "../../shared-domain/src/index.ts";
+import { emptyCuration, parseMotionLib, type AnalysisV3 } from "../../shared-domain/src/index.ts";
 import { armAnglesOf, buildProvisionalLibrary, detectSnapAt, nearestPose, normaliseFrames, snippetQuality } from "../src/index.ts";
 
 const fixture = parseMotionLib(JSON.parse(readFileSync(new URL("../../shared-domain/test/fixtures/motion-lib.min.json", import.meta.url), "utf8")));
@@ -114,4 +114,63 @@ test("a lone member (nobody to agree with) needs a high quality to be kept", () 
   const strict = buildProvisionalLibrary([{ clipId: "a", analysis: fakeClip(poses) }], { loneQuality: 0.999 });
   assert.equal(strict.library.moves.length, 0);
   assert.ok(strict.report.rejected.unverified > 0);
+});
+
+// ---- W3c: curation applied while building --------------------------------------------------------------------
+
+function curationFixture() {
+  const same = Array.from({ length: 12 }, () => "t");
+  const clip = fakeClip(same, {
+    members: [
+      { id: "m1", poses: same, dx: -400 },
+      { id: "m2", poses: same, dx: -130 },
+      { id: "m3", poses: same, dx: 130 },
+    ],
+  });
+  const build = (curation?: ReturnType<typeof emptyCuration>) => buildProvisionalLibrary([{ clipId: "fake", analysis: clip }], { minQuality: 0.5, curation });
+  return { build, all: build().library.moves.flatMap((m) => m.snippets) };
+}
+
+test("curation while building: rejected snippets and bulk-excluded members are left out", () => {
+  const { build, all } = curationFixture();
+  assert.ok(all.length > 6);
+  const victim = all[0];
+  const rejected = build({ ...emptyCuration(), snippets: { [victim.id]: { status: "rejected" } } });
+  assert.equal(rejected.library.moves.flatMap((m) => m.snippets).some((s) => s.id === victim.id), false);
+  assert.equal(rejected.report.rejected.curated, 1);
+  const excluded = build({ ...emptyCuration(), rules: [{ type: "exclude-member", clipId: "fake", member: "m2" }] });
+  assert.ok(excluded.library.moves.flatMap((m) => m.snippets).every((s) => s.member !== "m2"));
+  assert.ok(excluded.report.rejected.curated > 0);
+});
+
+test("curation while building: a relabelled snippet lands under its new pose and approved ones are kept first and flagged", () => {
+  const { build, all } = curationFixture();
+  const pick = all[all.length - 1];
+  const { library, report } = build({ ...emptyCuration(), snippets: { [pick.id]: { status: "approved", label: "hands-on-hips" } } });
+  const hips = library.moves.find((m) => m.pose === "hands-on-hips")!;
+  assert.deepEqual(hips.snippets.map((s) => s.id), [pick.id]);
+  assert.equal(hips.snippets[0].approved, true);
+  assert.equal(report.approved, 1);
+  const tMove = build({ ...emptyCuration(), snippets: { [pick.id]: { status: "approved" } } }).library.moves.find((m) => m.pose === "t")!;
+  assert.equal(tMove.snippets[0].id, pick.id, "approved snippets are listed first");
+  parseMotionLib(JSON.parse(JSON.stringify(library)));
+});
+
+test("curation while building: an approved snippet survives the consensus filter that drops an outlier", () => {
+  const same = Array.from({ length: 12 }, () => "t");
+  const odd = Array.from({ length: 12 }, () => "high-v");
+  const clip = fakeClip(same, {
+    members: [
+      { id: "m1", poses: same, dx: -400 },
+      { id: "m2", poses: same, dx: -130 },
+      { id: "m3", poses: same, dx: 130 },
+      { id: "m4", poses: odd, dx: 400 },
+    ],
+  });
+  const input = [{ clipId: "fake", analysis: clip }];
+  const plain = buildProvisionalLibrary(input, { minQuality: 0.5 });
+  assert.ok(!plain.library.moves.some((m) => m.snippets.some((s) => s.member === "m4")));
+  const id = "fake:m4:" + clip.audio.beats[3].toFixed(2);
+  const kept = buildProvisionalLibrary(input, { minQuality: 0.5, curation: { ...emptyCuration(), snippets: { [id]: { status: "approved" } } } });
+  assert.ok(kept.library.moves.some((m) => m.snippets.some((s) => s.id === id)), "approved outlier is kept");
 });

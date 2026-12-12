@@ -1,10 +1,12 @@
 import {
   POSE_ARM_ANGLES,
   ROUTINE_POSES,
+  applyCuration,
   mirrorMotionSnippet,
   mirrorRoutinePose,
   type MotionFrame,
   type MotionLibrary,
+  type MotionCuration,
   type MotionMove,
   type MotionSnippet,
   type RoutinePose,
@@ -173,9 +175,10 @@ class Index {
     }
     if (best === null) throw new RangeError("The motion library has no hold snippets.");
     const useMirror = poseDistance(pose, mirrorRoutinePose(best)) < poseDistance(pose, best);
-    const source = useMirror ? mirrorRoutinePose(best) : best;
-    const near = (this.byPose.get(source) ?? []).flatMap((move) =>
-      move.snippets.map((snippet) => ({ snippet: useMirror ? this.mirrorOf(snippet) : snippet, moveId: move.id, shown: best!, mirrored: useMirror })),
+    // the snippets live under `best`; when its mirror image is the closer match they are flipped and show the mirrored pose
+    const shown = useMirror ? mirrorRoutinePose(best) : best;
+    const near = (this.byPose.get(best) ?? []).flatMap((move) =>
+      move.snippets.map((snippet) => ({ snippet: useMirror ? this.mirrorOf(snippet) : snippet, moveId: move.id, shown, mirrored: useMirror })),
     );
     return { list: near, substituted: true };
   }
@@ -193,13 +196,22 @@ export interface RealizeOptions {
   seed?: string;
   /** 0 (default 0.1) = tight unison .. 1 = every member dances their own real snippet with visible spread */
   spread?: number;
+  /**
+   * Human review (`kc-motion-curation-v1`): rejected snippets are never cast, approved ones are preferred and
+   * relabelled ones count as their new pose. Omit when the library was already curated (idempotent either way).
+   */
+  curation?: MotionCuration;
 }
 
 function cellStep(model: PlaybackModel, member: number, k: number): RoutineStep {
   return model.expanded.cells[member][k]?.step ?? "hold";
 }
 
-export function realizeRoutine(model: PlaybackModel, library: MotionLibrary, options: RealizeOptions = {}): Realization {
+/** How much a human-approved snippet is preferred over an unreviewed one of similar quality. */
+const APPROVED_BONUS = 0.45;
+
+export function realizeRoutine(model: PlaybackModel, rawLibrary: MotionLibrary, options: RealizeOptions = {}): Realization {
+  const library = options.curation ? applyCuration(rawLibrary, options.curation) : rawLibrary;
   const seed = options.seed ?? "kc";
   const spread = Math.min(1, Math.max(0, options.spread ?? 0.1));
   const shared = spread < 0.9;
@@ -218,6 +230,7 @@ export function realizeRoutine(model: PlaybackModel, library: MotionLibrary, opt
     for (const c of list) {
       // quality, and closeness to the canonical pose so the label on the sheet is what the dancers show
       let score = c.snippet.quality + (c.mirrored ? -0.03 : 0) - holdFit(c.snippet, c.shown) / 90;
+      if (c.snippet.approved) score += APPROVED_BONUS;
       score += 0.35 * hash(`${seed}|${key}|${c.snippet.id.replace(/~m$/, "")}`);
       if (recent.includes(c.snippet.id.replace(/~m$/, ""))) score -= 0.4;
       if (prev) {

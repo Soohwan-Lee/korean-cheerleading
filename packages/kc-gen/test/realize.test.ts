@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { parseMotionLib, mirrorMotionFrame, type MotionLibrary, type Routine } from "../../shared-domain/src/index.ts";
+import { parseMotionLib, mirrorMotionFrame, emptyCuration, type MotionCuration, type MotionLibrary, type Routine } from "../../shared-domain/src/index.ts";
 import {
   buildPlayback,
   defaultMemberNames,
@@ -306,4 +306,59 @@ test("bounce dips the pelvis on the beat with the feet on the floor; hold keeps 
     }
   }
   assert.ok(bounces > 0 && holds > 0, `bounces ${bounces}, holds ${holds}`);
+});
+
+// ---- W3c: human curation -----------------------------------------------------------------------------------
+
+const baseId = (id: string) => id.replace(/~m$/, "");
+function castIds(real: Realization): Set<string> {
+  return new Set(real.choices.flat().map((c) => baseId(c.snippet.id)));
+}
+function withCuration(curation: Partial<MotionCuration>, seed = "t") {
+  const audio = fakeAudio();
+  const { routine, countTimes } = generateSongRoutine(audio, { seed, members: defaultMemberNames(6), difficulty: "beginner", title: "t" });
+  const model = buildPlayback(routine, countTimes);
+  return realizeRoutine(model, fixture, { seed, curation: { ...emptyCuration(), ...curation } });
+}
+
+test("curation: a rejected snippet is never cast, even when it would otherwise win", () => {
+  const plain = setup(fixture, 6, "t").real;
+  const used = [...castIds(plain)];
+  assert.ok(used.length > 2);
+  const snippets = Object.fromEntries(used.slice(0, 3).map((id) => [id, { status: "rejected" as const }]));
+  const real = withCuration({ snippets });
+  const after = castIds(real);
+  for (const id of Object.keys(snippets)) assert.equal(after.has(id), false, `${id} must not be cast`);
+});
+
+test("curation: an excluded member's snippets are never cast (bulk rule)", () => {
+  const real = withCuration({ rules: [{ type: "exclude-member", clipId: "fixture", member: "m1" }] });
+  assert.ok(real.choices.flat().every((c) => c.snippet.member !== "m1"));
+});
+
+test("curation: approved snippets are preferred", () => {
+  const plain = setup(fixture, 6, "t").real;
+  const tSnippets = fixture.moves.find((m) => m.pose === "t")!.snippets.map((s) => s.id);
+  const share = (real: Realization, id: string) => {
+    const cast = real.choices.flat().filter((c) => c.wanted === "t" && !c.substituted && c.shown === "t");
+    return { n: cast.length, hits: cast.filter((c) => baseId(c.snippet.id) === id).length };
+  };
+  for (const id of tSnippets) {
+    const before = share(plain, id);
+    const after = share(withCuration({ snippets: { [id]: { status: "approved" } } }), id);
+    assert.ok(after.n > 0);
+    // approval raises a snippet's score by 0.45 (the repeat penalty is 0.4), so it is cast at least as often, and at least once
+    assert.ok(after.hits >= before.hits && after.hits > 0, `${id}: ${before.hits} -> ${after.hits} of ${after.n}`);
+  }
+});
+
+test("curation: a relabelled snippet is cast as its new pose and arrives at that pose's angles", () => {
+  // the fixture's dagger snippets, relabelled as high-v, are the only high-v candidates left once the real ones are rejected
+  const highV = fixture.moves.find((m) => m.pose === "high-v")!.snippets.map((s) => s.id);
+  const dagger = fixture.moves.find((m) => m.pose === "dagger")!.snippets[0].id;
+  const snippets = { ...Object.fromEntries(highV.map((id) => [id, { status: "rejected" as const }])), [dagger]: { status: "approved" as const, label: "high-v" as const } };
+  const real = withCuration({ snippets });
+  const cast = real.choices.flat().filter((c) => c.wanted === "high-v" && !c.mirrored);
+  assert.ok(cast.length > 0);
+  assert.ok(cast.every((c) => baseId(c.snippet.id) === dagger && c.shown === "high-v" && !c.substituted));
 });

@@ -37,6 +37,8 @@ export interface MotionSnippet {
   quality: number;
   /** fraction of the snippet at which the snap lands; null for steps */
   snapAt: number | null;
+  /** optional: a human approved this snippet (`kc-motion-curation-v1`); samplers prefer approved snippets */
+  approved?: boolean;
   kp: MotionFrame[];
 }
 
@@ -161,7 +163,7 @@ export function parseMotionLib(input: unknown): MotionLibrary {
           return [num(j[0], `${jp}[0]`), num(j[1], `${jp}[1]`), num(j[2], `${jp}[2]`)];
         });
       });
-      return {
+      const snippet: MotionSnippet = {
         id: sid,
         clipId: nonEmpty(s.clipId, `${sp}.clipId`),
         member: str(s.member, `${sp}.member`),
@@ -171,6 +173,8 @@ export function parseMotionLib(input: unknown): MotionLibrary {
         snapAt,
         kp,
       };
+      if (s.approved === true) snippet.approved = true;
+      return snippet;
     });
     return {
       id,

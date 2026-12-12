@@ -291,8 +291,8 @@ test('imports kc-pose-track-v2 JSON with abstention and ID-switch flags preserve
   assert.throws(() => parseCvTrackImport('{}', 3, 16), TypeError);
 });
 
-test('supports all 16 articulated poses, mirror symmetry, kinematics metadata, and overlayFrames import', () => {
-  assert.equal(ROUTINE_POSES.length, 16);
+test('supports all 17 articulated poses, mirror symmetry, kinematics metadata, and overlayFrames import', () => {
+  assert.equal(ROUTINE_POSES.length, 17);
   for (const pose of ROUTINE_POSES) {
     assert.ok(POSE_ARM_ANGLES[pose]);
     assert.ok(POSE_KINEMATICS[pose].label.length > 0);
@@ -302,6 +302,12 @@ test('supports all 16 articulated poses, mirror symmetry, kinematics metadata, a
   assert.equal(mirrorRoutinePose('k-left'), 'k-right');
   assert.equal(mirrorRoutinePose('broken-t'), 'broken-t');
   assert.equal(mirrorRoutinePose('dagger'), 'dagger');
+  assert.equal(mirrorRoutinePose('hands-on-hips'), 'hands-on-hips');
+  const hips = POSE_ARM_ANGLES['hands-on-hips'];
+  // left/right arms are exact mirror images (a -> 180 - a), so the pose is symmetric.
+  const wrap = (deg: number) => ((deg + 540) % 360) - 180;
+  assert.equal(wrap(180 - hips.leftUpper), wrap(hips.rightUpper));
+  assert.equal(wrap(180 - hips.leftForearm), wrap(hips.rightForearm));
 
   const overlayJson = JSON.stringify({
     schema: 'kc-pose-track-v2',

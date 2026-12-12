@@ -888,6 +888,7 @@ export const ROUTINE_POSE_LABELS: Record<RoutinePose, string> = {
   "bow-arrow-right": "오른 활시위",
   "k-left": "K 왼하이",
   "k-right": "K 오른하이",
+  "hands-on-hips": "허리 손",
 };
 
 export const ROUTINE_STEP_LABELS: Record<RoutineStep, string> = {

@@ -152,6 +152,7 @@ const ROUTINE_POSE_LABELS: Record<RoutinePose, string> = {
   'bow-arrow-right': '오른 활시위',
   'k-left': 'K 왼하이',
   'k-right': 'K 오른하이',
+  'hands-on-hips': '허리 손',
 }
 
 function isRoutinePose(value: unknown): value is RoutinePose {

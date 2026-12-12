@@ -4,9 +4,12 @@ import {
   ROUTINE_POSES,
   mirrorMotionFrame,
   mirrorRoutinePose,
+  curatedLabel,
+  snippetVerdict,
   type AnalysisV3,
   type MotionFrame,
   type MotionKeypoint,
+  type MotionCuration,
   type MotionLibrary,
   type MotionMove,
   type MotionSnippet,
@@ -36,6 +39,12 @@ export interface BuildOptions {
   maxLooDeg?: number;
   /** with fewer than 3 members to compare against on that beat, only snippets with at least this quality are kept */
   loneQuality?: number;
+}
+
+/** Build options plus the optional human review (`kc-motion-curation-v1`, kept out of the numeric defaults). */
+export interface BuildInput extends BuildOptions {
+  /** rejected snippets (and bulk-excluded members/clips) are left out, approved ones bypass the label and consensus filters and are kept first */
+  curation?: MotionCuration;
 }
 
 const DEFAULTS: Required<BuildOptions> = { stepsPerBeat: 12, minTorsoPx: 40, perMove: 40, maxLabelDeg: 30, minQuality: 0.55, maxLooDeg: 40, loneQuality: 0.85 };
@@ -190,7 +199,9 @@ export function snippetQuality(frames: MotionFrame[]): number {
 export interface ProvisionalReport {
   clips: number;
   windows: number;
-  rejected: { torso: number; incomplete: number; quality: number; unlabeled: number; disagree: number; unverified: number };
+  rejected: { torso: number; incomplete: number; quality: number; unlabeled: number; disagree: number; unverified: number; curated: number };
+  /** approved snippets that made it into the library */
+  approved: number;
   moves: { id: string; pose: string; snippets: number; clips: number }[];
 }
 
@@ -201,6 +212,8 @@ interface Candidate {
   hold: MotionFrame;
   /** clip + beat the window was cut at: members of the same group danced the same count */
   group: string;
+  /** a human approved (or relabelled) it: skips the label threshold and the consensus filter, is picked first */
+  approved: boolean;
 }
 
 const ARM_KEYS = ["leftUpper", "leftForearm", "rightUpper", "rightForearm"] as const;
@@ -225,10 +238,11 @@ export function looDistanceDeg(frame: MotionFrame, others: MotionFrame[]): numbe
 /** Builds the provisional library from analysed clips that have a measured beat grid. */
 export function buildProvisionalLibrary(
   clips: { clipId: string; analysis: AnalysisV3 }[],
-  options: BuildOptions = {},
+  options: BuildInput = {},
 ): { library: MotionLibrary; report: ProvisionalReport } {
-  const o = { ...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) } as Required<BuildOptions>;
-  const report: ProvisionalReport = { clips: 0, windows: 0, rejected: { torso: 0, incomplete: 0, quality: 0, unlabeled: 0, disagree: 0, unverified: 0 }, moves: [] };
+  const { curation, ...numeric } = options;
+  const o = { ...DEFAULTS, ...Object.fromEntries(Object.entries(numeric).filter(([, v]) => v !== undefined)) } as Required<BuildOptions>;
+  const report: ProvisionalReport = { clips: 0, windows: 0, rejected: { torso: 0, incomplete: 0, quality: 0, unlabeled: 0, disagree: 0, unverified: 0, curated: 0 }, approved: 0, moves: [] };
   const candidates: Candidate[] = [];
   const sequences = new Map<string, (RoutinePose | null)[]>();
   const sources: MotionLibrary["sources"] = [];
@@ -274,8 +288,17 @@ export function buildProvisionalLibrary(
           continue;
         }
         const holdFrames = norm.frames.slice(Math.ceil(o.stepsPerBeat * 0.45));
-        const label = nearestPose(averageFrame(holdFrames));
-        if (label.deg > o.maxLabelDeg) {
+        const id = `${clipId}:${member}:${b.toFixed(2)}`;
+        const verdict = curation ? snippetVerdict(curation, { id, clipId, member }) : "pending";
+        if (verdict === "rejected") {
+          report.rejected.curated++;
+          sequence.push(null);
+          continue;
+        }
+        const approved = verdict === "approved";
+        const human = curation ? curatedLabel(curation, id) : null;
+        const label = human ? { pose: human, deg: 0 } : nearestPose(averageFrame(holdFrames));
+        if (label.deg > o.maxLabelDeg && !approved) {
           report.rejected.unlabeled++;
           sequence.push(null);
           continue;
@@ -285,8 +308,10 @@ export function buildProvisionalLibrary(
           pose: label.pose,
           hold: averageFrame(holdFrames),
           group: `${clipId}@${i}`,
+          approved,
           snippet: {
-            id: `${clipId}:${member}:${b.toFixed(2)}`,
+            ...(approved ? { approved: true as const } : {}),
+            id,
             clipId,
             member,
             t0: Math.round(start * 1000) / 1000,
@@ -308,7 +333,8 @@ export function buildProvisionalLibrary(
   for (const members of groups.values()) {
     for (const c of members) {
       const others = members.filter((m) => m !== c).map((m) => m.hold);
-      if (others.length >= 2) {
+      if (c.approved) accepted.push(c);
+      else if (others.length >= 2) {
         if (looDistanceDeg(c.hold, others) <= o.maxLooDeg) accepted.push(c);
         else report.rejected.disagree++;
       } else if (c.snippet.quality >= o.loneQuality) accepted.push(c);
@@ -321,15 +347,17 @@ export function buildProvisionalLibrary(
   for (const c of accepted) byPose.set(c.pose, [...(byPose.get(c.pose) ?? []), c]);
   const moves: MotionMove[] = [];
   for (const pose of ROUTINE_POSES) {
-    const all = (byPose.get(pose) ?? []).sort((a, b) => b.snippet.quality - a.snippet.quality);
+    // human-approved snippets first, then by quality
+    const all = (byPose.get(pose) ?? []).sort((a, b) => Number(b.approved) - Number(a.approved) || b.snippet.quality - a.snippet.quality);
     if (all.length === 0) continue;
     const perMember = new Map<string, number>();
     const picked: MotionSnippet[] = [];
     for (const c of all) {
       const key = `${c.snippet.clipId}:${c.snippet.member}`;
       const used = perMember.get(key) ?? 0;
-      if (used >= Math.max(3, Math.ceil(o.perMove / 6))) continue;
+      if (!c.approved && used >= Math.max(3, Math.ceil(o.perMove / 6))) continue;
       perMember.set(key, used + 1);
+      if (c.approved) report.approved++;
       picked.push(c.snippet);
       if (picked.length >= o.perMove) break;
     }
