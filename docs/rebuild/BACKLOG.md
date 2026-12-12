@@ -10,6 +10,8 @@ Rule (user, 2026-12-13): "실제로 쓸만하게. 한번에 다 하지 말고 �
 
 ## Analyzer track (agent: analyzer)
 
+Order after A3: A4 → A5 → A8 → A6 → A7.
+
 - [x] A1 (cfaa225; timing null on 2/4 by design, see LOG) Re-download 4 legacy samples with audio; re-analyze with real beats. ✔ = 4 clips have `pipeline.beats` = beat_this and non-null timing.
 - [x] A2 (d1e065a) Timing validity: phase-consistency + null test (true grid vs ¼-beat shift vs ±6% tempo). ✔ = margins reported on 질풍가도 clip; true grid clearly wins; test in pytest.
 - [x] A3 (3acd1b4) Arm noise floor from 정모션 clips + smoothing + hold-only angle grading. ✔ = median/p90 error reported before/after; drill cards on ELKA clip no longer show absurd values (e.g. 114°).
@@ -27,6 +29,7 @@ Rule (user, 2026-12-13): "실제로 쓸만하게. 한번에 다 하지 말고 �
 - [x] W3b (see git log: b15245b) 칼군무 polish: unison uses same/consensus snippet per count, label↔pose consistency test, fuller silhouettes + skirt sway + knee bounce, side-by-side with source frame. ✔ = tight unison sequence, tests, faithful side-by-side.
 - [~] W4 (provisional ec59978; dancers to be replaced by W3) Editing lanes (구간/대형/패턴/상체/하체) + pose picker. ✔ = edit a count, see it in 3D, regenerate one bar.
 - [~] W5 (provisional ec59978; dancers to be replaced by W3) Export 8-count sheet (.md) + reference routine JSON. ✔ = files open and read well.
+- [ ] W9 Role-exempt confirmation UI in /analyze (analyzer suggestion → 빼기/계속 판정 → ids.json roleExempt/roleInclude → reapply).
 - [ ] W6 Run analysis from the web (upload video → background `kc-analyze video` job → progress → opens player). ✔ = full F1 without a terminal.
 - [ ] W7 Floor calibration UI (click 4 floor points → `reapply --floor`). ✔ = formation map becomes metric.
 - [ ] W8 Reference comparison in /analyze (generated routine or 정모션 clip). ✔ = F3.
