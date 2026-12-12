@@ -48,7 +48,24 @@ test('derives mirror consensus in normalized roles and returns the local pose ta
   assert.deepEqual(report.cells[3]?.[0]?.pose, {
     status: 'mismatch', expected: 'diagonal-right', observed: 'diagonal-left', consensus: { votes: 3, observations: 4 },
   })
-  assert.match(report.feedback[0]?.message ?? '', /오른쪽 대각 자세/)
+  const message = report.feedback[0]?.message ?? ''
+  assert.match(message, /4명 중 3명이 일치/)
+  assert.match(message, /오른쪽 대각 자세/)
+  assert.match(message, /리더와.*맡은 역할과 의도한 자세를 확인/)
+})
+
+test('team agreement can coexist with a mismatch against the choreography', () => {
+  const observations = [[{ pose: 'high-v' }], [{ pose: 'high-v' }]] as const
+  const consensus = evaluateObservations(observations)
+  const comparison = evaluateObservations(observations, { reference: { ...reference, pattern: 'unison' } })
+
+  assert.equal(consensus.summary.poseCompared, 2)
+  assert.equal(consensus.summary.poseMatched, 2)
+  assert.deepEqual(consensus.feedback, [])
+  assert.equal(comparison.summary.poseCompared, 2)
+  assert.equal(comparison.summary.poseMatched, 0)
+  assert.equal(comparison.feedback.length, 2)
+  assert.match(comparison.feedback[0]?.message ?? '', /기준 안무에 맞춰 왼쪽 대각 자세를 연습/)
 })
 
 test('aligns canon by source count and preserves the actual count for timing', () => {

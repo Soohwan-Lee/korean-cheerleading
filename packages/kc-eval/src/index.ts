@@ -186,12 +186,16 @@ export function evaluateObservations(
       if (pose.status === 'match' || pose.status === 'mismatch') summary.poseCompared++
       if (pose.status === 'match') summary.poseMatched++
       if (pose.status === 'mismatch' && observed !== null && expectedPose !== null) {
-        const targetLabel = mode === 'reference' ? '기준 안무' : '팀 다수의 자세'
+        const targetLabel = POSE_LABELS[expectedPose]
+        const observedLabel = POSE_LABELS[observed]
+        const message = inferred
+          ? `${count}카운트에서 역할 차이를 반영해 비교한 ${inferred.observations}명 중 ${inferred.votes}명이 일치했습니다. 다수의 자세를 이 역할에 적용하면 ${targetLabel}이고, 기록된 자세는 ${observedLabel}입니다. 리더와 이 카운트에서 맡은 역할과 의도한 자세를 확인해 보세요.`
+          : `${count}카운트에서 기준 안무에 맞춰 ${targetLabel}를 연습해 보세요. 기록된 자세는 ${observedLabel}입니다.`
         feedback.push({
           memberIndex,
           count,
           kind: 'pose',
-          message: `${count}카운트에서 ${targetLabel}에 맞춰 ${POSE_LABELS[expectedPose]}를 연습해 보세요. 기록된 자세는 ${POSE_LABELS[observed]}입니다.`,
+          message,
         })
       }
 
