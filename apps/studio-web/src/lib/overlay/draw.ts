@@ -128,6 +128,18 @@ function strokeBones(ctx: CanvasRenderingContext2D, sp: ScreenPerson, bones: [nu
   if (!segs.length) return;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  // dark outline keeps thin limbs readable on bright footage
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.55;
+  ctx.strokeStyle = 'rgba(4,5,9,0.9)';
+  ctx.lineWidth = lw + 4;
+  ctx.beginPath();
+  for (const [a, b] of segs) {
+    ctx.moveTo(...(sp.pts[a] as [number, number]));
+    ctx.lineTo(...(sp.pts[b] as [number, number]));
+  }
+  ctx.stroke();
+  ctx.restore();
   // glow pass
   ctx.save();
   ctx.globalAlpha = alpha * 0.9;
@@ -173,10 +185,9 @@ function drawFloorGlow(ctx: CanvasRenderingContext2D, sp: ScreenPerson, color: s
   ctx.restore();
 }
 
-function pill(ctx: CanvasRenderingContext2D, x: number, y: number, parts: { text: string; color: string; weight?: number }[], dot: string | null, fontPx: number, alpha: number) {
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.textBaseline = 'middle';
+type PillPart = { text: string; color: string; weight?: number };
+
+function measurePill(ctx: CanvasRenderingContext2D, parts: PillPart[], dot: string | null, fontPx: number) {
   const padX = fontPx * 0.7;
   const gap = fontPx * 0.4;
   const h = fontPx * 1.75;
@@ -186,6 +197,14 @@ function pill(ctx: CanvasRenderingContext2D, x: number, y: number, parts: { text
   });
   const dotW = dot ? fontPx * 0.7 + gap : 0;
   const w = padX * 2 + dotW + widths.reduce((s, v) => s + v, 0) + gap * (parts.length - 1);
+  return { w, h, padX, gap, widths, dotW };
+}
+
+function pill(ctx: CanvasRenderingContext2D, x: number, y: number, parts: PillPart[], dot: string | null, fontPx: number, alpha: number) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textBaseline = 'middle';
+  const { w, h, padX, gap, widths, dotW } = measurePill(ctx, parts, dot, fontPx);
   const left = x - w / 2;
   const top = y - h;
   ctx.fillStyle = 'rgba(10,11,15,0.78)';
@@ -388,9 +407,9 @@ function drawFx(ctx: CanvasRenderingContext2D, state: OverlayState, scored: Scre
     ctx.stroke();
     ctx.restore();
   }
-  // Spacing bars between neighbouring feet.
+  // Spacing bars between neighbouring feet (skipped on very crowded stages where they turn into noise).
   const sorted = [...scored].sort((a, b) => a.feet[0] - b.feet[0]);
-  for (let i = 1; i < sorted.length; i++) {
+  for (let i = 1; i < sorted.length && sorted.length <= 8; i++) {
     const a = sorted[i - 1];
     const b = sorted[i];
     const y = (a.feet[1] + b.feet[1]) / 2 + 4;
@@ -497,22 +516,37 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
   drawWave(ctx, state, byId);
 
   if (state.labels) {
-    for (const sp of ordered) {
+    // Place name chips left-to-right; when two would overlap, lift the later one (crowded stages, 10-20 members).
+    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    const items = [...screen].sort((a, b) => a.top[0] - b.top[0]);
+    for (const sp of items) {
       const { p } = sp;
       const dim = dimOf(sp);
       const fontPx = Math.min(15, Math.max(11, sp.heightPx * 0.034));
       const x = sp.top[0];
-      const y = Math.min(sp.head[1] - sp.headR - 8, sp.top[1] - 4);
+      const baseY = Math.min(sp.head[1] - sp.headR - 8, sp.top[1] - 4);
       const abstain = p.judgement?.abstain ?? null;
+      let parts: PillPart[];
+      let dot: string | null = p.color;
       if (!p.isMember) {
-        pill(ctx, x, y, [{ text: p.excluded ? `${p.id} · 제외됨` : `${p.id} · 미배정`, color: '#C3C8D6', weight: 500 }], null, fontPx, dim);
+        parts = [{ text: p.excluded ? `${p.id} · 제외됨` : `${p.id} · 미배정`, color: '#C3C8D6', weight: 500 }];
+        dot = null;
       } else if (abstain) {
-        pill(ctx, x, y, [{ text: p.name, color: '#E9EBF2' }, { text: abstainLabel(abstain), color: '#F5C84B', weight: 500 }], p.color, fontPx, dim);
+        parts = [{ text: p.name, color: '#E9EBF2' }, { text: abstainLabel(abstain), color: '#F5C84B', weight: 500 }];
       } else {
-        const parts = [{ text: p.name, color: '#E9EBF2' }];
+        parts = [{ text: p.name, color: '#E9EBF2' }];
         if (p.live !== null) parts.push({ text: `${p.live.toFixed(0)}%`, color: scoreColor(p.live) });
-        pill(ctx, x, y, parts, p.color, fontPx, dim);
       }
+      const { w, h } = measurePill(ctx, parts, dot, fontPx);
+      let y = baseY;
+      for (let row = 0; row < 8; row++) {
+        y = baseY - row * (h + 3);
+        const r = { x0: x - w / 2 - 2, x1: x + w / 2 + 2, y0: y - h, y1: y };
+        if (!placed.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0)) break;
+      }
+      placed.push({ x0: x - w / 2 - 2, x1: x + w / 2 + 2, y0: y - h, y1: y });
+      if (y < baseY - 1) dashedLine(ctx, x, y, x, baseY + 4, 'rgba(255,255,255,0.3)', 1, [2, 3]);
+      pill(ctx, x, y, parts, dot, fontPx, dim);
     }
   }
 

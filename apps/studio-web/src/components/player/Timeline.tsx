@@ -29,8 +29,8 @@ interface Props {
   onSeek: (t: number) => void;
 }
 
-function scoreHeight(v: number): number {
-  return Math.max(3, Math.min(1, Math.max(0, (v - 40) / 60)) * H_BARS);
+function scoreHeight(v: number, floor: number): number {
+  return Math.max(3, Math.min(1, Math.max(0, (v - floor) / (100 - floor))) * H_BARS);
 }
 
 export function Timeline({ model, timeRef, duration, onSeek }: Props) {
@@ -106,8 +106,8 @@ export function Timeline({ model, timeRef, duration, onSeek }: Props) {
     ctx.lineWidth = 1;
     ctx.font = `500 10px ${FONT}`;
     ctx.textBaseline = 'bottom';
-    for (const v of [90, 75]) {
-      const y = barsTop + H_BARS - scoreHeight(v);
+    for (const v of [90, 75].filter((x) => x > model.scoreFloor + 4)) {
+      const y = barsTop + H_BARS - scoreHeight(v, model.scoreFloor);
       ctx.strokeStyle = 'rgba(255,255,255,0.14)';
       ctx.beginPath();
       ctx.moveTo(0, y);
@@ -117,6 +117,13 @@ export function Timeline({ model, timeRef, duration, onSeek }: Props) {
       ctx.fillText(String(v), 3, y - 1);
     }
     ctx.restore();
+
+    if (model.scoreFloor > 0) {
+      ctx.font = `500 10px ${FONT}`;
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.fillText(String(model.scoreFloor), 3, barsTop + H_BARS);
+    }
 
     // Half-beat bars: height = score, colour = grade
     const gap = pps * 0.19 > 3 ? 1 : 0;
@@ -128,7 +135,7 @@ export function Timeline({ model, timeRef, duration, onSeek }: Props) {
         ctx.fillRect(x, barsTop + H_BARS - 5, bw, 5);
         return;
       }
-      const h = scoreHeight(w.team.total);
+      const h = scoreHeight(w.team.total, model.scoreFloor);
       ctx.fillStyle = GRADE_COLORS[w.team.grade];
       ctx.beginPath();
       if (bw > 3) ctx.roundRect(x, barsTop + H_BARS - h, bw, h, [1.5, 1.5, 0, 0]);

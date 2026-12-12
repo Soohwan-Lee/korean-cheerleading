@@ -39,7 +39,7 @@ export function Transport({ playing, time, duration, count, toggles, onToggle, o
     </button>
   );
   return (
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1">
       <div className="flex items-center gap-3">
         <button type="button" onClick={onPlay} title="재생 / 일시정지 (Space)" aria-label={playing ? '일시정지' : '재생'} className="grid size-10 place-items-center rounded-full bg-fg text-bg transition-transform hover:scale-105 active:scale-95">
           <Icon playing={playing} />
@@ -52,19 +52,19 @@ export function Transport({ playing, time, duration, count, toggles, onToggle, o
         </div>
       </div>
       {!coach && <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-0.5 text-[11px] font-semibold text-faint">표시</span>
+        <span className="mr-0.5 hidden text-[11px] font-semibold text-faint 2xl:inline">표시</span>
         {chip('skeleton', '스켈레톤')}
         {chip('labels', '이름·점수')}
         {chip('fx', '바닥 효과')}
         {chip('memberColor', '멤버 색상', '켜면 판정색 대신 멤버 고유색으로 표시')}
       </div>}
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-0.5 text-[11px] font-semibold text-faint">재생</span>
+        <span className="mr-0.5 hidden text-[11px] font-semibold text-faint 2xl:inline">재생</span>
         {chip('slow', '0.5×')}
         {chip('loop', '8카운트 반복', '현재 8카운트를 반복 재생')}
         {chip('metronome', '메트로놈')}
       </div>
-      {!coach && <div className="ml-auto flex items-center gap-1.5">{chip('editor', '사람 지정', '영상에서 사람을 눌러 멤버 지정·제외')}</div>}
+      {!coach && <div className="flex items-center gap-1.5 2xl:ml-auto">{chip('editor', '사람 지정', '영상에서 사람을 눌러 멤버 지정·제외')}</div>}
     </div>
   );
 }

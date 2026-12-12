@@ -25,6 +25,12 @@ export default async function LibraryPage() {
         ))}
         {onlyDemo && <HowTo />}
       </div>
+      {!onlyDemo && (
+        <p className="mt-10 text-[12.5px] text-faint">
+          새 영상은 터미널에서 <code className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[12px] text-muted">uv run kc-analyze &lt;video.mp4&gt;</code> (분석 CLI)로 분석하면 이 목록에 자동으로 추가됩니다.{' '}
+          <a href={DOCS} target="_blank" rel="noreferrer" className="text-accent hover:underline">문서</a>
+        </p>
+      )}
     </div>
   );
 }

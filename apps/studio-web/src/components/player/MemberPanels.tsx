@@ -73,6 +73,7 @@ function Sparkline({ model, member, t, onSeek }: { model: AnalysisModel; member:
   const W = 360;
   const H = 64;
   const dur = model.analysis.source.duration;
+  const lo = model.scoreFloor;
   const pts = model.windows.map((w) => ({ x: (w.t0 / dur) * W, v: w.members[member.id]?.total ?? null }));
   let d = '';
   let pen = false;
@@ -81,7 +82,7 @@ function Sparkline({ model, member, t, onSeek }: { model: AnalysisModel; member:
       pen = false;
       continue;
     }
-    const y = H - 4 - (Math.max(40, Math.min(100, p.v)) - 40) / 60 * (H - 8);
+    const y = H - 4 - (Math.max(lo, Math.min(100, p.v)) - lo) / (100 - lo) * (H - 8);
     d += `${pen ? 'L' : 'M'}${p.x.toFixed(1)} ${y.toFixed(1)} `;
     pen = true;
   }
@@ -94,8 +95,8 @@ function Sparkline({ model, member, t, onSeek }: { model: AnalysisModel; member:
         onSeek(((e.clientX - r.left) / r.width) * dur);
       }}
     >
-      {[90, 75].map((v) => {
-        const y = H - 4 - ((v - 40) / 60) * (H - 8);
+      {[90, 75].filter((v) => v > lo + 4).map((v) => {
+        const y = H - 4 - ((v - lo) / (100 - lo)) * (H - 8);
         return <line key={v} x1={0} x2={W} y1={y} y2={y} stroke="rgba(255,255,255,0.1)" strokeDasharray="3 4" />;
       })}
       <path d={d} fill="none" stroke={member.color} strokeWidth={1.6} strokeLinejoin="round" />

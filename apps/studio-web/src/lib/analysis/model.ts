@@ -22,6 +22,8 @@ export interface AnalysisModel {
   countTimes: Float64Array;
   /** True if any armErrDeg is negative: the producer emits signed errors (negative = arm too low). */
   signedArmErr: boolean;
+  /** Lower bound (0..60, multiple of 10) of the score axis so low-scoring clips still show structure. */
+  scoreFloor: number;
 }
 
 export function buildModel(analysis: AnalysisV3): AnalysisModel {
@@ -65,6 +67,10 @@ export function buildModel(analysis: AnalysisV3): AnalysisModel {
     }
   }
 
+  let minScore = 100;
+  for (const w of windows) if (w.team.total !== null) minScore = Math.min(minScore, w.team.total);
+  const scoreFloor = Math.max(0, Math.min(60, Math.floor((minScore - 5) / 10) * 10));
+
   return {
     analysis,
     frameTimes: Float64Array.from(analysis.frames, (f) => f.t),
@@ -79,6 +85,7 @@ export function buildModel(analysis: AnalysisV3): AnalysisModel {
     combo,
     countTimes: Float64Array.from(analysis.audio.counts, (c) => c.t),
     signedArmErr,
+    scoreFloor,
   };
 }
 

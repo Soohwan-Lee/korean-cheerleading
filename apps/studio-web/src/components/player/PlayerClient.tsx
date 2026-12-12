@@ -145,7 +145,10 @@ function Player({ clipId, initial }: { clipId: string; initial: Loaded }) {
 
   useMetronome({ enabled: toggles.metronome, playing, rate, beats: a.audio.beats, downbeats: a.audio.downbeats, timeRef });
 
-  const wi = windowAt(model, time);
+  const wiRaw = windowAt(model, time);
+  // After the last judged half-beat keep showing the final state instead of blanking the HUD.
+  const lastWin = model.windows[model.windows.length - 1];
+  const wi = wiRaw >= 0 ? wiRaw : lastWin && time >= lastWin.t1 ? model.windows.length - 1 : -1;
   const nameOf = useCallback(
     (id: string) => {
       const m = model.memberById.get(id);
