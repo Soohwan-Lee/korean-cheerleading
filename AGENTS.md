@@ -20,13 +20,14 @@
 
 Project proposals, literature reviews, system designs, evaluation plans, and build logs live in the private Obsidian folder `2027 Korean-Cheerleading` (path above). Edit vault notes freely, and never commit or push inside the Obsidian vault (its Git plugin manages sync).
 
-- Entry point: start at `KC00 - Overview.md` and follow the folder-local `AGENTS.md`.
-- Folder layout:
-  - `0 KC - Shared Domain` — cheerleading motion ontology, club practice context
-  - `A KC-Eval` — Track A (안무 평가): `0 Eval - Proposal`, `1 Eval - Related Work`, `2 Eval - System Design`, `3 Eval - Evaluation`, `4 Eval - Implementation`
-  - `B KC-Gen` — Track B (안무 생성): `0 Gen - Proposal`, `1 Gen - Related Work`, `2 Gen - System Design`, `3 Gen - Evaluation`, `4 Gen - Implementation`
-  - `9 KC - Archive` — byte-preserved superseded notes (`YYYY-MM/`) & archive index
-- Versioning: `<PREFIX> - Title (Ver.MAJOR.MINOR.PATCH · YYMMDD)` (`KC`, `Eval`, `Gen`). Archive superseded notes under `9 KC - Archive/YYYY-MM` before replacing, and keep `KC00 - Overview.md` filename stable.
+- Entry point: start at `00 시작하기/한눈에 보기.md` and follow the folder-local `AGENTS.md`.
+- Folder layout (plain Korean names; `KC/Eval/Gen` are concepts, not folder names):
+  - `00 시작하기` — overview (`한눈에 보기`), v3 guide, handoff (resume here)
+  - `10 응원단 기초` — cheerleading motion ontology, club practice context, pilot notes
+  - `20 영상 평가 (Eval)` — Track A (안무 평가): `1 제안`, `2 관련 연구`, `3 시스템 설계`, `4 평가 방법`, `5 구현 기록`
+  - `30 안무 생성 (Gen)` — Track B (안무 생성): same subfolders
+  - `90 지난 버전 보관` — superseded notes (`YYYY-MM/`) & `보관 색인`
+- Versioning: readable filenames without version suffixes; keep `version`/`created`/`updated`/`status` in YAML frontmatter. Before a major rewrite, copy the old note into `90 지난 버전 보관/YYYY-MM/` with its version in the filename and add a line to `보관 색인`. When renaming a note, update all links.
 
 ## Repository Layout & Current Phase
 
