@@ -2,6 +2,21 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-13 · W3b · web-rebuild agent — 칼군무 polish
+**Built**
+- Unison (`realize.ts`): members with the same pose in a count share ONE real snippet; the mirror pose uses the exact mirror image of the same source snippet (`flip`, id `~m` now toggles); a held pose keeps the snippet most holders already use. Per-member variation is only a rigid +-2.5 deg rotation of the arm chains (seeded per member and count). New "칼군무 / 보통 / 느슨" control (`spread` 0.1 / 0.5 / 1: noise +-3 / +-5 / +-8 deg and, at "느슨", an own snippet per member as before).
+- Pose fit: snippet choice now also prefers holds whose arm angles are close to the canonical `POSE_ARM_ANGLES` of the label (-fit/90 in the score). Measured with the real local library at the beat, 8 members, unison: arm error vs the label median 14.6 -> 7.1 deg, p95 24.6 -> 16.5 deg (n=240; this is arm-angle agreement with the angle table, not agreement with a human judge).
+- Lower body: feet are planted (legs pulled 90 % towards the snippet's mean stance on hold, 85 % bounce, 55 % steps, 30 % march/jump), `bounce` = pelvis dips 8 cm on the beat with knees opening, `jump` = 24 cm hop, `march` = alternating foot lift; step-left/right and v-step are only planted (no weight shift yet).
+- Silhouette: fuller limbs, shoulders, hips; skirt hangs under gravity, scalloped hem with a slight ripple, swings against floor velocity and flares when the pelvis drops (`vx`, `vy` from `sampleMember`).
+
+**Label <-> pose bug: cause and fix.** `v3-create-w3-page.png` was taken at 27.90 s, 60 ms before count 1 (27.96 s). The dancers start the snap into a count 0.17 s before its beat, so they were ~65 % into the move to count 1 (dagger) while the HUD digit and inspector still said count 8 (T). Not a wrong snippet or another routine. Fix: the pose chip now follows what the dancers are doing (look-ahead 0.17 s, tooltip says so); the count digit and the inspector highlight stay exactly on the beat. Tests: realized arm pose vs `POSE_ARM_ANGLES[routine pose]` < 14 deg at every count time and at +0.3 count (synthetic library, spread 0 and 0.5), and a local-only test with the real library (median < 25 deg, p95 < 45 deg; skipped when no local library).
+
+**Side-by-side with the source video** (scratch only, faces; `scratchpad/shots/realism/sbs.png`, script `realism.ts`): for 6 poses, video frame at the snippet's arrival time with its keypoints | source snippet silhouette | what the stage shows. T, low-V, diagonal-left, high-V and touchdown follow the video (arm angles and legs). One clearly wrong: `C9er8zlV03g:m11` labelled `clasp`: the dancer has hands on hips with big puffed sleeves, the pose estimator put the elbows/wrists at the chest, with confidence 0.83-0.97, and the other dancers of that clip get the same error, so neither the confidence filter nor the leave-one-out consensus can catch it. The silhouette is faithful to the keypoints, not to the person. Provisional library only; needs checking against the video before A8 data is trusted.
+
+**Verified**: `npm test` 126/126 (realize 15 incl. unison/mirror/spread/label/bounce/plant, silhouette 2, fixed-id toggling), typecheck, build. 질풍가도 chorus counts 1-8 at -120 / 0 / +120 ms (`docs/screenshots/v3-create-w3-seq-1-4.png`, `-seq-5-8.png`, `-page.png`, `v3-create-w3b-formation-move.png`): members with the same pose now show the same arm shape (T line on 4 and 8 is clean), before there were visible per-member differences.
+
+**Not done / honest**: knee bounce, jump and march are verified by tests and numbers but not judged on video-like motion (still frames only); step-left/right have no weight shift; the unison snippet is one real person's version (their elbow sag is now shared by everyone), no mean-of-top-k; a mirror bar of a pose with no mirror twin in the library falls back to the nearest pose.
+
 ## 2026-12-13 · W3 · web-rebuild agent — real-keypoint silhouette dancers on `/create`
 Direction (orchestrator, user): generation must be built from real human coordinates and shown as readable 2D silhouettes; the angle-table dolls and the huge pompoms were wrong. The S5 shell (song bar, timeline lanes, 8-count inspector, lock/regenerate, exports) is kept; only the dancers and their data source changed.
 
