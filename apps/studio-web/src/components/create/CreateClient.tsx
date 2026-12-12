@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BAR_COUNTS,
@@ -68,7 +69,7 @@ type Grid =
 
 type MotionLib =
   | { status: 'loading' }
-  | { status: 'ready'; library: MotionLibrary; provisional: boolean }
+  | { status: 'ready'; library: MotionLibrary; provisional: boolean; curated: boolean }
   | { status: 'missing'; command: string; message: string }
   | { status: 'error'; message: string };
 
@@ -153,8 +154,8 @@ export function CreateClient() {
     setMotion({ status: 'loading' });
     try {
       const response = await fetch('/api/motion-library', { cache: 'no-store' });
-      const data = (await response.json()) as { library?: MotionLibrary; provisional?: boolean; error?: string; command?: string };
-      if (response.ok && data.library) setMotion({ status: 'ready', library: data.library, provisional: data.provisional === true });
+      const data = (await response.json()) as { library?: MotionLibrary; provisional?: boolean; curated?: boolean; error?: string; command?: string };
+      if (response.ok && data.library) setMotion({ status: 'ready', library: data.library, provisional: data.provisional === true, curated: data.curated === true });
       else if (response.status === 404) setMotion({ status: 'missing', command: data.command ?? '', message: data.error ?? '' });
       else setMotion({ status: 'error', message: data.error ?? '모션 라이브러리를 읽지 못했어요.' });
     } catch (error) {
@@ -609,6 +610,11 @@ export function CreateClient() {
                   >
                     {motion.provisional ? '임시 라이브러리' : '모션 라이브러리'} · 영상 {motion.library.sources.length}개
                   </span>
+                )}
+                {motion.status === 'ready' && (
+                  <Link href="/create/library" className="rounded-md bg-black/50 px-2 py-1 text-[11.5px] font-bold text-accent backdrop-blur hover:text-fg" title="영상 속 동작 조각을 보고 틀린 것을 제외하거나 바로잡아요 (검수 결과는 이 컴퓨터에만 저장돼요)">
+                    동작 검수{motion.curated ? ' ✓' : ''}
+                  </Link>
                 )}
                 {realization && realization.stats.substituted > 0 && (
                   <span className="rounded-md bg-black/50 px-2 py-1 text-[11.5px] font-bold text-good backdrop-blur" title="라이브러리에 그 자세(또는 좌우 반전)가 없어 가장 가까운 동작으로 대신 보여준 칸이에요.">

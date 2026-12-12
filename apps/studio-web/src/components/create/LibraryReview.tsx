@@ -1,0 +1,615 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ROUTINE_POSES,
+  baseSnippetId,
+  curatedLabel,
+  curationProgress,
+  emptyCuration,
+  snippetVerdict,
+  type CurationRule,
+  type MotionCuration,
+  type MotionLibrary,
+  type MotionMove,
+  type MotionSnippet,
+  type RoutinePose,
+  type SnippetVerdict,
+} from '@kc/shared-domain';
+import { ROUTINE_POSE_LABELS } from '@kc/gen';
+import { clock } from './labels';
+import { PoseGlyph } from './PoseGlyph';
+import { SnippetFigure } from './SnippetFigure';
+
+type Load =
+  | { status: 'loading' }
+  | { status: 'ready'; library: MotionLibrary; provisional: boolean }
+  | { status: 'missing'; message: string; command: string }
+  | { status: 'error'; message: string };
+
+type Filter = 'all' | 'pending' | 'approved' | 'rejected';
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: 'pending', label: '대기' },
+  { id: 'all', label: '전체' },
+  { id: 'approved', label: '승인' },
+  { id: 'rejected', label: '제외' },
+];
+
+type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
+/** The video still and the silhouette show the same instant: just after the snap has landed. */
+const viewFraction = (s: MotionSnippet) => Math.min(0.9, Math.max(0.4, (s.snapAt ?? 0.25) + 0.1));
+const arrivalTime = (s: MotionSnippet) => s.t0 + viewFraction(s) * (s.t1 - s.t0);
+const stillUrl = (s: MotionSnippet) => `/api/motion-library/frame?clip=${encodeURIComponent(s.clipId)}&member=${encodeURIComponent(s.member)}&t=${arrivalTime(s).toFixed(3)}`;
+
+const VERDICT_STYLE: Record<SnippetVerdict, string> = {
+  approved: 'border-perfect/70 bg-perfect/[0.06]',
+  rejected: 'border-miss/45 bg-miss/[0.05] opacity-55',
+  pending: 'border-line bg-surface',
+};
+
+/** `1`..`9`, then `1`+`0..7`: pose numbers are typed like phone extensions; returns what to do with the next digit. */
+function nextDigit(buffer: string, digit: string): { buffer: string; commit: number | null } {
+  let buf = buffer + digit;
+  let n = Number(buf);
+  if (n === 0) return { buffer: '', commit: null };
+  if (n > ROUTINE_POSES.length) {
+    buf = digit;
+    n = Number(digit);
+    if (n === 0 || n > ROUTINE_POSES.length) return { buffer: '', commit: null };
+  }
+  // 2..9 cannot continue to a valid two-digit number, 1 may be followed by 0..7
+  if (n * 10 > ROUTINE_POSES.length || buf.length === 2) return { buffer: '', commit: n };
+  return { buffer: buf, commit: null };
+}
+
+function StillImage({ snippet }: { snippet: MotionSnippet }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="grid size-[148px] shrink-0 place-items-center overflow-hidden rounded-lg bg-black/60">
+      {failed ? (
+        <span className="px-3 text-center text-[11.5px] leading-snug text-faint">원본 영상 프레임을 만들지 못했어요</span>
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={stillUrl(snippet)} alt="" width={148} height={148} loading="lazy" decoding="async" className="size-full object-cover" onError={() => setFailed(true)} />
+      )}
+    </div>
+  );
+}
+
+interface CardProps {
+  snippet: MotionSnippet;
+  move: MotionMove;
+  curation: MotionCuration;
+  focused: boolean;
+  onFocus: (id: string) => void;
+  onApprove: (id: string) => void;
+  onReject: (id: string) => void;
+  onClear: (id: string) => void;
+  onRelabel: (id: string, pose: RoutinePose) => void;
+  onBulk: (s: MotionSnippet) => void;
+}
+
+function Card({ snippet, move, curation, focused, onFocus, onApprove, onReject, onClear, onRelabel, onBulk }: CardProps) {
+  const verdict = snippetVerdict(curation, snippet);
+  const own = curation.snippets[baseSnippetId(snippet.id)];
+  const byRule = !own && verdict === 'rejected';
+  const relabelled = curatedLabel(curation, snippet.id);
+  const shown = relabelled ?? move.pose ?? 'neutral';
+  return (
+    <div
+      data-sid={snippet.id}
+      data-focus={focused}
+      onClick={() => onFocus(snippet.id)}
+      className={`rounded-xl border p-2.5 transition-colors ${VERDICT_STYLE[verdict]} ${focused ? 'outline-2 outline-offset-2 outline-accent' : ''}`}
+    >
+      <div className="flex gap-2">
+        <StillImage snippet={snippet} />
+        <div className="grid size-[148px] shrink-0 place-items-center overflow-hidden rounded-lg bg-black/40">
+          <SnippetFigure snippet={snippet} frame={viewFraction(snippet) * (snippet.kp.length - 1)} />
+        </div>
+      </div>
+      <div className="mt-2 flex items-center gap-1.5 text-[11.5px]">
+        <span className="font-mono text-muted">{snippet.clipId.slice(0, 11)}</span>
+        <span className="font-semibold text-fg">{snippet.member}</span>
+        <span className="font-mono text-muted">{clock(arrivalTime(snippet))}</span>
+        <span className="ml-auto text-faint" title="라이브러리를 만들 때 계산한 품질(0~100)이에요.">품질 {Math.round(snippet.quality * 100)}</span>
+      </div>
+      <div className="mt-1.5 flex items-center gap-1.5">
+        <select
+          value={shown}
+          onChange={(e) => onRelabel(snippet.id, e.target.value as RoutinePose)}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+          className="h-7 min-w-0 flex-1 rounded-md border border-line2 bg-raised px-1.5 text-[12px] font-semibold text-fg"
+          title="이 조각이 실제로 보여주는 동작으로 바꿔요"
+        >
+          {ROUTINE_POSES.map((p, i) => (
+            <option key={p} value={p}>
+              {i + 1}. {ROUTINE_POSE_LABELS[p]}
+              {p === move.pose ? ' (자동)' : ''}
+            </option>
+          ))}
+        </select>
+        <button type="button" className="h-7 rounded-md bg-perfect/15 px-2 text-[12px] font-bold text-perfect hover:bg-perfect/25" onClick={(e) => (e.stopPropagation(), onApprove(snippet.id))} title="승인 (A)">
+          승인
+        </button>
+        <button type="button" className="h-7 rounded-md bg-miss/15 px-2 text-[12px] font-bold text-miss hover:bg-miss/25" onClick={(e) => (e.stopPropagation(), onReject(snippet.id))} title="제외 (X)">
+          제외
+        </button>
+      </div>
+      <div className="mt-1.5 flex min-h-5 items-center gap-1.5 text-[11.5px]">
+        {verdict === 'approved' && !relabelled && <span className="font-bold text-perfect">승인됨</span>}
+        {verdict === 'approved' && relabelled && <span className="font-bold text-good">→ {ROUTINE_POSE_LABELS[relabelled]}로 바꿈</span>}
+        {verdict === 'rejected' && <span className="font-bold text-miss">{byRule ? '규칙으로 제외됨' : '제외됨'}</span>}
+        {verdict === 'pending' && <span className="text-faint">검수 전</span>}
+        <button type="button" className="ml-auto text-faint underline-offset-2 hover:text-fg hover:underline" onClick={(e) => (e.stopPropagation(), onBulk(snippet))} title="이 클립의 이 멤버 조각을 모든 동작에서 제외 (B)">
+          이 멤버 전부 제외
+        </button>
+        {own && (
+          <button type="button" className="text-faint underline-offset-2 hover:text-fg hover:underline" onClick={(e) => (e.stopPropagation(), onClear(snippet.id))} title="결정 취소 (U)">
+            취소
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function LibraryReview() {
+  const [load, setLoad] = useState<Load>({ status: 'loading' });
+  const [curation, setCuration] = useState<MotionCuration>(emptyCuration());
+  const [moveId, setMoveId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>('pending');
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [relabel, setRelabel] = useState<{ buffer: string } | null>(null);
+  const [save, setSave] = useState<SaveState>('idle');
+  const [saveError, setSaveError] = useState('');
+  const curRef = useRef(curation);
+  const history = useRef<MotionCuration[]>([]);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inFlight = useRef(false);
+  const dirty = useRef(false);
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [libRes, curRes] = await Promise.all([fetch('/api/motion-library?curated=0', { cache: 'no-store' }), fetch('/api/motion-curation', { cache: 'no-store' })]);
+        const lib = (await libRes.json()) as { library?: MotionLibrary; provisional?: boolean; error?: string; command?: string };
+        if (cancelled) return;
+        if (!libRes.ok || !lib.library) {
+          setLoad(libRes.status === 404 ? { status: 'missing', message: lib.error ?? '모션 라이브러리가 아직 없어요.', command: lib.command ?? '' } : { status: 'error', message: lib.error ?? '모션 라이브러리를 읽지 못했어요.' });
+          return;
+        }
+        const cur = (await curRes.json()) as { curation?: MotionCuration; error?: string };
+        if (!curRes.ok || !cur.curation) {
+          setLoad({ status: 'error', message: cur.error ?? '검수 파일을 읽지 못했어요.' });
+          return;
+        }
+        curRef.current = cur.curation;
+        setCuration(cur.curation);
+        setLoad({ status: 'ready', library: lib.library, provisional: lib.provisional === true });
+        const first = lib.library.moves.find((m) => m.snippets.length > 0);
+        setMoveId(first?.id ?? null);
+      } catch {
+        if (!cancelled) setLoad({ status: 'error', message: '서버에 연결하지 못했어요.' });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ---- saving: debounced whole-document PUT, one request at a time, always the latest state ----
+  const flush = useCallback(async () => {
+    if (inFlight.current) {
+      dirty.current = true;
+      return;
+    }
+    inFlight.current = true;
+    dirty.current = false;
+    setSave('saving');
+    try {
+      const res = await fetch('/api/motion-curation', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ curation: curRef.current }), keepalive: true });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? '저장하지 못했어요.');
+      }
+      setSave('saved');
+      setSaveError('');
+    } catch (error) {
+      setSave('error');
+      setSaveError(error instanceof Error ? error.message : '저장하지 못했어요.');
+    } finally {
+      inFlight.current = false;
+      if (dirty.current) void flush();
+    }
+  }, []);
+  const scheduleSave = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), 300);
+  }, [flush]);
+  useEffect(() => {
+    const onHide = () => {
+      if (timer.current) {
+        clearTimeout(timer.current);
+        timer.current = null;
+        void flush();
+      }
+    };
+    window.addEventListener('pagehide', onHide);
+    return () => window.removeEventListener('pagehide', onHide);
+  }, [flush]);
+
+  const commit = useCallback(
+    (mutate: (c: MotionCuration) => MotionCuration) => {
+      const prev = curRef.current;
+      const next = mutate(prev);
+      if (next === prev) return;
+      history.current.push(prev);
+      if (history.current.length > 200) history.current.shift();
+      curRef.current = next;
+      setCuration(next);
+      scheduleSave();
+    },
+    [scheduleSave],
+  );
+  const undo = useCallback(() => {
+    const prev = history.current.pop();
+    if (!prev) return;
+    curRef.current = prev;
+    setCuration(prev);
+    scheduleSave();
+  }, [scheduleSave]);
+
+  const library = load.status === 'ready' ? load.library : null;
+  const move = useMemo(() => library?.moves.find((m) => m.id === moveId) ?? null, [library, moveId]);
+  const progress = useMemo(() => (library ? new Map(curationProgress(library, curation).map((p) => [p.moveId, p])) : new Map()), [library, curation]);
+  const visible = useMemo(() => {
+    if (!move) return [] as MotionSnippet[];
+    return move.snippets.filter((s) => filter === 'all' || snippetVerdict(curation, s) === filter);
+  }, [move, filter, curation]);
+  const overall = useMemo(() => {
+    let total = 0;
+    let approved = 0;
+    let rejected = 0;
+    for (const p of progress.values()) {
+      total += p.total;
+      approved += p.approved;
+      rejected += p.rejected;
+    }
+    return { total, approved, rejected };
+  }, [progress]);
+
+  // keep the focus on a card that exists
+  useEffect(() => {
+    if (visible.length === 0) {
+      if (focusId !== null) setFocusId(null);
+    } else if (!focusId || !visible.some((s) => s.id === focusId)) {
+      setFocusId(visible[0].id);
+    }
+  }, [visible, focusId]);
+  useEffect(() => {
+    if (!focusId) return;
+    gridRef.current?.querySelector<HTMLElement>(`[data-sid="${CSS.escape(focusId)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [focusId]);
+
+  // ---- decisions ----
+  const setEntry = useCallback(
+    (id: string, entry: MotionCuration['snippets'][string] | null) => {
+      commit((c) => {
+        const key = baseSnippetId(id);
+        const snippets = { ...c.snippets };
+        if (entry === null) {
+          if (!(key in snippets)) return c;
+          delete snippets[key];
+        } else snippets[key] = entry;
+        return { ...c, snippets };
+      });
+    },
+    [commit],
+  );
+
+  /** After a decision, go to the next card that still needs a look (else just the next card). */
+  const advance = useCallback(
+    (fromId: string) => {
+      const i = visible.findIndex((s) => s.id === fromId);
+      if (i < 0) return;
+      const pending = visible.slice(i + 1).find((s) => snippetVerdict(curRef.current, s) === 'pending' && s.id !== fromId);
+      const next = pending ?? visible[i + 1];
+      if (next) setFocusId(next.id);
+    },
+    [visible],
+  );
+
+  const approve = useCallback((id: string) => (setEntry(id, { status: 'approved' }), advance(id)), [setEntry, advance]);
+  const reject = useCallback((id: string) => (setEntry(id, { status: 'rejected' }), advance(id)), [setEntry, advance]);
+  const clear = useCallback((id: string) => setEntry(id, null), [setEntry]);
+  const relabelTo = useCallback(
+    (id: string, pose: RoutinePose) => {
+      const own = move?.snippets.find((s) => s.id === id);
+      const same = own && move?.pose === pose;
+      setEntry(id, same ? { status: 'approved' } : { status: 'approved', label: pose });
+      advance(id);
+    },
+    [move, setEntry, advance],
+  );
+  const bulk = useCallback(
+    (s: MotionSnippet) => {
+      commit((c) => {
+        if (c.rules.some((r) => r.clipId === s.clipId && (r.type === 'exclude-clip' || r.member === s.member))) return c;
+        const rule: CurationRule = { type: 'exclude-member', clipId: s.clipId, member: s.member };
+        return { ...c, rules: [...c.rules, rule] };
+      });
+      advance(s.id);
+    },
+    [commit, advance],
+  );
+  const removeRule = useCallback((index: number) => commit((c) => ({ ...c, rules: c.rules.filter((_, i) => i !== index) })), [commit]);
+
+  const selectMove = useCallback(
+    (id: string) => {
+      setMoveId(id);
+      setFocusId(null);
+    },
+    [],
+  );
+  const moveList = useMemo(() => (library ? library.moves.filter((m) => m.snippets.length > 0) : []), [library]);
+
+  // ---- keyboard ----
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        undo();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (relabel) {
+        e.preventDefault();
+        if (e.key === 'Escape') setRelabel(null);
+        else if (e.key === 'Enter') {
+          const n = Number(relabel.buffer);
+          if (n >= 1 && n <= ROUTINE_POSES.length && focusId) relabelTo(focusId, ROUTINE_POSES[n - 1]);
+          setRelabel(null);
+        } else if (e.key === 'Backspace') setRelabel({ buffer: relabel.buffer.slice(0, -1) });
+        else if (/^[0-9]$/.test(e.key)) {
+          const r = nextDigit(relabel.buffer, e.key);
+          if (r.commit !== null && focusId) {
+            relabelTo(focusId, ROUTINE_POSES[r.commit - 1]);
+            setRelabel(null);
+          } else setRelabel({ buffer: r.buffer });
+        }
+        return;
+      }
+      const i = focusId ? visible.findIndex((s) => s.id === focusId) : -1;
+      const go = (j: number) => {
+        const s = visible[Math.min(visible.length - 1, Math.max(0, j))];
+        if (s) setFocusId(s.id);
+      };
+      const key = e.key;
+      if (key === 'ArrowRight') (e.preventDefault(), go(i + 1));
+      else if (key === 'ArrowLeft') (e.preventDefault(), go(i - 1));
+      else if (key === 'ArrowDown' || key === 'ArrowUp') {
+        e.preventDefault();
+        const cards = [...(gridRef.current?.querySelectorAll<HTMLElement>('[data-sid]') ?? [])];
+        const cur = cards.find((c) => c.dataset.sid === focusId);
+        if (!cur) return go(0);
+        const r = cur.getBoundingClientRect();
+        const dir = key === 'ArrowDown' ? 1 : -1;
+        const best = cards
+          .map((c) => ({ c, r: c.getBoundingClientRect() }))
+          .filter(({ r: o }) => (dir > 0 ? o.top > r.top + 8 : o.top < r.top - 8))
+          .sort((a, b) => Math.abs(a.r.top - r.top) - Math.abs(b.r.top - r.top) || Math.abs(a.r.left - r.left) - Math.abs(b.r.left - r.left))[0];
+        if (best?.c.dataset.sid) setFocusId(best.c.dataset.sid);
+      } else if (!focusId) return;
+      else if (key === 'a' || key === 'A' || key === 'ㅁ') approve(focusId);
+      else if (key === 'x' || key === 'X' || key === 'ㅌ') reject(focusId);
+      else if (key === 'u' || key === 'U' || key === 'Backspace' || key === 'ㅕ') clear(focusId);
+      else if (key === 'z' || key === 'Z' || key === 'ㅋ') undo();
+      else if (key === 'b' || key === 'B' || key === 'ㅠ') {
+        const s = visible[i];
+        if (s) bulk(s);
+      } else if (key === 'r' || key === 'R' || key === 'ㄱ') setRelabel({ buffer: '' });
+      else if (/^[1-9]$/.test(key)) {
+        const r = nextDigit('', key);
+        if (r.commit !== null) relabelTo(focusId, ROUTINE_POSES[r.commit - 1]);
+        else setRelabel({ buffer: r.buffer });
+      }
+      else if (key === '[' || key === ']') {
+        const at = moveList.findIndex((m) => m.id === moveId);
+        const next = moveList[at + (key === ']' ? 1 : -1)];
+        if (next) selectMove(next.id);
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [relabel, focusId, visible, approve, reject, clear, undo, bulk, relabelTo, moveList, moveId, selectMove]);
+
+  if (load.status === 'loading') return <div className="mx-auto max-w-[1100px] px-5 py-16 text-muted">동작 조각을 불러오는 중…</div>;
+  if (load.status === 'missing') {
+    return (
+      <div className="mx-auto max-w-[760px] px-5 py-16">
+        <h1 className="text-[20px] font-bold">동작 조각 검수</h1>
+        <p className="mt-3 text-muted">{load.message}</p>
+        {load.command && <pre className="mt-3 overflow-x-auto rounded-lg bg-raised p-3 font-mono text-[12.5px] text-fg">{load.command}</pre>}
+        <Link href="/create" className="mt-4 inline-block text-accent underline">안무 만들기로 돌아가기</Link>
+      </div>
+    );
+  }
+  if (load.status === 'error') {
+    return (
+      <div className="mx-auto max-w-[760px] px-5 py-16">
+        <h1 className="text-[20px] font-bold">동작 조각 검수</h1>
+        <p className="mt-3 text-miss">{load.message}</p>
+        <Link href="/create" className="mt-4 inline-block text-accent underline">안무 만들기로 돌아가기</Link>
+      </div>
+    );
+  }
+
+  const pose = move?.pose ?? null;
+  const mp = move ? progress.get(move.id) : undefined;
+  const reviewedPct = overall.total ? Math.round(((overall.approved + overall.rejected) / overall.total) * 100) : 0;
+  return (
+    <div className="mx-auto max-w-[1680px] px-5 pb-24 pt-4">
+      <div className="mb-3 flex flex-wrap items-center gap-3">
+        <h1 className="text-[18px] font-bold tracking-tight">동작 조각 검수</h1>
+        <span className="text-[12.5px] text-muted">
+          영상 속 실제 동작 {overall.total}개 중 승인 {overall.approved} · 제외 {overall.rejected} · 검수율 {reviewedPct}%
+        </span>
+        <div className="h-1.5 w-40 overflow-hidden rounded-full bg-white/10" aria-hidden>
+          <div className="h-full bg-perfect" style={{ width: `${overall.total ? (overall.approved / overall.total) * 100 : 0}%` }} />
+        </div>
+        <span className={`ml-auto text-[12px] font-semibold ${save === 'error' ? 'text-miss' : 'text-faint'}`} role="status">
+          {save === 'saving' && '저장 중…'}
+          {save === 'saved' && '저장됨'}
+          {save === 'error' && `저장 실패: ${saveError}`}
+          {save === 'idle' && '변경하면 자동으로 저장돼요'}
+        </span>
+        <Link href="/create" className="chip">안무 만들기로</Link>
+      </div>
+      <p className="mb-3 max-w-[900px] text-[12.5px] leading-relaxed text-muted">
+        왼쪽은 원본 영상, 오른쪽은 같은 순간의 실루엣이에요. 영상 속 자세와 위의 동작 이름이 다르면 제외하거나 올바른 동작으로 바꿔 주세요. 검수 결과는 이 컴퓨터의 <code className="font-mono">motion-curation.json</code>에만 저장되고, 라이브러리를 다시 만들 때 반영돼요.
+      </p>
+
+      <div className="flex items-start gap-4">
+        <aside className="sticky top-[64px] w-[230px] shrink-0 space-y-3">
+          <nav className="panel max-h-[calc(100dvh-220px)] overflow-y-auto p-1.5" aria-label="동작 목록">
+            {moveList.map((m) => {
+              const p = progress.get(m.id);
+              const on = m.id === moveId;
+              const done = p ? p.approved + p.rejected : 0;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  data-on={on}
+                  onClick={() => selectMove(m.id)}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover data-[on=true]:bg-accent-soft"
+                >
+                  {m.pose && <PoseGlyph pose={m.pose} size={28} color={on ? '#d6d9ff' : '#9aa1b2'} />}
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12.5px] font-semibold text-fg">{m.pose ? ROUTINE_POSE_LABELS[m.pose] : m.label}</span>
+                    <span className="block text-[11px] text-faint">
+                      {done}/{p?.total ?? m.snippets.length} 검수
+                    </span>
+                  </span>
+                  {p && p.total > 0 && done === p.total && <span className="text-[12px] text-perfect">✓</span>}
+                </button>
+              );
+            })}
+          </nav>
+          {curation.rules.length > 0 && (
+            <div className="panel p-2.5">
+              <div className="eyebrow mb-1.5">제외 규칙</div>
+              <ul className="space-y-1">
+                {curation.rules.map((r, i) => (
+                  <li key={`${r.clipId}:${r.type === 'exclude-member' ? r.member : '*'}`} className="flex items-center gap-1.5 text-[11.5px] text-muted">
+                    <span className="min-w-0 flex-1 truncate font-mono">
+                      {r.clipId.slice(0, 11)} · {r.type === 'exclude-member' ? r.member : '전체'}
+                    </span>
+                    <button type="button" className="text-faint underline-offset-2 hover:text-fg hover:underline" onClick={() => removeRule(i)}>
+                      해제
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </aside>
+
+        <section className="min-w-0 flex-1">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <h2 className="text-[15px] font-bold">{pose ? ROUTINE_POSE_LABELS[pose] : move?.label}</h2>
+            {mp && (
+              <span className="text-[12.5px] text-muted">
+                승인 {mp.approved} · 제외 {mp.rejected} · 남음 {mp.total - mp.approved - mp.rejected} / {mp.total}
+              </span>
+            )}
+            <div className="ml-auto flex gap-1.5" role="group" aria-label="보기">
+              {FILTERS.map((f) => (
+                <button key={f.id} type="button" className="chip" data-on={filter === f.id} onClick={() => setFilter(f.id)}>
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {visible.length === 0 ? (
+            <div className="panel p-8 text-center text-muted">{filter === 'pending' ? '이 동작은 모두 검수했어요. 다른 동작을 골라 주세요.' : '해당하는 조각이 없어요.'}</div>
+          ) : (
+            <div ref={gridRef} className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))' }}>
+              {move &&
+                visible.map((s) => (
+                  <Card
+                    key={s.id}
+                    snippet={s}
+                    move={move}
+                    curation={curation}
+                    focused={s.id === focusId}
+                    onFocus={setFocusId}
+                    onApprove={approve}
+                    onReject={reject}
+                    onClear={clear}
+                    onRelabel={relabelTo}
+                    onBulk={bulk}
+                  />
+                ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/90 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-[1680px] flex-wrap items-center gap-x-5 gap-y-1 px-5 py-2.5 text-[12px] text-muted">
+          <span><kbd className="kbd">←</kbd> <kbd className="kbd">→</kbd> <kbd className="kbd">↑</kbd> <kbd className="kbd">↓</kbd> 이동</span>
+          <span><kbd className="kbd">A</kbd> 승인</span>
+          <span><kbd className="kbd">X</kbd> 제외</span>
+          <span><kbd className="kbd">1</kbd>~<kbd className="kbd">9</kbd> / <kbd className="kbd">R</kbd> 다른 동작으로 바꾸기</span>
+          <span><kbd className="kbd">B</kbd> 이 멤버 전부 제외</span>
+          <span><kbd className="kbd">U</kbd> 결정 취소</span>
+          <span><kbd className="kbd">Z</kbd> 되돌리기</span>
+          <span><kbd className="kbd">[</kbd> <kbd className="kbd">]</kbd> 이전/다음 동작</span>
+        </div>
+      </div>
+
+      {relabel && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60" onClick={() => setRelabel(null)}>
+          <div className="panel-raised w-[min(720px,92vw)] p-4 shadow-[var(--shadow-pop)]" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-2 flex items-baseline gap-2">
+              <h3 className="text-[14px] font-bold">이 조각은 어떤 동작인가요?</h3>
+              <span className="text-[12px] text-muted">번호를 누르세요 (10 이상은 두 자리, 또는 Enter) · Esc 닫기</span>
+              <span className="ml-auto font-mono text-[15px] font-bold text-accent">{relabel.buffer || '_'}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+              {ROUTINE_POSES.map((p, i) => (
+                <button
+                  key={p}
+                  type="button"
+                  className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2 py-1.5 text-left hover:bg-hover"
+                  data-hit={relabel.buffer !== '' && String(i + 1).startsWith(relabel.buffer)}
+                  style={relabel.buffer !== '' && String(i + 1).startsWith(relabel.buffer) ? { borderColor: '#7c83ff' } : undefined}
+                  onClick={() => {
+                    if (focusId) relabelTo(focusId, p);
+                    setRelabel(null);
+                  }}
+                >
+                  <PoseGlyph pose={p} size={30} color="#c4c9d8" />
+                  <span className="min-w-0">
+                    <span className="block font-mono text-[11px] text-faint">{i + 1}</span>
+                    <span className="block truncate text-[12px] font-semibold">{ROUTINE_POSE_LABELS[p]}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
