@@ -66,6 +66,15 @@ def audio_block_from_beats(beats: np.ndarray, bpm: float, phase: int, duration: 
     }
 
 
+def _usable_grid(block: dict | None) -> bool:
+    """A beat grid needs a tempo and a few beats; speech / silence / noise gives neither."""
+    return bool(block) and bool(block.get("bpm")) and len(block.get("beats", [])) >= 4
+
+
+NO_BEAT_MSG = ("[audio] no usable beat found in the audio (silence, speech or noise?) -> beats are derived from motion, "
+               "timing is not graded (use --bpm / --audio for a reliable grid)")
+
+
 def stage_audio(p: Params, clip: Path, meta: dict, force: bool) -> tuple[dict | None, str, dict]:
     """Returns (audio block or None, source tag, info). None => derive from motion later."""
     cache = clip / "audio.json"
@@ -75,6 +84,9 @@ def stage_audio(p: Params, clip: Path, meta: dict, force: bool) -> tuple[dict | 
             bpm = audio_mod.robust_bpm(np.asarray(c["block"]["beats"], float))  # cheap, keeps old caches current
             if bpm:
                 c["block"]["bpm"] = round(bpm, 2)
+        if not _usable_grid(c["block"]):
+            log(NO_BEAT_MSG)
+            return None, "motion-derived", {}
         return c["block"], c["source"], c.get("info", {})
     wav = clip / "audio.wav"
     src_tag, offset = None, 0.0
@@ -93,6 +105,7 @@ def stage_audio(p: Params, clip: Path, meta: dict, force: bool) -> tuple[dict | 
         if not ok:
             log("[audio] no audio track -> beats will be derived from motion (use --audio/--bpm for a reliable grid)")
             return None, "motion-derived", {}
+        log("[stage] audio beat tracking")
         res = audio_mod.analyze_audio(wav, duration=None, count_offset=p.count_offset)
         info = res.pop("_meta")
         if offset:
@@ -105,12 +118,16 @@ def stage_audio(p: Params, clip: Path, meta: dict, force: bool) -> tuple[dict | 
         block = res
         log(f"[audio] bpm={block['bpm']} beats={len(block['beats'])} countOffset={block['countOffset']} device={info['device']}")
     cache.write_text(json.dumps({"block": block, "source": src_tag, "info": info}, ensure_ascii=False))
+    if not _usable_grid(block):
+        log(NO_BEAT_MSG)
+        return None, "motion-derived", {}
     return block, src_tag, info
 
 
 # ------------------------------------------------------------------ run
 def run_video(p: Params) -> dict:
     t_all = time.time()
+    log("[stage] probe")
     clip = library.clip_dir(p.clip_id)
     src = Path(p.video).expanduser()
     video = library.link_video(src, clip, copy=p.copy)
@@ -145,6 +162,7 @@ def finish(p: Params, clip: Path, meta: dict, raw: dict, t_all: float) -> dict:
     start, end = raw["span"]
 
     overrides = library.load_ids(clip)
+    log("[stage] identity stitching")
     idn = identity.resolve(raw, fps, members=p.members, overrides=overrides)
     log(f"[id] members={len(idn.members)} (estimated {idn.info['membersEstimated']}, requested {p.members}) "
         f"tracklets={idn.info['tracklets']} excluded={len(idn.info['excluded'])} leftover={len(idn.info['leftover'])}")
@@ -173,6 +191,7 @@ def finish(p: Params, clip: Path, meta: dict, raw: dict, t_all: float) -> dict:
 
     # stage 6
     series = motion.build_series(idn.frames, times, member_ids, fps, W, H)
+    log("[stage] judgements")
     audio_block, beat_src, _ = stage_audio(p, clip, meta, p.force)
     beat_source = "audio"
     if audio_block is None:

@@ -226,6 +226,7 @@ def run_pose(
     """Detect people on every sampled frame. Returns the `poses.raw.json` payload (no tracklets yet)."""
     w, h = meta["width"], meta["height"]
     times = ingest.sample_times(start, end, fps)
+    log(f"[stage] model-load RTMO-{model}")
     det = PoseDetector(model=model, device=device, score_thr=score_thr)
     band = None
     if quality == "high":

@@ -143,7 +143,14 @@ def main(argv: list[str] | None = None) -> int:
     cb.add_argument("clip_id", nargs="+")
     cb.add_argument("--out", type=Path, help="write the markdown table here")
     args = ap.parse_args(argv)
+    try:
+        return _dispatch(args)
+    except ValueError as exc:  # clear one-line failures (no beat grid, bad ids.json, ...) instead of a traceback
+        print(f"[error] {exc}", file=sys.stderr)
+        return 2
 
+
+def _dispatch(args) -> int:
     if args.cmd == "video":
         from .pipeline import Params, run_video
 

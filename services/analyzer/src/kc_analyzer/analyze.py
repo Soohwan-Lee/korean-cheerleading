@@ -254,6 +254,8 @@ def _analyze_once(
     for the calibration report.
     """
     opt = options or Options()
+    if not bpm or len(beats) < 2:
+        raise ValueError("no usable beat grid (tempo missing): pass --bpm or analyze a clip with music")
     fps = series.fps
     T = series.T
     dt = 1.0 / fps
