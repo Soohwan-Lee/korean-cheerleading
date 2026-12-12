@@ -2,6 +2,11 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-12 · S0c · orchestrator — pause (usage limit)
+- Corpus list saved: `corpus.md`, `corpus-candidates.tsv` (68 candidates, top 15 + tutorials).
+- Agents **web-rebuild** (S1+S3) and **analyzer** (S2) were still running when the orchestrator hit its usage limit; check `git log` and their own LOG entries for how far they got. Uncommitted work may exist in `apps/studio-web`, `packages/shared-domain`, `services/analyzer` — inspect with `git status` before continuing.
+- Next after S1–S3: S4 download top corpus + batch `kc-analyze`, S5 generation v3 (beat-synced, realistic humanoid), S6 README with mermaid diagrams.
+
 ## 2026-12-12 · S0b · orchestrator — dispatch
 - Research done → `stack-2026.md` (RTMO via rtmlib, trackers BoT-SORT + offline stitching + ids.json, Beat This!, homography; avoid AGPL YOLO/boxmot as defaults) and the full-length reference section in `reference-aidol.md`.
 - Dispatched in parallel (Sonnet 5.5, high): **web-rebuild** (S1 contract types + S3 Next.js app in `apps/studio-web`, `packages/shared-domain/src/analysis-v3.ts`) and **analyzer** (S2 `services/analyzer`, CLI `kc-analyze`). Sample-list research pending → `/private/tmp/.../scratchpad/cheer-samples.tsv` (will be copied into `docs/rebuild/corpus.md`).
