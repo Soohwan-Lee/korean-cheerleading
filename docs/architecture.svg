@@ -1,88 +1,80 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 460" width="1000" height="460" role="img" aria-label="Closed-Loop Dual-Track Architecture: KC-Eval and KC-Gen">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 510" width="1040" height="510" role="img" aria-label="KC Studio Closed-Loop Architecture">
   <defs>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#284d41"/>
+    </marker>
+    <marker id="arrow-rust" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#91451d"/>
+    </marker>
     <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
-    </marker>
-    <marker id="arrow-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#be123c"/>
-    </marker>
-    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#54645e"/>
     </marker>
   </defs>
 
-  <!-- Canvas Card -->
-  <rect x="1" y="1" width="998" height="458" rx="14" fill="#ffffff" stroke="#e2e8f0" stroke-width="1.5"/>
+  <!-- Warm Paper Canvas -->
+  <rect x="1" y="1" width="1038" height="508" rx="14" fill="#fcfcf5" stroke="#d9ddd0" stroke-width="1.5"/>
 
-  <!-- Shared Domain Top Banner -->
-  <rect x="24" y="20" width="952" height="58" rx="10" fill="#0f172a"/>
-  <text x="44" y="44" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="700" fill="#f8fafc">SHARED CHEERLEADING DOMAIN ONTOLOGY  (packages/shared-domain)</text>
-  <text x="44" y="64" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" fill="#cbd5e1">Lower Loops (3-4)  x  Upper Poses (45deg/90deg + Snap)  x  Symmetry (Unison | Mirror-LR | Canon | Level)  x  8-Count Grid</text>
+  <!-- Shared Cheerleading Domain Ontology Banner -->
+  <rect x="24" y="20" width="992" height="68" rx="10" fill="#13282e"/>
+  <rect x="38" y="34" width="14" height="14" rx="2" fill="#d7e888"/>
+  <text x="62" y="46" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="700" fill="#f4f6df">SHARED CHEERLEADING MOTION DSL  (packages/shared-domain · Implemented)</text>
+  <text x="38" y="70" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" fill="#d7e888">10 Upper Poses (POSE_ARM_ANGLES + Snap Ease-Out)  x  7 Footwork Steps  x  5 Role Patterns  x  5 Formations + Optimal Slots  x  v1/v2 Sessions</text>
 
-  <!-- Connector arrows down from Shared Domain -->
-  <line x1="256" y1="78" x2="256" y2="100" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow-slate)"/>
-  <line x1="744" y1="78" x2="744" y2="100" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow-slate)"/>
+  <!-- Connectors down -->
+  <line x1="274" y1="88" x2="274" y2="114" stroke="#284d41" stroke-width="1.8" marker-end="url(#arrow-teal)"/>
+  <line x1="766" y1="88" x2="766" y2="114" stroke="#91451d" stroke-width="1.8" marker-end="url(#arrow-rust)"/>
 
-  <!-- Track A Panel (Left) -->
-  <rect x="24" y="104" width="464" height="278" rx="12" fill="#fff1f2" stroke="#fecdd3" stroke-width="1.5"/>
-  <text x="42" y="130" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="700" fill="#9f1239">TRACK A · KC-Eval (Any-Video Practice Coaching)</text>
+  <!-- Track B Panel (Left - Creation) -->
+  <rect x="24" y="118" width="484" height="248" rx="12" fill="#f3f6ea" stroke="#c3d1b7" stroke-width="1.5"/>
+  <text x="42" y="144" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="700" fill="#284d41">TRACK B · KC-Gen (Multi-Bar Co-Creation · Implemented)</text>
 
-  <!-- Track A Box 1 -->
-  <rect x="42" y="144" width="428" height="48" rx="8" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
-  <text x="56" y="164" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">1. Any Monocular Video + Audio Grid</text>
-  <text x="56" y="182" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Rehearsal / Stage / Online clips · Beat This! + All-In-One</text>
+  <rect x="42" y="158" width="448" height="48" rx="8" fill="#ffffff" stroke="#c8d3be" stroke-width="1.2"/>
+  <text x="56" y="178" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" fill="#182c31">1. Macro Planner &amp; Presets (generateRoutine)</text>
+  <text x="56" y="196" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">ELKA 5-Front / Wave Showcase / Standard 32 · Chorus Motif Lock (M1)</text>
 
-  <line x1="256" y1="192" x2="256" y2="206" stroke="#be123c" stroke-width="1.4" marker-end="url(#arrow-crimson)"/>
+  <line x1="266" y1="206" x2="266" y2="220" stroke="#284d41" stroke-width="1.4" marker-end="url(#arrow-teal)"/>
 
-  <!-- Track A Box 2 -->
-  <rect x="42" y="208" width="428" height="48" rx="8" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
-  <text x="56" y="228" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">2. 2-Tier Pose &amp; Floor (services/cv-extractor)</text>
-  <text x="56" y="246" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Tier A: Multi-HMR / GVHMR + SAM 2  |  Tier B: RTMPose + Homography</text>
+  <rect x="42" y="222" width="448" height="48" rx="8" fill="#ffffff" stroke="#c8d3be" stroke-width="1.2"/>
+  <text x="56" y="242" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" fill="#182c31">2. Factorized Sequencer &amp; Locks (regenerateRoutineBar)</text>
+  <text x="56" y="260" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">8 Set-Phrases x 6 Lower Loops · Count/Pattern/Formation Locks + Motif Sync</text>
 
-  <line x1="256" y1="256" x2="256" y2="270" stroke="#be123c" stroke-width="1.4" marker-end="url(#arrow-crimson)"/>
+  <line x1="266" y1="270" x2="266" y2="284" stroke="#284d41" stroke-width="1.4" marker-end="url(#arrow-teal)"/>
 
-  <!-- Track A Box 3 -->
-  <rect x="42" y="272" width="428" height="48" rx="8" fill="#ffffff" stroke="#fda4af" stroke-width="1.2"/>
-  <text x="56" y="292" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">3. Role-Graph Sync &amp; Formation (packages/kc-eval)</text>
-  <text x="56" y="310" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Mirror-LR / Canon transform · Hold Error (deg) vs. Snap (ms)</text>
+  <rect x="42" y="286" width="448" height="62" rx="8" fill="#284d41"/>
+  <text x="266" y="310" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" fill="#d7e888">3. Feasibility Audit &amp; 32-Count Club Sheet Export</text>
+  <text x="266" y="332" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#f4f6df">Speed &amp; Collision Check · Sightline Check · Canon Tail Carry · Markdown Sheet</text>
 
-  <line x1="256" y1="320" x2="256" y2="334" stroke="#be123c" stroke-width="1.4" marker-end="url(#arrow-crimson)"/>
+  <!-- Track A Panel (Right - Coaching) -->
+  <rect x="532" y="118" width="484" height="248" rx="12" fill="#fbf3ee" stroke="#e4c2b0" stroke-width="1.5"/>
+  <text x="550" y="144" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="700" fill="#91451d">TRACK A · KC-Eval (Beyond-SyncUp Coaching · Implemented)</text>
 
-  <!-- Track A Box 4 -->
-  <rect x="42" y="336" width="428" height="36" rx="8" fill="#9f1239"/>
-  <text x="256" y="358" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" font-weight="600" fill="#ffffff">Grounded Drill Cards · Top-Down Minimap · Ghost &amp; Mirror</text>
+  <rect x="550" y="158" width="448" height="48" rx="8" fill="#ffffff" stroke="#e4c2b0" stroke-width="1.2"/>
+  <text x="564" y="178" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" fill="#182c31">1. Role-Normalized Reference &amp; Consensus Scoring</text>
+  <text x="564" y="196" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">Unison · Mirror-LR · Alternating · Level · Cross-Bar Canon Tails</text>
 
-  <!-- Track B Panel (Right) -->
-  <rect x="512" y="104" width="464" height="278" rx="12" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.5"/>
-  <text x="530" y="130" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13.5" font-weight="700" fill="#1e40af">TRACK B · KC-Gen (Neuro-Symbolic Co-Creation)</text>
+  <line x1="774" y1="206" x2="774" y2="220" stroke="#91451d" stroke-width="1.4" marker-end="url(#arrow-rust)"/>
 
-  <!-- Track B Box 1 -->
-  <rect x="530" y="144" width="428" height="48" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
-  <text x="544" y="164" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">Stage 0 · Video-Bootstrapped Primitive Library</text>
-  <text x="544" y="182" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Zero-mocap GVHMR extraction -&gt; snap curves &amp; motion graph</text>
+  <rect x="550" y="222" width="448" height="48" rx="8" fill="#ffffff" stroke="#e4c2b0" stroke-width="1.2"/>
+  <text x="564" y="242" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" fill="#182c31">2. Wave 3-Factor &amp; Formation Arrival Separation</text>
+  <text x="564" y="260" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">Order vs. Interval vs. Global Delay · Transition Path vs. Arrival Error</text>
 
-  <line x1="744" y1="192" x2="744" y2="206" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#arrow-blue)"/>
+  <line x1="774" y1="270" x2="774" y2="284" stroke="#91451d" stroke-width="1.4" marker-end="url(#arrow-rust)"/>
 
-  <!-- Track B Box 2 -->
-  <rect x="530" y="208" width="428" height="48" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
-  <text x="544" y="228" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">Stage 1 · Music-Structure &amp; Motif Macro Planner</text>
-  <text x="544" y="246" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Beat This! + All-In-One -&gt; energy, symmetry &amp; Chorus motifs</text>
+  <rect x="550" y="286" width="448" height="62" rx="8" fill="#91451d"/>
+  <text x="774" y="310" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" fill="#fff9ed">3. Abstention · Leader Override · Retry Diff · Drill Cards</text>
+  <text x="774" y="332" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#fdebe0">Safe Occlusion Hold · Zero False Alarms · Attempt 1 vs. 2 Progress</text>
 
-  <line x1="744" y1="256" x2="744" y2="270" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#arrow-blue)"/>
+  <!-- Interactive Studio Banner -->
+  <rect x="24" y="382" width="664" height="106" rx="10" fill="#13282e"/>
+  <text x="42" y="408" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#d7e888">INTERACTIVE STUDIO  (apps/studio-web · Implemented on :4173)</text>
+  <text x="42" y="432" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" fill="#f4f6df">• 60fps Snap-Curve Audience View + Ghost Targets + Top-Down 8m×4m Minimap</text>
+  <text x="42" y="452" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" fill="#f4f6df">• 32-Count Sync Strip Heatmap · Direct 5-Track Cue Editor · Web Audio Metronome</text>
+  <text x="42" y="472" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" fill="#cbd5e1">• Video-to-Beat Sync + Portable v1/v2 JSON Session Persistence</text>
 
-  <!-- Track B Box 3 -->
-  <rect x="530" y="272" width="428" height="48" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
-  <text x="544" y="292" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#0f172a">Stage 2 · Factorized Sequencer &amp; Constraint Solver</text>
-  <text x="544" y="310" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">Lower x Upper x Hungarian Paths · Stamina &amp; Freshman solver</text>
-
-  <line x1="744" y1="320" x2="744" y2="334" stroke="#1d4ed8" stroke-width="1.4" marker-end="url(#arrow-blue)"/>
-
-  <!-- Track B Box 4 -->
-  <rect x="530" y="336" width="428" height="36" rx="8" fill="#1e40af"/>
-  <text x="744" y="358" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" font-weight="600" fill="#ffffff">5-Track Orthogonal UI · 3D 3-POV Squad · 8-Count Club Sheet</text>
-
-  <!-- Bidirectional Closed-Loop Flywheel Footer -->
-  <rect x="24" y="396" width="952" height="44" rx="9" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
-  <text x="500" y="415" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" fill="#0f172a">CLOSED-LOOP FLYWHEEL  (apps/studio-web · Create -&gt; Teach -&gt; Practice)</text>
-  <text x="500" y="432" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#475569">KC-Eval extracts club snap curves &amp; validates readability  &lt;---&gt;  KC-Gen exports target role graphs &amp; error benchmarks</text>
+  <!-- Offline / Research Roadmap Box (Dashed Boundary) -->
+  <rect x="704" y="382" width="312" height="106" rx="10" fill="#f1f1e8" stroke="#54645e" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="720" y="408" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12.5" font-weight="700" fill="#182c31">OFFLINE &amp; RESEARCH ROADMAP</text>
+  <text x="720" y="431" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">• services/cv-extractor: MediaPipe CLI</text>
+  <text x="720" y="449" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">  → 2026 Tier A/B (YOLO11/Multi-HMR)</text>
+  <text x="720" y="469" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">• services/audio-analyzer (Beat This!)</text>
 </svg>
