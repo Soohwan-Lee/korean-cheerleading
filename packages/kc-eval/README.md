@@ -1,26 +1,19 @@
-# `packages/kc-eval` (Track A — Any-Video Synchronization & Formation Evaluation)
+# `packages/kc-eval`
 
-Core evaluation engine turning `PoseTrackResult` + `AudioAnalysisResult` (from any monocular rehearsal, stage camcorder, handheld, or online video) into symmetry-aware synchronization diagnostics, formation geometry metrics, and biomechanics-grounded coaching drills.
+Track A evaluates one eight-count phrase from a member-major grid of observations. Each cell accepts a canonical upper-pose token and a signed timing offset in milliseconds relative to that member's beat. Rows may contain fewer than eight cells. Use `null` for missing interior cells or an entirely unobserved member.
 
-> **Status:** Scaffolding only (no implementation code committed yet).
+`evaluateObservations(grid, { reference, pattern, timingToleranceMs })` supports two sources of pose targets.
 
-## Responsibilities
+- **Reference** expands a shared-domain `Bar` and compares each observation with the corresponding member's cue. The rows follow `reference.members` order and the reference supplies the pattern.
+- **Consensus** uses the declared Unison, Mirror-LR or Canon pattern. It aligns the observations to the source count, normalizes mirrored roles, and requires at least two observations that agree and a strict majority. The resulting score describes agreement with the observed group. Canon counts before a member enters have no target.
 
-1. **Role- & Symmetry-Aware Synchronization (`symmetry-sync`):**
-   - Applies formation role graphs (`Unison`, `Mirror-LR`, `Canon`, `Level`) per 8-count bar before computing inter-dancer pose deviations so intentional symmetry is never penalized.
-2. **Hold vs. Snap Decomposition (`hold-snap`):**
-   - **Hold Angular Error:** Measures upper-arm angular deviation (`°`) and hold stability at beat peaks against canonical targets (`45°`, `90°`, `180°`) or team median.
-   - **Snap Onset Latency:** Measures transition angular-velocity peak offsets (`ms`) across members to capture crispness and simultaneous snap timing.
-3. **Top-Down Formation Geometry (`formation-eval`):**
-   - Evaluates row/column spacing uniformity (`cm`), line/diagonal/V-shape straightness (perpendicular RMSE), left-right positional balance, sightline inversion, and inter-dancer transition clearance.
-4. **Grounded Drill Card Generator (`drill-cards`):**
-   - Aggregates worst-performing `(bar, member/wing, metric)` clusters into actionable senior-style coaching prescriptions strictly grounded in verified numeric measurements (with deterministic offline template fallback and optional structured LLM phrasing).
+Timing compares the supplied offset with zero. Negative offsets are early and positive offsets are late. The default tolerance is ±100 ms, inclusive. Each cell reports pose and timing evidence independently, and the summary counts the assessed cells for each measure. Korean feedback points to the member and performed count and gives a practice cue for an observed mismatch or timing deviation.
 
-## Planned Structure
+Run the synthetic tests from the repository root with `node --experimental-strip-types --test packages/kc-eval/test/evaluate.test.ts`.
 
-```text
-packages/kc-eval/
-├── README.md
-├── src/              # Role graph, Hold/Snap engine, formation geometry, drill cards
-└── tests/            # Synthetic error-injection & symmetry-invariance unit tests
-```
+## Planned video evaluation
+
+- Extract pose tracks and align snap timing with audio beat estimates.
+- Measure hold angles and transition speed from joint trajectories.
+- Assess formation spacing, line straightness, and transition clearance on a calibrated ground plane.
+- Combine verified measurements across bars into coaching drills.
