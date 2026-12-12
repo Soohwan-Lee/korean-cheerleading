@@ -1,3 +1,4 @@
+import { AnalyzeLauncher } from '@/components/analyze/AnalyzePanel';
 import { LibraryCard } from '@/components/LibraryCard';
 import { readLibrary } from '@/lib/server/media';
 
@@ -19,6 +20,8 @@ export default async function LibraryPage() {
         <div className="hidden text-right text-[12px] text-faint md:block">{onlyDemo ? '내 영상 없음 · 데모만 표시' : `${entries.length}개 영상`}</div>
       </div>
 
+      <AnalyzeLauncher />
+
       <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-5">
         {entries.map((entry) => (
           <LibraryCard key={entry.clipId} entry={entry} />
@@ -27,7 +30,7 @@ export default async function LibraryPage() {
       </div>
       {!onlyDemo && (
         <p className="mt-10 text-[12.5px] text-faint">
-          새 영상은 터미널에서 <code className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[12px] text-muted">uv run kc-analyze &lt;video.mp4&gt;</code> (분석 CLI)로 분석하면 이 목록에 자동으로 추가됩니다.{' '}
+          위의 <b className="text-muted">영상 분석하기</b> 대신 터미널에서 <code className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[12px] text-muted">uv run kc-analyze video &lt;video.mp4&gt;</code> (분석 CLI)로 분석해도 이 목록에 자동으로 추가됩니다.{' '}
           <a href={DOCS} target="_blank" rel="noreferrer" className="text-accent hover:underline">문서</a>
         </p>
       )}
@@ -44,8 +47,8 @@ function HowTo() {
         <ol className="mt-5 space-y-4 text-[13.5px] leading-relaxed text-muted">
           <Step n={1}>연습 영상(mp4)을 준비합니다. 삼각대 연습 영상, 무대 촬영본, 유튜브 클립 모두 가능합니다.</Step>
           <Step n={2}>
-            터미널에서 <b className="text-fg">분석 CLI</b>로 영상을 분석합니다.
-            <code className="mt-2 block rounded-lg border border-line bg-bg px-3 py-2 font-mono text-[12.5px] text-[#c9ccff]">uv run kc-analyze &lt;video.mp4&gt;</code>
+            위의 <b className="text-fg">영상 분석하기</b> 버튼으로 영상을 올립니다. 터미널을 쓰려면 <b className="text-fg">분석 CLI</b>로도 됩니다.
+            <code className="mt-2 block rounded-lg border border-line bg-bg px-3 py-2 font-mono text-[12.5px] text-[#c9ccff]">uv run kc-analyze video &lt;video.mp4&gt;</code>
           </Step>
           <Step n={3}>
             결과는 <code className="font-mono text-[12.5px] text-fg">~/Desktop/KC-local/library/</code> 에 저장되고 이 화면에 자동으로 나타납니다.
