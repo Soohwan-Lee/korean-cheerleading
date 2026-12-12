@@ -2,6 +2,11 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-13 · S4a · orchestrator — corpus downloaded, agents resumed
+- Agents web-rebuild and analyzer hit their usage limit (S1 committed as 7131af7; S2/S3 partial, uncommitted) and were resumed with state notes.
+- Downloaded 20 corpus clips (1080p, 1.5 GB) to `~/Desktop/KC-local/corpus/` + `manifest.json` (15 performances, 5 tutorials). 질풍가도 × 5 schools: 85lm83M1ydM (UNIST), C9er8zlV03g (충북), FscW1mPRiso (중앙), UJlXXOm4xeg (성균관), awuoiKzjS80 (이화). Caveat: id `-a1BDL2Jjsw` starts with a dash.
+- Requested `kc-analyze batch <manifest>` from the analyzer agent.
+
 ## 2026-12-12 · S0c · orchestrator — pause (usage limit)
 - Corpus list saved: `corpus.md`, `corpus-candidates.tsv` (68 candidates, top 15 + tutorials).
 - Agents **web-rebuild** (S1+S3) and **analyzer** (S2) were still running when the orchestrator hit its usage limit; check `git log` and their own LOG entries for how far they got. Uncommitted work may exist in `apps/studio-web`, `packages/shared-domain`, `services/analyzer` — inspect with `git status` before continuing.
