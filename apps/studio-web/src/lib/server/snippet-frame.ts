@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, rename, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { libraryDir, mediaRoot } from '@/lib/server/media';
+import { clipDir, isValidClipId, mediaRoot } from '@/lib/server/media';
 
 /**
  * A cropped still of one member from the source video, for the snippet review page.
@@ -11,15 +11,8 @@ import { libraryDir, mediaRoot } from '@/lib/server/media';
 
 const SIZE = 288;
 const MEMBER_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-// Unlike the shared `isValidClipId`, this accepts ids that start with `-` or `_` (YouTube ids do). That is safe
-// here because the clip only ever becomes a directory name below the library root, never a command-line option.
-const CLIP_ID = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
-
 function reviewClipDir(clipId: string): string | null {
-  if (!CLIP_ID.test(clipId) || clipId.includes('..')) return null;
-  const root = path.resolve(libraryDir());
-  const dir = path.resolve(root, clipId);
-  return path.dirname(dir) === root ? dir : null;
+  return isValidClipId(clipId) ? clipDir(clipId) : null;
 }
 
 const VIDEO_NAMES = ['video.mp4', 'video.mov', 'video.webm', 'video.mkv', 'video.m4v'];

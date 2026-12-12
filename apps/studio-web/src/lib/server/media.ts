@@ -25,9 +25,11 @@ export function libraryDir(): string {
   return path.join(mediaRoot(), 'library');
 }
 
-const CLIP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+// YouTube ids may start with `-` or `_`. That is safe because a clip id only ever becomes a directory name below the
+// library root; code that hands it to a command line must still pass it as `--flag=value` or after `--`.
+const CLIP_ID = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 
-/** True for ids that cannot escape the library directory. */
+/** True for ids that cannot escape the library directory (no `..`, separators, NUL, or leading dot). */
 export function isValidClipId(clipId: string): boolean {
   return CLIP_ID.test(clipId) && !clipId.includes('..');
 }
