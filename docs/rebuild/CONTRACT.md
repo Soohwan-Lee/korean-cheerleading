@@ -107,3 +107,38 @@ The analyzer re-applies `ids.json` and recomputes judgements without re-running 
 ~/Desktop/KC-local/library/index.json   # [{ clipId, title, school, song, duration, members, total }]
 ```
 `KC_MEDIA_ROOT` env var overrides `~/Desktop/KC-local`.
+
+---
+
+# Data contract: `kc-motion-lib-v1` (real-motion library for generation)
+
+Produced by `kc-analyze motionlib` (A8) from analyzed corpus clips; consumed by `packages/kc-gen` + `/create` (W3). File: `$KC_MEDIA_ROOT/motion-library.json` (local only — derived from club videos; never commit). A tiny synthetic fixture for tests lives at `packages/shared-domain/test/fixtures/motion-lib.min.json`.
+
+Normalization: COCO-17 keypoints, root = hip midpoint at (0,0), y **up**, unit = torso length (shoulder-mid ↔ hip-mid) = 1.0, facing the audience (viewer-left = performer's right, as in video). Each snippet is resampled to a fixed **`stepsPerBeat` = 12** grid, so it can be time-warped onto any BPM by placing beat k at the song's beat k.
+
+```jsonc
+{
+  "schema": "kc-motion-lib-v1",
+  "createdAt": "2026-12-13T00:00:00Z",
+  "stepsPerBeat": 12,
+  "sources": [ { "clipId": "UJlXXOm4xeg", "title": "성균관대 킹고 — 질풍가도", "bpm": 158.2 } ],
+  "moves": [
+    { "id": "dagger-hold",                    // stable slug
+      "label": "대거",                         // Korean display name (16-pose vocabulary when matched, else "동작 7")
+      "pose": "dagger",                       // RoutinePose id when matched, else null
+      "kind": "hold",                         // "hold" (snap→hold on a count) | "phrase" (8-count) | "step" (footwork) | "transition"
+      "beats": 1,                             // length in beats (1 for count moves, 8 for phrases)
+      "mirrorOf": "dagger-hold-m",            // id of the L↔R mirrored move, or null
+      "snippets": [
+        { "id": "UJlXXOm4xeg:m2:41.33",
+          "clipId": "UJlXXOm4xeg", "member": "m2", "t0": 41.33, "t1": 41.71,
+          "quality": 0.86,                    // 0..1 (confidence, smoothness, agreement with other members)
+          "snapAt": 0.25,                     // fraction of the snippet where the snap lands (0..1), null for steps
+          "kp": [ [[0.0, 1.0, 0.95]] ]        // (beats*stepsPerBeat + 1) frames × 17 × [x, y, conf]
+        } ] }
+  ],
+  "transitions": [ { "from": "dagger-hold", "to": "clasp-hold", "count": 117 } ]   // observed n-gram counts
+}
+```
+
+Rules: no NaN; low-confidence joints are interpolated and their conf kept low (renderer may fade them); at most ~40 best snippets per move to keep the file < 20 MB.
