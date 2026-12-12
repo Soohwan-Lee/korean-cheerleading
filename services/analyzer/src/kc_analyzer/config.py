@@ -42,7 +42,7 @@ MIRROR_SWAP = {"lArm": "rArm", "rArm": "lArm", "lLeg": "rLeg", "rLeg": "lLeg"}
 THRESHOLDS = {
     "arm": [10, 20, 30],
     "leg": [5, 10, 15],
-    "timing": [0.08, 0.16, 0.24],
+    "timing": [0.03, 0.06, 0.10],  # s from the nearest beat; random phases score ~40 (GOOD), see timing.py
     "position": [0.15, 0.30, 0.45],
 }
 GRADE_POINTS = {"PERFECT": 100.0, "GREAT": 80.0, "GOOD": 50.0, "MISS": 0.0}

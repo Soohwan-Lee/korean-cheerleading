@@ -34,6 +34,27 @@ def _add_video(sub) -> None:
     v.add_argument("--copy", action="store_true", help="copy the video instead of symlinking")
 
 
+def _nulltest(clip_id: str) -> None:
+    """Score the clip's stop points against the true grid and deliberately wrong ones (see timing.py)."""
+    import numpy as np
+
+    from .config import media_root
+    from .timing import format_null_test, null_test
+
+    an = json.loads((library_dir(clip_id) / "analysis.json").read_text())
+    if not str(an["pipeline"].get("beats", "")).startswith("beat_this") and an["pipeline"].get("beats") != "manual":
+        print(f"[nulltest] {clip_id}: beats are {an['pipeline'].get('beats')} (not from audio), nothing to validate")
+        return
+    t = np.array([s["t"] for s in an["events"]["stopPoints"]])
+    res = null_test(t, np.array(an["audio"]["beats"]))
+    text = format_null_test(res, f"{clip_id} ({an['audio']['bpm']} BPM, {len(t)} stops)")
+    out = media_root() / "debug" / clip_id
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "nulltest.md").write_text(text + "\n")
+    (out / "nulltest.json").write_text(json.dumps(res, indent=1, default=float))
+    print(text)
+
+
 def _batch(args) -> int:
     """Resumable corpus run: skips clips that already have analysis.json (unless --force),
     continues after failures, prints + writes a summary table."""
@@ -113,6 +134,8 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("clip_id")
     d.add_argument("--times", type=float, nargs="*")
     d.add_argument("-n", type=int, default=6)
+    nt = sub.add_parser("nulltest", help="timing validity: true beat grid vs shifted / wrong-tempo grids -> debug/<clipId>/nulltest.{md,json}")
+    nt.add_argument("clip_id", nargs="+")
     args = ap.parse_args(argv)
 
     if args.cmd == "video":
@@ -157,6 +180,10 @@ def main(argv: list[str] | None = None) -> int:
         paths = debug.render_debug(clip / "video.mp4", an, out, times=args.times, n=args.n)
         sheet = debug.contact_sheet(paths, out / "sheet.jpg")
         print("\n".join(str(p) for p in paths) + f"\nsheet: {sheet}")
+        _nulltest(args.clip_id)
+    elif args.cmd == "nulltest":
+        for cid in args.clip_id:
+            _nulltest(cid)
     return 0
 
 

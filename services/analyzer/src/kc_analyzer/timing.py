@@ -1,0 +1,152 @@
+"""Timing validity: beat-lock statistics, offset calibration and the grid null test.
+
+Why this exists: stop-point errors were once graded against the nearest *half-beat* with 0.08/0.16/0.24 s
+thresholds. At ~160 BPM the half-beat period is 0.19 s, so the largest possible error is 0.095 s and an
+unrelated grid still scored ~96. The fix has three parts:
+
+1. Stops are measured against the nearest *beat* (real stops are phase-locked at beat rate; their
+   half-beat lock is ~0, see LOG.md S2c) with thresholds that make random phases score GOOD/MISS.
+2. A Rayleigh test on the stop phases decides whether the grid explains the motion at all. If not, timing
+   is not graded (null) instead of silently scoring high.
+3. A constant clip-level offset (camera / audio latency, detector lag) is estimated as the circular mean
+   phase and removed *only when the lock is significant*; it is reported so a human can see it.
+   A pure constant shift of the grid is therefore indistinguishable from latency and is *not* penalised
+   in the grade; it is exposed as `offsetSec` (and `rawAlignment`) instead.
+
+Tempo errors are not absorbable by an offset, so `null_test` (grid x1.06 / x0.94, or a different tempo)
+collapses the resultant length R and the calibrated score.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from .config import GRADE_POINTS, THRESHOLDS
+
+LOCK_P = 0.01        # Rayleigh p-value needed to grade timing
+LOCK_MIN_R = 0.10    # and a minimum mean resultant length
+MIN_STOPS = 30       # fewer stops than this cannot establish a lock
+
+
+def _local_period(beats: np.ndarray, i: np.ndarray) -> np.ndarray:
+    return beats[i + 1] - beats[i]
+
+
+def beat_phase(t: np.ndarray, beats: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Phase in [0,1) of each time `t` inside its beat interval, and that interval's length (s)."""
+    t = np.asarray(t, float)
+    i = np.clip(np.searchsorted(beats, t) - 1, 0, len(beats) - 2)
+    per = _local_period(beats, i)
+    return ((t - beats[i]) / per) % 1.0, per
+
+
+def rayleigh(phase: np.ndarray) -> dict:
+    """Mean resultant length R, mean phase (cycles, -0.5..0.5), Z = nR^2 and Mardia's small-n p-value."""
+    n = int(len(phase))
+    if n == 0:
+        return {"n": 0, "R": 0.0, "mu": 0.0, "Z": 0.0, "p": 1.0}
+    z = np.exp(2j * np.pi * np.asarray(phase)).mean()
+    R = float(abs(z))
+    Rn = n * R
+    Z = n * R * R
+    p = math.exp(math.sqrt(1 + 4 * n + 4 * (n * n - Rn * Rn)) - (1 + 2 * n)) if n < 50 else math.exp(-Z)
+    return {"n": n, "R": R, "mu": float(np.angle(z) / (2 * np.pi)), "Z": float(Z), "p": float(min(max(p, 0.0), 1.0))}
+
+
+def lock_stats(t: np.ndarray, beats: np.ndarray) -> dict:
+    """Beat-lock of a set of stop times: R, offset (s, +: stops land after the beat), Rayleigh Z/p, ok flag."""
+    t = np.asarray(t, float)
+    t = t[(t > beats[0]) & (t < beats[-1])]
+    if len(t) == 0 or len(beats) < 3:
+        return {"n": 0, "R": 0.0, "offsetSec": 0.0, "Z": 0.0, "p": 1.0, "ok": False, "periodSec": float("nan")}
+    ph, per = beat_phase(t, beats)
+    r = rayleigh(ph)
+    period = float(np.median(per))
+    return {"n": r["n"], "R": r["R"], "offsetSec": r["mu"] * period, "Z": r["Z"], "p": r["p"], "periodSec": period,
+            "ok": bool(r["n"] >= MIN_STOPS and r["p"] < LOCK_P and r["R"] >= LOCK_MIN_R)}
+
+
+def signed_errors(t: np.ndarray, beats: np.ndarray, offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """Signed error (s) of each time to its nearest beat, after removing `offset`; and the nearest beat index."""
+    t = np.asarray(t, float)
+    ph, per = beat_phase(t, beats)
+    i = np.clip(np.searchsorted(beats, t) - 1, 0, len(beats) - 2)
+    x = ph - offset / per                            # beats after beat i, minus the clip offset
+    k = np.floor(x + 0.5)
+    return (x - k) * per, np.clip(i + k.astype(int), 0, len(beats) - 1)
+
+
+def points_for(err: float | np.ndarray, kind: str = "timing") -> np.ndarray:
+    a = np.abs(np.asarray(err, float))
+    p, g, o = THRESHOLDS[kind]
+    return np.where(a <= p, GRADE_POINTS["PERFECT"], np.where(a <= g, GRADE_POINTS["GREAT"],
+                    np.where(a <= o, GRADE_POINTS["GOOD"], GRADE_POINTS["MISS"])))
+
+
+def score_grid(t: np.ndarray, beats: np.ndarray) -> dict:
+    """What a grid is worth for these stop times: lock R/Z, offset, mean points raw and offset-calibrated."""
+    st = lock_stats(t, beats)
+    t = np.asarray(t, float)
+    t = t[(t > beats[0]) & (t < beats[-1])]
+    if len(t) == 0:
+        return {**st, "rawPoints": float("nan"), "calibPoints": float("nan")}
+    raw, _ = signed_errors(t, beats, 0.0)
+    cal, _ = signed_errors(t, beats, st["offsetSec"])
+    return {**st, "rawPoints": float(points_for(raw).mean()), "calibPoints": float(points_for(cal).mean())}
+
+
+def warp_beats(beats: np.ndarray, scale: float) -> np.ndarray:
+    """Same first beat, period multiplied by `scale` (scale>1 = slower tempo)."""
+    return beats[0] + (beats - beats[0]) * scale
+
+
+def null_test(t: np.ndarray, beats: np.ndarray, seed: int = 0, n_random: int = 50) -> dict:
+    """Score the true grid against deliberately wrong ones.
+
+    Variants: shifts of +-1/4 and 1/2 beat, tempo x0.94 / x1.06, and uniform-random stop phases (the
+    chance level). `margins` are true minus best-wrong for R and for calibrated points on the tempo
+    family (offset-absorbable shifts are reported separately as `shiftRawPointsGap`).
+    """
+    beats = np.asarray(beats, float)
+    t = np.asarray(t, float)
+    period = float(np.median(np.diff(beats)))
+    rows = {"true": score_grid(t, beats)}
+    for name, shift in (("shift+1/4", 0.25), ("shift-1/4", -0.25), ("shift+1/2", 0.5)):
+        rows[name] = score_grid(t, beats + shift * period)
+    for name, s in (("tempo x0.94", 0.94), ("tempo x1.06", 1.06)):
+        rows[name] = score_grid(t, warp_beats(beats, s))
+    rng = np.random.default_rng(seed)
+    lo, hi = float(beats[0]), float(beats[-1])
+    rnd = [score_grid(rng.uniform(lo, hi, len(t)), beats) for _ in range(n_random)]
+    rows["chance"] = {k: float(np.mean([r[k] for r in rnd])) for k in ("R", "rawPoints", "calibPoints", "Z")}
+    tempo = [rows["tempo x0.94"], rows["tempo x1.06"]]
+    shifts = [rows["shift+1/4"], rows["shift-1/4"], rows["shift+1/2"]]
+    true = rows["true"]
+    return {
+        "rows": rows,
+        "margins": {
+            "R_true_over_wrongTempo": true["R"] / max(max(r["R"] for r in tempo), 1e-9),
+            "calibPoints_true_minus_wrongTempo": true["calibPoints"] - max(r["calibPoints"] for r in tempo),
+            "calibPoints_true_minus_chance": true["calibPoints"] - rows["chance"]["calibPoints"],
+            "shiftRawPointsGap": true["rawPoints"] - max(r["rawPoints"] for r in shifts),
+            "trueOffsetSec": true["offsetSec"],
+        },
+    }
+
+
+def format_null_test(res: dict, title: str = "") -> str:
+    rows = res["rows"]
+    out = [f"null test {title}".strip(),
+           "| grid | n | R | Z | p | offset s | raw pts | calibrated pts |", "|---|---|---|---|---|---|---|---|"]
+    for k, r in rows.items():
+        if k == "chance":
+            out.append(f"| chance (random phases) | | {r['R']:.3f} | {r['Z']:.1f} | | | {r['rawPoints']:.1f} | {r['calibPoints']:.1f} |")
+        else:
+            out.append(f"| {k} | {r['n']} | {r['R']:.3f} | {r['Z']:.1f} | {r['p']:.3g} | {r['offsetSec']:+.3f} | "
+                       f"{r['rawPoints']:.1f} | {r['calibPoints']:.1f} |")
+    m = res["margins"]
+    out.append(f"margins: R true/wrong-tempo x{m['R_true_over_wrongTempo']:.1f}; calibrated pts true-wrongTempo "
+               f"{m['calibPoints_true_minus_wrongTempo']:+.1f}; true-chance {m['calibPoints_true_minus_chance']:+.1f}; "
+               f"raw pts true-bestShift {m['shiftRawPointsGap']:+.1f}")
+    return "\n".join(out)

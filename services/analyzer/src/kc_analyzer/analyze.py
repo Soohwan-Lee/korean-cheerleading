@@ -10,6 +10,7 @@ from .audio import half_beat_grid
 from .config import ARM_LIMBS, GRADES, LEG_LIMBS, LIMB_ORDER, THRESHOLDS
 from .geometry import (CONF, adiff, circ_mean, elevation, flip_angles, grade_of, grade_of_total, mean_or_none,
                        points_of, sample_circ, seg_angles, spread_grade)
+from .timing import lock_stats, signed_errors
 from .motion import (Series, detect_staggers, detect_stops, detect_transitions, torso_len)
 
 TAU_RELATED = 50.0  # deg: two members are doing "the same move" (possibly mirrored) below this
@@ -162,13 +163,18 @@ def analyze(
                 return float(sg["lag"][sg["order"].index(mid)])
         return 0.0
 
+    # Stop errors are measured against the nearest BEAT (stops are phase-locked at beat rate; their
+    # half-beat lock is ~0, see timing.py). The Rayleigh lock decides whether timing is gradable at all and
+    # the clip-level offset (latency) is removed only when the lock is significant.
+    t_adj_all = np.array([s["t"] - stagger_offset(s["member"], s["t"]) for s in stops])
+    lock = lock_stats(t_adj_all, beats) if (len(stops) and beat_source != "motion-derived") else None
+    offset = lock["offsetSec"] if (lock and lock["ok"]) else 0.0
     stop_events = []
-    for s in stops:
-        off = stagger_offset(s["member"], s["t"])
-        t_adj = s["t"] - off
-        k = int(np.argmin(np.abs(grid - t_adj)))
-        nearest = float(grid[k])
-        stop_events.append({**s, "tAdj": t_adj, "nearest": nearest, "err": t_adj - nearest, "gridIdx": k})
+    if len(stops):
+        errs, nbeat = signed_errors(t_adj_all, beats, offset)
+        for s, t_adj, e, kb in zip(stops, t_adj_all, errs, nbeat):
+            stop_events.append({**s, "tAdj": float(t_adj), "nearest": float(beats[kb]), "err": float(e), "gridIdx": 2 * int(kb)})
+    timing_gradable = bool(lock and lock["ok"])
 
     windows = []
     n_cells = len(cell_info)
@@ -313,13 +319,15 @@ def analyze(
             mo = members_out.get(m)
             if mo is None or mo["abstain"]:
                 continue
-            if beat_source == "motion-derived":
-                continue  # grid was fitted on these same stops; scoring them would be circular
+            if not timing_gradable:
+                continue  # motion-derived grid (circular) or no significant beat lock: do not grade timing
             pts = [points_of(grade_of(s["err"], "timing")) for s in lst]
             mo["timing"] = _round(np.mean(pts))
             mo["timingErrSec"] = _round(float(np.median([s["err"] for s in lst])), 3)
         if beat_source == "motion-derived":
             tags.append("timing-ungraded")
+        elif not timing_gradable:
+            tags.append("timing-no-lock")
 
         # ---- member totals
         for m, mo in members_out.items():
@@ -358,6 +366,10 @@ def analyze(
     stops_out = [{"t": _round(s["t"], 3), "member": s["member"], "limb": s["limb"], "nearestBeat": _round(s["nearest"], 3),
                   "errSec": _round(s["err"], 3)} for s in stop_events]
     events = {"stopPoints": stops_out, "waves": waves_out, "transitions": trans_out}
+    if lock is not None:
+        events["beatLock"] = {"n": lock["n"], "R": _round(lock["R"], 3), "Z": _round(lock["Z"], 1), "p": float(f"{lock['p']:.3g}"),
+                              "offsetSec": _round(lock["offsetSec"], 3), "periodSec": _round(lock["periodSec"], 3),
+                              "graded": timing_gradable}
     summary = summarize(windows, ids, counts)
     return {"windows": windows, "events": events, "summary": summary,
             "_stats": {"stopPoints": len(stop_events), "staggers": len(staggers), "transitions": len(transitions)}}

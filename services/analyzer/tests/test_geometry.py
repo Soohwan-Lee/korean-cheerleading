@@ -56,7 +56,7 @@ def test_grades_match_contract_thresholds():
     assert grade_of(10, "arm") == "PERFECT" and grade_of(10.1, "arm") == "GREAT"
     assert grade_of(30, "arm") == "GOOD" and grade_of(30.1, "arm") == "MISS"
     assert grade_of(5, "leg") == "PERFECT" and grade_of(15.5, "leg") == "MISS"
-    assert grade_of(-0.08, "timing") == "PERFECT" and grade_of(0.17, "timing") == "GOOD"
+    assert grade_of(-0.03, "timing") == "PERFECT" and grade_of(0.11, "timing") == "MISS" and grade_of(0.09, "timing") == "GOOD"
     assert grade_of(0.45, "position") == "GOOD"
     assert [points_of(g) for g in ("PERFECT", "GREAT", "GOOD", "MISS")] == [100, 80, 50, 0]
     assert grade_of(np.nan, "arm") is None
