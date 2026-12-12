@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-> **Current phase** — One eight-count prototype. The shared TypeScript contract connects a seeded constraint solver, a role-specific sheet and an evaluator for manually observed poses and timing. The phases below describe longer-term goals.
+> **Current phase** — Multi-bar prototype (`Routine` DSL, `kc-gen` set-phrase/motif/formation generator, `kc-eval` wave/formation/abstention/retry evaluator, and interactive dual-view `studio-web`). The phases below describe longer-term research &amp; automated CV/MIR goals.
 
 ## Next validation steps
 

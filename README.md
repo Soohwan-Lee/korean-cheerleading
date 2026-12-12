@@ -4,9 +4,9 @@
 
 # Korean Cheerleading Studio (`KC-Eval` · `KC-Gen`)
 
-**Draft an eight-count routine, share role-specific cues and review manually observed poses and timing.**
+**Draft multi-bar cheerleading routines with formations, waves, and motif locks, then evaluate observations with uncertainty abstention and leader intent overrides.**
 
-[![Status](https://img.shields.io/badge/status-local%20prototype-black)](#research-boundaries--status)
+[![Status](https://img.shields.io/badge/status-multi--bar%20prototype-black)](#research-boundaries--status)
 [![Tracks](https://img.shields.io/badge/tracks-KC--Eval%20%2B%20KC--Gen-black)](#two-integrated-tracks)
 [![Target](https://img.shields.io/badge/target-UIST%20%2F%20CHI-black)](#research-positioning--2026-foundations)
 [![License](https://img.shields.io/badge/license-MIT-black)](LICENSE)
@@ -39,15 +39,9 @@ npm run build
 npm run serve
 ```
 
-Open [KC Studio](http://127.0.0.1:4173). Choose a pattern and generate a phrase.
-Lock a cue, regenerate, then export the Korean Markdown sheet. Keep the pattern
-locked to preserve how cues map to members. Canon entries are one beat apart
-and the preview stops at count eight.
+Open [KC Studio](http://127.0.0.1:4173). Choose a preset (`ELKA 5인 정면`, `파도·2열 대형`, or `입문 4인 루틴`) or enter custom squad settings to generate a multi-bar routine. Use the transport controls for live audience-view skeleton preview, Web Audio metronome, and top-down 8m × 4m formation minimap playback. Lock individual upper/lower counts, pattern, formation, or Chorus motif sync before regenerating a bar, and export the full Korean Markdown sheet.
 
-Try the synthetic example or enter an observed upper-body pose and a signed
-offset in milliseconds. Switch between reference and team consensus. Missing
-observations are excluded from their respective totals. Agreement can hide a
-shared mistake. The default 100 ms tolerance and difficulty rules are provisional.
+In the coaching panel, try the labeled synthetic scenarios (global wave delay + occlusion abstention, and post-correction retry diff) or enter manual observations (pose, signed ms offset, confidence, occlusion/ID-switch abstention, and leader intent overrides). The current browser workflow operates on rule/set-phrase generation and manual or synthetic observations; automatic end-to-end video scoring and audio beat/structure extraction remain offline research work.
 
 The separate [offline video diagnostic](services/cv-extractor/README.md) samples
 eight frames at a supplied tempo and reports visible arm directions. It does
@@ -130,8 +124,8 @@ korean-cheerleading/
 
 ## Research Boundaries &amp; Status
 
-- **Implemented** — seeded phrase generation, cue locks, role expansion, Markdown export, manual comparison and synthetic integration tests.
-- **Open questions** — Can explicit roles prevent false corrections during a canon? Can new members learn the intended roles from a sheet? Neither question has been tested with clubs. Automatic end-to-end video scoring, music analysis and learned choreography generation remain future work.
+- **Implemented** — one-bar `Bar` contract + multi-bar `Routine` DSL (`unison`, `mirror`, `alternating`, `level`, `canon` with cross-bar tail carry-over and formation templates), seeded set-phrase &amp; Chorus-motif generation with feasibility audit, multi-bar Korean Markdown club sheet export, beyond-SyncUp evaluation (wave 3-factor decomposition, formation path vs. arrival checks, uncertainty abstention, leader intent overrides, and attempt-to-attempt retry diffs), live dual-view SVG stage preview + metronome, and `v1`/`v2` JSON session persistence.
+- **Open questions** — Does multi-bar set-phrase + role-sheet generation hold up with real university cheerleading leaders (UNICH/ELKA) and music tracks? Can explicit role/override/abstention boundaries prevent false corrections during waves and occlusions on real club videos? Neither question has been validated in live club studies yet. Automatic end-to-end video tracking/pose scoring (`Multi-HMR`/`PromptHMR`/`YOLO11`/`RTMPose`) and audio beat/section extraction remain future work.
 
 ---
 

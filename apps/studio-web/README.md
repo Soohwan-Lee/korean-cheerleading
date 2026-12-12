@@ -2,16 +2,15 @@
 
 Unified Next.js + TypeScript + Three.js interactive web workspace integrating **Track A (`KC-Eval`)** video coaching and **Track B (`KC-Gen`)** 5-track choreography co-creation.
 
-## One-bar prototype
+## Multi-bar prototype (current)
 
 Run `npm ci` and `npm run serve` at the repository root, then open
-`http://127.0.0.1:4173/`. The Korean-language page generates and exports an
-eight-count Markdown sheet and compares manually entered pose and timing
-observations with the sheet or with team consensus. Tap an upper-body or
-footwork cue to lock that count during regeneration. The page initially loads
-a labeled synthetic example. The rehearsal JSON saves the sheet and manually
-entered observations for use in a later session. A local video file can be
-opened for playback alongside manual annotation.
+`http://127.0.0.1:4173/`. The Korean-language workspace supports:
+
+- **Presets & multi-bar generation:** Load `ELKA 5인 정면`, `파도·2열 대형`, or `입문 4인 루틴` presets (or specify custom BPM, difficulty, bar count, seed, and members) to build multi-bar choreographies with set-phrases, Chorus motif locking, and formation transitions.
+- **Live dual-view stage preview & metronome:** Play back count by count with Web Audio metronome ticks, audience-view articulated stick-figure skeletons (with depth scaling and ghost target overlays), and a top-down 8m × 4m formation minimap showing transition paths and collision alerts.
+- **5-track per-bar editor & locks:** Switch bars along the timeline, edit pattern (`unison`, `mirror`, `alternating`, `level`, `canon` with wave direction), formation (`line`, `v-shape`, `two-rows`, `diagonal`, `diamond`), and transition counts, lock upper/lower counts, audit feasibility, and export a multi-bar Korean Markdown sheet.
+- **Beyond-SyncUp coaching & retry comparison:** Inspect synthetic scenarios or enter manual cell observations (pose, timing offset, confidence, occlusion/ID-switch abstention, and leader intent overrides), read wave 3-factor diagnoses and drill cards, snapshot Attempt 1 vs Attempt 2 changes, and save/load `v2` sessions (with backward-compatible `v1` import) alongside local video playback.
 
 ## Planned Views
 
