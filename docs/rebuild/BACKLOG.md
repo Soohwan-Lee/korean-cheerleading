@@ -20,6 +20,7 @@ Order after A3: A4 → A5 → A8 → A6 → A7.
 - [ ] A6 Auto floor improvement; `reapply --floor`. ✔ = formation score non-null on front clips, flagged as approximate.
 - [ ] A7 Batch the corpus (19 clips) in background. ✔ = summary table.
 - [x] A8 (8ca34a8) **Real-motion library** (user 2026-12-13: generation must be built from *real human coordinates*): from analyzed corpus clips, cut per-member 8-count (and per-count) keypoint snippets at hold/snap moments, normalize (root-centred, scaled by torso, mirrored variants), smooth, quality-filter (confidence, no occlusion), cluster into moves, auto-label with the 16-pose vocabulary + tutorial clips, and export `motion-library.json` (`kc-motion-lib-v1`: moves → snippets with COCO-17 sequences at fixed fps, source clip/time, bpm, quality). ✔ = library with N moves × M snippets; contact sheet of snippet silhouettes looks like real cheer moves.
+- [x] A8b (65c5314) **Lower body + real phrases** (lead 2026-12-13): `legs` class per snippet with kneel/crouch/lift gated into their own moves, mined 8-/4-count beat-aligned phrases with per-beat labels, `changes`, unison consensus and near-duplicate clustering, contact sheets v2. ✔ = counts, sheets, parseMotionLib valid, pytest green.
 
 ## Web track (agent: web-rebuild)
 
