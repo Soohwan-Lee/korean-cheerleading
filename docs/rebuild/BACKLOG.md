@@ -19,7 +19,7 @@ Order after A3: A4 → A5 → A8 → A6 → A7.
 - [x] A5 (006b6c6) ID stability across formation changes + per-window `idConfidence`. ✔ = 85lm83M1ydM debug sheets after transitions look stable; low-confidence spans listed.
 - [ ] A6 Auto floor improvement; `reapply --floor`. ✔ = formation score non-null on front clips, flagged as approximate.
 - [ ] A7 Batch the corpus (19 clips) in background. ✔ = summary table.
-- [ ] A8 **Real-motion library** (user 2026-12-13: generation must be built from *real human coordinates*): from analyzed corpus clips, cut per-member 8-count (and per-count) keypoint snippets at hold/snap moments, normalize (root-centred, scaled by torso, mirrored variants), smooth, quality-filter (confidence, no occlusion), cluster into moves, auto-label with the 16-pose vocabulary + tutorial clips, and export `motion-library.json` (`kc-motion-lib-v1`: moves → snippets with COCO-17 sequences at fixed fps, source clip/time, bpm, quality). ✔ = library with N moves × M snippets; contact sheet of snippet silhouettes looks like real cheer moves.
+- [x] A8 (8ca34a8) **Real-motion library** (user 2026-12-13: generation must be built from *real human coordinates*): from analyzed corpus clips, cut per-member 8-count (and per-count) keypoint snippets at hold/snap moments, normalize (root-centred, scaled by torso, mirrored variants), smooth, quality-filter (confidence, no occlusion), cluster into moves, auto-label with the 16-pose vocabulary + tutorial clips, and export `motion-library.json` (`kc-motion-lib-v1`: moves → snippets with COCO-17 sequences at fixed fps, source clip/time, bpm, quality). ✔ = library with N moves × M snippets; contact sheet of snippet silhouettes looks like real cheer moves.
 
 ## Web track (agent: web-rebuild)
 

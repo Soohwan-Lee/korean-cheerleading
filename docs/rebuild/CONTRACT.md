@@ -184,6 +184,13 @@ Normalization: COCO-17 keypoints, root = hip midpoint at (0,0), y **up**, unit =
 
 Rules: no NaN; low-confidence joints are interpolated and their conf kept low (renderer may fade them); at most ~40 best snippets per move to keep the file < 20 MB.
 
+Analyzer notes (A8, `kc-analyze motionlib`, `services/analyzer/src/kc_analyzer/motionlib.py`):
+- Hold moves: 1 beat, window `[beat - 0.25 p, beat + 0.75 p]`, id `<pose>-hold`, `label` = Korean name from `POSE_KINEMATICS`, snippet id `clip:member:beat` (2 decimals; the same ids the provisional web builder used, so existing `motion-curation.json` decisions keep matching).
+- Phrase moves: 2 beats (start counts 1,3,5,7) and 4 beats (start counts 1,5), `pose: null`, id `phrase<N>-<pose>_<pose>...`, `label` = poses joined by " → ", snippet id `clip:member:beat+Nb`, `snapAt` = snap of the first beat. A phrase is built only when every beat of it passes the 1-beat label/quality/identity filters; moves need >= 3 snippets from >= 2 distinct members. Beat periods inside a phrase must agree within 25 %.
+- Trust filters (new vs the provisional builder): person-frames with `idConfidence < 0.5` are treated as missing; windows overlapping `events.idUncertain` or a window tagged `id-uncertain` are dropped; members with a `confirmed` `events.roleExempt` are skipped. Only clips with a measured beat grid are mined; a re-encode of the same video file is deduped (the longer analysed span wins; e.g. `85lm-30fps`).
+- `transitions` count consecutive 1-beat hold labels per member (only between moves present in the library).
+- Curation (`kc-motion-curation-v1`) is applied at build time with the semantics above; a present-but-invalid file aborts with `[error]` (exit 2). `approved` snippets bypass the label-distance and leave-one-out filters only: identity, quality and geometry filters still apply to them (the report lists how many approved snippets those dropped).
+
 # Data contract: `kc-motion-curation-v1` (human review of motion snippets)
 
 Written by the web review page (`/create/library`, W3c) via `GET/PUT /api/motion-curation`. File: `$KC_MEDIA_ROOT/motion-curation.json` (local only — it lists snippets cut from club videos; never commit). Types, parser and the pure `applyCuration` live in `packages/shared-domain/src/motion-curation.ts`.
