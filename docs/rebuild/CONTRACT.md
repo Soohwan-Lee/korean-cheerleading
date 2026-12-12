@@ -90,7 +90,18 @@ Conventions: times in **seconds** (float, video timeline); image coords **normal
     // others' median share, windows counted, excludedFrac (share of windows left out of the cluster) and the median worst-arm error (deg)
     // over the windows where the member WAS compared, vs the others'.
     "roleExempt": [ { "member": "m3", "status": "confirmed", "frac": 0.575, "othersMedian": 0.075, "windows": 520,
-                      "excludedFrac": 0.545, "medianErrDeg": 12.1, "othersMedianErrDeg": 8.2 } ]
+                      "excludedFrac": 0.545, "medianErrDeg": 12.1, "othersMedianErrDeg": 8.2 } ],
+    // Where a member id may be swapped or wrongly continued (identity stitching, LOG A5). `idConfidence` is a
+    // heuristic 0-1 score, NOT a calibrated probability: it comes from the continuity cost of the hand-over
+    // (position/size/limb-shape/colour vs the slot's previous tracklet) and how close the next-best alternative
+    // was (another slot, a swap with a neighbour re-entering at the same time, or an unassigned look-alike track),
+    // holds for 1 s after the hand-over and then fades; boxes overlapping another person (crossing/lift/huddle)
+    // cap it at 0.45 while they overlap. Spans = runs below 0.5 of >= 0.5 s (crossing: >= 1 s).
+    // reason: "ambiguous-stitch" (near tie) | "weak-continuity" (poor match) | "long-gap" | "crossing".
+    // Windows with idConfidence < 0.5 for a member get NO timing credit/blame and the member is left out of the
+    // formation score for that window; arm/leg (compared against the group) are unaffected. ids.json merge/split
+    // decisions count as confirmed (confidence 1).
+    "idUncertain": [ { "member": "m5", "t0": 128.8, "t1": 130.07, "reason": "ambiguous-stitch", "minConfidence": 0.36 } ]
   },
 
   "summary": {
