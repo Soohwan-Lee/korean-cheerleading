@@ -70,6 +70,10 @@ def stage_audio(p: Params, clip: Path, meta: dict, force: bool) -> tuple[dict | 
     cache = clip / "audio.json"
     if cache.exists() and not force:
         c = json.loads(cache.read_text())
+        if c["source"].startswith("beat_this") and len(c["block"].get("beats", [])) >= 4:
+            bpm = audio_mod.robust_bpm(np.asarray(c["block"]["beats"], float))  # cheap, keeps old caches current
+            if bpm:
+                c["block"]["bpm"] = round(bpm, 2)
         return c["block"], c["source"], c.get("info", {})
     wav = clip / "audio.wav"
     src_tag, offset = None, 0.0

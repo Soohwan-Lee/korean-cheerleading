@@ -40,7 +40,7 @@ def robust_bpm(beats: np.ndarray) -> float | None:
 
     Median inter-beat interval is quantised by the model's frame rate (20 ms), so it can be
     off by ~1 BPM. A Theil-Sen fit over the whole beat sequence averages that quantisation out.
-    Missed/extra beats are absorbed by rounding each beat to its nearest grid slot first.
+    Missed/extra beats are absorbed by assigning each beat a slot from its rounded gap to the previous beat.
     """
     beats = np.asarray(beats, dtype=float)
     if len(beats) < 4:
@@ -49,7 +49,9 @@ def robust_bpm(beats: np.ndarray) -> float | None:
     period0 = float(np.median(ibi))
     if period0 <= 0:
         return None
-    idx = np.round((beats - beats[0]) / period0)
+    # Slot index by accumulating rounded local gaps. Rounding (t - t0) / period0 instead slips a whole
+    # beat once the quantised median period is ~1 % off the true one (166.67 reported for ~165 BPM).
+    idx = np.concatenate([[0.0], np.cumsum(np.round(ibi / period0))])
     # collapse duplicates created by spurious extra beats
     _, keep = np.unique(idx, return_index=True)
     idx, t = idx[keep], beats[keep]

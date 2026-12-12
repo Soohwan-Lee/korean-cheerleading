@@ -65,3 +65,12 @@ def test_pick_count_phase_prefers_energy_rise():
     rms2 = np.where(env_t >= 18, -10.0, -30.0)
     phase2, info2 = audio.pick_count_phase(beats, downbeats, env_t, rms2, onset2)
     assert info2["chosenParity"] == 1 and phase2 == 4
+
+
+def test_robust_bpm_long_clip_no_slot_slips():
+    # 165 BPM over 200 s, 20 ms quantised: the median gap is 0.36 s (=166.67 BPM); rounding against it
+    # used to slip a slot every ~90 beats and report the quantised value instead of ~165.
+    beats = np.arange(0.2, 200, 60 / 165.0)
+    quant = np.round(beats / 0.02) * 0.02
+    assert abs(audio.robust_bpm(quant) - 165.0) < 0.3
+    assert abs(audio.robust_bpm(np.round(np.arange(0.2, 200, 60 / 157.0) / 0.02) * 0.02) - 157.0) < 0.3
