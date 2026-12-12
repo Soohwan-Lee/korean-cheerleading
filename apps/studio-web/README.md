@@ -31,7 +31,7 @@ Route handlers read from `KC_MEDIA_ROOT` (default `~/Desktop/KC-local`); nothing
 - `src/lib/analysis` — pure selectors over an analysis (`model.ts`, `hud.ts`, `drill.ts`, `bars.ts`, `ids.ts`, `scene.ts`).
 - `src/lib/server` — media root, path guards, Range parsing.
 
-`/create`: songs come from `$KC_MEDIA_ROOT/audio/*.mp3` or uploads; beats are read from `$KC_MEDIA_ROOT/songs/<id>/beats.json` (create with `cd services/analyzer; uv run kc-analyze audio <song> --out <that path>`), otherwise a labelled rough in-browser estimate is offered. Deep link: `/create?t=<sec>&cam=front|top|close`.
+`/create` (step 1): songs come from `$KC_MEDIA_ROOT/audio/*` or uploads; the beat grid is `$KC_MEDIA_ROOT/songs/<id>/beats.json`. If it is missing the page starts `uv run --project services/analyzer kc-analyze audio` in the background (`KC_UV`, `KC_ANALYZER_DIR` override the `uv` binary / analyzer folder) and shows its progress. Deep link: `/create?song=<id>&t=<sec>`.
 
 Deep links for QA: `/analyze/demo?t=11.3&mode=coach&open=m2&focus=m2&editor=1`.
 

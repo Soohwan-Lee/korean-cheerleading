@@ -2,6 +2,27 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-13 · W1 · web-rebuild agent — `/create` step 1: song, real beat grid, audio-driven counts
+Scope change (orchestrator, user): work in tickets (BACKLOG.md) and drop the R3F capsule-mannequin plan. The S5 entry below describes the superseded 3D stage; its `Stage3D`/`mannequin`, the `three`/`@react-three/fiber` deps and the four 3D screenshots are removed. The kc-gen S5 code (song/motion/reference), `lib/create/{edit,estimate}.ts`, `Timeline.tsx`, `Inspector.tsx`, `PoseGlyph.tsx` stay in the tree **unused by the page** until W2-W4 decide what to keep.
+
+**Built**
+- `/create` is now only: song chips + upload -> beat grid -> big 1-8 count HUD (`CountHud`, written to the DOM from the audio clock's own animation frame), whole-song strip (`BeatStrip`: waveform, every beat with its count, bar starts with time, click = seek, snaps to the nearest beat) -> transport (Space, arrows = 1 count, Shift+arrows = 8 counts, 0.5/0.75/1x) + metronome (count 1 = high tone). Deep link `/create?song=<id>&t=<sec>`.
+- Missing beats: `POST /api/songs/<id>/analyze` runs `uv run --project services/analyzer kc-analyze audio <song> --out <tmp>` as a background job (`jobs-core.ts`, one per song, 15 min timeout, tail of stdout/stderr, validated with `parseBeats` and renamed atomically to `songs/<id>/beats.json`); `GET` returns `{state, elapsedMs, tail, error, command}`; the page starts it automatically once per song and polls every 0.8 s. The CLI prints nothing while it runs, so progress is an indeterminate bar + elapsed seconds, not a percentage. Failure shows the error, the output tail and the exact command; `uv` is found via `KC_UV`, `~/.local/bin/uv`, then PATH; the analyzer dir via `KC_ANALYZER_DIR` or by searching upwards for `services/analyzer`.
+- "1카운트 위치 맞추기": `PUT /api/songs/<id>/beats {countOffset 0..7}` rebuilds the counts with the analyzer's `build_counts` rule (`lib/create/grid.ts`) and saves it, so a wrong count-1 can be fixed by a club member without a terminal. (`kc-analyze audio --count-offset` is the CLI equivalent.)
+
+**Verified** (this machine: macOS, Chrome for Testing 1440x900, `npm run dev`)
+- `npm test` 92/92 (5 new: count rebuild vs analyzer rule, binary search, JobRegistry success/dedupe/exit code/invalid output/ENOENT/timeout), `npm run typecheck`, `npm run build` clean.
+- Job flow against a temp `KC_MEDIA_ROOT` with only `returns.mp3`: page showed progress, `kc-analyze audio` finished, grid opened by itself (~9 s from page load to HUD, of which ~5 s analysis for a 55 s clip). With `KC_UV` pointing nowhere the job ends as `failed` with a Korean message + the command (screenshot).
+- Timing, 질풍가도 (158.2 BPM) and Returns, in-page rAF logger, raw `audio.currentTime` read in the frame in which the HUD digit changed: change happens 2-16 ms after the beat time (median 9 ms, n=35; Returns median 10 ms, p95 17 ms, one 73 ms outlier caused by a 240 ms main-thread stall; at 0.5x median 6 ms, max 12 ms). Digit always equalled the analyzer's count at each change (79 of 79). Chrome updates `audio.currentTime` every ~16.6 ms, so ~1 frame is the floor.
+- Metronome scheduling (wrapped `OscillatorNode.start`, predicted audible time in audio-time vs nearest beat): 36 clicks, median +5 ms, max +14 ms (Returns median +6 ms, max +16 ms; 0.5x median +1.5 ms). Count-1 clicks use the high tone (5 of 36). This is scheduling accuracy only: the actual output-device latency is not compensated and the sound was not listened to.
+- Grid vs music (offline, independent onset detector, only a rough sanity check): the strongest onset within +-60-70 ms of a beat lies a median 10-35 ms after it (spread sd ~33 ms, 91-128 of ~140 beats usable) depending on detector settings. That is consistent with beat-this' 20 ms frame grid but does not prove sample-accurate alignment.
+- Screenshots: `docs/screenshots/v3-create-w1-{analyzing,counts,sequence,failed}.png` (sequence = 8 consecutive counts at 0.5x, 24.8 s onwards).
+
+**Gaps / not verified**
+- Not listened to: nobody heard the metronome against the song; "does count 1 land where the band says 하나" is exactly what the 1카운트 buttons are for, and is unverified on real use. Upload through the UI, Windows/Safari and songs longer than ~1 min are untested (decode + analysis time for a 3-4 min song unmeasured).
+- `sections` ("구간 B/C") shown in the HUD are the analyzer's energy labels, not intro/verse/chorus. Estimate fallback ("임시 추정") is a single-tempo guess and cannot be saved.
+- Next: W2 (generation from A8 real snippets) needs `kc-motion-lib-v1`; until A8 exists W2 uses a stub library.
+
 ## 2026-12-13 · S5 · web-rebuild agent — `/create` v3: real-grid routines, 3D mannequins, editing, export
 **Built** (`packages/kc-gen`, `apps/studio-web`)
 - Songs: `GET/POST /api/songs`, `/api/songs/<id>/audio` (Range 206/416), `/api/songs/<id>/beats` (404 + CLI hint, 422 if unparsable). Songs = `$KC_MEDIA_ROOT/audio/*.mp3` + uploads (`songs/<id>/audio.*`); beats cache `songs/<id>/beats.json` (same fields as `kc-analysis-v3.audio`). Missing -> panel with `cd services/analyzer; uv run kc-analyze audio <song> --out <songs/id/beats.json>` (`--out` is needed: default `beats.json` next to the song would collide between songs) or an in-browser "임시 추정" (onset-flux autocorrelation, single global tempo, count-1 guessed).
