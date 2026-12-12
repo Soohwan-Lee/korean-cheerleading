@@ -1,0 +1,100 @@
+"""`kc-analyze` command line."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .config import library_dir
+
+
+def _add_video(sub) -> None:
+    v = sub.add_parser("video", help="analyze a video end-to-end into $KC_MEDIA_ROOT/library/<clipId>/")
+    v.add_argument("path", type=Path)
+    v.add_argument("--clip-id", help="default: file stem")
+    v.add_argument("--title", help='display title, e.g. "KAIST ELKA — 그대 그리고 나"')
+    v.add_argument("--fps", type=float, default=15.0, help="analysis sampling rate (default 15)")
+    v.add_argument("--members", type=int, help="number of performers (default: estimated)")
+    v.add_argument("--start", type=float, help="analyze from this second")
+    v.add_argument("--end", type=float, help="analyze until this second")
+    v.add_argument("--floor", help="4 floor corners x0,y0,x1,y1,x2,y2,x3,y3 (near-left, near-right, far-right, far-left; "
+                                   "normalised 0..1 or pixels)")
+    v.add_argument("--stage-w", type=float, default=10.0, help="stage width in metres for --floor (default 10)")
+    v.add_argument("--stage-d", type=float, default=6.0, help="stage depth in metres for --floor (default 6)")
+    v.add_argument("--count-offset", type=int, help="shift which beat is count 1 (0-7)")
+    v.add_argument("--bpm", type=float, help="manual tempo (use with --beat-offset) when there is no usable audio")
+    v.add_argument("--beat-offset", type=float, default=0.0, help="time of a beat in seconds for --bpm")
+    v.add_argument("--audio", help="external audio file (song) to take beats from if the video has no audio")
+    v.add_argument("--audio-offset", type=float, default=0.0, help="video time of the external audio's t=0")
+    v.add_argument("--pose-model", choices=["s", "m", "l"], default="m")
+    v.add_argument("--tiles", type=int, default=1, help="extra overlapping square tiles for small far dancers (slower)")
+    v.add_argument("--force", action="store_true", help="redo cached stages")
+    v.add_argument("--copy", action="store_true", help="copy the video instead of symlinking")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="kc-analyze", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    _add_video(sub)
+    r = sub.add_parser("reapply", help="re-apply ids.json and recompute judgements without re-running pose")
+    r.add_argument("clip_id")
+    r.add_argument("--members", type=int)
+    r.add_argument("--floor")
+    r.add_argument("--count-offset", type=int)
+    a = sub.add_parser("audio", help="beats / downbeats / 8-count grid / sections of a song")
+    a.add_argument("path", type=Path)
+    a.add_argument("--out", type=Path, default=None, help="default beats.json next to the song")
+    a.add_argument("--count-offset", type=int)
+    d = sub.add_parser("debug", help="render skeleton+id debug frames to $KC_MEDIA_ROOT/debug/<clipId>/")
+    d.add_argument("clip_id")
+    d.add_argument("--times", type=float, nargs="*")
+    d.add_argument("-n", type=int, default=6)
+    args = ap.parse_args(argv)
+
+    if args.cmd == "video":
+        from .pipeline import Params, run_video
+
+        p = Params(
+            clip_id=args.clip_id or args.path.stem, video=str(args.path), title=args.title, fps=args.fps,
+            members=args.members, start=args.start, end=args.end, floor=args.floor, stage_w=args.stage_w,
+            stage_d=args.stage_d, count_offset=args.count_offset, bpm=args.bpm, beat_offset=args.beat_offset,
+            audio_file=args.audio, audio_offset=args.audio_offset, pose_model=args.pose_model, tiles=args.tiles,
+            force=args.force, copy=args.copy,
+        )
+        run_video(p)
+    elif args.cmd == "reapply":
+        from .pipeline import reapply
+
+        reapply(args.clip_id, members=args.members, floor=args.floor, count_offset=args.count_offset)
+    elif args.cmd == "audio":
+        import tempfile
+
+        from . import audio, ingest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "song.wav"
+            if not ingest.extract_audio(args.path, wav):
+                print("cannot decode audio", file=sys.stderr)
+                return 2
+            res = audio.analyze_audio(wav, count_offset=args.count_offset)
+        res.pop("_meta", None)
+        out = args.out or args.path.with_name("beats.json")
+        out.write_text(json.dumps(res, ensure_ascii=False, indent=1))
+        print(f"bpm={res['bpm']} beats={len(res['beats'])} downbeats={len(res['downbeats'])} countOffset={res['countOffset']} -> {out}")
+    elif args.cmd == "debug":
+        from . import debug
+        from .config import media_root
+
+        clip = library_dir(args.clip_id)
+        an = json.loads((clip / "analysis.json").read_text())
+        out = media_root() / "debug" / args.clip_id
+        paths = debug.render_debug(clip / "video.mp4", an, out, times=args.times, n=args.n)
+        sheet = debug.contact_sheet(paths, out / "sheet.jpg")
+        print("\n".join(str(p) for p in paths) + f"\nsheet: {sheet}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
