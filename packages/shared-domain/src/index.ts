@@ -111,3 +111,4 @@ export * from './routine.ts';
 export * from './analysis-v3.ts';
 export * from './homography.ts';
 export * from './demo-analysis.ts';
+export * from './motion-lib.ts';
