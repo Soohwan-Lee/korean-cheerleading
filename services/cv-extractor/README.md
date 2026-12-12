@@ -15,6 +15,19 @@ The detector score threshold defaults to 0.5. `--min-detection-confidence 0.25` 
 
 Left-to-right order uses the midpoint between visible shoulders or hips in that frame. Order can change over time and carries no identity information. Constant frame rate is assumed for sampling times. A count outside the clip or without a decodable frame carries `frame-unavailable`.
 
+## 2026 Multi-Person Tracking & Temporal Recovery (`track_cli.py`)
+
+In addition to the single-frame `cli.py` MediaPipe diagnostic, `track_cli.py` implements an upgraded 2026 Tier B pipeline combining:
+- **Dark-stage contrast normalization:** LAB-channel CLAHE + gentle gamma lift on dark auditorium footage (`--no-stage-enhance` to disable).
+- **Persistent tracking:** `YOLO11-Pose` + `ByteTrack` (`--min-det-conf 0.25 --imgsz 960`) sorted left-to-right across the window.
+- **Data-centric reliability (`temporal_filter.py`):** anatomical limb-proportion checks rejecting torso-occlusion collapse, circular impulse-glitch rejection that preserves real cheerleading snaps, short-gap (`<=3` frames) circular `cos/sin` interpolation, pairwise bounding-box IoU `idSwitchRisk` flagging, and honest abstention (`pose: null, occluded: true`) on extended dropouts.
+
+Run locally with model weights stored outside the repository:
+
+```sh
+uv run --project services/cv-extractor --frozen python services/cv-extractor/track_cli.py practice.mp4 --model ~/Desktop/KC-local/models/yolo11s-pose.pt --start 3 --bpm 120 --counts 8 > pose-track-v2.json
+```
+
 ## Planned 2-tier extraction architecture
 
 | Mode | Intended Input | Core Stack | Output & Tradeoff |

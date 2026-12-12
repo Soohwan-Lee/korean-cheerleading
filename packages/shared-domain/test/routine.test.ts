@@ -8,6 +8,7 @@ import {
   formationPositions,
   interpolateArmAngles,
   parseAudioAnalysis,
+  parseCvTrackImport,
   parseRoutine,
   parseRoutineSession,
   routineRoleForMember,
@@ -257,4 +258,31 @@ test('validates kc-audio-analysis-v1 contracts cleanly', () => {
       }),
     TypeError,
   );
+});
+
+test('imports kc-pose-track-v2 JSON with abstention and ID-switch flags preserved', () => {
+  const trackJson = JSON.stringify({
+    schema: 'kc-pose-track-v2',
+    detector: 'yolo11s-pose',
+    diagnostics: { glitchesRepaired: 2, abstainedCells: 1, idSwitchRiskCells: 1 },
+    members: [
+      {
+        trackId: 1,
+        label: '좌1',
+        counts: [
+          { count: 1, pose: 'high-v', confidence: 0.91, occluded: false, idSwitchRisk: false },
+          { count: 2, pose: null, confidence: 0.0, occluded: true, idSwitchRisk: true },
+        ],
+      },
+    ],
+  });
+
+  const parsed = parseCvTrackImport(trackJson, 3, 16);
+  assert.equal(parsed.summary.detector, 'yolo11s-pose');
+  assert.equal(parsed.summary.glitchesRepaired, 2);
+  assert.equal(parsed.observations[0][0]?.pose, 'high-v');
+  assert.equal(parsed.observations[0][1]?.occluded, true);
+  assert.equal(parsed.observations[0][1]?.idSwitchRisk, true);
+  assert.equal(parsed.observations[2][0], null);
+  assert.throws(() => parseCvTrackImport('{}', 3, 16), TypeError);
 });

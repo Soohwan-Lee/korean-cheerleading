@@ -1185,3 +1185,102 @@ export function parseAudioAnalysis(input: unknown): AudioAnalysisResult {
     bars,
   };
 }
+
+export interface CvTrackImportResult {
+  observations: (RoutineSessionCellObservation | null)[][];
+  memberLabels: string[];
+  summary: {
+    detector: string;
+    glitchesRepaired: number;
+    abstainedCells: number;
+    idSwitchRiskCells: number;
+  };
+}
+
+export function parseCvTrackImport(
+  text: string,
+  targetMembers: number,
+  targetCounts: number,
+): CvTrackImportResult {
+  if (typeof text !== 'string') throw new TypeError('CV track file must be text');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new SyntaxError('CV track file is not valid JSON');
+  }
+
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new TypeError('CV track JSON must be an object');
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.schema !== 'kc-pose-track-v2') {
+    throw new TypeError('Supported CV track schema is kc-pose-track-v2');
+  }
+  if (!Array.isArray(obj.members)) {
+    throw new TypeError('CV track members must be an array');
+  }
+  const diagnostics =
+    obj.diagnostics !== null && typeof obj.diagnostics === 'object'
+      ? (obj.diagnostics as Record<string, unknown>)
+      : {};
+
+  const observations: (RoutineSessionCellObservation | null)[][] = Array.from(
+    { length: targetMembers },
+    () => Array<RoutineSessionCellObservation | null>(targetCounts).fill(null),
+  );
+  const memberLabels: string[] = [];
+
+  obj.members.slice(0, targetMembers).forEach((rawMember, memberIdx) => {
+    if (rawMember === null || typeof rawMember !== 'object' || Array.isArray(rawMember)) {
+      throw new TypeError(`CV member ${memberIdx + 1} must be an object`);
+    }
+    const mObj = rawMember as Record<string, unknown>;
+    const label = typeof mObj.label === 'string' && mObj.label.trim() ? mObj.label.trim() : `단원${memberIdx + 1}`;
+    memberLabels.push(label);
+    if (!Array.isArray(mObj.counts)) return;
+
+    mObj.counts.forEach((rawCell) => {
+      if (rawCell === null || typeof rawCell !== 'object' || Array.isArray(rawCell)) return;
+      const cell = rawCell as Record<string, unknown>;
+      const count = typeof cell.count === 'number' && Number.isInteger(cell.count) ? cell.count : null;
+      if (count === null || count < 1 || count > targetCounts) return;
+
+      const pose = isToken(cell.pose, ROUTINE_POSES) ? cell.pose : null;
+      const confidence =
+        typeof cell.confidence === 'number' && Number.isFinite(cell.confidence)
+          ? Math.max(0, Math.min(1, cell.confidence))
+          : null;
+      const occluded = typeof cell.occluded === 'boolean' ? cell.occluded : false;
+      const idSwitchRisk = typeof cell.idSwitchRisk === 'boolean' ? cell.idSwitchRisk : false;
+
+      observations[memberIdx][count - 1] = {
+        pose,
+        timingOffsetMs: 0,
+        confidence,
+        occluded,
+        idSwitchRisk,
+      };
+    });
+  });
+
+  return {
+    observations,
+    memberLabels,
+    summary: {
+      detector: typeof obj.detector === 'string' ? obj.detector : 'unknown',
+      glitchesRepaired:
+        typeof diagnostics.glitchesRepaired === 'number' && Number.isFinite(diagnostics.glitchesRepaired)
+          ? diagnostics.glitchesRepaired
+          : 0,
+      abstainedCells:
+        typeof diagnostics.abstainedCells === 'number' && Number.isFinite(diagnostics.abstainedCells)
+          ? diagnostics.abstainedCells
+          : 0,
+      idSwitchRiskCells:
+        typeof diagnostics.idSwitchRiskCells === 'number' && Number.isFinite(diagnostics.idSwitchRiskCells)
+          ? diagnostics.idSwitchRiskCells
+          : 0,
+    },
+  };
+}
