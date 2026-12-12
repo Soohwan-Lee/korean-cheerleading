@@ -201,7 +201,7 @@ export interface RoutineSession {
 }
 
 const ROUTINE_SESSION_VERSION = 2;
-const MAX_ROUTINE_BARS = 16;
+export const MAX_ROUTINE_BARS = 64;
 const MAX_CANON_TAIL_CARRY = 4;
 
 function isToken<T extends string>(value: unknown, tokens: readonly T[]): value is T {

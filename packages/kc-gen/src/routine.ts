@@ -477,6 +477,8 @@ export function generateRoutine(options: GenerateRoutineOptions): Routine {
   return parseRoutine({ title, bpm, members, bars });
 }
 
+export const MAX_SONG_BARS = 64;
+
 export interface GenerateFromAudioOptions {
   seed: number | string;
   members: readonly string[];
@@ -492,14 +494,15 @@ export function generateRoutineFromAudio(
   const audio = parseAudioAnalysis(audioInput);
   const difficulty = options.difficulty ?? "beginner";
   const maxBars = options.maxBars ?? Math.min(8, audio.bars.length);
-  if (!Number.isInteger(maxBars) || maxBars < 1 || maxBars > 16) {
-    throw new RangeError("maxBars는 1부터 16 사이의 정수여야 합니다.");
+  if (!Number.isInteger(maxBars) || maxBars < 1 || maxBars > MAX_SONG_BARS) {
+    throw new RangeError(`maxBars는 1부터 ${MAX_SONG_BARS} 사이의 정수여야 합니다.`);
   }
   const sourceBars = audio.bars.slice(0, maxBars);
   const motifPhrases = new Map<string, RoutinePose[]>();
   let lastPose: RoutinePose | undefined;
   let prevFormation: FormationTemplate = "line";
   let chorusCounter = 0;
+  let verseCounter = 0;
 
   const bars: RoutineBar[] = sourceBars.map((audioBar, barIndex) => {
     const barRandom = seededRandom(options.seed, `audio-bar:${barIndex}`);
@@ -508,8 +511,12 @@ export function generateRoutineFromAudio(
     let waveDirection: WaveDirection | undefined;
 
     if (audioBar.section === "intro" || audioBar.section === "verse") {
-      formation = audioBar.energy >= 0.35 ? "two-rows" : "line";
-      pattern = formation === "two-rows" ? "level" : "unison";
+      // Verses rotate through quiet formations so a long song does not repeat one picture.
+      const quiet: FormationTemplate[] = audioBar.energy >= 0.35 ? ["two-rows", "line", "diagonal"] : ["line", "two-rows"];
+      formation = quiet[verseCounter % quiet.length];
+      pattern = formation === "two-rows" ? "level" : verseCounter % 3 === 2 ? "canon" : "unison";
+      if (pattern === "canon") waveDirection = verseCounter % 2 === 0 ? "left-to-right" : "right-to-left";
+      verseCounter++;
     } else if (audioBar.section === "pre-chorus") {
       formation = "diagonal";
       pattern = barIndex + 1 < sourceBars.length ? "canon" : "level";
@@ -864,7 +871,7 @@ export function auditRoutine(routineInput: Routine): RoutineFeasibilityAudit {
   };
 }
 
-const ROUTINE_POSE_LABELS: Record<RoutinePose, string> = {
+export const ROUTINE_POSE_LABELS: Record<RoutinePose, string> = {
   neutral: "기본 자세",
   "high-v": "하이 V",
   "low-v": "로우 V",
@@ -883,7 +890,7 @@ const ROUTINE_POSE_LABELS: Record<RoutinePose, string> = {
   "k-right": "K 오른하이",
 };
 
-const ROUTINE_STEP_LABELS: Record<RoutineStep, string> = {
+export const ROUTINE_STEP_LABELS: Record<RoutineStep, string> = {
   hold: "제자리",
   "step-left": "왼쪽 스텝",
   "step-right": "오른쪽 스텝",
@@ -893,7 +900,7 @@ const ROUTINE_STEP_LABELS: Record<RoutineStep, string> = {
   "v-step": "V-스텝",
 };
 
-const ROUTINE_PATTERN_LABELS: Record<RoutinePattern, string> = {
+export const ROUTINE_PATTERN_LABELS: Record<RoutinePattern, string> = {
   unison: "유니슨",
   mirror: "좌우 미러",
   alternating: "사이사이 교차",
@@ -901,7 +908,7 @@ const ROUTINE_PATTERN_LABELS: Record<RoutinePattern, string> = {
   canon: "파도타기(캐논)",
 };
 
-const FORMATION_LABELS: Record<FormationTemplate, string> = {
+export const FORMATION_LABELS: Record<FormationTemplate, string> = {
   line: "1열 정렬",
   "v-shape": "V자 대형",
   "two-rows": "2열 교차",
@@ -909,7 +916,7 @@ const FORMATION_LABELS: Record<FormationTemplate, string> = {
   diamond: "다이아몬드",
 };
 
-const SECTION_LABELS: Record<SectionType, string> = {
+export const SECTION_LABELS: Record<SectionType, string> = {
   intro: "인트로",
   verse: "절(Verse)",
   "pre-chorus": "프리코러스",
