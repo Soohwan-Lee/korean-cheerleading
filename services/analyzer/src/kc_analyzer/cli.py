@@ -119,7 +119,9 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("reapply", help="re-apply ids.json and recompute judgements without re-running pose")
     r.add_argument("clip_id")
     r.add_argument("--members", type=int)
-    r.add_argument("--floor")
+    r.add_argument("--floor", help='4 floor corners x0,y0,...,x3,y3 (near-left, near-right, far-right, far-left; normalised 0..1 or pixels); "" or "auto" goes back to the automatic floor')
+    r.add_argument("--stage-w", type=float, help="stage width in metres for --floor (default: keep the saved value)")
+    r.add_argument("--stage-d", type=float, help="stage depth in metres for --floor (default: keep the saved value)")
     r.add_argument("--count-offset", type=int)
     a = sub.add_parser("audio", help="beats / downbeats / 8-count grid / sections of a song")
     a.add_argument("path", type=Path)
@@ -177,7 +179,7 @@ def _dispatch(args) -> int:
     elif args.cmd == "reapply":
         from .pipeline import reapply
 
-        reapply(args.clip_id, members=args.members, floor=args.floor, count_offset=args.count_offset)
+        reapply(args.clip_id, members=args.members, floor=args.floor, count_offset=args.count_offset, stage_w=args.stage_w, stage_d=args.stage_d)
     elif args.cmd == "batch":
         return _batch(args)
     elif args.cmd == "audio":

@@ -27,6 +27,7 @@ uv run kc-analyze video ~/Desktop/KC-local/samples/NeSFp4C3Hf4.mp4 \
 
 # stage by stage re-runs: cached stages are reused, --force redoes them
 uv run kc-analyze reapply NeSFp4C3Hf4            # re-apply ids.json overrides + recompute judgements (no pose)
+uv run kc-analyze reapply NeSFp4C3Hf4 --floor=x0,y0,x1,y1,x2,y2,x3,y3 --stage-w 8 --stage-d 4.5   # manual floor (near-left, near-right, far-right, far-left); --floor= or --floor=auto returns to the automatic floor; saved in run.json
 uv run kc-analyze audio song.mp3 --out beats.json # beats / downbeats / 8-count grid / sections only
 uv run kc-analyze debug NeSFp4C3Hf4 -n 6          # skeleton + id overlay frames -> $KC_MEDIA_ROOT/debug/<clipId>/ (+ timing null test)
 uv run kc-analyze nulltest 85lm83M1ydM            # true beat grid vs +-1/4-beat and +-6 %-tempo grids (timing validity)

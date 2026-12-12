@@ -270,6 +270,20 @@ def load_for_analysis(clip_id: str):
     return series, np.array(block["beats"]), block["counts"], block["bpm"], "audio" if c["source"].startswith("beat_this") else "manual"
 
 
+def apply_overrides(run: dict, overrides: dict) -> dict:
+    """Merge `reapply` overrides (None = keep the saved value) into the saved run params."""
+    run = dict(run)
+    for k, v in overrides.items():
+        if v is not None:
+            run[k] = v
+    if isinstance(run.get("floor"), str) and run["floor"].strip().lower() in ("", "auto"):
+        run["floor"] = None  # `--floor=` / `--floor=auto` goes back to the automatic floor
+    for k in ("stage_w", "stage_d"):
+        if k in run and not (isinstance(run[k], (int, float)) and run[k] > 0):
+            raise ValueError(f"--{k.replace('_', '-')} must be a positive number of metres")
+    return run
+
+
 def reapply(clip_id: str, **overrides) -> dict:
     clip = library.clip_dir(clip_id)
     raw = library.read_json(clip / "poses.raw.json")
@@ -278,9 +292,7 @@ def reapply(clip_id: str, **overrides) -> dict:
     run = dict(raw.get("run") or {})
     saved = library.read_json(clip / "run.json") or {}
     run = {**(saved.get("params") or {}), **run}
-    for k, v in overrides.items():
-        if v is not None:
-            run[k] = v
+    run = apply_overrides(run, overrides)
     allowed = {f for f in Params.__dataclass_fields__}
     p = Params(**{k: v for k, v in run.items() if k in allowed})
     p.force = False
