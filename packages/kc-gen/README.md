@@ -14,6 +14,8 @@ The runnable prototype now provides both:
 
 `realizeRoutine(model, library, {seed})` (`src/realize.ts`) turns a routine into motion made of real human keypoint snippets from a `kc-motion-lib-v1` library (`@kc/shared-domain` `parseMotionLib`): per member and count it picks a snippet of the wanted pose (or the left/right mirror of the mirror pose), lands its arrival frame on the beat, blends the previous pose in over 0.17 s with rigid limbs, and `sampleMember(t)` returns 17 joints in metres. Deterministic per seed. `scripts/build-provisional-motionlib.ts` builds a local, **provisional** library from `$KC_MEDIA_ROOT/library/*/analysis.json` until the analyzer's `kc-analyze motionlib` exists; its output is derived from club videos and must not be committed. Not implemented: multi-beat phrases, step-driven legs (legs come from the snippet), real-keypoint reference/sheet export.
 
+Human review (W3c): a local `motion-curation.json` (`kc-motion-curation-v1`, see `docs/rebuild/CONTRACT.md`) lists approved / rejected / relabelled snippets and bulk exclusions made on `/create/library`. `buildProvisionalLibrary(clips, { curation })` and `realizeRoutine(model, library, { curation })` honour it: rejected snippets are never used, approved ones are preferred.
+
 ## Prototype API
 
 | Function | Behavior |

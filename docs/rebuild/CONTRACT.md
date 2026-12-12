@@ -153,6 +153,7 @@ Normalization: COCO-17 keypoints, root = hip midpoint at (0,0), y **up**, unit =
           "clipId": "UJlXXOm4xeg", "member": "m2", "t0": 41.33, "t1": 41.71,
           "quality": 0.86,                    // 0..1 (confidence, smoothness, agreement with other members)
           "snapAt": 0.25,                     // fraction of the snippet where the snap lands (0..1), null for steps
+          "approved": true,                   // optional (additive): a human approved it (kc-motion-curation-v1); samplers prefer approved snippets
           "kp": [ [[0.0, 1.0, 0.95]] ]        // (beats*stepsPerBeat + 1) frames × 17 × [x, y, conf]
         } ] }
   ],
@@ -161,3 +162,36 @@ Normalization: COCO-17 keypoints, root = hip midpoint at (0,0), y **up**, unit =
 ```
 
 Rules: no NaN; low-confidence joints are interpolated and their conf kept low (renderer may fade them); at most ~40 best snippets per move to keep the file < 20 MB.
+
+# Data contract: `kc-motion-curation-v1` (human review of motion snippets)
+
+Written by the web review page (`/create/library`, W3c) via `GET/PUT /api/motion-curation`. File: `$KC_MEDIA_ROOT/motion-curation.json` (local only — it lists snippets cut from club videos; never commit). Types, parser and the pure `applyCuration` live in `packages/shared-domain/src/motion-curation.ts`.
+
+Why: pose labels are auto-derived from keypoints, and a systematic estimator error (e.g. puffy-sleeve hands-on-hips read as `clasp`, confidence 0.83-0.97, and the other members make the same mistake so leave-one-out agrees) can only be fixed by a person looking at the source frame.
+
+```jsonc
+{
+  "schema": "kc-motion-curation-v1",
+  "updatedAt": "2026-12-13T02:00:00.000Z",
+  "snippets": {                               // key = BASE snippet id (a mirrored "~m" id maps to its base id)
+    "C9er8zlV03g:m11:31.76": { "status": "approved", "label": "hands-on-hips" },   // relabel: really this pose
+    "j6ErVC36jiM:m15:45.08": { "status": "rejected" },
+    "-a1BDL2Jjsw:m3:15.76":  { "status": "approved" }                              // verified as labelled
+  },
+  "rules": [                                   // bulk rules for systematic errors
+    { "type": "exclude-member", "clipId": "C9er8zlV03g", "member": "m11", "note": "optional" },
+    { "type": "exclude-clip",   "clipId": "85lm-30fps" }
+  ]
+}
+```
+
+Semantics (consumers must follow these; the analyzer's A8 `motionlib` should honour them too):
+- `rejected`, or matched by a rule, and not individually approved: the snippet is **never used**.
+- An explicit per-snippet verdict beats a bulk rule (approving one snippet rescues it from an excluded member).
+- `approved`: kept, **preferred** when casting (kc-gen `realizeRoutine` adds +0.45 to the score), exempt from per-move caps, and exempt from the label-distance and leave-one-out filters (a human looked at it). A library snippet carries `approved: true`.
+- `label` (only with `approved`): the pose the snippet really shows; it is moved to the 1-beat `hold` move of that pose (created if missing). Unknown pose ids are a parse error. A `label` next to `rejected` is dropped.
+- Missing file = nothing reviewed. A present but invalid file is an error (never silently ignored: a rejected snippet must not come back).
+- Pose vocabulary gained `hands-on-hips` (허리 손, 17th pose in `ROUTINE_POSES`).
+
+Applying: `applyCuration(library, curation)` is pure and idempotent; `buildProvisionalLibrary(clips, { curation })` applies it before selection (so a rejected snippet is replaced by the next best one); `realizeRoutine(model, library, { curation })` applies it too (omit when the library is already curated). `/api/motion-library` serves the curated library (`?curated=0` = as built, used by the review page so decisions can be undone).
+
