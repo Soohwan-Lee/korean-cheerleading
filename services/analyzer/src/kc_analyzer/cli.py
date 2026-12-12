@@ -47,6 +47,14 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("path", type=Path)
     a.add_argument("--out", type=Path, default=None, help="default beats.json next to the song")
     a.add_argument("--count-offset", type=int)
+    b = sub.add_parser("batch", help="analyze every clip of a corpus manifest.json (list of {id,file,title,kind,...})")
+    b.add_argument("manifest", type=Path)
+    b.add_argument("--kind", default="performance", help="only entries of this kind (default performance; 'all' for every entry)")
+    b.add_argument("--only", help="comma-separated clip ids")
+    b.add_argument("--fps", type=float, default=15.0)
+    b.add_argument("--pose-model", choices=["s", "m", "l"], default="m")
+    b.add_argument("--force", action="store_true")
+    b.add_argument("--keep-going", action="store_true", help="continue after a failed clip (default)", default=True)
     d = sub.add_parser("debug", help="render skeleton+id debug frames to $KC_MEDIA_ROOT/debug/<clipId>/")
     d.add_argument("clip_id")
     d.add_argument("--times", type=float, nargs="*")
@@ -68,6 +76,28 @@ def main(argv: list[str] | None = None) -> int:
         from .pipeline import reapply
 
         reapply(args.clip_id, members=args.members, floor=args.floor, count_offset=args.count_offset)
+    elif args.cmd == "batch":
+        from .pipeline import Params, run_video
+
+        entries = json.loads(args.manifest.read_text())
+        only = set(args.only.split(",")) if args.only else None
+        failed = []
+        for e in entries:
+            if only and e["id"] not in only:
+                continue
+            if args.kind != "all" and e.get("kind") != args.kind:
+                continue
+            video = args.manifest.parent / e["file"]
+            title = e.get("title") or e["id"]
+            print(f"=== {e['id']}  {title}", flush=True)
+            try:
+                run_video(Params(clip_id=e["id"], video=str(video), title=title, fps=args.fps, pose_model=args.pose_model, force=args.force))
+            except Exception as exc:  # noqa: BLE001 - keep the batch going, report at the end
+                print(f"[batch] FAILED {e['id']}: {exc}", file=sys.stderr)
+                failed.append(e["id"])
+        if failed:
+            print(f"[batch] failed: {', '.join(failed)}", file=sys.stderr)
+            return 1
     elif args.cmd == "audio":
         import tempfile
 

@@ -21,7 +21,8 @@ from scipy.optimize import linear_sum_assignment
 from .config import (L_ANK, L_ELB, L_HIP, L_KNE, L_SHO, L_WRI, R_ANK, R_ELB, R_HIP, R_KNE, R_SHO, R_WRI)
 
 INF = 1e9
-COST_ACCEPT = 3.2
+COST_ACCEPT = 2.2
+COST_FILL = 6.0  # second pass: a long leftover may take a slot that is empty during its whole interval
 
 
 # ------------------------------------------------------------------ data
@@ -392,7 +393,27 @@ def stitch(cands: list[Trk], n: int, n_frames: int, fps: float) -> tuple[list[Sl
                 order.append(len(order))
             else:
                 leftover.append(b)
-    return slots, leftover, fi, {"assignments": log, "seedTracklets": [t.id for t in seeds]}
+    # second pass: slots that are empty while a leftover tracklet is on stage = that member is missing
+    # there (formation change / long dropout), so accept a looser continuity cost. Longest first.
+    leftover.sort(key=lambda t: -len(t.f))
+    still: list[Trk] = []
+    for b in leftover:
+        if len(b.f) < max(int(1.0 * fps), 5):
+            still.append(b)
+            continue
+        best, best_c = None, COST_FILL
+        for si, sl in enumerate(slots):
+            c = slot_cost(sl, b, fps, sigs, hists)
+            if c < INF:
+                c += _order_penalty(slots, si, b, order)
+            if c < best_c:
+                best, best_c = si, c
+        if best is None:
+            still.append(b)
+        else:
+            slots[best].trks.append(b)
+            log.append({"tracklet": b.id, "slot": int(best), "cost": round(float(best_c), 2), "pass": 2})
+    return slots, still, fi, {"assignments": log, "seedTracklets": [t.id for t in seeds]}
 
 
 # ------------------------------------------------------------------ labelling + overrides
