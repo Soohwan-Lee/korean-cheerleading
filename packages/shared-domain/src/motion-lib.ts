@@ -213,5 +213,7 @@ export function mirrorMotionFrame(frame: MotionFrame): MotionFrame {
 }
 
 export function mirrorMotionSnippet(snippet: MotionSnippet): MotionSnippet {
-  return { ...snippet, id: `${snippet.id}~m`, kp: snippet.kp.map(mirrorMotionFrame) };
+  // toggles: mirroring a mirrored snippet gives the original id back
+  const id = snippet.id.endsWith('~m') ? snippet.id.slice(0, -2) : `${snippet.id}~m`;
+  return { ...snippet, id, kp: snippet.kp.map(mirrorMotionFrame) };
 }

@@ -11,6 +11,7 @@ import {
   sampleRealization,
   snippetFrameAt,
   blendFrames,
+  poseDistanceDeg,
   type Realization,
 } from "../src/index.ts";
 
@@ -23,11 +24,11 @@ function fakeAudio(bars = 4, start = 1, bpm = 150) {
   return { bpm, counts, beats: counts.map((c) => c.t), downbeats: [], countOffset: 0 };
 }
 
-function setup(library: MotionLibrary = fixture, members = 6, seed = "t") {
+function setup(library: MotionLibrary = fixture, members = 6, seed = "t", spread?: number) {
   const audio = fakeAudio();
   const { routine, countTimes } = generateSongRoutine(audio, { seed, members: defaultMemberNames(members), difficulty: "beginner", title: "t" });
   const model = buildPlayback(routine, countTimes);
-  return { model, real: realizeRoutine(model, library, { seed }), audio };
+  return { model, real: realizeRoutine(model, library, { seed, spread }), audio };
 }
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
@@ -48,7 +49,7 @@ function arrivalFrame(real: Realization, member: number, k: number) {
 }
 
 test("the snap lands on the beat: at count time the member shows the snippet's arrival frame", () => {
-  const { real } = setup();
+  const { real } = setup(fixture, 6, "t", 0);
   const times = real.model.countTimes;
   let checked = 0;
   for (let m = 0; m < real.choices.length; m++) {
@@ -170,4 +171,139 @@ test("a held pose keeps one snippet per member (no flicker between takes)", () =
   for (const row of real.choices) {
     for (let k = 1; k < row.length; k++) if (row[k].wanted === row[k - 1].wanted) assert.equal(row[k].snippet.id, row[k - 1].snippet.id);
   }
+});
+
+// ---- W3b: unison, label consistency, lower body ----------------------------------------------------------
+
+function setupPattern(pattern: string, members = 8, spread?: number, library: MotionLibrary = fixture, seed = "p") {
+  const audio = fakeAudio(4);
+  const { routine, countTimes } = generateSongRoutine(audio, { seed, members: defaultMemberNames(members), difficulty: "advanced", title: "t" });
+  const forced = { ...routine, bars: routine.bars.map((b) => ({ ...b, pattern })) } as unknown as Routine;
+  const model = buildPlayback(forced, countTimes);
+  return { model, real: realizeRoutine(model, library, { seed, spread }) };
+}
+
+test("unison: every member with the same pose in a count uses the same source snippet", () => {
+  const { real } = setupPattern("unison");
+  const n = real.model.totalCounts;
+  for (let k = 0; k < n; k++) {
+    const byPose = new Map<string, Set<string>>();
+    real.choices.forEach((row) => byPose.set(row[k].wanted, (byPose.get(row[k].wanted) ?? new Set()).add(row[k].snippet.id)));
+    for (const [pose, ids] of byPose) assert.equal(ids.size, 1, `count ${k} pose ${pose}: ${[...ids]}`);
+  }
+});
+
+test("mirror: the mirrored half dances the exact mirror image of the same source snippet", () => {
+  const { real } = setupPattern("mirror");
+  let pairs = 0;
+  for (let k = 0; k < real.model.totalCounts; k++) {
+    const ids = new Map<string, string>();
+    real.choices.forEach((row) => ids.set(row[k].wanted, row[k].snippet.id));
+    for (const [pose, id] of ids) {
+      const base = id.replace(/~m$/, "");
+      for (const [pose2, id2] of ids) if (pose2 !== pose && id2.replace(/~m$/, "") === base) {
+        assert.notEqual(id, id2);
+        pairs++;
+      }
+    }
+  }
+  assert.ok(pairs > 0, "a mirror bar with an asymmetric pose exists");
+});
+
+test("tight spread keeps unison arms within a few degrees; a loose spread lets members differ", () => {
+  const spreadAt = (spread: number) => {
+    const { real } = setupPattern("unison", 8, spread);
+    const times = real.model.countTimes;
+    let worst = 0;
+    let differing = 0;
+    for (let k = 1; k < 20; k++) {
+      const frames = sampleRealization(real, times[k] + 0.1);
+      const wrists = frames.filter((f) => f.pose === frames[0].pose).map((f) => [f.joints[10][0] / real.scales[f.member], f.joints[10][1] / real.scales[f.member]]);
+      for (const w of wrists) worst = Math.max(worst, Math.hypot(w[0] - wrists[0][0], w[1] - wrists[0][1]));
+      if (new Set(real.choices.map((r) => r[k].snippet.id)).size > 1) differing++;
+    }
+    return { worst, differing };
+  };
+  const tight = spreadAt(0.1);
+  const loose = spreadAt(1);
+  assert.ok(tight.worst < 0.15, `tight unison worst wrist spread ${tight.worst.toFixed(3)} torso units`);
+  assert.ok(loose.worst >= tight.worst);
+  assert.ok(loose.differing >= tight.differing);
+});
+
+/** Mean arm-angle error (deg) between what a member shows and the routine's pose, via POSE_ARM_ANGLES. */
+function poseError(f: { joints: [number, number][] }, pose: Parameters<typeof poseDistanceDeg>[1]): number {
+  return poseDistanceDeg(f.joints.map(([x, y]) => [x, y, 1]) as never, pose);
+}
+
+test("label <-> pose: at each count time and during the hold the dancers show the routine's pose (POSE_ARM_ANGLES)", () => {
+  for (const spread of [0, 0.5]) {
+    const { real } = setupPattern("alternating", 6, spread, fixture, "lab");
+    const times = real.model.countTimes;
+    const period = times[1] - times[0];
+    let checked = 0;
+    for (let k = 1; k < real.model.totalCounts - 1; k++) {
+      for (const at of [times[k], times[k] + 0.3 * period]) {
+        sampleRealization(real, at).forEach((f, m) => {
+          const c = real.choices[m][k];
+          if (c.substituted) return;
+          const err = poseError(f, c.wanted);
+          assert.ok(err < 14, `spread ${spread}, member ${m}, count ${k}, ${c.wanted}: arm error ${err.toFixed(1)} deg`);
+          checked++;
+        });
+      }
+    }
+    assert.ok(checked > 100);
+  }
+});
+
+test("label <-> pose with the real local library (skipped when none exists)", async (t) => {
+  const { existsSync, readFileSync } = await import("node:fs");
+  const { homedir } = await import("node:os");
+  const file = `${process.env.KC_MEDIA_ROOT ?? `${homedir()}/Desktop/KC-local`}/motion-library.provisional.json`;
+  if (!existsSync(file)) return t.skip("no local provisional library");
+  const lib = parseMotionLib(JSON.parse(readFileSync(file, "utf8")));
+  const { real } = setupPattern("unison", 8, 0.1, lib, "real");
+  const times = real.model.countTimes;
+  const errs: number[] = [];
+  for (let k = 1; k < real.model.totalCounts - 1; k++) {
+    sampleRealization(real, times[k]).forEach((f, m) => {
+      const c = real.choices[m][k];
+      if (!c.substituted) errs.push(poseError(f, c.wanted));
+    });
+  }
+  errs.sort((a, b) => a - b);
+  const median = errs[errs.length >> 1];
+  const p95 = errs[Math.floor(errs.length * 0.95)];
+  console.log(`real library: arm error vs label at the beat, median ${median.toFixed(1)} deg, p95 ${p95.toFixed(1)} deg, n=${errs.length}`);
+  assert.ok(median < 25 && p95 < 45, `median ${median}, p95 ${p95}`);
+});
+
+test("bounce dips the pelvis on the beat with the feet on the floor; hold keeps the feet planted", () => {
+  const { real } = setupPattern("unison", 4, 0, fixture, "legs");
+  const times = real.model.countTimes;
+  const period = times[1] - times[0];
+  let bounces = 0;
+  let holds = 0;
+  for (let k = 1; k < real.model.totalCounts - 2; k++) {
+    for (let m = 0; m < 4; m++) {
+      const step = real.model.expanded.cells[m][k]?.step ?? "hold";
+      const at = sampleMember(real, m, times[k]);
+      const mid = sampleMember(real, m, times[k] + 0.5 * period);
+      const pelvis = (f: typeof at) => (f.joints[11][1] + f.joints[12][1]) / 2;
+      const lowest = Math.min(at.joints[15][1], at.joints[16][1]);
+      assert.ok(Math.abs(lowest) < 1e-6 || at.moving, "lowest ankle on the floor");
+      if (step === "bounce" && !at.moving) {
+        assert.ok(pelvis(at) < pelvis(mid) - 0.02, `bounce dip at count ${k}`);
+        bounces++;
+      }
+      if (step === "hold" && !at.moving) {
+        const a = sampleMember(real, m, times[k] + 0.1 * period);
+        const b = sampleMember(real, m, times[k] + 0.4 * period);
+        assert.ok(Math.abs(a.joints[15][0] - b.joints[15][0]) < 0.03 && Math.abs(a.joints[16][0] - b.joints[16][0]) < 0.03, "feet planted during a hold");
+        holds++;
+      }
+    }
+  }
+  assert.ok(bounces > 0 && holds > 0, `bounces ${bounces}, holds ${holds}`);
 });
