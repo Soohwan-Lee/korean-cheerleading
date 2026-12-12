@@ -127,6 +127,13 @@ The analyzer re-applies `ids.json` (identity overrides, `roleExempt`, `roleInclu
 ```
 `KC_MEDIA_ROOT` env var overrides `~/Desktop/KC-local`.
 
+## Local analysis job API (studio-web, no data contract change)
+
+Runs `kc-analyze video` for the library page. Local only (no auth); one analysis at a time, FIFO. Jobs live in the server process (lost on restart).
+- `PUT /api/analysis/upload?clipId=&title=&members=` body = raw video, header `x-kc-filename` (URI-encoded). Streams to `$KC_MEDIA_ROOT/corpus/<clipId>.<ext>` (`.part` file, atomic rename, max 4 GB, ffprobe-validated, removed again when rejected), then queues the job. `202 { job }`.
+- `POST /api/analysis/jobs` `{ file, clipId?, title?, members? }` queues a video already in `corpus/`. `GET /api/analysis/jobs` -> `{ jobs }` (running, queued, recent). `GET|DELETE /api/analysis/jobs/<id>` (DELETE = cancel queued or kill running). `GET /api/analysis/corpus` lists `corpus/` videos.
+- The job runs `uv run --project services/analyzer kc-analyze video <file> --clip-id=<id> --title=<t> [--members=N]` (flags as `--k=v`: ids may start with `-`). Stage progress is parsed from the analyzer's stdout/stderr: `[pose] i/n frames x fps`, `[pose] {...}`, `[track]`, `[id]`, `[floor]`, `[audio]`, `[analyze]`, `[done]`; a stage that never prints is shown as skipped. **These prefixes are now an interface**: renaming them in the analyzer breaks the progress display (the job still runs).
+
 ---
 
 # Data contract: `kc-motion-lib-v1` (real-motion library for generation)

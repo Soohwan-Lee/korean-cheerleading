@@ -31,7 +31,7 @@ Order after A3: A4 → A5 → A8 → A6 → A7.
 - [~] W4 (provisional ec59978; dancers to be replaced by W3) Editing lanes (구간/대형/패턴/상체/하체) + pose picker. ✔ = edit a count, see it in 3D, regenerate one bar.
 - [~] W5 (provisional ec59978; dancers to be replaced by W3) Export 8-count sheet (.md) + reference routine JSON. ✔ = files open and read well.
 - [ ] W9 Role-exempt confirmation UI in /analyze (analyzer suggestion → 빼기/계속 판정 → ids.json roleExempt/roleInclude → reapply).
-- [ ] W6 Run analysis from the web (upload video → background `kc-analyze video` job → progress → opens player). ✔ = full F1 without a terminal.
+- [x] W6 (d1dd9b6 clip-id fix, 6bd7a9f job/upload API, ca8f2f2 UI) Run analysis from the web: library page `영상 분석하기` (drag-drop/pick/corpus file → queued background `kc-analyze video` → 7 stage steps with elapsed + estimate → cancel → player). ✔ = a 128 s corpus clip uploaded through the UI under a new id went through to the player (5 min 18 s); evidence and gaps in LOG.md.
 - [ ] W7 Floor calibration UI (click 4 floor points → `reapply --floor`). ✔ = formation map becomes metric.
 - [ ] W8 Reference comparison in /analyze (generated routine or 정모션 clip). ✔ = F3.
 
