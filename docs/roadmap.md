@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-> **Current phase** — Multi-bar prototype (`Routine` v2 DSL, `kc-gen` 12 set-phrase/motif/audio-driven generator, `kc-eval` wave/formation/abstention/retry evaluator, dark Pro Studio `apps/studio-web` with browser audio sync & CV JSON import, plus offline Python `services/audio-analyzer` and `services/cv-extractor` Tier B `YOLO11-Pose` + `ByteTrack` CLI). The phases below cover longer-term research &amp; Tier A 3D goals.
+> **Current phase** — Multi-bar prototype (`Routine` v2 DSL with **16 articulated basic poses** and `POSE_KINEMATICS`, `kc-gen` **16 real-motion set-phrases**/motif/audio-driven generator, `kc-eval` wave/formation/abstention/retry evaluator, daylight consumer-friendly `apps/studio-web` with visual 16-pose picture picker, browser audio sync, and live `<video>+<canvas>` skeleton overlay, plus offline Python `services/audio-analyzer` and `services/cv-extractor` `track_cli.py`, `motion_miner.py`, and `render_overlay.py`). The phases below cover longer-term research &amp; Tier A 3D goals.
 
 ## Next validation steps
 

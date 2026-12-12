@@ -4,60 +4,60 @@
 
 # Korean Cheerleading Studio (`KC-Gen` · `KC-Eval`)
 
-**Audio-driven multi-bar choreography co-creation and Beyond-SyncUp rehearsal coaching for Korean university cheerleading squads.**
+**Upload a fight song to co-create 16-pose university cheer routines visually — then overlay live skeleton coaching directly onto your rehearsal video.**
 
 **English** · [한국어 (Korean)](README.ko.md)
 
-[![Node Tests](https://img.shields.io/badge/Node%20tests-49%2F49%20passing-10B981)](#honest-status--verification)
-[![Python Tests](https://img.shields.io/badge/Python%20tests-11%2F11%20passing-10B981)](#honest-status--verification)
-[![Tracks](https://img.shields.io/badge/tracks-KC--Gen%20%2B%20KC--Eval-13282e)](#closed-loop-dual-track-architecture)
-[![Target](https://img.shields.io/badge/target-UIST%20%2F%20CHI-91451d)](#why-cheerleading-needs-beyond-syncup)
-[![License](https://img.shields.io/badge/license-MIT-54645e)](LICENSE)
+[![Node Tests](https://img.shields.io/badge/Node%20tests-61%2F61%20passing-10B981)](#honest-status--verification)
+[![Python Tests](https://img.shields.io/badge/Python%20tests-14%2F14%20passing-10B981)](#honest-status--verification)
+[![Tracks](https://img.shields.io/badge/tracks-KC--Gen%20%2B%20KC--Eval-2563EB)](#closed-loop-dual-track-architecture)
+[![Target](https://img.shields.io/badge/target-UIST%20%2F%20CHI-F43F5E)](#why-cheerleading-needs-beyond-syncup)
+[![License](https://img.shields.io/badge/license-MIT-64748B)](LICENSE)
 
 <br>
 
 <img src="docs/hero-cheer-studio.png" alt="Editorial illustration of a 5-member Korean university cheerleading squad in a V-formation executing 45-degree High-V poses with skeletal angle arcs, top-down minimap, and 8-count timeline" width="940">
 
-<sub><strong>Create</strong> (<code>KC-Gen</code>) &rarr; <strong>Teach</strong> (32-count role sheets) &rarr; <strong>Practice &amp; Coach</strong> (<code>KC-Eval</code>) — built for Korean university cheerleading clubs (응원단).</sub>
+<sub><strong>Create Visually</strong> (<code>KC-Gen</code>) &rarr; <strong>Print Role Sheets</strong> (<code>.md</code>) &rarr; <strong>Overlay &amp; Coach Real Rehearsal Videos</strong> (<code>KC-Eval</code>) — built for Korean university cheerleading clubs (응원단).</sub>
 
 </div>
 
 ---
 
-Korean university cheerleading (**응원단**) is neither Western acrobatic stunt cheerleading nor free-form street dance. It is a **geometrically crisp, role-synchronized group art** structured around a **factorized compositional grammar**: cyclic lower-body footwork loops, canonical `45°`/`90°` upper-body holds with rapid ease-out snaps, and formation-driven role transformations (`Unison`, `Mirror-LR`, `Alternating`, `Level`, and cross-bar `Canon` waves).
+Korean university cheerleading (**응원단**) follows a **geometrically crisp, role-synchronized group grammar**: cyclic lower-body footwork loops, canonical straight- and bent-elbow upper holds (`High-V`, `T`, `Dagger`, `Broken-T`, `Bow & Arrow`, `K-Line`) with sharp ease-out snaps, and formation-driven role transforms (`Unison`, `Mirror-LR`, `Alternating`, `Level`, and cross-bar `Canon` waves).
 
-This repository serves two aligned goals:
-1. **Practical Club Tools:** Help cheerleading directors go from music selection to lockable multi-bar routines and printable role-specific 8-count sheets — and help juniors review rehearsal videos without false penalties on mirror symmetry, waves, or occlusions.
-2. **HCI & Applied AI Research (UIST / CHI):** Investigate structured, lockable music-driven choreography authoring (`KC-Gen`) alongside transparent **Beyond-SyncUp** group coaching (`KC-Eval`) backed by uncertainty-aware CV tracking (`services/cv-extractor`).
+This repository pursues two aligned goals:
+1. **Practical, Effortless Club Studio:** Help choreographers go from an `.mp3` song or template to a clickable visual 8-count routine and printable `.md` club sheet in seconds — and overlay live 17-joint coaching skeletons straight onto rehearsal `.mp4` videos without false alarms on occlusions or waves.
+2. **HCI & Applied AI Research (UIST / CHI):** Empirically ground cheerleading motion synthesis (`motion_miner.py` across 4 real university clips) and study **Beyond-SyncUp** coaching that separates role intention, wave order vs. global timing offset, formation paths, and uncertainty abstention.
 
 ---
 
-## Live Dark Pro Studio (`apps/studio-web`)
+## Friendly Daylight Studio (`apps/studio-web`)
 
-Rebuilt from scratch in a dark **Obsidian Pro Creative Studio** layout (`#090B10` canvas, `#CCFF00` Volt-Lime active playhead, tabular monospace DAW counters), keeping both the dual-viewport stage and the active workspace visible without scrolling cliffs.
+Built for **zero learning curve** on a clean light canvas (`#F7F8FA` / `#FFFFFF` / Cobalt `#2563EB`) with plain Korean copy, guided steps, and zero research jargon on screen.
 
 <div align="center">
 
-### Tab 1 · Choreography Co-Creation (`#gen`)
-<img src="docs/studio-preview.png" alt="Live screenshot of KC Studio Tab 1 showing the sticky DAW command bar, 60fps dark spotlight stage, top-down 8m x 4m radar minimap, horizontal bar dock, Bar Inspector, 8-count track editor with per-cell locks, and live feasibility audit" width="940">
+### 1. Create Choreography Visually (`#gen`)
+<img src="docs/studio-preview.png" alt="Bright consumer-friendly KC Studio #gen view showing the 4-item header, preset and MP3 upload strip, single focal cheerleader stage with front/top toggle, bar setup card, 8 visual count cards, and 16-pose illustrated picture picker" width="940">
 
 <br><br>
 
-### Tab 2 · Practice Coaching & Beyond-SyncUp (`#eval`)
-<img src="docs/studio-coaching.png" alt="Live screenshot of KC Studio Tab 2 showing the full 32-count sync strip heatmap, 4-axis Beyond-SyncUp KPI cards, Bar evaluation grid, and Wave 3-factor drill card" width="940">
+### 2. Coach Directly on Rehearsal Video (`#eval`)
+<img src="docs/studio-coaching.png" alt="Bright KC Studio #eval view featuring the layered video + canvas skeleton overlay workspace, plain-Korean 3-card coaching summary, jump-to-scene drill cards, and clickable member timeline" width="940">
 
-<sub>Actual headless Chrome screenshots (<code>1440px</code> width) of <code>apps/studio-web</code> serving locally on <code>http://127.0.0.1:4173</code> with the <code>ELKA 5인 정면</code> preset.</sub>
+<sub>Actual headless Chrome captures (<code>1440px</code>) of <code>apps/studio-web</code> serving locally at <code>http://127.0.0.1:4173</code>.</sub>
 
 </div>
 
 <br>
 
-| Workspace Capability | What It Does in `apps/studio-web` | Core Implementation |
+| Studio Workspace Feature | Designed for First-Time Club Members | Implementation |
 | --- | --- | --- |
-| **DAW Command Bar & Direct Audio Drop** | Drop `.mp3`/`.wav`/`.m4a` files anywhere (or load `kc-audio-analysis-v1` JSON) to estimate BPM (`90–175`), 8-count bars, RMS energy, and repeated chorus motifs (`M1`), generate choreography, and sync `<audio>` playback (`Space`, `←`/`→`, `L`, `M`, `O`). | [`audio-browser.ts`](apps/studio-web/src/audio-browser.ts), [`main.ts`](apps/studio-web/src/main.ts) |
-| **60fps 2.5D Stage & `8m × 4m` Radar** | Renders depth-sorted articulated dancers with glowing Volt-Lime pom-poms, `snapEaseOut` arm interpolation, shoulder angle arcs, mismatch ghost overlays, animated radar motion paths, collision rings, and arrival-drift vectors (`> 0.35 m`). | [`stage-renderer.ts`](apps/studio-web/src/stage-renderer.ts), [`metronome.ts`](apps/studio-web/src/metronome.ts) |
-| **5-Track Co-Creation & Feasibility Audit (`#gen`)** | Presets (`ELKA 5인 정면`, `파도·2열 대형`, `입문 4인 루틴`), **12** cheer set-phrases × **6** lower loops, inline pose/step dropdowns with per-cell locks, Motif Sync, bar energy chart, live sightline/speed/stamina audit, and Markdown club sheets. | [`packages/kc-gen/src/routine.ts`](packages/kc-gen/src/routine.ts) |
-| **Beyond-SyncUp Coaching & CV Import (`#eval`)** | Reference vs. Team Consensus modes, `kc-pose-track-v2` CV JSON import, interactive 32-count sync strip heatmap, Wave 3-Factor diagnosis, native `<dialog>` cell editor (occlusion, ID-switch risk, leader override), Drill Cards, and Attempt 1 &rarr; 2 Retry Diff. | [`packages/kc-eval/src/routine.ts`](packages/kc-eval/src/routine.ts), [`routine.ts`](packages/shared-domain/src/routine.ts) |
+| **Step 1 · Song Strip & MP3 Drop** | Click `ELKA 5인 기본`, `파도타기·2열`, `입문 4인 루틴`, `질풍가도 스타일` (`152 BPM`), `Returns 스타일` (`152 BPM`), or drop any `.mp3`/`.wav` file for instant browser beat detection and synced `<audio>` playback. | [`song-templates.ts`](apps/studio-web/src/song-templates.ts), [`audio-browser.ts`](apps/studio-web/src/audio-browser.ts) |
+| **Step 2 · Focal Stage + Bar Controls** | Toggle **`앞에서 보기`** / **`위에서 대형 보기`** cleanly without split clutter. Articulated cheerleaders render all **16 basic poses** (including bent elbows on `Dagger`, `Broken-T`, `Bow & Arrow`, `Clasp`) with `0.5×` slow motion and click audio. | [`figure.ts`](apps/studio-web/src/figure.ts), [`stage.ts`](apps/studio-web/src/stage.ts) |
+| **Step 3 · Visual 16-Pose Picture Picker** | Click any of the **8 visual count cards**, then pick a new posture from the **16 illustrated pose cards** with 1-line beginner hints, lower footwork chips, and lock toggles — no cramped text dropdowns. | [`main.ts`](apps/studio-web/src/main.ts), [`labels.ts`](apps/studio-web/src/labels.ts) |
+| **Video Mode · Live `<video>+<canvas>` Overlay** | Drop an `.mp4` rehearsal video + `kc-pose-track-v2` JSON to draw color-coded 17-joint COCO skeletons, dotted green target arms on mismatches, and amber `가림 · 자동 보류` badges synced directly over the video frame. | [`video-overlay.ts`](apps/studio-web/src/video-overlay.ts), [`practice-demo.ts`](apps/studio-web/src/practice-demo.ts) |
 
 ---
 
@@ -72,58 +72,53 @@ npm run typecheck
 npm run serve
 ```
 
-Open **[http://127.0.0.1:4173](http://127.0.0.1:4173)** (`#gen` for authoring, `#eval` for coaching) and explore three workflows:
+Open **[http://127.0.0.1:4173](http://127.0.0.1:4173)** and try:
 
-1. **Generate from your own fight song or presets:** Click **음원 드롭 · 선택** (or drag an `.mp3`/`.wav` file onto the window) to auto-detect BPM, 8-count bars, and Chorus `[M1]` motifs with synced playback — or test the offline Python CLI output (`kc-audio-analysis-v1`) on real Korean cheer tracks.
-2. **Edit & lock with Chorus Motif Sync (`#gen`):** Click **03 후렴 `M1`** in the horizontal bar dock, swap or lock specific upper/lower counts, toggle **패턴 잠금 / 대형 잠금**, and click **마디 재생성** — watch linked `[M1]` chorus bars stay synchronized while formations and roles stay protected.
-3. **Inspect Beyond-SyncUp Coaching & CV Tracking (`#eval`):** Notice how Bar 2 (`파도타기`) separates a **+145 ms global music offset** from wave order and spacing, while Bar 3 surfaces an **occluded cell safely held (`보류`)** and a **formation arrival drift** on the radar. Click **1차 시도 저장**, load **시나리오 2** (or import `kc-pose-track-v2` JSON from `services/cv-extractor/track_cli.py`), and inspect the **Retry Diff**.
-
-> **Note:** Initial startup loads labeled synthetic coaching observations (`시나리오 1`) so diagnostic charts can be inspected right away. Click **초기화** before entering real practice data or importing CV JSON.
+1. **Create a routine (`1. 안무 만들기`):** Click **질풍가도 스타일** (or drop your own `.mp3`), watch the articulated front/top stage with **0.5×** slow playback, click any count card, and swap poses using the **16-pose picture grid**. Export a printable Korean club sheet with **동작표 받기 `.md`**.
+2. **Inspect real-video coaching (`2. 영상으로 연습 점검`):** Click **예시 연습 결과 보기** to preview the skeleton overlay, wave/occlusion diagnosis, and **`이 장면 보기 ▶`** seek cards — or load a local `.mp4` + `track_cli.py` `kc-pose-track-v2` JSON (with `overlayFrames`) and click **1카운트 맞추기**.
 
 ---
 
-## Track B · Music-Driven Generation & Real Cheer Song Runs
+## Real-Video Basic-Motion Mining (`services/cv-extractor/motion_miner.py`)
 
-`services/audio-analyzer/cli.py` decodes full rehearsal songs via `librosa` + `ffmpeg`, normalizes tempo into the cheerleading metric band (`90–175 BPM`), aligns 8-count downbeat bars, computes per-bar RMS energy & percussive onset density, and labels repeated high-energy chorus bars via chroma + MFCC self-similarity matrices into `kc-audio-analysis-v1` JSON for `generateRoutineFromAudio`.
+Why did we expand from 10 straight-arm poses to **16 articulated poses**? We ran [`motion_miner.py`](services/cv-extractor/motion_miner.py) with `YOLO11s-Pose` + `ByteTrack` + foreground height gating across **4 real UNICH & ELKA university cheerleading clips** (`8` windows, **`4,747` tracked dancer-frames**, videos kept strictly outside git):
 
-We tested the offline Python CLI locally on two 55-second cheer anthem excerpts (audio files kept strictly outside git under `~/Desktop/KC-local/audio/`):
+| Empirical Finding Across 4 Real Clips (`4,747` Frames) | Measured Value | How It Informed `KC-Gen` & `KC-Eval` |
+| --- | --- | --- |
+| **Bent-Elbow Cheer Shapes (`>= 35°` elbow angle)** | **`76.5%`** overall (`94.9%` / `93.7%` on ELKA `NeSFp4C3Hf4`) | Straight-arm templates miss most real choreography; adding `dagger`, `broken-t`, `bow-arrow-left/right`, and `k-left/right` brought 16-pose frame match coverage to **`91.5%`** (`4,264 / 4,659` arm-observed frames). |
+| **Most Frequent Bent-Elbow Basic Poses** | `dagger` **`447`** (#4 overall, #1 on ELKA `@3s` with `229` frames), `bow-arrow-right` **`196`**, `bow-arrow-left` **`145`**, `k-left` **`120`**, `k-right` **`63`**, `broken-t` **`42`** | Included directly in `POSE_ARM_ANGLES`, `POSE_KINEMATICS`, and the visual 16-pose picture picker. |
+| **Top Empirical Pose Transitions** | `dagger <-> clasp` (`117×`), `low-v <-> neutral` (`84×`), `neutral <-> clasp` (`52×`), `dagger <-> bow-arrow-right` (`42×`) | Grounded **16 set-phrases** in `packages/kc-gen/src/routine.ts` (`CHEER_SET_PHRASES`), pairing `dagger`/`clasp`/`bow-arrow`/`k-line`/`broken-t` with straight-arm hits. |
+| **Snap vs. Hold Velocity Split** | **`30.8%`** fast snap frames (`>= 12°/f`, `p90 = 37.87°/f`), **`51.5%`** steady hold (`< 6°/f`, median `5.6°/f`), **`50.4%`** wide stance (`>= 1.55×` hip width) | Validates the quick snap-to-crisp-hold motion envelope and V-stance stage modeling in `POSE_KINEMATICS`. |
 
-| Test Track (55 s Excerpt) | Estimated BPM | Detected Start | 8-Count Bars & Sections (`services/audio-analyzer/cli.py`) | Chorus Motif Grouping |
+---
+
+## Real-Video Foreground Gating & Skeleton Overlay (`track_cli.py`, `render_overlay.py`)
+
+Stock single-frame detectors collapse on dark auditorium footage: baseline MediaPipe `cli.py` detected `>= 2` people in only **`1 / 64` sampled beats (`1.6%`)**. Pairing LAB CLAHE dark-stage enhancement (`gamma 0.80`) with `YOLO11s-Pose` + `ByteTrack` raised `>= 2` dancer detections to **`930 / 968` frames (`96.1%`)** across the 8 windows, and adding `--min-box-height-ratio 0.55` foreground gating + the 16-pose vocabulary further sharpened stage tracking:
+
+| Clip Window (`120 BPM · 8 Counts`) | MediaPipe `>=2` Beats | Un-gated YOLO11s (`>=2` f) | **16-Pose + FG Gating (`>=2` f)** | Mean Det/f (`Before → After`) | Tracked IDs | Abstained Cells (`Before → After`) | Dark Boost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `ELKA NeSFp4C3Hf4 @ 3s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `6.26 → 5.21` | `6` | **`36 → 12`** | `true` |
+| `ELKA NeSFp4C3Hf4 @ 10.5s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `6.33 → 5.33` | `6` | **`37 → 19`** | `true` |
+| `UNICH AA_L3ujlRN4 @ 3s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `5.16 → 4.68` | **`5`** | **`16 → 13`** | `false` |
+| `UNICH AA_L3ujlRN4 @ 10.5s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `5.82 → 5.36` | `8` | `28 → 29` | `false` |
+| `UNICH Fgrzwi1sR5Q @ 3s` | `1 / 8` | `118 / 121` | **`118 / 121`** | `5.46 → 5.29` | `8` | `23 → 22` | `true` |
+| `UNICH Fgrzwi1sR5Q @ 10.5s` | `0 / 8` | `87 / 121` | **`87 / 121`** | `2.17 → 2.13` | **`6`** | **`49 → 37`** | `true` |
+| `ELKA j6ErVC36jiM @ 3s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `12.43 → 12.43` | `8` | `20 → 15` | `true` |
+| `ELKA j6ErVC36jiM @ 10.5s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `12.26 → 12.26` | `8` | `11 → 5` | `true` |
+
+- **Observed Limitation:** Height gating filters distant upper/lower silhouettes cleanly on mid-frame shots (`ELKA 5인` drops to `5.21` mean detections and detects all 5 dancers cleanly as `Dagger` in rendered overlay checks), whereas on wide full-stage shots (`j6ErVC36jiM`) back-row band members have similar pixel height to dancers (`12.43`), still requiring spatial stage ROI polygon filtering in future work.
+
+---
+
+## Real Cheer Song Analysis (`services/audio-analyzer/cli.py`)
+
+Offline tests on two 55-second cheer anthem excerpts (stored outside git under `~/Desktop/KC-local/audio/`) verify BPM normalization, 8-count bar slicing, and SSM Chorus motif grouping (`kc-audio-analysis-v1`):
+
+| Test Track (`54.994 s` Excerpt) | Estimated BPM | Beat 1 Offset | Section & Energy Breakdown (`cli.py`) | Chorus Motif Lock |
 | --- | --- | --- | --- | --- |
-| **유정석 — 질풍가도** (`54.994 s`) | `152.0 BPM` | `0.348 s` | `Bar 0`: `intro` (E `0.000`) &rarr; `Bar 1`: `pre-chorus` (E `0.505`, onset `1.000`) &rarr; `Bars 2–7`: `chorus` (E `0.883–1.000`) | `Bars 2–7` locked to `motifId: "M1"` |
-| **엠씨더맥스 — Returns** (`54.994 s`) | `152.0 BPM` | `0.557 s` | `Bar 0`: `intro` (E `0.090`) &rarr; `Bars 1–2`: `verse` (E `0.208 / 0.000`) &rarr; `Bars 3–7`: `chorus` (E `0.518–1.000`) | `Bars 3–7` locked to `motifId: "M1"` |
-
-- **Offline vs. In-Browser Engine:** The Python `services/audio-analyzer` tests above used `librosa` + `ffmpeg` directly (`2/2` Python tests passing). In the browser (`apps/studio-web/src/audio-browser.ts`), a dependency-free Web Audio STFT/onset estimator handles local audio files without a server — verified on synthetic kick+hat tracks (`128 BPM` within `±1`, `96 / 150 / 172 BPM` within `±1.5`, zero octave errors). Quantitative accuracy of the browser heuristic on noisy stadium recordings and `Beat This!` / `All-In-One` neural replacement remain open research items.
-
----
-
-## Track A · 2026 Occlusion/Glitch Recovery & 4-Clip CV Benchmark
-
-Single-frame detectors like stock MediaPipe frequently collapse to `0–1` detections under dark auditorium stage lighting, silhouettes, or multi-dancer crossings, and flip left/right arms during partial torso occlusions.
-
-Our upgraded **2026 Tier B pipeline** (`services/cv-extractor/track_cli.py` + `temporal_filter.py`) addresses these failure modes at the data level before emitting `kc-pose-track-v2` JSON (`parseCvTrackImport` in `apps/studio-web`):
-
-- **Dark-Stage Luminance Normalization:** Automatically triggers LAB-channel CLAHE + gamma `0.80` lift on low-light stage frames (`mean_luma < 95`).
-- **Persistent Tracking:** Runs `YOLO11-Pose` + `ByteTrack` (`imgsz=960`, `conf=0.25`) ordered left-to-right across the window.
-- **Anatomical & Circular Temporal Filter:** Rejects collapsed shoulder/torso triangles, catches single-frame circular glitches (`> 38°` jump vs. neighbor agreement so legitimate sharp cheer snaps are preserved), interpolates short `<= 3` frame gaps via circular `cos/sin`, flags intersecting dancer bounding boxes (`IoU >= 0.30`) with `idSwitchRisk: true`, and **abstains cleanly** (`pose: null, occluded: true`) on extended gaps `> 3` frames instead of hallucinating.
-
-### Head-to-Head Benchmark Across 4 University Cheerleading Clips
-
-Run locally (`120 BPM`, `8 counts` = 121 frames per `track_cli.py` window vs. 8 sampled beats for MediaPipe `cli.py`, clips kept outside git):
-
-| Clip Window | MediaPipe `cli.py` (`>=2` Beats) | `YOLO11s-Pose` + `ByteTrack` (`>=2` Frames) | Mean Det / Frame | Tracks Kept | Glitches Repaired | Short Interp (`<=3f`) | Abstained (`>3f`) | `idSwitchRisk` Flags | Dark Boost |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `AA_L3ujlRN4 @ 3s` | `0 / 8` (`>=1`: `5/8`) | **`121 / 121`** | `5.16` | `5` | `16` | `7` | `16` | `0` | `false` |
-| `AA_L3ujlRN4 @ 10.5s` | `0 / 8` (`>=1`: `2/8`) | **`121 / 121`** | `5.82` | `8` | `15` | `5` | `28` | `1` | `false` |
-| `Fgrzwi1sR5Q @ 3s` | `1 / 8` (`>=1`: `4/8`) | **`118 / 121`** | `5.46` | `8` | `10` | `3` | `23` | `2` | `true` |
-| `Fgrzwi1sR5Q @ 10.5s` | `0 / 8` (`>=1`: `4/8`) | **`87 / 121`** | `2.17` | `7` | `0` | `1` | `49` | `0` | `true` |
-| `NeSFp4C3Hf4 @ 3s` | `0 / 8` (`>=1`: `2/8`) | **`121 / 121`** | `6.26` | `7` | `29` | `3` | `36` | `2` | `true` |
-| `NeSFp4C3Hf4 @ 10.5s` | `0 / 8` (`>=1`: `4/8`) | **`121 / 121`** | `6.33` | `7` | `26` | `2` | `37` | `0` | `true` |
-| `j6ErVC36jiM @ 3s` | `0 / 8` (`>=1`: `5/8`) | **`121 / 121`** | `12.43` | `8` | `35` | `6` | `20` | `3` | `true` |
-| `j6ErVC36jiM @ 10.5s` | `0 / 8` (`>=1`: `2/8`) | **`121 / 121`** | `12.26` | `8` | `17` | `3` | `11` | `4` | `true` |
-| **Total Across 4 Clips** | **`1 / 64` beats (`1.6%`)** | **`930 / 968` frames (`96.1%`)** | — | — | `148` | `30` | `220` | `12` | — |
-
-- **Observed Limitations:** Multi-person detection jumps from `1.6%` to `96.1%` (including `121/121` frames on both 5-person dark-stage ELKA windows), and extended occlusions surface transparently as abstained cells (`220` total) rather than fake errors. However, without foreground stage gating, background band/audience silhouettes also accumulate extra `ByteTrack` IDs (`7` tracks on a 5-dancer clip; `12.43` mean detections on wide auditorium shots). World-space 3D Tier A (`Multi-HMR`/`GVHMR` + `SAM 2`) and foreground ROI filtering remain future work.
+| **유정석 — 질풍가도** | `152.0 BPM` | `0.348 s` | `Bar 0`: `intro` (`0.000`) &rarr; `Bar 1`: `pre-chorus` (`0.505`, onset `1.000`) &rarr; `Bars 2–7`: `chorus` (`0.883–1.000`) | `Bars 2–7` &rarr; `"M1"` |
+| **엠씨더맥스 — Returns** | `152.0 BPM` | `0.557 s` | `Bar 0`: `intro` (`0.090`) &rarr; `Bars 1–2`: `verse` (`0.208 / 0.000`) &rarr; `Bars 3–7`: `chorus` (`0.518–1.000`) | `Bars 3–7` &rarr; `"M1"` |
 
 ---
 
@@ -136,23 +131,14 @@ Run locally (`120 BPM`, `8 counts` = 121 frames per `track_cli.py` window vs. 8 
 
 <br>
 
-Prior group-dance feedback systems such as [SyncUp (2021)](https://arxiv.org/abs/2107.13847) explicitly excluded sequential waves and formation-dependent variations, while entertainment scoring overlays collapse performance into a single opaque percentage.
-
-| Dimension | SyncUp (2021) | Entertainment Sync Scores | **KC Studio (`Beyond-SyncUp`)** |
-| --- | --- | --- | --- |
-| **Role Symmetry** | Unison-centric similarity | Unison / fixed overlay | Evaluates **`Unison`, `Mirror-LR`, `Alternating`, `Level`, and `Canon`** roles + cross-bar wave tails |
-| **Wave / Canon Errors** | Excluded in limitations | Penalized as timing error | **3-Factor Decomposition:** separates **Order Inversion**, **Inter-Member Spacing Drift**, and **Global Music Offset** |
-| **Formations** | Fixed framing | Static 25% sub-score | Separates **Transition Path Safety** (speed, crossings, optimal slots) from **Arrival Position & Beat Error** |
-| **Occlusion & ID Swaps** | Assumes clean visibility | Silent score distortion | Explicit **Uncertainty Abstention** (`occluded`, `idSwitchRisk`, `confidence < threshold`) — never falsely penalizes |
-| **Leader Intent** | Fixed reference assumption | None | One-click **Leader Override** with reason logging prevents false alarms on intentional variations |
-| **Feedback Loop** | Single-run heatmap | Scalar percentage | **Grounded Drill Cards** + **Attempt 1 vs. Attempt 2 Retry Diff** tracking resolved vs. new errors |
+Prior group-dance feedback systems such as [SyncUp (2021)](https://arxiv.org/abs/2107.13847) explicitly excluded waves and formation-driven role differences, while entertainment sync percentages hide root causes and corrupt scores when lighting drops or arms cross. **KC Studio** evaluates **`Unison`, `Mirror-LR`, `Alternating`, `Level`, and cross-bar `Canon`**, decomposes waves into **Order vs. Spacing vs. Global Music Offset**, separates **Formation Path Safety** from **Arrival Error**, abstains transparently on occluded/swapped segments (`occluded`, `idSwitchRisk`, low confidence), supports **Leader Intent Overrides**, and compares **Attempt 1 vs. Attempt 2**.
 
 ---
 
 ## Closed-Loop Dual-Track Architecture
 
 <div align="center">
-<img src="docs/architecture.svg" alt="KC Studio dual-track closed-loop architecture connecting Shared Cheerleading Motion DSL, Track B KC-Gen, Track A KC-Eval, apps/studio-web, and offline CV/Audio extractors" width="940">
+<img src="docs/architecture.svg" alt="KC Studio dual-track closed-loop architecture connecting 16-pose Shared Motion DSL, Track B KC-Gen, Track A KC-Eval, Consumer-Friendly Studio UI with Video Overlay, and Offline CV/Audio Extractors" width="940">
 </div>
 
 <br>
@@ -160,36 +146,27 @@ Prior group-dance feedback systems such as [SyncUp (2021)](https://arxiv.org/abs
 ```text
 korean-cheerleading/
 ├── apps/
-│   └── studio-web/          # Dark Pro Studio: 60fps stage, 8m×4m radar, browser audio MIR, 5-track editor, coaching & CV import
+│   └── studio-web/          # Daylight consumer UI: #gen 3-step visual studio, #eval <video>+<canvas> skeleton overlay, 16-pose cards
 ├── packages/
-│   ├── shared-domain/       # Bar v1 & Routine v2 DSL, audio/CV import schemas, formations, optimal slots, snap interpolation
-│   ├── kc-gen/              # 12 set-phrases × 6 loops, presets, generateRoutineFromAudio, motif sync, feasibility audit, .md sheets
-│   └── kc-eval/             # Role-normalized evaluator, wave 3-factor, formation path/arrival, abstention, overrides, retry diff
+│   ├── shared-domain/       # Routine v2 DSL, 16 poses + POSE_KINEMATICS, formations, assignFormationSlots, snapEaseOut, overlayFrames
+│   ├── kc-gen/              # 16 real-motion set-phrases × 6 loops, presets, generateRoutineFromAudio, motif sync, audit, .md sheets
+│   └── kc-eval/             # Role-normalized scorer, wave 3-factor, formation path/arrival, abstention, overrides, retry diff
 ├── services/
-│   ├── audio-analyzer/      # Offline Python CLI (librosa + ffmpeg): BPM, 8-count bars, RMS/onset energy, SSM chorus M1 -> kc-audio-analysis-v1
-│   └── cv-extractor/        # Offline Python CLIs: baseline MediaPipe cli.py & 2026 Tier B YOLO11-Pose + ByteTrack track_cli.py -> kc-pose-track-v2
-└── docs/                    # Hero illustration, concept diagram, dark studio screenshots, SVG architecture & roadmap
+│   ├── audio-analyzer/      # Offline Python CLI (librosa + ffmpeg): BPM, 8-count bars, energy, SSM chorus -> kc-audio-analysis-v1
+│   └── cv-extractor/        # Offline Python CV suite: cli.py, track_cli.py (YOLO11+ByteTrack+FG gating), motion_miner.py, render_overlay.py
+└── docs/                    # Editorial illustrations, consumer studio screenshots, SVG architecture & roadmap
 ```
-
-| Module | Current Responsibility | Details |
-| --- | --- | --- |
-| `packages/shared-domain` | `Bar` v1 & `Routine` v2 DSL, 10 poses (`POSE_ARM_ANGLES`), 7 steps, 5 role patterns, 5 formations, `assignFormationSlots`, `snapEaseOut`, `parseAudioAnalysis`, `parseCvTrackImport` | [README](packages/shared-domain/README.md) |
-| `packages/kc-gen` | 12 set-phrases, 6 footwork loops, 3 presets, `generateRoutine`, `generateRoutineFromAudio`, `regenerateRoutineBar`, `auditRoutine`, `exportRoutineSheet` | [README](packages/kc-gen/README.md) |
-| `packages/kc-eval` | Multi-bar `evaluateRoutine`, wave 3-factor diagnosis, formation path/arrival eval, abstention, `LeaderOverride`, `compareRoutineReports` | [README](packages/kc-eval/README.md) |
-| `apps/studio-web` | Dark Obsidian DAW-style studio: 60fps dual-view SVG stage, Web Audio MIR & `<audio>` transport, `#gen` & `#eval` workspaces, `v1`/`v2` persistence | [README](apps/studio-web/README.md) |
-| `services/audio-analyzer` | Offline `librosa` + `ffmpeg` CLI producing `kc-audio-analysis-v1` JSON (validated on 55s *질풍가도* & *Returns* excerpts outside git) | [README](services/audio-analyzer/README.md) |
-| `services/cv-extractor` | Offline MediaPipe baseline (`cli.py`) & 2026 `YOLO11-Pose` + `ByteTrack` temporal recovery (`track_cli.py`) emitting `kc-pose-track-v2` JSON | [README](services/cv-extractor/README.md) |
 
 ---
 
 ## Honest Status & Verification
 
-We strictly keep rehearsal videos, commercial `.mp3` songs, and model weights (`.pt` / `.task`) out of git under `~/Desktop/KC-local/`, and separate **verified software behavior** from **offline empirical benchmarks** and **open research hypotheses**:
+All `.mp4` videos, `.mp3` songs, and `.pt`/`.task` model weights stay strictly outside git under `~/Desktop/KC-local/`:
 
-| Category | Observed & Verified Status |
+| Category | Verified Status |
 | --- | --- |
-| **TypeScript Core & Web Studio (Verified Locally)** | **`49 / 49` Node tests passing** (`node --experimental-strip-types --test`: `audio-browser`, `dom-contract`, `kc-eval`, `kc-gen`, `shared-domain`), **`tsc --noEmit` passing (`0` errors)**, **`esbuild` bundle `197.1kb` passing**, and headless Chrome renders verified at `1440px` width on `#gen` and `#eval`. |
-| **Offline Python Services (Verified Locally)** | **`2 / 2`** `services/audio-analyzer` unit tests passing (`kc-audio-analysis-v1`; manually tested on 55s *질풍가도* & *Returns* clips at `152.0 BPM`). **`9 / 9`** `services/cv-extractor` unit tests passing (`kc-pose-track-v2`; head-to-head 4-clip UNICH/ELKA run: `1/64` MediaPipe beats vs. `930/968` YOLO11s frames `>=2` detections). |
-| **Open Research & Validation Work** | <ul><li>Benchmarking browser `audio-browser.ts` BPM/downbeat estimation directly against manual beat annotations on real noisy cheer songs, and upgrading Python CLI with `Beat This!` + `All-In-One`.</li><li>Filtering out background stage-band/audience `ByteTrack` silhouettes and adding Tier A world-grounded 3D (`Multi-HMR`/`GVHMR` + `SAM 2`).</li><li>Validating `KC-Gen` club sheet understandability with university cheerleading choreographers/juniors and running live multi-rehearsal `KC-Eval` coaching studies.</li></ul> |
+| **TypeScript Core & Friendly Studio (Verified Locally)** | **`61 / 61` Node tests passing** (`audio-browser`, `dom-contract`, `studio-modules`, `kc-eval`, `kc-gen`, `shared-domain`), **`tsc --noEmit` `0` errors**, **`esbuild` bundle `208.6kb`**, headless Chrome screenshots verified at `1440px` width on `#gen` & `#eval`. |
+| **Offline Python Audio & CV Pipelines (Verified Locally)** | **`2 / 2`** `services/audio-analyzer` unit tests + **`12 / 12`** `services/cv-extractor` unit tests passing (`4,747`-frame 4-clip motion mining + rendered `overlay-elka-NeSFp4C3Hf4.mp4` & `overlay-unich-AA_L3ujlRN4.mp4` verified locally). |
+| **Open Research & Validation Work** | <ul><li>Benchmarking in-browser `audio-browser.ts` accuracy against manual beat ground truth on noisy live stadium audio, and upgrading Python CLI with `Beat This!` + `All-In-One`.</li><li>Adding spatial stage ROI polygon filtering for wide-shot back-row bands (`j6ErVC36jiM`), measuring 16-pose classification F1 against human frame annotations, and adding Tier A 3D (`Multi-HMR`/`GVHMR` + `SAM 2`).</li><li>Running choreographer generation usability tests (`KC-Gen`) and club rehearsal coaching evaluations (`KC-Eval`) with UNICH / ELKA squads.</li></ul> |
 
 See [the implementation roadmap](docs/roadmap.md) for phased milestones. Released under the [MIT License](LICENSE).
