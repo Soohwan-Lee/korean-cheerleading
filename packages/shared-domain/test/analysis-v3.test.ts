@@ -127,6 +127,27 @@ test('events.roleExempt (additive): parsed with evidence, optional evidence, str
   assert.throws(() => parseAnalysisV3(a), /events\.roleExempt\[0\]\.status/);
 });
 
+test('identity confidence (additive): events.idUncertain, window members[*].idConfidence, people[*].idConfidence', () => {
+  const a = clone(fixture) as any;
+  const base = parseAnalysisV3(a);
+  assert.equal(base.events.idUncertain, undefined, 'absent stays absent');
+  assert.equal('idConfidence' in base.frames[0].people[0], false);
+  assert.equal('idConfidence' in base.judgements.windows[0].members.m1, false);
+  a.events.idUncertain = [{ member: 'm1', t0: 1.5, t1: 2.5, reason: 'ambiguous-stitch', minConfidence: 0.35 }];
+  a.frames[2].people[0].idConfidence = 0.35;
+  a.judgements.windows[0].members.m1.idConfidence = 0.92;
+  const parsed = parseAnalysisV3(a);
+  assert.deepEqual(parsed.events.idUncertain, [{ member: 'm1', t0: 1.5, t1: 2.5, reason: 'ambiguous-stitch', minConfidence: 0.35 }]);
+  assert.equal(parsed.frames[2].people[0].idConfidence, 0.35);
+  assert.equal(parsed.judgements.windows[0].members.m1.idConfidence, 0.92);
+  assert.deepEqual(parseAnalysisV3(JSON.parse(JSON.stringify(parsed))), parsed);
+  a.events.idUncertain[0].t1 = 1.5;
+  assert.throws(() => parseAnalysisV3(a), /events\.idUncertain\[0\]\.t1/);
+  a.events.idUncertain[0].t1 = 2.5;
+  a.frames[2].people[0].idConfidence = 'low';
+  assert.throws(() => parseAnalysisV3(a), /people\[0\]\.idConfidence/);
+});
+
 test('kc-ids-v1 roleExempt / roleInclude survive parsing (they used to be dropped) and stay absent when absent', () => {
   const ids = parseIdsV1({ schema: 'kc-ids-v1', roleExempt: ['m6'], roleInclude: ['m2'] });
   assert.deepEqual(ids.roleExempt, ['m6']);

@@ -90,6 +90,11 @@ export interface FramePerson {
   box: [number, number, number, number];
   floor: [number, number] | null;
   occluded: boolean;
+  /**
+   * additive, optional: identity confidence of this label in this frame (0..1). Absent = fully confident
+   * (the analyzer only writes it when < 1). Below 0.5 the member id may belong to someone else.
+   */
+  idConfidence?: number;
 }
 
 export interface AnalysisFrame {
@@ -138,6 +143,8 @@ export interface MemberJudgement {
   /** Negative = early, positive = late (seconds). */
   timingErrSec: number | null;
   abstain: AbstainReason | null;
+  /** additive, optional: mean identity confidence of this member in the window (0..1); absent = not reported */
+  idConfidence?: number;
 }
 
 export interface JudgementWindow {
@@ -205,12 +212,30 @@ export interface RoleExemptEntry {
   othersMedianErrDeg: number | null;
 }
 
+/** Below this a member label is in doubt: the analyzer gives no timing / formation credit or blame for it. */
+export const ID_UNCERTAIN_THRESHOLD = 0.5;
+
+/**
+ * A span where a member's identity label was in doubt — `events.idUncertain[]`. `reason` is the analyzer's token of the
+ * lowest-confidence cause (known: `ambiguous-stitch`, `crossing`, `long-gap`, `weak-continuity`, `low-confidence`);
+ * unknown tokens must be tolerated.
+ */
+export interface IdUncertainSpan {
+  member: string;
+  t0: number;
+  t1: number;
+  reason: string;
+  minConfidence: number;
+}
+
 export interface AnalysisEvents {
   stopPoints: StopPoint[];
   waves: WaveEvent[];
   transitions: TransitionEvent[];
   /** additive, optional: absent when nobody was suggested or exempted */
   roleExempt?: RoleExemptEntry[];
+  /** additive, optional: absent for analyses older than the identity-confidence pass */
+  idUncertain?: IdUncertainSpan[];
 }
 
 export interface AnalysisSummary {
@@ -451,6 +476,8 @@ function parseFrames(value: unknown): AnalysisFrame[] {
         box,
         floor: o.floor === null || o.floor === undefined ? null : pair(o.floor, `${pp}.floor`),
         occluded: o.occluded === undefined ? false : bool(o.occluded, `${pp}.occluded`),
+        ...(o.idConfidence !== undefined && o.idConfidence !== null
+          ? { idConfidence: num(o.idConfidence, `${pp}.idConfidence`) } : {}),
       };
     });
     return { t, people };
@@ -500,6 +527,8 @@ function parseMemberJudgement(value: unknown, path: string): MemberJudgement {
     legErrDeg: nullableNum(m.legErrDeg, `${path}.legErrDeg`),
     timingErrSec: nullableNum(m.timingErrSec, `${path}.timingErrSec`),
     abstain: nullableOneOf(m.abstain, ABSTAIN_REASONS, `${path}.abstain`),
+    ...(m.idConfidence !== undefined && m.idConfidence !== null
+      ? { idConfidence: num(m.idConfidence, `${path}.idConfidence`) } : {}),
   };
 }
 
@@ -595,6 +624,22 @@ function parseEvents(value: unknown): AnalysisEvents {
         excludedFrac: nullableNum(r.excludedFrac ?? null, `${p}.excludedFrac`),
         medianErrDeg: nullableNum(r.medianErrDeg ?? null, `${p}.medianErrDeg`),
         othersMedianErrDeg: nullableNum(r.othersMedianErrDeg ?? null, `${p}.othersMedianErrDeg`),
+      };
+    });
+  }
+  if (o.idUncertain !== undefined && o.idUncertain !== null) {
+    events.idUncertain = arr(o.idUncertain, 'events.idUncertain').map((item, i): IdUncertainSpan => {
+      const p = `events.idUncertain[${i}]`;
+      const r = obj(item, p);
+      const t0 = num(r.t0, `${p}.t0`);
+      const t1 = num(r.t1, `${p}.t1`);
+      if (t1 <= t0) fail(`${p}.t1`, 'must be greater than t0');
+      return {
+        member: nonEmptyStr(r.member, `${p}.member`),
+        t0,
+        t1,
+        reason: nonEmptyStr(r.reason, `${p}.reason`),
+        minConfidence: num(r.minConfidence, `${p}.minConfidence`),
       };
     });
   }
