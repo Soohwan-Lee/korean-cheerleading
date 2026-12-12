@@ -1,5 +1,7 @@
 # `services/audio-analyzer`
 
+> **Legacy — superseded by [`services/analyzer`](../analyzer/README.md)** (`uv run kc-analyze audio song.mp3`). Kept for reference only.
+
 Python audio signal & music-structure CLI extracting metrical 8-count bars, normalized RMS energy, percussive onset density, and Self-Similarity Matrix (SSM) Chorus motifs into standardized `kc-audio-analysis-v1` JSON for `KC-Gen` and `KC Studio`.
 
 ## Run Locally

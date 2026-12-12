@@ -2,6 +2,44 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-13 · S2 · analyzer agent (Claude Opus 5.5) — `services/analyzer` v0.3.0
+**Built** (`services/analyzer`, uv, py3.12; README KO/EN + mermaid; legacy `audio-analyzer`/`cv-extractor` READMEs marked superseded)
+- CLI `kc-analyze`: `video` (cached stages; `--force`), `reapply <clipId>` (ids.json + judgements, no pose), `audio song.mp3` (beats/8-count/sections), `debug <clipId>` (skeleton+id frames to `KC-local/debug/<clipId>/`), `batch <manifest.json> [--kind performance] [--only ids]` (requested by orchestrator; clip id = manifest `id`, title = manifest `title`).
+- Stages: ffprobe/ffmpeg -> beat-this `final0` (mps) with Theil-Sen BPM, 8-count phase = downbeat parity scored by onset+loudness rise (`--count-offset`), "구간 A/B" sections -> RTMO-m (rtmlib, onnxruntime CoreML EP, CPU fallback; dark-stage CLAHE) -> ByteTrack (`trackers`) tracklets (split on impossible jumps) -> Hungarian slot stitching (position/size/limb-ratio/torso-colour, duplicate-overlap tolerance, 2nd gap-fill pass) -> `m1..mN` L->R at seed frame, leftovers `t<k>`, non-members dropped (tiny / low score / static / audience edge) -> floor (`--floor` manual 4-pt, else rough `auto-feet`) -> judgements -> `analysis.json`.
+- Judgement: leave-one-out arm/leg (segment angles, +-1 sample shift), stop-point timing vs half-beat grid, **auto patterns**: `unison`, `mirror`, `canon`/`wave` (stagger subtracted; `events.waves` has both, `kind` extra field), `level` (legs exempt), `transition` (route-only; depart/arrive spread), `excluded`.
+- 40 pytest tests (`uv run pytest -q`): BPM fit, counts, geometry, stops, synthetic wave/mirror/transition/level, stitching, overrides, homography, writer.
+
+**Contract notes for web** (all validate with `parseAnalysisV3`)
+- `pattern: null` + `tags: ["excluded", reason]` for excluded windows (team fields null). Transition windows: `pattern: "transition"`, tags `route-only`, arm/leg null; only the windows containing departure/arrival get a (route) score. `events.waves[]` entries carry an extra `kind: "wave"|"canon"` (parser ignores it).
+- `audio.countOffset` = beat index of the first count-1 beat (0-7). If > 0, beats before it are a pickup 8-count with `bar: 0` and bar 1 starts at that beat. Bars are never negative.
+- `summary.formation` / `team.formation` are `null` unless `--floor` (manual-4pt) is given (auto-feet is not metric, so the 15/30/45 cm thresholds are not applied). Exception: transition windows carry the route score in `formation`.
+- `timing` is `null` everywhere when the beat grid is `motion-derived`/assumed (the grid would be fitted on the same stops). Real audio (`beat_this`) or `--audio`/`--bpm` enables it. `pipeline.beats` says which.
+- Judgement `members` keys are member ids only; unassigned `t<k>` people appear in `frames` but are not judged. Auto-excluded non-members are not written to `frames`.
+- `source.videoFile` = original file basename; the playable file is `library/<id>/video.mp4` (symlink).
+
+**Verified** (M3 Pro; all `analysis.json` pass `parseAnalysisV3` via `node --experimental-strip-types`)
+| clip | members (est.) | team grades PERFECT/GREAT/GOOD/MISS (+excluded) | total | notes |
+|---|---|---|---|---|
+| NeSFp4C3Hf4 ELKA front (15 s) | 5 (all 5 on stage) | 3/39/30/0 | 66.4 | 0 x-order violations, 0 position jumps, 4.9 members/frame |
+| Fgrzwi1sR5Q UNICH stage (15 s) | 5 | 19/33/11 (+8) | 48.4 | only 5 of ~9 dancers detected (side dancers lost in lights); 2 skeletons on one body at some frames |
+| j6ErVC36jiM ELKA wide (15 s) | 16 | 12/47/0 | 59.7 | drummer correctly left unassigned (`t19`); dense row, IDs stable by eye over 4 frames, ~6 position jumps |
+| AA_L3ujlRN4 UNICH stairs (15 s) | 4 (of ~12) | 2/30/27 (+14) | 30.5 | weak: small far dancers + railings; low recall, tracker follows a staff member at the edge for part of the clip |
+| 85lm83M1ydM UNICH 질풍가도 (200 s, corpus, real audio) | 7 | 62/480/379/14 (+64 incl. excluded) | 66.4 | beat_this 157.89 BPM, countOffset 1; timing 96.6 |
+- Pose throughput: 6.4-9.7 pipeline FPS on M3 Pro (RTMO-m, CoreML EP, 1280x720, concurrent load varied; isolated 95 ms/frame CoreML vs 163 ms CPU); 200 s clip at 15 fps took ~7.7 min end-to-end.
+- ID switches: not measurable without ground truth. Visual check of debug sheets (`~/Desktop/KC-local/debug/<clipId>/sheet.jpg`): ELKA front stable; long clip degrades after formation changes (more `t<k>` leftovers, 17 of 63 tracklets).
+- Arm error is large on real clips (median |err| 24-37 deg on 2D image-plane angles) so arm scores are low; leg median 9-11 deg. That reflects the strict 10/20/30 deg thresholds on noisy 2D pose and genuinely different roles, not a calibrated claim.
+
+**Known gaps / honest caveats**
+1. The four `samples/*.mp4` have **no audio track** -> their beats are motion-derived (or 120 BPM assumed for j6) and timing is ungraded. The corpus clips do have audio (verified on 85lm83M1ydM).
+2. Timing at ~158 BPM is weakly discriminative: half-beat = 0.19 s so errors are bounded by +-0.095 s; an unrelated song grid on ELKA still scored 96 timing. Consider quarter-beat units or stricter thresholds. 15 fps sampling (67 ms) also limits stop-point resolution; `--fps 30` doubles pose cost.
+3. Pattern detection is only validated on synthetic data + eyeballing; `mirror` fired on ~15 % of windows in the 200 s clip, unverified. Wave/canon detection (arm-elevation cross-correlation) found 0-2 events per clip; no real labelled wave to check against.
+4. Detection recall for small/far/overexposed dancers is the dominant error (AA stairs, UNICH side dancers); `--tiles 2` showed no gain on the one frame tried. Higher-res/RTMW or a stage-ROI crop is next.
+5. Formation/position needs a manual `--floor`; no UI for it yet. `auto-feet` is a rough pinhole guess (flat floor, 55 deg FOV, 1.65 m).
+6. Window-size, thresholds for non-member exclusion, stop-point peak thresholds and cost weights are hand-tuned on 5 clips.
+7. Per-member limb names for mirrored members are mapped back to the member's own limbs; sign convention for `armErrDeg`: positive = member's arm higher than the leave-one-out reference (elevation), magnitude = angular error.
+
+**Next**: run `kc-analyze batch` on the corpus (~2.5 h for 15 performances at current speed; run overnight); web: floor-corner picker -> `--floor`/`reapply`; try RTMW/crop for detection recall; label a few clips to measure ID switches and wave detection.
+
 ## 2026-12-13 · S1 + S3 (part 1) · web-rebuild agent (Claude Opus 5.5)
 **Built**
 - S1 (`7131af7`): `packages/shared-domain/src/analysis-v3.ts` (types for `kc-analysis-v3` / `kc-ids-v1`, `parseAnalysisV3`, `parseIdsV1`, JSON-path errors, `AnalysisParseError`), `homography.ts`, deterministic synthetic generator `demo-analysis.ts` + CLI `scripts/make-demo-analysis.ts` (5 members, 20.6 s, 158 BPM, wave, transition, floor, an unassigned tracklet `t17`, a bystander `t41`, abstained windows), fixture `test/fixtures/analysis-v3.min.json` (generated by `--fixture`: 3 members, 2.2 s, includes a null floor, an abstain window, a tracklet id). `package.json` now has `exports`.

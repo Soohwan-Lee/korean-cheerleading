@@ -1,5 +1,7 @@
 # `services/cv-extractor`
 
+> **Legacy — superseded by [`services/analyzer`](../analyzer/README.md)** (`uv run kc-analyze video clip.mp4`). Kept for reference only.
+
 Offline multi-person pose tracking, dark-stage enhancement, temporal glitch/occlusion recovery, real-video basic-motion mining, and MP4 skeleton overlay tools for Korean university cheerleading videos. Keeps all copyrighted video clips, model weights, and JSON/MP4 outputs strictly outside git (`~/Desktop/KC-local/`).
 
 ## Tools & Pipeline
