@@ -1,38 +1,40 @@
 # `services/cv-extractor`
 
-The offline prototype samples eight frames from a local video at a supplied start time and tempo. It runs [MediaPipe Pose Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker?tab=Python) independently on each frame with the CPU delegate. Use a [Pose Landmarker model bundle](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker#models) stored outside the repository.
+Offline multi-person pose tracking, dark-stage enhancement, temporal glitch/occlusion recovery, real-video basic-motion mining, and MP4 skeleton overlay tools for Korean university cheerleading videos. Keeps all copyrighted video clips, model weights, and JSON/MP4 outputs strictly outside git (`~/Desktop/KC-local/`).
 
-From the repository root, run the following with Python 3.12 and uv. Substitute local paths outside the repository for the video, model, and report.
+## Tools & Pipeline
 
-```sh
-uv run --project services/cv-extractor --frozen python services/cv-extractor/cli.py practice.mp4 --model pose_landmarker_full.task --start 3 --bpm 120 > frame-diagnostics.json
-python -m unittest discover -s services/cv-extractor -p 'test_*.py'
-```
+1. **Baseline single-frame MediaPipe diagnostic (`cli.py`):** Samples 8 timestamps at `--start` and `--bpm` (`Pose Landmarker Full`) to verify dark-stage baseline detection limits.
+2. **2026 Tier B Tracker + Temporal Recovery (`track_cli.py`, `temporal_filter.py`):**
+   - **Dark-stage contrast normalization:** Auto-applies LAB CLAHE + gamma `0.80` lift when `mean_luma < 95` (`--no-stage-enhance` to disable).
+   - **Foreground height gating:** Drops small distant background silhouettes (`< 0.55 * median_top_k_height`, `--min-box-height-ratio`).
+   - **Persistent multi-person tracking:** `YOLO11-Pose` + `ByteTrack` (`imgsz=960`, `--min-det-conf 0.25`) ordered viewer left-to-right.
+   - **Data-centric recovery & 16-pose classifier:** Rejects collapsed torso occlusions, filters single-frame glitches (`> 38°` left-right agreement gate preserving sharp cheer snaps), interpolates `<= 3` frame gaps via circular `cos/sin`, flags intersecting boxes (`IoU >= 0.30`) with `idSwitchRisk`, honestly abstains (`pose: null, occluded: true`) on `> 3` frame occlusions, classifies **16 cheer poses** (`neutral`, `high-v`, `low-v`, `t`, `diagonal-left/right`, `touchdown`, `clasp`, `punch-left/right`, `broken-t`, `dagger`, `bow-arrow-left/right`, `k-left/right`), and emits `kc-pose-track-v2` JSON with per-frame `overlayFrames` (bboxes + COCO-17 normalized keypoints).
+3. **Real-Video Basic Motion Miner (`motion_miner.py`):** Scans real clips to quantify 16-pose frequencies, bent-elbow share, top transition pairs, snap-vs-hold angular velocity ratios, and lower-body stance/bounce metrics (`kc-motion-mining-v1`).
+4. **Real-Video Skeleton & Coaching Overlay Renderer (`render_overlay.py`):** Renders 17-joint state-colored skeletons (green match, coral mismatch + ghost target arms, amber `HOLD` abstentions) directly onto `.mp4` video and keyframe `.png`.
 
-The JSON includes the requested beat time and the nearest frame at the video's nominal FPS. The default limit is 12 detections per sampled frame. Arm directions are image-plane segment angles in degrees, with 0° pointing right and 90° pointing up. Each segment needs two in-frame endpoints that meet the default 0.6 presence and visibility thresholds. Unavailable directions carry a null angle. Perspective, occlusion, and small motions can limit the measurements.
-
-The detector score threshold defaults to 0.5. `--min-detection-confidence 0.25` admits lower-confidence pose candidates for inspection and can add false positives or duplicate estimates for one person. Read array lengths as counts of pose candidates. The arm direction confidence threshold applies independently.
-
-Left-to-right order uses the midpoint between visible shoulders or hips in that frame. Order can change over time and carries no identity information. Constant frame rate is assumed for sampling times. A count outside the clip or without a decodable frame carries `frame-unavailable`.
-
-## 2026 Multi-Person Tracking & Temporal Recovery (`track_cli.py`)
-
-In addition to the single-frame `cli.py` MediaPipe diagnostic, `track_cli.py` implements an upgraded 2026 Tier B pipeline combining:
-- **Dark-stage contrast normalization:** LAB-channel CLAHE + gentle gamma lift on dark auditorium footage (`--no-stage-enhance` to disable).
-- **Persistent tracking:** `YOLO11-Pose` + `ByteTrack` (`--min-det-conf 0.25 --imgsz 960`) sorted left-to-right across the window.
-- **Data-centric reliability (`temporal_filter.py`):** anatomical limb-proportion checks rejecting torso-occlusion collapse, circular impulse-glitch rejection that preserves real cheerleading snaps, short-gap (`<=3` frames) circular `cos/sin` interpolation, pairwise bounding-box IoU `idSwitchRisk` flagging, and honest abstention (`pose: null, occluded: true`) on extended dropouts.
-
-Run locally with model weights stored outside the repository:
+## Run Locally & Test
 
 ```sh
-uv run --project services/cv-extractor --frozen python services/cv-extractor/track_cli.py practice.mp4 --model ~/Desktop/KC-local/models/yolo11s-pose.pt --start 3 --bpm 120 --counts 8 > pose-track-v2.json
+# 1. Unit tests (12/12 passing, zero heavy weights required)
+uv run --project services/cv-extractor --frozen python -m unittest discover -s services/cv-extractor -p 'test_*.py'
+
+# 2. Extract 2026 tracked poses + overlayFrames
+uv run --project services/cv-extractor --frozen python services/cv-extractor/track_cli.py \
+  ~/Desktop/KC-local/samples/NeSFp4C3Hf4.mp4 \
+  --model ~/Desktop/KC-local/models/yolo11s-pose.pt --start 3 --bpm 120 --counts 8 \
+  > ~/Desktop/KC-local/outputs/NeSFp4C3Hf4-3-overlay.json
+
+# 3. Render real-video skeleton overlay MP4 + PNG frame
+uv run --project services/cv-extractor --frozen python services/cv-extractor/render_overlay.py \
+  ~/Desktop/KC-local/samples/NeSFp4C3Hf4.mp4 \
+  --track-json ~/Desktop/KC-local/outputs/NeSFp4C3Hf4-3-overlay.json \
+  --out ~/Desktop/KC-local/outputs/overlay-elka-NeSFp4C3Hf4.mp4 \
+  --frame-out ~/Desktop/KC-local/outputs/overlay-elka-frame.png
+
+# 4. Mine basic motions across clips
+uv run --project services/cv-extractor --frozen python services/cv-extractor/motion_miner.py \
+  ~/Desktop/KC-local/samples/*.mp4 --model ~/Desktop/KC-local/models/yolo11s-pose.pt \
+  --starts 3.0 10.5 --bpm 120 --counts 8 \
+  --out ~/Desktop/KC-local/outputs/real-motion-analysis-4clips.json
 ```
-
-## Planned 2-tier extraction architecture
-
-| Mode | Intended Input | Core Stack | Output & Tradeoff |
-|---|---|---|---|
-| **Tier A · World-Grounded 3D** | Angled, zoomed, or moving-camera stage/rehearsal videos | `Multi-HMR` / `GVHMR` + `SAM 2` occlusion tracking | Estimated gravity-aligned 3D joint angles and floor coordinates `(x, z)`. GPU recommended. |
-| **Tier B · Fast Club Mode** | Static rehearsal tripod/mirror videos on laptops | `RTMPose` / `YOLO-Pose` + `ByteTrack` + optional 4-pt floor homography | High-throughput 2D torso-normalized arm/leg angles + homography top-down positions (zero-calibration row-band fallback when floor clicks are omitted) |
-
-The target architecture calls for both tiers to emit a shared `PoseTrackResult` schema for downstream KC-Eval analytics.

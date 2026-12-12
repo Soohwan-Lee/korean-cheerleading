@@ -7,7 +7,7 @@ from typing import Iterable
 
 import numpy as np
 
-# Canonical audience-front arm angles matching packages/shared-domain/src/routine.ts
+# Canonical audience-front arm angles (16 basic cheer poses) matching packages/shared-domain/src/routine.ts
 CANONICAL_POSE_ARMS: dict[str, tuple[float, float, float, float]] = {
     "neutral": (-102.0, -94.0, -78.0, -86.0),
     "high-v": (135.0, 135.0, 45.0, 45.0),
@@ -19,6 +19,12 @@ CANONICAL_POSE_ARMS: dict[str, tuple[float, float, float, float]] = {
     "clasp": (-115.0, 25.0, -65.0, 155.0),
     "punch-left": (92.0, 90.0, -45.0, -140.0),
     "punch-right": (-135.0, -40.0, 88.0, 90.0),
+    "broken-t": (180.0, 10.0, 0.0, 170.0),
+    "dagger": (-110.0, 86.0, -70.0, 94.0),
+    "bow-arrow-left": (180.0, 180.0, 0.0, 170.0),
+    "bow-arrow-right": (180.0, 10.0, 0.0, 0.0),
+    "k-left": (135.0, 135.0, -135.0, -135.0),
+    "k-right": (-45.0, -45.0, 45.0, 45.0),
 }
 
 
@@ -119,6 +125,26 @@ def flag_overlap_risk(
                 risks[i] = True
                 risks[j] = True
     return risks
+
+
+def filter_foreground_boxes(
+    boxes: list[tuple[float, float, float, float]],
+    frame_height: int,
+    max_dancers: int = 8,
+    min_height_ratio: float = 0.55,
+) -> list[int]:
+    """
+    Keep foreground dancer bounding boxes by comparing box heights against the median
+    of the tallest candidates, filtering out distant background band/audience silhouettes.
+    """
+    if not boxes or frame_height <= 0:
+        return []
+    heights = [max(0.0, b[3] - b[1]) for b in boxes]
+    sorted_desc = sorted(heights, reverse=True)
+    top_slice = sorted_desc[: max(1, min(len(sorted_desc), max_dancers))]
+    ref_h = float(np.median(top_slice))
+    min_px = max(frame_height * 0.08, ref_h * min_height_ratio)
+    return [i for i, h in enumerate(heights) if h >= min_px]
 
 
 def filter_angle_series(

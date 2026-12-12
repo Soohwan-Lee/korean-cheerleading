@@ -4,6 +4,7 @@ from temporal_filter import (
     check_anatomical_arm,
     classify_upper_pose,
     filter_angle_series,
+    filter_foreground_boxes,
     flag_overlap_risk,
 )
 
@@ -91,6 +92,29 @@ class TemporalFilterTest(unittest.TestCase):
 
         t_pose, _ = classify_upper_pose(179.0, 180.0, 1.0, -2.0)
         self.assertEqual(t_pose, "t")
+
+        dagger_pose, d_err = classify_upper_pose(-109.0, 88.0, -71.0, 92.0)
+        self.assertEqual(dagger_pose, "dagger")
+        self.assertLess(d_err, 5.0)
+
+        broken_t, bt_err = classify_upper_pose(178.0, 12.0, 2.0, 168.0)
+        self.assertEqual(broken_t, "broken-t")
+        self.assertLess(bt_err, 5.0)
+
+        bow_l, _ = classify_upper_pose(180.0, 180.0, 0.0, 170.0)
+        bow_r, _ = classify_upper_pose(180.0, 10.0, 0.0, 0.0)
+        k_l, _ = classify_upper_pose(135.0, 135.0, -135.0, -135.0)
+        k_r, _ = classify_upper_pose(-45.0, -45.0, 45.0, 45.0)
+        self.assertEqual((bow_l, bow_r, k_l, k_r), ("bow-arrow-left", "bow-arrow-right", "k-left", "k-right"))
+
+    def test_foreground_gating_drops_small_background_silhouettes(self):
+        boxes = [
+            (100.0, 200.0, 220.0, 500.0),  # 300px foreground
+            (300.0, 210.0, 410.0, 495.0),  # 285px foreground
+            (500.0, 120.0, 540.0, 220.0),  # 100px background musician (< 0.55 * ref)
+        ]
+        kept = filter_foreground_boxes(boxes, frame_height=720, max_dancers=5)
+        self.assertEqual(kept, [0, 1])
 
 
 if __name__ == "__main__":

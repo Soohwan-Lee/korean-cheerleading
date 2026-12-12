@@ -15,6 +15,7 @@ from temporal_filter import (
     check_anatomical_arm,
     classify_upper_pose,
     filter_angle_series,
+    filter_foreground_boxes,
     flag_overlap_risk,
 )
 
@@ -95,6 +96,8 @@ def analyze_video_tracks(
     min_kpt_conf: float = 0.45,
     imgsz: int = 960,
     enhance_stage: bool = True,
+    min_box_height_ratio: float = 0.55,
+    include_overlay_frames: bool = True,
 ) -> dict:
     if not video.is_file():
         raise ValueError(f"Video file not found: {video}")
@@ -164,11 +167,19 @@ def analyze_video_tracks(
             kpts_xy = res.keypoints.xy.cpu().numpy()
             kpts_conf = res.keypoints.conf.cpu().numpy() if res.keypoints.conf is not None else np.ones(kpts_xy.shape[:2])
 
-            det_counts.append(len(track_ids))
             box_tuples = [tuple(map(float, b)) for b in boxes_xyxy]
-            overlap_flags = flag_overlap_risk(box_tuples, iou_threshold=0.30)  # type: ignore[arg-type]
+            fg_indices = filter_foreground_boxes(
+                box_tuples,  # type: ignore[arg-type]
+                frame_height=height,
+                max_dancers=max_dancers,
+                min_height_ratio=min_box_height_ratio,
+            )
+            det_counts.append(len(fg_indices))
+            fg_boxes = [box_tuples[i] for i in fg_indices]
+            overlap_flags = flag_overlap_risk(fg_boxes, iou_threshold=0.30)  # type: ignore[arg-type]
 
-            for idx, tid in enumerate(track_ids):
+            for fg_pos, idx in enumerate(fg_indices):
+                tid = track_ids[idx]
                 center_x, _, left_res, right_res = _extract_arms_coco17(
                     kpts_xy[idx],
                     kpts_conf[idx],
@@ -176,13 +187,29 @@ def analyze_video_tracks(
                     height,
                     min_kpt_conf,
                 )
+                bx1, by1, bx2, by2 = box_tuples[idx]
+                norm_kpts = [
+                    [
+                        round(float(kpts_xy[idx][k, 0]) / width, 4),
+                        round(float(kpts_xy[idx][k, 1]) / height, 4),
+                        round(float(kpts_conf[idx][k]), 3),
+                    ]
+                    for k in range(min(17, len(kpts_xy[idx])))
+                ]
                 raw_tracks.setdefault(tid, {})[frame_idx] = {
                     "centerX": center_x,
+                    "bbox": [
+                        round(bx1 / width, 4),
+                        round(by1 / height, 4),
+                        round(bx2 / width, 4),
+                        round(by2 / height, 4),
+                    ],
+                    "keypoints": norm_kpts,
                     "leftUpper": (left_res[0], left_res[2]),
                     "leftForearm": (left_res[1], left_res[2]),
                     "rightUpper": (right_res[0], right_res[2]),
                     "rightForearm": (right_res[1], right_res[2]),
-                    "idSwitchRisk": overlap_flags[idx],
+                    "idSwitchRisk": overlap_flags[fg_pos],
                 }
     finally:
         capture.release()
@@ -211,6 +238,7 @@ def analyze_video_tracks(
     abstained_cells = 0
     id_switch_risk_cells = 0
     members_out: list[dict] = []
+    cleaned_series_by_member: list[dict[str, dict]] = []
 
     for order_idx, tid in enumerate(selected_tids, start=1):
         obs_by_frame = raw_tracks[tid]
@@ -227,6 +255,14 @@ def analyze_video_tracks(
         lf_clean = filter_angle_series(lf_series, lf_confs)
         ru_clean = filter_angle_series(ru_series, ru_confs)
         rf_clean = filter_angle_series(rf_series, rf_confs)
+        cleaned_series_by_member.append({
+            "tid": tid,
+            "order_idx": order_idx,
+            "lu": lu_clean,
+            "lf": lf_clean,
+            "ru": ru_clean,
+            "rf": rf_clean,
+        })
 
         glitches_repaired += (
             lu_clean["glitchesCaught"]
@@ -320,11 +356,53 @@ def analyze_video_tracks(
             "counts": counts_out,
         })
 
+    overlay_frames: list[dict] = []
+    if include_overlay_frames:
+        for pos, fidx in enumerate(frame_indices):
+            dancers_in_frame: list[dict] = []
+            for m_info in cleaned_series_by_member:
+                tid = m_info["tid"]
+                order_idx = m_info["order_idx"]
+                obs = raw_tracks[tid].get(fidx)
+                if obs is None:
+                    continue
+                lu_v = m_info["lu"]["angles"][pos]
+                lf_v = m_info["lf"]["angles"][pos]
+                ru_v = m_info["ru"]["angles"][pos]
+                rf_v = m_info["rf"]["angles"][pos]
+                pose_name, _ = classify_upper_pose(lu_v, lf_v, ru_v, rf_v)
+                confs = [
+                    c for c in (
+                        m_info["lu"]["confidences"][pos],
+                        m_info["lf"]["confidences"][pos],
+                        m_info["ru"]["confidences"][pos],
+                        m_info["rf"]["confidences"][pos],
+                    ) if c > 0
+                ]
+                dancers_in_frame.append({
+                    "memberIndex": order_idx - 1,
+                    "trackId": tid,
+                    "label": f"단원{order_idx}",
+                    "bbox": obs["bbox"],
+                    "keypoints": obs["keypoints"],
+                    "pose": pose_name,
+                    "occluded": pose_name is None,
+                    "idSwitchRisk": bool(obs.get("idSwitchRisk", False)),
+                    "confidence": round(sum(confs) / len(confs), 3) if confs else 0.0,
+                    "leftUpperDeg": lu_v,
+                    "rightUpperDeg": ru_v,
+                })
+            overlay_frames.append({
+                "frameIndex": fidx,
+                "t": round(fidx / fps, 3),
+                "dancers": dancers_in_frame,
+            })
+
     elapsed = round(time.perf_counter() - t_start_wall, 2)
     mean_det = round(sum(det_counts) / len(det_counts), 2) if det_counts else 0.0
     frames_with_2plus = sum(1 for c in det_counts if c >= 2)
 
-    return {
+    out_payload: dict = {
         "schema": "kc-pose-track-v2",
         "detector": model_path.stem,
         "tracker": "bytetrack",
@@ -346,6 +424,9 @@ def analyze_video_tracks(
         },
         "members": members_out,
     }
+    if include_overlay_frames:
+        out_payload["overlayFrames"] = overlay_frames
+    return out_payload
 
 
 def main() -> None:
@@ -359,7 +440,9 @@ def main() -> None:
     parser.add_argument("--min-det-conf", type=float, default=0.25)
     parser.add_argument("--min-kpt-conf", type=float, default=0.45)
     parser.add_argument("--imgsz", type=int, default=960)
+    parser.add_argument("--min-box-height-ratio", type=float, default=0.55)
     parser.add_argument("--no-stage-enhance", action="store_true")
+    parser.add_argument("--no-overlay-frames", action="store_true")
     args = parser.parse_args()
 
     try:
@@ -374,6 +457,8 @@ def main() -> None:
             min_kpt_conf=args.min_kpt_conf,
             imgsz=args.imgsz,
             enhance_stage=not args.no_stage_enhance,
+            min_box_height_ratio=args.min_box_height_ratio,
+            include_overlay_frames=not args.no_overlay_frames,
         )
     except (ValueError, RuntimeError, OSError) as exc:
         parser.exit(2, f"{exc}\n")
