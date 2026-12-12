@@ -2,6 +2,60 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-13 · A2b + A3 · analyzer agent — timing follow-ups, arm-angle noise floor
+**Timing follow-ups (small)**
+- (a) CONTRACT.md updated: thresholds example (arm 10/20/35, leg 7/12/20, timing 0.03/0.06/0.10), `events.beatLock`, `events.roleExempt`, tags `timing-no-lock` / others, abstain `role-exempt` — all additive.
+- (b) Stop-time noise: the speed minimum already uses a sub-frame parabola. Tried (measured on the beat-lock R / circular sd of 7 clips): SG-smoothing the keypoints before stop detection is **worse** (85lm83M1ydM R 0.303 -> 0.299 (SG5) -> 0.242 (SG7)); "steepest deceleration" as the stop time is **not consistently better** (R 0.303 -> 0.292 on 85lm, 0.156 -> 0.263 on -a1B, 0.314 -> 0.270 on C9er); `--fps 30` on the first 100 s of 85lm83M1ydM: R 0.391 -> 0.414, circular sd 83 -> 80 ms. Conclusion: the ~0.08 s spread is the dancers' real spread plus stop definition, not sampling noise; `--fps 30` exists but costs 2x pose time for ~4 % less spread, so default stays 15. Nothing changed in the stop detector.
+- (c) `half_beat_bars()`: an 8-count bar is graded against beats **and** half-beats only if the half-beat Rayleigh test is significant (p<0.01, n>=16) and R2 - R1 > 0.15 (stops only on beats give R2 == R1); everything else uses the beat grid. Real clips almost never trigger it (C9er8zlV03g 1 of 34 bars, the rest 0), i.e. "and" moves are rare in this data. `events.beatLock.halfBeatBars` lists them. Synthetic test in `tests/test_timing.py`.
+
+**A3 - what limits arm-angle agreement (measured, not assumed)**
+Method (`kc-analyze calibrate`, `calibrate.py`): leave-one-out arm error (mean of both arms' segment angle differences to the circular mean of the other members doing the same move), population = member-windows that have wrist-hold samples, groups of >=3. Skilled reference = 정모션 clips 2yP0YdrRn5w (9 members) and -a1BDL2Jjsw (9). NeSFp4C3Hf4 added as a stage clip. "baseline" = pre-A3 pipeline (the mirror constants are the new ones for all rows). Errors in degrees.
+
+| clip | variant | member-windows | member median | p90 | p99 | >60 deg | window-median p50 / p90 |
+|---|---|---|---|---|---|---|---|
+| 2yP0YdrRn5w | baseline | 536 | 28.6 | 68.7 | 113.0 | 13.8 % | 26.9 / 77.0 |
+| | + smoothing (SG 5/2) | 586 | 28.2 | 68.0 | 113.9 | 12.5 % | 26.8 / 70.2 |
+| | + confidence weights | 586 | 26.8 | 64.9 | 113.4 | 11.6 % | 26.6 / 72.3 |
+| | + yaw (shoulder-width) normalisation | 584 | 25.8 | 62.2 | 105.6 | 11.8 % | 25.8 / 63.7 |
+| | + hold-only (wrist < 1.0 torso/s) | 458 | 17.8 | 66.5 | 118.8 | 12.0 % | 19.4 / 47.6 |
+| | + arms-only clustering | 403 | 15.5 | 51.1 | 82.3 | 7.2 % | 16.1 / 36.5 |
+| | + role-exempt (= final) | 403 | 15.5 | 51.1 | 82.3 | 7.2 % | 16.1 / 36.5 |
+| -a1BDL2Jjsw | baseline | 733 | 18.4 | 53.6 | 77.3 | 6.3 % | 19.4 / 45.9 |
+| | + smoothing | 796 | 18.3 | 51.5 | 76.1 | 5.7 % | 18.4 / 45.3 |
+| | + confidence weights | 796 | 16.9 | 47.4 | 76.5 | 4.1 % | 16.8 / 39.6 |
+| | + yaw normalisation | 792 | 17.1 | 47.4 | 83.5 | 3.3 % | 16.8 / 35.5 |
+| | + hold-only | 653 | 14.1 | 50.9 | 95.2 | 5.8 % | 13.7 / 43.2 |
+| | + arms-only clustering | 592 | 12.9 | 39.7 | 82.7 | 3.5 % | 13.5 / 36.0 |
+| | + role-exempt (= final) | 592 | 12.9 | 39.7 | 82.7 | 3.5 % | 13.5 / 36.0 |
+| NeSFp4C3Hf4 | baseline | 1026 | 11.5 | 37.5 | 83.5 | 3.7 % | 10.7 / 19.9 |
+| | + hold-only | 936 | 7.6 | 25.3 | 87.3 | 2.4 % | 7.9 / 14.9 |
+| | + arms-only clustering | 883 | 7.1 | 16.0 | 43.6 | 0.1 % | 7.5 / 13.1 |
+| | + role-exempt (= final) | 646 | 6.5 | 11.4 | 22.6 | 0.0 % | 6.9 / 10.3 |
+
+What this says (honest reading):
+1. Keypoint smoothing, confidence weights and yaw normalisation each help only a little (median -0.5 to -2.5 deg, p90 -2 to -5); yaw normalisation helps on 2yP, is neutral on -a1B. The random per-frame pose jitter is therefore small compared with the rest.
+2. The big effects are structural: **hold-only** (median 28.6 -> 17.8 and 18.4 -> 14.1: errors while the arm is still moving are mostly timing, not pose) and **arms-only clustering** (the old "same move" test averaged arms with legs, so members doing a clearly different upper-body move still got compared; this removed most of the 100-140 deg tail: NeSF p99 83 -> 44).
+3. The remaining skilled-clip errors (median 13-16, p90 40-51) are not pure noise: the 정모션 clips have roles/sub-groups (e.g. lead in black costume vs red) and members are compared against a group mean; frames checked on 2yP0YdrRn5w show different arm shapes in the same window. So these numbers are an **upper bound** of the pose-noise floor, and the arm-thresholds are calibrated to it on purpose.
+4. **Persistent off-role members** (NeSFp4C3Hf4 m3, the soloist in the blue costume: jumping at 13.7 s, crouched on the floor at 9.1 s, standing with arms down at 79.8 s — checked on debug frames) produced the "114-145 deg" drill-card values. `role_exempt()`: a member whose share of windows with worst arm error > 60 deg (or that is excluded from the main same-move cluster) is >= 25 % **and** >= 2.5x the median of the other members (>= 40 windows, >= 3 members) is not graded, windows show abstain `role-exempt`, and `events.roleExempt` lists them. NeSF m3: 57.5 % vs others' median 7.5 %; C9er8zlV03g m6: 57.3 % vs 20.4 % (not looked at on frames, so unverified whether that is a real different role); nobody exempt on the other 7 clips. A one-off big error is still graded (cluster threshold 50 deg), a uniformly noisy group exempts nobody (test).
+5. Calibrated thresholds (explicit in `judgements.thresholds`): arm 10/20/35 (was 10/20/30), leg 7/12/20 (was 5/10/15). Basis: pooled skilled-clip hold-only errors (995 arm / 4447 leg member-windows) p35/p65/p85 = arm 10.1/19.1/35.8, leg 6.8/11.8/20.8 => a skilled group lands on 34/32/17/16 % PERFECT/GREAT/GOOD/MISS (arm) and 37/29/18/16 % (leg). MISS is therefore "worse than ~85 % of skilled agreement", PERFECT "inside the noise floor". The legs thresholds were clearly below the noise floor (skilled leg p35 = 6.8 deg).
+6. Mirror: `MIRROR_RATIO/GAIN` tightened 0.7/10 -> 0.6/20 deg. Check (no ground truth, structural): in windows with a flipped subgroup, how often do the flipped members form a pure left/right block by stage x? At 0.7/10: 85lm 67 of 153 (chance 55), C9er 42/156 (19), 2yP 86/163 (46), -a1B 47/178 (33); at 0.6/20: 52/104 (39), 33/107 (13), 81/125 (36), 43/144 (26). So part of the mirror flags are real left/right mirror structure (clearly above chance on 2yP and C9er), part look chance-level; 4 spot-checked frames of 2yP0YdrRn5w and 4 of 85lm83M1ydM were inconclusive by eye. Not claimed as verified.
+7. Drill cards (worst-|armErrDeg| windows of NeSFp4C3Hf4; "before" all m3, 77 windows > 90 deg, median |err| 22.3, 239 windows > 60):
+   - before: t=40.58 m3 armErr -145 pattern unison limbs {'lArm': 'MISS', 'rArm': 'GOOD'} total 27.78
+   - before: t=39.76 m3 armErr -144 pattern level limbs {'lArm': 'MISS', 'rArm': 'PERFECT'} total 75.0
+   - before: t=13.76 m3 armErr +144 pattern unison limbs {'lArm': 'MISS', 'rArm': 'MISS'} total 40.0
+   - before: t=81.89 m4 armErr +144 pattern level limbs {'lArm': 'MISS', 'rArm': 'MISS'} total 0.0
+   - before: t=79.80 m3 armErr -143 pattern unison limbs {'lArm': 'MISS', 'rArm': 'MISS'} total 45.0
+   after (796 judged member-windows, **none > 60, median |err| 7.7**, max 49):
+   - after: t=9.06 m5 armErr -49 pattern unison limbs {'lArm': 'PERFECT', 'rArm': 'MISS'} total 75.0
+   - after: t=8.82 m5 armErr -42 pattern unison limbs {'lArm': 'PERFECT', 'rArm': 'MISS'} total 75.0
+   - after: t=9.06 m4 armErr +40 pattern unison limbs {'lArm': 'PERFECT', 'rArm': 'MISS'} total 70.0
+   - after: t=9.55 m5 armErr -37 pattern unison limbs {'lArm': 'MISS', 'rArm': None} total 40.0
+   - after: t=9.55 m4 armErr +37 pattern unison limbs {'lArm': 'MISS', 'rArm': None} total 32.5
+   Eyeballed on debug frames: the three "before" cards (t=40.6, 13.7, 79.8 s) are all the blue soloist m3 doing a different move; the three "after" cards (t=9.07, 9.53, 83.6 s) are m4/m5 whose right arms really differ by ~40-50 deg (m5 extends the arm higher than m4 / m1 / m2 at 9.07; at 83.6 the arms are at different heights) — plausible, not absurd.
+8. Totals after the whole A2+A3 change (reapply, same poses): 85lm83M1ydM 70.8, C9er8zlV03g 67.3, UJlXXOm4xeg 58.7, 2yP0YdrRn5w 64.0, -a1BDL2Jjsw 63.9, NeSFp4C3Hf4 73.1 (arm 95.5: hold-only + exempt soloist), Fgrzwi1sR5Q 74.6, AA_L3ujlRN4 25.1 (leg 4.2: kneeling/level stage clip, untouched), j6ErVC36jiM 74.1.
+- Not done / limits: hold-only grades fewer windows (arm graded in ~80 % of the windows of the skilled clips); arms pointing toward the camera cannot be corrected by yaw scaling; the noise floor is an upper bound (see 3); identity errors (A5) and missed small dancers (A4) still feed straight into these numbers; mirror detection not validated against labels.
+- Code: `smooth.py` (SG, yaw), `analyze.Options` (switches; `Options.baseline()`), `analyze.role_exempt`, `calibrate.py`, `kc-analyze calibrate`, `pipeline.load_for_analysis`; 54 pytest pass.
+
 ## 2026-12-13 · W3b · web-rebuild agent — 칼군무 polish
 **Built**
 - Unison (`realize.ts`): members with the same pose in a count share ONE real snippet; the mirror pose uses the exact mirror image of the same source snippet (`flip`, id `~m` now toggles); a held pose keeps the snippet most holders already use. Per-member variation is only a rigid +-2.5 deg rotation of the arm chains (seeded per member and count). New "칼군무 / 보통 / 느슨" control (`spread` 0.1 / 0.5 / 1: noise +-3 / +-5 / +-8 deg and, at "느슨", an own snippet per member as before).

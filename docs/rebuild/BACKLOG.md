@@ -12,7 +12,7 @@ Rule (user, 2026-12-13): "실제로 쓸만하게. 한번에 다 하지 말고 �
 
 - [x] A1 (cfaa225; timing null on 2/4 by design, see LOG) Re-download 4 legacy samples with audio; re-analyze with real beats. ✔ = 4 clips have `pipeline.beats` = beat_this and non-null timing.
 - [x] A2 (d1e065a) Timing validity: phase-consistency + null test (true grid vs ¼-beat shift vs ±6% tempo). ✔ = margins reported on 질풍가도 clip; true grid clearly wins; test in pytest.
-- [ ] A3 Arm noise floor from 정모션 clips + smoothing + hold-only angle grading. ✔ = median/p90 error reported before/after; drill cards on ELKA clip no longer show absurd values (e.g. 114°).
+- [x] A3 (3acd1b4) Arm noise floor from 정모션 clips + smoothing + hold-only angle grading. ✔ = median/p90 error reported before/after; drill cards on ELKA clip no longer show absurd values (e.g. 114°).
 - [ ] A4 Recall for small/far dancers (`--quality high`). ✔ = members detected vs visible on AA_L3ujlRN4 & Fgrzwi1sR5Q before/after + FPS cost.
 - [ ] A5 ID stability across formation changes + per-window `idConfidence`. ✔ = 85lm83M1ydM debug sheets after transitions look stable; low-confidence spans listed.
 - [ ] A6 Auto floor improvement; `reapply --floor`. ✔ = formation score non-null on front clips, flagged as approximate.
