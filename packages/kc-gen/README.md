@@ -2,9 +2,20 @@
 
 Music-driven 3-stage neuro-symbolic generator and club-constraint solver producing human-readable, teachable Korean cheerleading choreographies for arbitrary squad sizes $N$.
 
-> **Status:** Scaffolding only (no implementation code committed yet).
+The runnable prototype generates one eight-count `Bar` from a seed, tempo and member list. It supports `unison`, `mirror` and `canon` patterns and shares its `Bar` with `KC-Eval`.
 
-## 3-Stage Pipeline
+## Prototype API
+
+| Function | Behavior |
+| --- | --- |
+| `generateBar(options)` | Generates eight counts and uses a seeded pattern when the caller omits `pattern`. |
+| `regenerateBar(bar, options)` | Keeps tempo and members and changes as many unlocked counts as the constraints allow. Set `locks.upper` or `locks.lower` to `true` or to an array of one-based count numbers. Set `locks.pattern` to `true` to keep the pattern. |
+| `exportClubSheet(bar)` | Exports a Korean Markdown cue sheet with role-specific poses, steps and wait counts. |
+| `toEvaluationReference(bar)` | Returns a validated copy for `KC-Eval`. |
+
+Beginner is the default difficulty. Both levels prevent direct high-V to low-V transitions in either direction. Beginner also excludes jumps and direct switches between opposite diagonals. Advanced allows up to two nonconsecutive jumps in each phrase. Contradictory locks produce an error identifying the affected track.
+
+## Planned 3-Stage Pipeline
 
 1. **Stage 0 · Video-Bootstrapped Primitive Library (Offline Calibration):**
    - Uses 3D pose clips extracted from ~20 reference videos (`services/cv-extractor`) to populate lower-body loops, canonical upper-body poses, authentic ease-out snap curves, and an empirical pose-transition motion graph — requiring zero mocap studio hardware.
