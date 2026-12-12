@@ -212,6 +212,9 @@ export interface RoleExemptEntry {
   othersMedianErrDeg: number | null;
 }
 
+/** `judgements.windows[*].tags` entry: at least a quarter of the people in the window have idConfidence < 0.5. */
+export const ID_UNCERTAIN_TAG = 'id-uncertain';
+
 /** Below this a member label is in doubt: the analyzer gives no timing / formation credit or blame for it. */
 export const ID_UNCERTAIN_THRESHOLD = 0.5;
 

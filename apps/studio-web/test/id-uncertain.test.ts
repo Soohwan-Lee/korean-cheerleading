@@ -66,3 +66,62 @@ test('scene: a re-labelled person is decided by the user, so the analyzer doubt 
   assert.equal(renamed.id, other);
   assert.equal(renamed.idConfidence, null);
 });
+
+import { excludedSpans, isSpanExcluded, withSpanExcluded, withSpanRestored } from '../src/lib/analysis/id-exclude.ts';
+import { resolveId, withSplit } from '../src/lib/analysis/ids.ts';
+import { idReasonLabel } from '../src/lib/analysis/id-uncertain.ts';
+
+test('reason labels are short Korean words', () => {
+  assert.equal(idReasonLabel('crossing'), '엇갈림');
+  assert.equal(idReasonLabel('weak-continuity'), '연속성 약함');
+  assert.match(idReasonLabel('whatever'), /[가-힣]/);
+});
+
+// the same three steps as services/analyzer identity.apply_overrides (split in file order -> merge -> exclude) on one member's frames
+function survivors(ids: ReturnType<typeof emptyIds>, member: string, times: number[]): number[] {
+  return times.filter((t) => {
+    const r = resolveId(member, t, ids);
+    return r.id === member && !r.excluded;
+  });
+}
+
+test('exclude span: only the member frames inside the span disappear; chained splits behave like the analyzer', () => {
+  const times = Array.from({ length: 40 }, (_, i) => 10 + i / 15);
+  const t0 = times[10];
+  const t1 = times[20] + 1 / 15; // span = frames 10..20
+  const ids = withSpanExcluded(emptyIds(), 'm1', t0, t1);
+  assert.equal(ids.exclude.length, 1);
+  assert.equal(ids.split.length, 2);
+  const kept = survivors(ids, 'm1', times);
+  assert.deepEqual(kept, [...times.slice(0, 10), ...times.slice(21)]);
+  // other members untouched
+  assert.equal(survivors(ids, 'm2', times).length, times.length);
+  // applying the same overrides again on already-processed frames (after a reapply) changes nothing
+  assert.deepEqual(survivors(ids, 'm1', kept), kept);
+  assert.ok(isSpanExcluded(ids, 'm1', t0 + 0.02, t1 - 0.02));
+  assert.deepEqual(excludedSpans(ids).map((s) => [s.member, s.t0, s.t1]), [['m1', Math.round(t0 * 1000) / 1000, Math.round(t1 * 1000) / 1000]]);
+  // same span twice is a no-op; a second span gets its own parked id
+  assert.equal(withSpanExcluded(ids, 'm1', t0, t1), ids);
+  const two = withSpanExcluded(ids, 'm1', times[30], times[35]);
+  assert.equal(excludedSpans(two).length, 2);
+  assert.equal(new Set(excludedSpans(two).map((s) => s.parkedId)).size, 2);
+  // undo restores exactly the previous ids
+  const back = withSpanRestored(two, excludedSpans(two)[1].parkedId);
+  assert.deepEqual(back, ids);
+  assert.deepEqual(withSpanRestored(ids, excludedSpans(ids)[0].parkedId), emptyIds());
+});
+
+test('exclude span keeps other decisions and does not mistake a plain ID-swap split for an excluded span', () => {
+  const base = withSplit({ ...emptyIds(), rename: { m1: '지민' }, exclude: ['t40'], roleExempt: ['m3'] }, 'm2', 41.2, 'm6');
+  assert.deepEqual(excludedSpans(base), []);
+  const next = withSpanExcluded(base, 'm1', 5, 6);
+  assert.deepEqual([next.rename, next.roleExempt, next.exclude.includes('t40')], [{ m1: '지민' }, ['m3'], true]);
+  assert.deepEqual(withSpanRestored(next, excludedSpans(next)[0].parkedId), base);
+  assert.equal(withSpanExcluded(base, 'm1', 6, 5), base, 'empty span ignored');
+});
+
+test('a second split of an already re-labelled id now chains (m2 -> m6 at 10, m6 -> m7 at 30)', () => {
+  let ids = withSplit(emptyIds(), 'm2', 10, 'm6');
+  ids = withSplit(ids, 'm6', 30, 'm7');
+  assert.deepEqual([5, 20, 35].map((t) => resolveId('m2', t, ids).id), ['m2', 'm6', 'm7']);
+});

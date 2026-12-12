@@ -9,8 +9,8 @@ export interface ResolvedId {
 /** Applies `kc-ids-v1` overrides to a person id at time `t` (split -> merge -> exclude). */
 export function resolveId(rawId: string, t: number, ids: IdsV1): ResolvedId {
   let id = rawId;
-  const splits = ids.split.filter((s) => s.id === id).sort((a, b) => a.at - b.at);
-  for (const s of splits) if (t >= s.at) id = s.newId;
+  // same order and chaining as the analyzer (identity.apply_overrides): each split sees the label the previous ones left
+  for (const s of ids.split) if (s.id === id && t >= s.at) id = s.newId;
   for (let hops = 0; hops < 6; hops++) {
     const hit = ids.merge.find(([from]) => from === id);
     if (!hit || hit[1] === id) break;

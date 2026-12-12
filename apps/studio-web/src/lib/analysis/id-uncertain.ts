@@ -2,22 +2,26 @@ import type { IdsV1, IdUncertainSpan, Member } from '@kc/shared-domain';
 import { ID_UNCERTAIN_THRESHOLD } from '@kc/shared-domain';
 import { memberName } from './ids.ts';
 
-/** Plain-Korean cause of an identity doubt. Unknown tokens (a newer analyzer) fall back to the generic text. */
-const REASON_TEXT: Record<string, string> = {
-  'ambiguous-stitch': '끊겼다 다시 잡힌 사람을 이 번호에 이을 때, 다른 사람과 구분하기 어려웠어요',
-  crossing: '사람들이 겹치거나 교차해서 번호가 서로 바뀌었을 수 있어요',
-  'long-gap': '오래 안 보이다가 다시 나타나서 같은 사람인지 확실하지 않아요',
-  'weak-continuity': '이동 경로가 이어진다는 근거가 약해요',
+/** Plain-Korean cause of an identity doubt (short label + one sentence). Unknown tokens fall back to the generic text. */
+const REASONS: Record<string, { label: string; text: string }> = {
+  crossing: { label: '엇갈림', text: '사람들이 겹치거나 엇갈려서 번호가 서로 바뀌었을 수 있어요' },
+  'ambiguous-stitch': { label: '다시 나타남', text: '잠깐 안 보였다 다시 나타났는데, 다른 사람과 구분하기 어려웠어요' },
+  'long-gap': { label: '오래 안 보임', text: '오래 안 보이다가 다시 나타나서 같은 사람인지 확실하지 않아요' },
+  'weak-continuity': { label: '연속성 약함', text: '위치·크기·모습이 이전과 달라서 같은 사람이라는 근거가 약해요' },
 };
-const GENERIC_REASON = '이 번호가 맞는지 확실하지 않아요';
+const GENERIC_REASON = { label: '확실하지 않음', text: '이 번호가 맞는지 확실하지 않아요' };
+
+export function idReasonLabel(reason: string): string {
+  return (REASONS[reason] ?? GENERIC_REASON).label;
+}
 
 export function idReasonText(reason: string): string {
-  return REASON_TEXT[reason] ?? GENERIC_REASON;
+  return (REASONS[reason] ?? GENERIC_REASON).text;
 }
 
 /** What the analyzer does NOT grade for a member while its identity is in doubt (analyze.py ID_MIN_CONF). */
 export const ID_UNGRADED_TEXT =
-  '이 구간에서는 번호가 다른 사람과 바뀌었을 수 있어서, 해당 단원의 박자(타이밍)와 대형(위치) 점수는 계산하지 않았어요. 팔·다리 각도 판정은 그대로예요.';
+  '이 구간은 타이밍·대형 점수를 매기지 않아요. 번호가 다른 사람과 바뀌었을 수 있어서, 그 단원의 박자와 위치 점수는 빼 두었어요. 팔·다리 각도 판정은 그대로예요.';
 
 /** identity confidence (absent = fully confident) below the threshold means "label may be wrong". */
 export function isIdUncertain(conf: number | null | undefined): boolean {
@@ -32,6 +36,7 @@ export interface IdSpanRow {
   t0: number;
   t1: number;
   reason: string;
+  reasonLabel: string;
   reasonText: string;
   minConfidence: number;
 }
@@ -51,6 +56,7 @@ export function idSpanRows(spans: readonly IdUncertainSpan[] | undefined, member
         t0: s.t0,
         t1: s.t1,
         reason: s.reason,
+        reasonLabel: idReasonLabel(s.reason),
         reasonText: idReasonText(s.reason),
         minConfidence: s.minConfidence,
       };

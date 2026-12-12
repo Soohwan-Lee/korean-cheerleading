@@ -17,6 +17,8 @@ import { FormationCard } from './Minimap';
 import { MetricCards } from './MetricCards';
 import { MemberDrawer, MemberList, PracticePoints } from './MemberPanels';
 import { ResultCard } from './ResultCard';
+import { withSpanExcluded, withSpanRestored } from '@/lib/analysis/id-exclude';
+import type { IdSpanRow } from '@/lib/analysis/id-uncertain';
 import { IdUncertainCard } from './IdUncertainCard';
 import { RoleExemptCards } from './RoleExemptCards';
 import { useReapply } from './useReapply';
@@ -252,9 +254,11 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
 
   // ID persistence
   const saveTimer = useRef<number | null>(null);
+  const [stale, setStale] = useState(false); // ids.json changed in the editor and the scores have not been recalculated yet
   const commitIds = useCallback(
     (next: IdsV1) => {
       setIds(next);
+      setStale(true);
       setSaveState('saving');
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
       saveTimer.current = window.setTimeout(async () => {
@@ -268,10 +272,12 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
     },
     [clipId],
   );
-  const needsReanalysis = ids.merge.length + ids.split.length + ids.exclude.length > 0;
 
   // Role-exempt decisions are saved at once (no debounce), then the judgements are recomputed on the server.
-  const reapply = useReapply(clipId, onReload);
+  const reapply = useReapply(clipId, async () => {
+    await onReload();
+    setStale(false);
+  });
   const commitIdsNow = useCallback(
     async (next: IdsV1): Promise<boolean> => {
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
@@ -292,6 +298,22 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
     async (member: string, decision: RoleDecision) => {
       const ok = await commitIdsNow(withRoleDecision(ids, member, decision));
       if (decision !== 'reset') setFocusId((f) => (f === member ? null : f)); // the preview highlight has done its job
+      if (ok) reapply.request();
+      else reapply.fail('선택을 저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.');
+    },
+    [commitIdsNow, ids, reapply],
+  );
+  const excludeSpan = useCallback(
+    async (row: IdSpanRow) => {
+      const ok = await commitIdsNow(withSpanExcluded(ids, row.memberId, row.t0, row.t1));
+      if (ok) reapply.request();
+      else reapply.fail('선택을 저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.');
+    },
+    [commitIdsNow, ids, reapply],
+  );
+  const restoreSpan = useCallback(
+    async (parkedId: string) => {
+      const ok = await commitIdsNow(withSpanRestored(ids, parkedId));
       if (ok) reapply.request();
       else reapply.fail('선택을 저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.');
     },
@@ -370,10 +392,17 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
                 사람 지정 모드 · 영상 속 사람을 눌러 멤버를 연결하거나 제외하세요
               </div>
             )}
-            {(needsReanalysis || toggles.editor) && saveState !== 'idle' && (
+            {(stale || toggles.editor) && saveState !== 'idle' && (
               <div data-stage-ui className="absolute bottom-3 left-3 z-10 max-w-[70%] rounded-xl border border-line2 bg-bg/85 px-3 py-2 text-[12px] leading-snug text-muted backdrop-blur">
                 {saveState === 'saving' ? '저장 중…' : saveState === 'error' ? '저장하지 못했습니다' : '저장됨'}
-                {needsReanalysis && <span className="ml-2 font-semibold text-[#F5C84B]">재분석 필요 · 분석 CLI를 같은 영상으로 다시 실행하면 점수에 반영됩니다</span>}
+                {stale && saveState !== 'saving' && (
+                  <span className="ml-2 font-semibold text-[#F5C84B]">
+                    {reapply.state.running ? '점수를 다시 계산하는 중…' : '점수에는 아직 반영 전이에요'}
+                    {!reapply.state.running && (
+                      <button type="button" className="ml-2 underline" onClick={reapply.request} data-testid="stale-apply">지금 반영하기</button>
+                    )}
+                  </span>
+                )}
               </div>
             )}
             {pick && toggles.editor && (
@@ -472,7 +501,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           onRetry={reapply.request}
           onDismissError={reapply.clearError}
         />
-        <IdUncertainCard model={model} ids={ids} time={time} onSeek={seekAndRelock} />
+        <IdUncertainCard model={model} ids={ids} time={time} busy={reapply.state.running} onSeek={seekAndRelock} onExclude={(r) => void excludeSpan(r)} onRestore={(id) => void restoreSpan(id)} />
         <TeamCard hud={hud} coach={coach} />
 
         <section className="panel p-3.5">
