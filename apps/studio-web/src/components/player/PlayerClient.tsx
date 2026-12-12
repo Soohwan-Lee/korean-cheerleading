@@ -6,6 +6,7 @@ import { emptyIds, parseAnalysisV3, parseIdsV1, type IdsV1 } from '@kc/shared-do
 import { describeIssue, worstMoments } from '@/lib/analysis/drill';
 import { computeHud, teamPracticePoints } from '@/lib/analysis/hud';
 import { memberName, nextMemberId, withExclude, withMerge, withRename, withSplit } from '@/lib/analysis/ids';
+import { roleExemptMembers, withRoleDecision, type RoleDecision } from '@/lib/analysis/role-exempt';
 import { barRange, buildModel, neighbourCountTime, windowAt, type AnalysisModel } from '@/lib/analysis/model';
 import { buildScene } from '@/lib/analysis/scene';
 import { formatTime } from '@/lib/analysis/format';
@@ -16,6 +17,8 @@ import { FormationCard } from './Minimap';
 import { MetricCards } from './MetricCards';
 import { MemberDrawer, MemberList, PracticePoints } from './MemberPanels';
 import { ResultCard } from './ResultCard';
+import { RoleExemptCards } from './RoleExemptCards';
+import { useReapply } from './useReapply';
 import { Stage, type PickInfo } from './Stage';
 import { ComparePill, TeamCard } from './TeamCard';
 import { Timeline } from './Timeline';
@@ -32,34 +35,44 @@ interface Loaded {
 type Mode = 'coach' | 'detail';
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
+async function fetchLoaded(clipId: string): Promise<Loaded> {
+  const base = `/api/library/${encodeURIComponent(clipId)}`;
+  const res = await fetch(`${base}/analysis`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(res.status === 404 ? '분석 결과를 찾을 수 없습니다.' : `불러오기 실패 (${res.status})`);
+  const analysis = parseAnalysisV3(await res.json());
+  const hasVideo = res.headers.get('x-kc-has-video') === '1';
+  const idsRes: unknown = await fetch(`${base}/ids`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : emptyIds())).catch(() => emptyIds());
+  let ids: IdsV1;
+  try {
+    ids = parseIdsV1(idsRes);
+  } catch {
+    ids = emptyIds();
+  }
+  return { model: buildModel(analysis), ids, hasVideo };
+}
+
 export function PlayerClient({ clipId }: { clipId: string }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    const base = `/api/library/${encodeURIComponent(clipId)}`;
-    (async () => {
-      try {
-        const res = await fetch(`${base}/analysis`, { cache: 'no-store' });
-        if (!res.ok) throw new Error(res.status === 404 ? '분석 결과를 찾을 수 없습니다.' : `불러오기 실패 (${res.status})`);
-        const analysis = parseAnalysisV3(await res.json());
-        const videoRes = res.headers.get('x-kc-has-video') === '1';
-        const idsRes: unknown = await fetch(`${base}/ids`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : emptyIds())).catch(() => emptyIds());
-        let ids: IdsV1;
-        try {
-          ids = parseIdsV1(idsRes);
-        } catch {
-          ids = emptyIds();
-        }
-        if (!cancelled) setLoaded({ model: buildModel(analysis), ids, hasVideo: videoRes });
-      } catch (e) {
+    fetchLoaded(clipId).then(
+      (l) => {
+        if (!cancelled) setLoaded(l);
+      },
+      (e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-      }
-    })();
+      },
+    );
     return () => {
       cancelled = true;
     };
+  }, [clipId]);
+
+  // After `kc-analyze reapply` the analysis changed on disk: swap the model in place (the playhead and view state stay).
+  const reload = useCallback(async () => {
+    setLoaded(await fetchLoaded(clipId));
   }, [clipId]);
 
   if (error) {
@@ -81,7 +94,7 @@ export function PlayerClient({ clipId }: { clipId: string }) {
       </div>
     );
   }
-  return <Player key={clipId} clipId={clipId} initial={loaded} />;
+  return <Player key={clipId} clipId={clipId} initial={loaded} onReload={reload} />;
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -89,7 +102,7 @@ function isTyping(target: EventTarget | null): boolean {
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 }
 
-function Player({ clipId, initial }: { clipId: string; initial: Loaded }) {
+function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded; onReload: () => Promise<void> }) {
   const { model } = initial;
   const a = model.analysis;
   const duration = a.source.duration;
@@ -256,6 +269,35 @@ function Player({ clipId, initial }: { clipId: string; initial: Loaded }) {
   );
   const needsReanalysis = ids.merge.length + ids.split.length + ids.exclude.length > 0;
 
+  // Role-exempt decisions are saved at once (no debounce), then the judgements are recomputed on the server.
+  const reapply = useReapply(clipId, onReload);
+  const commitIdsNow = useCallback(
+    async (next: IdsV1): Promise<boolean> => {
+      if (saveTimer.current) window.clearTimeout(saveTimer.current);
+      setIds(next);
+      setSaveState('saving');
+      try {
+        const res = await fetch(`/api/library/${encodeURIComponent(clipId)}/ids`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
+        setSaveState(res.ok ? 'saved' : 'error');
+        return res.ok;
+      } catch {
+        setSaveState('error');
+        return false;
+      }
+    },
+    [clipId],
+  );
+  const decideRole = useCallback(
+    async (member: string, decision: RoleDecision) => {
+      const ok = await commitIdsNow(withRoleDecision(ids, member, decision));
+      if (decision !== 'reset') setFocusId((f) => (f === member ? null : f)); // the preview highlight has done its job
+      if (ok) reapply.request();
+      else reapply.fail('선택을 저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.');
+    },
+    [commitIdsNow, ids, reapply],
+  );
+  const exempt = useMemo(() => roleExemptMembers(a.events.roleExempt, ids), [a, ids]);
+
   const bounds = (() => {
     const r = stageWrapRef.current?.getBoundingClientRect();
     return { w: r?.width ?? 800, h: r?.height ?? 500 };
@@ -418,6 +460,17 @@ function Player({ clipId, initial }: { clipId: string; initial: Loaded }) {
 
       {/* Right: HUD */}
       <aside className="-mr-1 flex min-h-0 flex-col gap-3 overflow-y-auto pr-1 [&>*]:shrink-0">
+        <RoleExemptCards
+          model={model}
+          ids={ids}
+          reapply={reapply.state}
+          focusId={focusId}
+          onFocus={setFocusId}
+          onSeek={seekAndRelock}
+          onDecide={(m, d) => void decideRole(m, d)}
+          onRetry={reapply.request}
+          onDismissError={reapply.clearError}
+        />
         <TeamCard hud={hud} coach={coach} />
 
         <section className="panel p-3.5">
@@ -445,7 +498,7 @@ function Player({ clipId, initial }: { clipId: string; initial: Loaded }) {
           <>
             <MetricCards hud={hud} model={model} people={scene.people} />
             <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} />
-            <MemberList model={model} ids={ids} wi={wi} sortByScore={sortByScore} onSortChange={setSortByScore} focusId={focusId} onFocus={setFocusId} onOpen={setDrawerId} />
+            <MemberList model={model} ids={ids} exempt={exempt} wi={wi} sortByScore={sortByScore} onSortChange={setSortByScore} focusId={focusId} onFocus={setFocusId} onOpen={setDrawerId} />
           </>
         )}
         {coach && <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} />}
@@ -456,6 +509,7 @@ function Player({ clipId, initial }: { clipId: string; initial: Loaded }) {
           <MemberDrawer
             model={model}
             ids={ids}
+            exempt={exempt}
             memberId={drawerId}
             time={time}
             focusId={focusId}

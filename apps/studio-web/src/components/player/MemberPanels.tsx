@@ -17,9 +17,20 @@ export function EyeIcon({ on }: { on: boolean }) {
   );
 }
 
+/** Small tag for members the user left out of the grading (different role). */
+export function RoleTag({ applied }: { applied: boolean }) {
+  return (
+    <span className="shrink-0 rounded-md border border-line2 bg-white/5 px-1.5 py-0.5 text-[10.5px] font-semibold text-muted" title={applied ? '역할이 달라 평가에서 뺐어요' : '평가에서 빼는 중이에요 (점수 다시 계산 중)'} data-testid="role-tag">
+      역할 제외
+    </span>
+  );
+}
+
 interface ListProps {
   model: AnalysisModel;
   ids: IdsV1;
+  /** members left out of the grading -> whether analysis.json already reflects it */
+  exempt: Map<string, boolean>;
   wi: number;
   sortByScore: boolean;
   onSortChange: (v: boolean) => void;
@@ -29,7 +40,7 @@ interface ListProps {
 }
 
 /** Slot order by default (left -> right on stage); score ordering is opt-in so newcomers are not ranked in public. */
-export function MemberList({ model, ids, wi, sortByScore, onSortChange, focusId, onFocus, onOpen }: ListProps) {
+export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, focusId, onFocus, onOpen }: ListProps) {
   const rows = model.members.map((m) => {
     const series = model.liveMember.get(m.id);
     const v = wi >= 0 && series ? series[Math.min(wi, series.length - 1)] : Number.NaN;
@@ -45,12 +56,17 @@ export function MemberList({ model, ids, wi, sortByScore, onSortChange, focusId,
         </button>
       </div>
       <ul className="space-y-0.5">
-        {ordered.map(({ member, score }) => (
-          <li key={member.id}>
-            <div className={`group flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-hover ${focusId === member.id ? 'bg-accent-soft' : ''}`}>
+        {ordered.map(({ member, score: rawScore }) => {
+          const tagged = exempt.has(member.id);
+          const greyed = exempt.get(member.id) === true;
+          const score = greyed ? null : rawScore;
+          return (
+          <li key={member.id} data-member={member.id} data-exempt={tagged ? '1' : '0'}>
+            <div className={`group flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-hover ${focusId === member.id ? 'bg-accent-soft' : ''} ${greyed ? 'opacity-55' : ''}`}>
               <button type="button" onClick={() => onOpen(member.id)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
                 <span className="size-2.5 shrink-0 rounded-full" style={{ background: member.color }} />
                 <span className="w-16 shrink-0 truncate text-[13px] font-semibold">{memberName(member, ids)}</span>
+                {tagged && <RoleTag applied={greyed} />}
                 <span className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-white/8">
                   <span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-200" style={{ width: `${score ?? 0}%`, background: scoreColor(score) }} />
                 </span>
@@ -63,7 +79,8 @@ export function MemberList({ model, ids, wi, sortByScore, onSortChange, focusId,
               </button>
             </div>
           </li>
-        ))}
+          );
+        })}
       </ul>
     </section>
   );
@@ -108,6 +125,7 @@ function Sparkline({ model, member, t, onSeek }: { model: AnalysisModel; member:
 interface DrawerProps {
   model: AnalysisModel;
   ids: IdsV1;
+  exempt: Map<string, boolean>;
   memberId: string;
   time: number;
   focusId: string | null;
@@ -116,7 +134,7 @@ interface DrawerProps {
   onClose: () => void;
 }
 
-export function MemberDrawer({ model, ids, memberId, time, focusId, onFocus, onSeek, onClose }: DrawerProps) {
+export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFocus, onSeek, onClose }: DrawerProps) {
   const member = model.memberById.get(memberId);
   const stats = useMemo(() => memberStats(model, memberId), [model, memberId]);
   const cards = useMemo(() => worstMoments(model, memberId, 3), [model, memberId]);
@@ -134,7 +152,10 @@ export function MemberDrawer({ model, ids, memberId, time, focusId, onFocus, onS
         <div className="flex items-center gap-3">
           <span className="grid size-10 place-items-center rounded-xl text-[15px] font-black text-[#0b0c14]" style={{ background: member.color }}>{member.label}</span>
           <div>
-            <div className="text-[17px] font-extrabold tracking-tight">{memberName(member, ids)}</div>
+            <div className="flex items-center gap-2 text-[17px] font-extrabold tracking-tight">
+              {memberName(member, ids)}
+              {exempt.has(memberId) && <RoleTag applied={exempt.get(memberId) === true} />}
+            </div>
             <div className="text-[12px] text-muted">{member.role ? `역할 ${member.role}` : '멤버'}{rank ? ` · 팀 내 ${rank}위` : ''}</div>
           </div>
         </div>
