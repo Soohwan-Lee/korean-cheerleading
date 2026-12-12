@@ -1,24 +1,23 @@
 # `services/cv-extractor`
 
-Python monocular video processing service converting **any cheerleading video** (tripod rehearsal, angled stage camcorder, handheld clips, online performances) into standardized `PoseTrackResult` JSON.
+The offline prototype samples eight frames from a local video at a supplied start time and tempo. It runs [MediaPipe Pose Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker?tab=Python) independently on each frame with the CPU delegate. Use a [Pose Landmarker model bundle](https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker#models) stored outside the repository.
 
-> **Status:** Scaffolding only (no implementation code committed yet).
+From the repository root, run the following with Python 3.12 and uv. Substitute local paths outside the repository for the video, model, and report.
 
-## 2-Tier Extraction Architecture
+```sh
+uv run --project services/cv-extractor --frozen python services/cv-extractor/cli.py practice.mp4 --model pose_landmarker_full.task --start 3 --bpm 120 > frame-diagnostics.json
+python -m unittest discover -s services/cv-extractor -p 'test_*.py'
+```
+
+The JSON includes the requested beat time and the nearest frame at the video's nominal FPS. The default limit is 12 detections per sampled frame. Arm directions are image-plane segment angles in degrees, with 0° pointing right and 90° pointing up. Each segment needs two in-frame endpoints that meet the default 0.6 presence and visibility thresholds. Unavailable directions carry a null angle. Perspective, occlusion, and small motions can limit the measurements.
+
+Left-to-right order uses the midpoint between visible shoulders or hips in that frame. Order can change over time and carries no identity information. Constant frame rate is assumed for sampling times. A count outside the clip or without a decodable frame carries `frame-unavailable`.
+
+## Planned 2-tier extraction architecture
 
 | Mode | Intended Input | Core Stack | Output & Tradeoff |
 |---|---|---|---|
-| **Tier A · World-Grounded 3D** | Angled, zoomed, or moving-camera stage/rehearsal videos | `Multi-HMR` / `GVHMR` + `SAM 2` occlusion tracking | Gravity-aligned 3D joint angles (eliminates 2D foreshortening) + world floor `(x, z)` coordinates without manual clicks; GPU recommended |
+| **Tier A · World-Grounded 3D** | Angled, zoomed, or moving-camera stage/rehearsal videos | `Multi-HMR` / `GVHMR` + `SAM 2` occlusion tracking | Estimated gravity-aligned 3D joint angles and floor coordinates `(x, z)`. GPU recommended. |
 | **Tier B · Fast Club Mode** | Static rehearsal tripod/mirror videos on laptops | `RTMPose` / `YOLO-Pose` + `ByteTrack` + optional 4-pt floor homography | High-throughput 2D torso-normalized arm/leg angles + homography top-down positions (zero-calibration row-band fallback when floor clicks are omitted) |
 
-Both tiers emit an identical `PoseTrackResult` schema defined in `packages/shared-domain` so downstream `packages/kc-eval` analytics remain extractor-agnostic.
-
-## Planned Structure
-
-```text
-services/cv-extractor/
-├── README.md
-├── tier_a_3d/        # Multi-HMR / GVHMR + SAM 2 pipeline adapters
-├── tier_b_2d/        # RTMPose / YOLO-Pose + ByteTrack + floor homography
-└── cli.py            # Planned unified CLI entrypoint outputting PoseTrackResult JSON
-```
+The target architecture calls for both tiers to emit a shared `PoseTrackResult` schema for downstream KC-Eval analytics.
