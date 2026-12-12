@@ -20,8 +20,11 @@ def clip_dir(clip_id: str) -> Path:
 
 def link_video(src: Path, clip: Path, copy: bool = False) -> Path:
     dst = clip / "video.mp4"
-    if dst.exists() or dst.is_symlink():
-        return dst
+    if dst.is_symlink() or dst.exists():
+        same = (dst.resolve() == src.resolve()) if dst.is_symlink() else (dst.stat().st_size == src.stat().st_size)
+        if same:
+            return dst
+        dst.unlink()  # stale link/copy of another file: caches built from it are invalid, callers use --force
     if copy:
         shutil.copy2(src, dst)
         return dst
