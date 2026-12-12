@@ -394,6 +394,11 @@ function positionAt(model: PlaybackModel, member: number, coord: CountCoord): { 
   return { x, depth, moving: total > 0.05, travelled: total * p };
 }
 
+/** Where a member stands (stage metres) at time t, including the move between formations. */
+export function memberStagePosition(model: PlaybackModel, member: number, t: number): { x: number; depth: number; moving: boolean; travelled: number } {
+  return positionAt(model, member, countCoord(model, t));
+}
+
 const GAIT_STRIDE_M = 0.62;
 
 export function sampleMemberFrame(model: PlaybackModel, member: number, t: number): MemberFrame {

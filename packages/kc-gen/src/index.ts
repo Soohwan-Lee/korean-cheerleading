@@ -5,3 +5,5 @@ export * from "./routine.ts";
 export * from "./song.ts";
 export * from "./motion.ts";
 export * from "./reference.ts";
+export * from "./realize.ts";
+export * from "./motionlib-build.ts";
