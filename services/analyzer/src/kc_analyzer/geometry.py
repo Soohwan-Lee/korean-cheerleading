@@ -28,7 +28,7 @@ def circ_mean(stack: np.ndarray, axis: int = 0) -> np.ndarray:
     return np.where(n > 0, out, np.nan)
 
 
-def seg_angles(kp: np.ndarray, conf: float = CONF) -> np.ndarray:
+def seg_angles(kp: np.ndarray, conf: float = CONF, xscale: np.ndarray | None = None) -> np.ndarray:
     """(n,17,3) pixel keypoints -> (n,8) image-plane segment angles in degrees.
 
     Column order: lArm(sho->elb, elb->wri), rArm, lLeg(hip->kne, kne->ank), rLeg. Angle = atan2(dy, dx)
@@ -41,13 +41,39 @@ def seg_angles(kp: np.ndarray, conf: float = CONF) -> np.ndarray:
         for si, (p, q) in enumerate(((a, b), (b, c))):
             ok = (kp[:, p, 2] >= conf) & (kp[:, q, 2] >= conf)
             d = kp[:, q, :2] - kp[:, p, :2]
+            if xscale is not None:
+                d = d * np.stack([xscale, np.ones_like(xscale)], axis=1)  # undo yaw foreshortening of x
             ang = np.degrees(np.arctan2(d[:, 1], d[:, 0]))
             out[ok, li * 2 + si] = ang[ok]
     return out
 
 
+def seg_weights(kp: np.ndarray, conf: float = CONF) -> np.ndarray:
+    """(n,17,3) -> (n,8) sample weights in [0.05, 1]: the weaker endpoint's confidence above `conf`."""
+    n = kp.shape[0]
+    out = np.zeros((n, 8))
+    for li, limb in enumerate(LIMB_ORDER):
+        a, b, c = LIMBS[limb]
+        for si, (p, q) in enumerate(((a, b), (b, c))):
+            cmin = np.fmin(kp[:, p, 2], kp[:, q, 2])
+            out[:, li * 2 + si] = np.clip((cmin - conf) / (1.0 - conf), 0.05, 1.0)
+    return out
+
+
+def circ_mean_w(stack: np.ndarray, w: np.ndarray, axis: int = 0) -> np.ndarray:
+    """Weighted NaN-aware circular mean (degrees) along `axis`; `w` has the shape of `stack`."""
+    r = np.deg2rad(stack)
+    ok = np.isfinite(stack)
+    ww = np.where(ok, w, 0.0)
+    s = np.sum(ww * np.sin(np.where(ok, r, 0.0)), axis=axis)
+    c = np.sum(ww * np.cos(np.where(ok, r, 0.0)), axis=axis)
+    out = np.rad2deg(np.arctan2(s, c))
+    return np.where(ww.sum(axis=axis) > 0, out, np.nan)
+
+
 # column permutation that swaps left/right limbs
 _SWAP = [2, 3, 0, 1, 6, 7, 4, 5]
+SWAP = _SWAP
 
 
 def flip_angles(ang: np.ndarray) -> np.ndarray:

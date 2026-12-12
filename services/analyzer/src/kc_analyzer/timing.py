@@ -67,14 +67,45 @@ def lock_stats(t: np.ndarray, beats: np.ndarray) -> dict:
             "ok": bool(r["n"] >= MIN_STOPS and r["p"] < LOCK_P and r["R"] >= LOCK_MIN_R)}
 
 
-def signed_errors(t: np.ndarray, beats: np.ndarray, offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
-    """Signed error (s) of each time to its nearest beat, after removing `offset`; and the nearest beat index."""
+def signed_errors(t: np.ndarray, beats: np.ndarray, offset: float = 0.0, k: np.ndarray | int = 1) -> tuple[np.ndarray, np.ndarray]:
+    """Signed error (s) of each time to its nearest grid point after removing `offset`, and that point's
+    index on the half-beat grid (beat j = 2j, half-beat after beat j = 2j+1).
+
+    k = 1: grid = beats; k = 2: grid = beats and half-beats (may be an array, one value per time).
+    """
     t = np.asarray(t, float)
+    k = np.broadcast_to(np.asarray(k), t.shape)
     ph, per = beat_phase(t, beats)
     i = np.clip(np.searchsorted(beats, t) - 1, 0, len(beats) - 2)
-    x = ph - offset / per                            # beats after beat i, minus the clip offset
-    k = np.floor(x + 0.5)
-    return (x - k) * per, np.clip(i + k.astype(int), 0, len(beats) - 1)
+    x = (ph - offset / per) * k                      # grid steps after beat i, minus the clip offset
+    kk = np.floor(x + 0.5)
+    err = (x - kk) * per / k
+    gidx = 2 * i + (kk * (2 // k)).astype(int)
+    return err, np.clip(gidx, 0, 2 * (len(beats) - 1))
+
+
+def half_beat_bars(t: np.ndarray, beats: np.ndarray, bar_of_beat: list[int], min_stops: int = 16,
+                   p_max: float = LOCK_P, gain: float = 0.15) -> dict[int, dict]:
+    """8-count bars whose stops sit on half-beats too: the half-beat phase test is significant and clearly
+    stronger than the beat-rate one (stops only on beats give R2 == R1, stops on beats and off-beats give
+    R1 ~ 0 and R2 ~ 1). Everywhere else timing is graded against the beat grid."""
+    t = np.asarray(t, float)
+    t = t[(t > beats[0]) & (t < beats[-1])]
+    if len(t) == 0:
+        return {}
+    ph, _ = beat_phase(t, beats)
+    nb = np.clip(np.searchsorted(beats, t) - 1, 0, len(beats) - 2)
+    bars = np.array([bar_of_beat[j] for j in nb])
+    out = {}
+    for b in np.unique(bars):
+        sel = bars == b
+        if sel.sum() < min_stops:
+            continue
+        r1 = rayleigh(ph[sel])
+        r2 = rayleigh((ph[sel] * 2) % 1.0)
+        if r2["p"] < p_max and r2["R"] - r1["R"] > gain:
+            out[int(b)] = {"n": int(sel.sum()), "R1": r1["R"], "R2": r2["R"]}
+    return out
 
 
 def points_for(err: float | np.ndarray, kind: str = "timing") -> np.ndarray:

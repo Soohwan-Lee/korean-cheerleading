@@ -9,10 +9,12 @@ def counts_for(beats):
     return audio.build_counts(len(beats), beats, 0)
 
 
-def run(series, bpm=150.0, floors=None, floor_method=None, source="audio"):
+def run(series, bpm=150.0, floors=None, floor_method=None, source="audio", options=None):
     period = 60 / bpm
     beats = np.arange(0.0, series.T[-1] + 1e-6, period)
-    return analyze.analyze(series, beats, counts_for(beats), source, floors, floor_method, bpm)
+    # the synthetic dancers swing continuously, so most tests judge every sample (hold_only off)
+    options = options or analyze.Options(hold_only=False)
+    return analyze.analyze(series, beats, counts_for(beats), source, floors, floor_method, bpm, options=options)
 
 
 def swing(i, phase=0.0, amp=60.0):
@@ -22,11 +24,11 @@ def swing(i, phase=0.0, amp=60.0):
 def test_unison_with_one_wrong_arm_is_graded_leave_one_out():
     def f(m, i):
         e = swing(i)
-        if m == 3:  # member 4 keeps its arms down
-            return {"arm": (60.0, 60.0, 120.0, 120.0)}
+        if m == 3:  # member 4 is 35 deg off the others all the time (a real error, still "the same move")
+            return {"arm": (-e + 35, -e + 35, 180 + e + 35, 180 + e + 35)}
         return {"arm": (-e, -e, 180 + e, 180 + e)}
 
-    res = run(make_series(4, 90, 15.0, f))
+    res = run(make_series(4, 90, 15.0, f), options=analyze.Options(hold_only=False, auto_exempt=False))
     w = res["windows"]
     assert w and all(x["pattern"] == "unison" for x in w if x["pattern"])
     good = [x["members"]["m1"]["arm"] for x in w if x["members"].get("m1") and x["members"]["m1"]["arm"] is not None]
@@ -128,3 +130,88 @@ def test_cluster_members_mirror_vs_symmetric_pose():
     sym = np.array([[-40.0, -40.0, 220.0, 220.0, 90, 90, 90, 90]])
     cl2 = analyze.cluster_members({"x": sym, "y": sym.copy()})
     assert not any(cl2[0]["flipped"].values())
+
+
+def _group_with_off_role(n_members=5, n=300):
+    def f(m, i):
+        e = swing(i)
+        if m == n_members - 1:  # a different role all along: arms down
+            return {"arm": (60.0, 60.0, 120.0, 120.0)}
+        return {"arm": (-e, -e, 180 + e, 180 + e)}
+
+    return make_series(n_members, n, 15.0, f)
+
+
+def test_persistently_off_role_member_is_exempt_not_graded_absurdly():
+    res = run(_group_with_off_role())
+    ex = res["events"].get("roleExempt")
+    assert ex and [e["member"] for e in ex] == ["m5"]
+    mo = [x["members"]["m5"] for x in res["windows"] if "m5" in x["members"]]
+    assert mo and all(m["abstain"] == "role-exempt" and m["arm"] is None for m in mo)
+    # the others are no longer compared against (or pulled by) the off-role member
+    assert res["summary"]["arm"] >= 90
+
+
+def test_uniformly_noisy_group_exempts_nobody():
+    rng = np.random.default_rng(5)
+
+    def f(m, i):
+        e = swing(i)
+        j = rng.normal(0, 25)  # everybody equally far from the mean
+        return {"arm": (-e + j, -e + j, 180 + e + j, 180 + e + j)}
+
+    res = run(make_series(5, 300, 15.0, f))
+    assert not res["events"].get("roleExempt")
+
+
+def test_hold_only_grades_arms_only_while_the_wrist_is_still():
+    def f(m, i):
+        # arms swing for the first 45 frames, then everybody holds; member 4 is wrong only while holding
+        if i < 45:
+            e = swing(i)
+            return {"arm": (-e, -e, 180 + e, 180 + e)}
+        if m == 3:
+            return {"arm": (-25.0, -25.0, 205.0, 205.0)}  # 35 deg off while holding
+        return {"arm": (-60.0, -60.0, 240.0, 240.0)}
+
+    ser = make_series(4, 105, 15.0, f)
+    held = run(ser, options=analyze.Options(auto_exempt=False))
+    allw = run(ser, options=analyze.Options(hold_only=False, auto_exempt=False))
+    moving = [x for x in held["windows"] if x["t1"] < 2.5 and x["members"].get("m1") and not x["members"]["m1"]["abstain"]]
+    assert all(x["members"]["m1"]["arm"] is None for x in moving)  # nothing graded while swinging
+    late = [x["members"]["m4"]["arm"] for x in held["windows"] if x["t0"] > 3.5 and x["members"].get("m4") and x["members"]["m4"]["arm"] is not None]
+    assert late and np.mean(late) < 50                               # the wrong hold is still caught
+    assert any(x["members"]["m1"]["arm"] is not None for x in allw["windows"] if x["t1"] < 2.5 and x["members"].get("m1"))
+
+
+def test_yaw_normalisation_keeps_arm_angle_of_a_turned_dancer():
+    from kc_analyzer.smooth import yaw_xscale
+    from conftest import make_pose
+
+    frontal = make_pose(300, 400, arm=(-45.0, -45.0, 225.0, 225.0))
+    turned = frontal.copy()
+    cx = turned[[5, 6, 11, 12], 0].mean()
+    turned[:, 0] = cx + (turned[:, 0] - cx) * 0.7  # body yawed: x extents shrink by cos(yaw)=0.7
+    kp = np.stack([frontal] * 20 + [turned] * 20)
+    xs = yaw_xscale(kp, 60.0)
+    a_front = seg_angles(kp[:1])[0]
+    a_turn_raw = seg_angles(kp[-1:])[0]
+    a_turn_fix = seg_angles(kp[-1:], xscale=xs[-1:])[0]
+    assert np.nanmax(np.abs(a_turn_raw[:4] - a_front[:4])) > 8
+    assert np.nanmax(np.abs(a_turn_fix[:4] - a_front[:4])) < 4
+
+
+def test_calibration_summary_runs_on_collected_rows():
+    from kc_analyzer.calibrate import summarize_rows
+
+    def f(m, i):
+        e = swing(i)
+        return {"arm": (-e + 4 * m, -e + 4 * m, 180 + e, 180 + e)}
+
+    rows: list = []
+    ser = make_series(4, 150, 15.0, f)
+    period = 60 / 150.0
+    beats = np.arange(0.0, ser.T[-1], period)
+    analyze.analyze(ser, beats, counts_for(beats), "audio", None, None, 150.0, options=analyze.Options(hold_only=False), collect=rows)
+    st = summarize_rows(rows, hold_population=False)
+    assert st["n"] > 20 and 0 <= st["p50"] < 30 and st["w50"] >= 0

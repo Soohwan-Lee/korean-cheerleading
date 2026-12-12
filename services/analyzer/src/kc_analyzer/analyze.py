@@ -3,31 +3,109 @@ detection (unison / mirror / canon / wave / level / transition / excluded), even
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from .audio import half_beat_grid
 from .config import ARM_LIMBS, GRADES, LEG_LIMBS, LIMB_ORDER, THRESHOLDS
-from .geometry import (CONF, adiff, circ_mean, elevation, flip_angles, grade_of, grade_of_total, mean_or_none,
-                       points_of, sample_circ, seg_angles, spread_grade)
-from .timing import lock_stats, signed_errors
-from .motion import (Series, detect_staggers, detect_stops, detect_transitions, torso_len)
+from .geometry import (CONF, SWAP, adiff, circ_mean, circ_mean_w, elevation, flip_angles, grade_of, grade_of_total,
+                       mean_or_none, points_of, sample_circ, seg_angles, seg_weights, spread_grade)
+from .smooth import smooth_keypoints, yaw_xscale
+from .timing import half_beat_bars, lock_stats, signed_errors
+from .motion import (LIMB_JOINT, Series, detect_staggers, detect_stops, detect_transitions, joint_speed, torso_len)
 
+
+
+@dataclass
+class Options:
+    """Noise-reduction switches for the angle judgements (A3). Defaults = calibrated production setting;
+    `Options.baseline()` is the pre-A3 behaviour used by the calibration report."""
+
+    smooth: bool = True          # Savitzky-Golay on keypoints before angles
+    conf_weight: bool = True     # weight samples by keypoint confidence
+    hold_only: bool = True       # arms are compared only while the wrist is (nearly) still
+    hold_speed: float = 1.0      # torso-lengths/s below which a wrist counts as holding
+    yaw_norm: bool = True        # undo shoulder-width foreshortening of x
+    cluster_arms: bool = True    # decide "same move" from the arms only
+    exempt: tuple = ()           # member ids doing a different role all along (see role_exempt)
+    auto_exempt: bool = True     # find such members with a first pass
+
+    @staticmethod
+    def baseline() -> "Options":
+        return Options(smooth=False, conf_weight=False, hold_only=False, yaw_norm=False, cluster_arms=False, auto_exempt=False)
+
+
+MIRROR_RATIO = 0.6   # flipped fit must beat the plain fit by this ratio ...
+MIRROR_GAIN = 20.0   # ... and by this many degrees before two members count as mirrored
 TAU_RELATED = 50.0  # deg: two members are doing "the same move" (possibly mirrored) below this
 MIN_VALID_SAMPLES = 2
 
 
 # ------------------------------------------------------------------ helpers
+ROLE_MIN_WINDOWS = 40
+ROLE_FRAC = 0.25      # share of judged windows with a worst arm error above ROLE_ERR_DEG ...
+ROLE_ERR_DEG = 60.0
+ROLE_RATIO = 2.5      # ... and at least this many times the median share of the other members
+
+
+def role_exempt(rows: list[dict]) -> dict[str, dict]:
+    """Members that are persistently far from the group (a different role / costume / choreography, e.g.
+    the soloist of NeSFp4C3Hf4), judged from a first pass. Grading them against the group only produces
+    absurd 120-140 deg 'errors'. A one-off error is not enough: the share of bad windows must be >= 25 % and
+    >= 2.5x the median of the others, so a uniformly noisy clip exempts nobody."""
+    byk: dict[str, list[float]] = {}
+    for r in rows:
+        if r.get("excluded"):                      # left out of the main "same move" cluster of that window
+            byk.setdefault(r["member"], []).append(float("inf"))
+        elif r.get("armErrWorst") is not None:
+            byk.setdefault(r["member"], []).append(r["armErrWorst"])
+    frac = {m: float(np.mean(np.array(v) > ROLE_ERR_DEG)) for m, v in byk.items() if len(v) >= ROLE_MIN_WINDOWS}
+    out = {}
+    if len(frac) < 3:
+        return out
+    for m, f in frac.items():
+        others = [v for k, v in frac.items() if k != m]
+        med = float(np.median(others))
+        if f >= ROLE_FRAC and f >= ROLE_RATIO * max(med, 0.02):
+            out[m] = {"frac": round(f, 3), "othersMedian": round(med, 3)}
+    return out
+
+
+def analyze(series: Series, beats: np.ndarray, counts: list[dict], beat_source: str, floors, floor_method, bpm: float,
+            options: Options | None = None, collect: list | None = None) -> dict:
+    """Judgements for a clip: one pass, or two when persistent off-role members must be exempted first."""
+    opt = options or Options()
+    exempt: dict[str, dict] = {}
+    if opt.auto_exempt and not opt.exempt:
+        rows: list[dict] = []
+        _analyze_once(series, beats, counts, beat_source, floors, floor_method, bpm, opt, rows)
+        exempt = role_exempt(rows)
+        if exempt:
+            opt = Options(**{**opt.__dict__, "exempt": tuple(sorted(exempt))})
+    res = _analyze_once(series, beats, counts, beat_source, floors, floor_method, bpm, opt, collect)
+    if exempt:
+        res["events"]["roleExempt"] = [{"member": m, **v} for m, v in exempt.items()]
+    return res
+
+
 def _round(v, nd=2):
     return None if v is None or not np.isfinite(v) else round(float(v), nd)
 
 
-def pair_distance(a: np.ndarray, b: np.ndarray) -> float:
+def pair_distance(a: np.ndarray, b: np.ndarray, arms_only: bool = False) -> float:
+    """Mean circular angle difference. With arms_only the legs (similar for everybody) do not dilute
+    large arm differences, so members doing a different upper-body move stay out of the cluster."""
     d = adiff(a, b)
+    if arms_only:
+        da = d[:, :4]
+        if np.isfinite(da).sum() >= 4:
+            return float(np.nanmean(da))
     return float(np.nanmean(d)) if np.isfinite(d).sum() >= 4 else float("nan")
 
 
-def cluster_members(A: dict[str, np.ndarray], tau: float = TAU_RELATED) -> list[dict]:
+def cluster_members(A: dict[str, np.ndarray], tau: float = TAU_RELATED, arms_only: bool = False) -> list[dict]:
     """Group members doing the same move; members whose L-R flipped angles match are flagged.
 
     Returns [{members: [ids], flipped: {id: bool}}] (clusters of size >= 2 first, then singletons).
@@ -39,8 +117,8 @@ def cluster_members(A: dict[str, np.ndarray], tau: float = TAU_RELATED) -> list[
     M = np.full((n, n), np.nan)
     for i in range(n):
         for j in range(i + 1, n):
-            D[i, j] = D[j, i] = pair_distance(A[ids[i]], A[ids[j]])
-            M[i, j] = M[j, i] = pair_distance(A[ids[i]], flip_angles(A[ids[j]]))
+            D[i, j] = D[j, i] = pair_distance(A[ids[i]], A[ids[j]], arms_only)
+            M[i, j] = M[j, i] = pair_distance(A[ids[i]], flip_angles(A[ids[j]]), arms_only)
     rel = np.zeros((n, n), dtype=bool)
     flip = np.zeros((n, n), dtype=bool)
     for i in range(n):
@@ -48,7 +126,7 @@ def cluster_members(A: dict[str, np.ndarray], tau: float = TAU_RELATED) -> list[
             if i == j or not (np.isfinite(D[i, j]) or np.isfinite(M[i, j])):
                 continue
             d, m = D[i, j], M[i, j]
-            use_flip = np.isfinite(m) and (not np.isfinite(d) or (m < 0.7 * d and d - m > 10.0))
+            use_flip = np.isfinite(m) and (not np.isfinite(d) or (m < MIRROR_RATIO * d and d - m > MIRROR_GAIN))
             best = m if use_flip else d
             if np.isfinite(best) and best < tau:
                 rel[i, j] = True
@@ -66,27 +144,41 @@ def cluster_members(A: dict[str, np.ndarray], tau: float = TAU_RELATED) -> list[
     return clusters
 
 
-def limb_errors(As: dict[str, dict[int, np.ndarray]], ids: list[str]) -> dict[str, dict]:
+def limb_errors(As: dict[str, dict[int, np.ndarray]], ids: list[str], Ws: dict[str, dict[int, np.ndarray]] | None = None) -> dict[str, dict]:
     """Leave-one-out limb errors with +-1 sample shift tolerance.
 
-    As[id][s] = (m,8) angles (flip already applied) sampled with shift s in {-1,0,1} samples.
-    Reference for member i = circular mean of the *other* members at shift 0.
-    Returns {id: {"err": {limb: deg|nan}, "signed": {limb: deg|nan}}}.
+    As[id][s] = (m,8) angles (flip already applied) sampled with shift s in {-1,0,1} samples; Ws the matching
+    confidence weights (None = unweighted). Reference for member i = (weighted) circular mean of the *other*
+    members at shift 0. Returns {id: {"err": {limb: deg|nan}, "signed": {limb: deg|nan}}}.
     """
     out = {}
     for i in ids:
-        others = [As[j][0] for j in ids if j != i]
-        ref = circ_mean(np.stack(others), axis=0)  # (m,8)
+        others = [j for j in ids if j != i]
+        if Ws is None:
+            ref = circ_mean(np.stack([As[j][0] for j in others]), axis=0)  # (m,8)
+            wref = None
+        else:
+            wst = np.stack([Ws[j][0] for j in others])
+            ref = circ_mean_w(np.stack([As[j][0] for j in others]), wst, axis=0)
+            wref = wst.mean(axis=0)
         best_err = np.full(4, np.nan)
         best_signed = np.full(4, np.nan)
         for s in (-1, 0, 1):
             a = As[i][s]
             d = adiff(a, ref)  # (m,8)
+            w = None if Ws is None else Ws[i][s] * wref
             for li in range(4):
                 cols = d[:, li * 2 : li * 2 + 2]
                 if np.isfinite(cols).sum() < MIN_VALID_SAMPLES:
                     continue
-                e = float(np.nanmean(cols))
+                if w is None:
+                    e = float(np.nanmean(cols))
+                else:
+                    cw = w[:, li * 2 : li * 2 + 2]
+                    okc = np.isfinite(cols) & (cw > 0)
+                    if not okc.any():
+                        continue
+                    e = float(np.sum(cols[okc] * cw[okc]) / np.sum(cw[okc]))
                 if not np.isfinite(best_err[li]) or e < best_err[li]:
                     best_err[li] = e
                     ea = elevation(a[:, li * 2 : li * 2 + 2])
@@ -122,7 +214,7 @@ def formation_score(pos: dict[str, np.ndarray]) -> tuple[float | None, dict]:
 
 
 # ------------------------------------------------------------------ main
-def analyze(
+def _analyze_once(
     series: Series,
     beats: np.ndarray,
     counts: list[dict],
@@ -130,14 +222,33 @@ def analyze(
     floors: dict[str, np.ndarray] | None,
     floor_method: str | None,
     bpm: float,
+    options: Options | None = None,
+    collect: list | None = None,
 ) -> dict:
-    """Return {"judgements", "events", "summary"} per the kc-analysis-v3 contract."""
+    """Return {"judgements", "events", "summary"} per the kc-analysis-v3 contract.
+
+    `collect`, when given, receives one dict per judged member-window (arm/leg mean limb errors, hold flag)
+    for the calibration report.
+    """
+    opt = options or Options()
     fps = series.fps
     T = series.T
     dt = 1.0 / fps
     beat_period = 60.0 / bpm
     ids = series.ids
-    ang = {m: seg_angles(series.kp[m]) for m in ids}
+    kps = {m: (smooth_keypoints(series.kp[m]) if opt.smooth else series.kp[m]) for m in ids}
+    torsos = {m: torso_len(series.kp[m]) for m in ids}
+    xs = {m: (yaw_xscale(series.kp[m], torsos[m]) if opt.yaw_norm else None) for m in ids}
+    ang = {m: seg_angles(kps[m], xscale=xs[m]) for m in ids}
+    wts = {m: seg_weights(kps[m]) for m in ids}
+    # wrist hold flags (per angle column; arms only): wrist speed below the hold threshold
+    hold = {}
+    for m in ids:
+        h = np.ones((series.T.size, 8), dtype=bool)
+        for li, limb in enumerate(LIMB_ORDER[:2]):
+            sp = joint_speed(kps[m], LIMB_JOINT[limb], fps, torsos[m])
+            h[:, li * 2 : li * 2 + 2] = (np.isfinite(sp) & (sp < opt.hold_speed))[:, None]
+        hold[m] = h
 
     # ---- events independent of the grid
     stops = detect_stops(series)
@@ -170,10 +281,17 @@ def analyze(
     lock = lock_stats(t_adj_all, beats) if (len(stops) and beat_source != "motion-derived") else None
     offset = lock["offsetSec"] if (lock and lock["ok"]) else 0.0
     stop_events = []
+    half_bars: dict[int, dict] = {}
     if len(stops):
-        errs, nbeat = signed_errors(t_adj_all, beats, offset)
-        for s, t_adj, e, kb in zip(stops, t_adj_all, errs, nbeat):
-            stop_events.append({**s, "tAdj": float(t_adj), "nearest": float(beats[kb]), "err": float(e), "gridIdx": 2 * int(kb)})
+        if lock and lock["ok"]:
+            half_bars = half_beat_bars(t_adj_all, beats, [c["bar"] for c in counts])
+        kvec = np.ones(len(stops), dtype=int)
+        if half_bars:
+            nb_ = np.clip(np.searchsorted(beats, t_adj_all) - 1, 0, len(beats) - 2)
+            kvec = np.array([2 if counts[j]["bar"] in half_bars else 1 for j in nb_])
+        errs, gidx = signed_errors(t_adj_all, beats, offset, kvec)
+        for s, t_adj, e, gi in zip(stops, t_adj_all, errs, gidx):
+            stop_events.append({**s, "tAdj": float(t_adj), "nearest": float(grid[gi]), "err": float(e), "gridIdx": int(gi)})
     timing_gradable = bool(lock and lock["ok"])
 
     windows = []
@@ -228,16 +346,32 @@ def analyze(
 
         # ---- build aligned angle samples per present member
         offs = {m: (stagger["lag"][stagger["order"].index(m)] if stagger and m in stagger["order"] else 0.0) for m in present}
-        judged_ids = [m for m in present if (stagger is None or m in stagger["order"])]
+        judged_ids = [m for m in present if (stagger is None or m in stagger["order"]) and m not in opt.exempt]
+        for m in present:
+            if m in opt.exempt:
+                members_out[m] = empty_member("role-exempt")
         if stagger is not None:
             for m in present:
                 if m not in judged_ids:
                     members_out[m] = empty_member("role-exempt")
-        As_raw = {m: {s: sample_circ(ang[m], T, ts + offs[m] + s * dt) for s in (-1, 0, 1)} for m in judged_ids}
+        As_all = {m: {s: sample_circ(ang[m], T, ts + offs[m] + s * dt) for s in (-1, 0, 1)} for m in judged_ids}
+        As_raw = {m: {s: a.copy() for s, a in As_all[m].items()} for m in judged_ids}
+        Ws_raw = None
+        if opt.conf_weight:
+            Ws_raw = {m: {s: _sample_w(wts[m], T, ts + offs[m] + s * dt) for s in (-1, 0, 1)} for m in judged_ids}
+        hold_have: dict[str, bool] = {}
+        for m in judged_ids:
+            for s_ in (-1, 0, 1):
+                fi = np.clip(np.round((ts + offs[m] + s_ * dt - T[0]) * fps).astype(int), 0, len(T) - 1)
+                hm = hold[m][fi]
+                if s_ == 0:
+                    hold_have[m] = bool(hm[:, :4].any())
+                if opt.hold_only:
+                    As_raw[m][s_][:, :4] = np.where(hm[:, :4], As_raw[m][s_][:, :4], np.nan)
         # low-conf / occluded abstentions
         usable = []
         for m in judged_ids:
-            a0 = As_raw[m][0]
+            a0 = As_all[m][0]
             nlimbs = sum(np.isfinite(a0[:, li * 2 : li * 2 + 2]).sum() >= MIN_VALID_SAMPLES for li in range(4))
             if occl.get(m):
                 members_out[m] = empty_member("occluded")
@@ -255,7 +389,7 @@ def analyze(
                 pattern = stagger["kind"]
                 tags.append("stagger-removed")
             else:
-                clusters = cluster_members({m: As_raw[m][0] for m in usable})
+                clusters = cluster_members({m: As_all[m][0] for m in usable}, arms_only=opt.cluster_arms)
                 main = clusters[0]
                 if len(main["members"]) >= 2:
                     comparable = main["members"]
@@ -266,12 +400,15 @@ def analyze(
                             sub = next((c for c in clusters[1:] if other in c["members"] and len(c["members"]) >= 2), None)
                             if sub is None:
                                 members_out[other] = empty_member("role-exempt")
+                                if collect is not None:
+                                    collect.append({"t0": t0, "member": other, "excluded": True, "arm": None, "armErrWorst": None,
+                                                    "leg": None, "group": len(comparable), "hold": False, "flipped": False})
                     if len(clusters) > 1 and any(len(c["members"]) >= 2 for c in clusters[1:]):
                         tags.append("subgroup")
                         # second sub-group is judged within itself
                         for sub in clusters[1:]:
                             if len(sub["members"]) >= 2:
-                                _judge_group(sub["members"], {m: sub["flipped"].get(m, False) for m in sub["members"]}, As_raw, members_out)
+                                _judge_group(sub["members"], {m: sub["flipped"].get(m, False) for m in sub["members"]}, As_raw, members_out, Ws=Ws_raw, collect=collect, ctx=(t0, hold_have))
                     if len(comparable) < len(usable):
                         tags.append("role-exempt-members")
                 else:
@@ -307,7 +444,7 @@ def analyze(
                 if pattern == "unison":
                     pattern = "level"
 
-        _judge_group(comparable, flips, As_raw, members_out, legs_exempt=legs_exempt)
+        _judge_group(comparable, flips, As_raw, members_out, legs_exempt=legs_exempt, Ws=Ws_raw, collect=collect, ctx=(t0, hold_have))
 
         # ---- timing from stop points whose nearest grid point is this cell's start
         gk = int(np.argmin(np.abs(grid - t0)))
@@ -369,7 +506,7 @@ def analyze(
     if lock is not None:
         events["beatLock"] = {"n": lock["n"], "R": _round(lock["R"], 3), "Z": _round(lock["Z"], 1), "p": float(f"{lock['p']:.3g}"),
                               "offsetSec": _round(lock["offsetSec"], 3), "periodSec": _round(lock["periodSec"], 3),
-                              "graded": timing_gradable}
+                              "graded": timing_gradable, "halfBeatBars": sorted(half_bars)}
     summary = summarize(windows, ids, counts)
     return {"windows": windows, "events": events, "summary": summary,
             "_stats": {"stopPoints": len(stop_events), "staggers": len(staggers), "transitions": len(transitions)}}
@@ -378,15 +515,27 @@ def analyze(
 L_HIP_I, R_HIP_I, L_ANK_I, R_ANK_I = 11, 12, 15, 16
 
 
-def _judge_group(group: list[str], flips: dict[str, bool], As_raw, members_out: dict, legs_exempt: bool = False) -> None:
+def _sample_w(w: np.ndarray, T: np.ndarray, times: np.ndarray) -> np.ndarray:
+    """Linear interpolation of (n,8) weights at `times` (clamped; NaN -> 0)."""
+    w = np.nan_to_num(w, nan=0.0)
+    return np.stack([np.interp(times, T, w[:, c]) for c in range(w.shape[1])], axis=1)
+
+
+def _judge_group(group: list[str], flips: dict[str, bool], As_raw, members_out: dict, legs_exempt: bool = False,
+                 Ws=None, collect: list | None = None, ctx=None) -> None:
     """Fill members_out[id] for a set of members doing the same (possibly mirrored) move."""
     As = {}
+    Wf = None if Ws is None else {}
     for m in group:
         As[m] = {}
+        if Wf is not None:
+            Wf[m] = {}
         for s in (-1, 0, 1):
             a = As_raw[m][s]
             As[m][s] = flip_angles(a) if flips.get(m) else a
-    errs = limb_errors(As, group)
+            if Wf is not None:
+                Wf[m][s] = Ws[m][s][:, SWAP] if flips.get(m) else Ws[m][s]
+    errs = limb_errors(As, group, Wf)
     for m in group:
         e = errs[m]["err"]
         sg = errs[m]["signed"]
@@ -420,6 +569,11 @@ def _judge_group(group: list[str], flips: dict[str, bool], As_raw, members_out: 
             sgn = 1.0 if (np.isfinite(signed[k]) and signed[k] >= 0) else -1.0
             return sgn * errs_[k]
 
+        if collect is not None and ctx is not None:
+            collect.append({"t0": ctx[0], "member": m, "group": len(group), "flipped": bool(flips.get(m)),
+                            "arm": float(np.mean(arm_errs)) if arm_errs else None,
+                            "leg": float(np.mean(leg_errs)) if leg_errs else None,
+                            "hold": bool(ctx[1].get(m)), "armErrWorst": float(max(arm_errs)) if arm_errs else None})
         mo = members_out.get(m) or {"timing": None, "timingErrSec": None, "abstain": None}
         mo.update({
             "arm": _round(mean_or_none(arm_pts)), "leg": _round(mean_or_none(leg_pts)),

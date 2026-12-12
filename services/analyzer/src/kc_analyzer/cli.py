@@ -136,6 +136,9 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("-n", type=int, default=6)
     nt = sub.add_parser("nulltest", help="timing validity: true beat grid vs shifted / wrong-tempo grids -> debug/<clipId>/nulltest.{md,json}")
     nt.add_argument("clip_id", nargs="+")
+    cb = sub.add_parser("calibrate", help="arm-angle noise floor: leave-one-out error with each noise-reduction option (skilled-unison clips)")
+    cb.add_argument("clip_id", nargs="+")
+    cb.add_argument("--out", type=Path, help="write the markdown table here")
     args = ap.parse_args(argv)
 
     if args.cmd == "video":
@@ -181,6 +184,13 @@ def main(argv: list[str] | None = None) -> int:
         sheet = debug.contact_sheet(paths, out / "sheet.jpg")
         print("\n".join(str(p) for p in paths) + f"\nsheet: {sheet}")
         _nulltest(args.clip_id)
+    elif args.cmd == "calibrate":
+        from .calibrate import report
+
+        text, _ = report(args.clip_id)
+        print(text)
+        if args.out:
+            args.out.write_text(text + "\n")
     elif args.cmd == "nulltest":
         for cid in args.clip_id:
             _nulltest(cid)

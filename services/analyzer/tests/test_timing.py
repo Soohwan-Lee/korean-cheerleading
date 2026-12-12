@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from kc_analyzer.timing import (format_null_test, lock_stats, null_test, points_for, signed_errors, warp_beats)
+from kc_analyzer.timing import (format_null_test, half_beat_bars, lock_stats, null_test, points_for, signed_errors, warp_beats)
 
 
 def beats_at(bpm=158.0, dur=120.0, t0=1.0):
@@ -22,12 +22,12 @@ def test_signed_errors_nearest_beat_and_offset():
     b = beats_at()
     per = b[1] - b[0]
     e, k = signed_errors(np.array([b[5] + 0.02, b[6] - 0.03, b[7] + 0.6 * per]), b)
-    assert np.allclose(e[:2], [0.02, -0.03], atol=1e-9) and k[0] == 5 and k[1] == 6
-    assert k[2] == 8 and e[2] < 0  # 0.6 of the way to the next beat is nearer to beat 8
+    assert np.allclose(e[:2], [0.02, -0.03], atol=1e-9) and k[0] == 10 and k[1] == 12  # half-beat grid indices
+    assert k[2] == 16 and e[2] < 0  # 0.6 of the way to the next beat is nearer to beat 8
     e2, k2 = signed_errors(np.array([b[5] + 0.1]), b, offset=0.1)  # latency removed
-    assert abs(e2[0]) < 1e-9 and k2[0] == 5
+    assert abs(e2[0]) < 1e-9 and k2[0] == 10
     e3, k3 = signed_errors(np.array([b[5] + 0.02]), b, offset=0.1)  # lands before its expected time
-    assert k3[0] == 5 and abs(e3[0] + 0.08) < 1e-9
+    assert k3[0] == 10 and abs(e3[0] + 0.08) < 1e-9
 
 
 def test_random_phases_do_not_lock_and_score_good_or_miss():
@@ -95,3 +95,23 @@ def test_real_jilpung_clip_true_grid_wins():
     assert res["rows"]["true"]["ok"]
     assert res["margins"]["R_true_over_wrongTempo"] > 4
     assert not res["rows"]["tempo x1.06"]["ok"]
+
+
+def test_half_beat_grid_only_where_offbeat_stops_exist():
+    b = beats_at(dur=60)
+    bar_of = [j // 8 for j in range(len(b))]
+    rng = np.random.default_rng(2)
+    per = b[1] - b[0]
+    on = np.repeat(b[:-2], 3) + rng.normal(0, 0.02, (len(b) - 2) * 3)             # stops on beats only
+    t = on.copy()
+    sel = np.array([bar_of[min(int((x - b[0]) / per), len(b) - 1)] for x in t])
+    # bars 2 and 3 additionally get as many stops on the half-beats ("and" counts)
+    extra = np.concatenate([b[16:32] + per / 2 + rng.normal(0, 0.02, 16) for _ in range(3)])
+    t = np.sort(np.concatenate([t, extra]))
+    got = half_beat_bars(t, b, bar_of)
+    assert set(got) == {2, 3}
+    assert half_beat_bars(on, b, bar_of) == {}                                      # on-beat stops stay on the beat grid
+    # with k=2 the half-beat stops are on-grid, with k=1 they are ~half a beat off
+    e1, _ = signed_errors(np.array([b[20] + per / 2]), b, 0.0, 1)
+    e2, g2 = signed_errors(np.array([b[20] + per / 2]), b, 0.0, 2)
+    assert abs(e1[0]) > 0.15 and abs(e2[0]) < 1e-9 and g2[0] == 2 * 20 + 1

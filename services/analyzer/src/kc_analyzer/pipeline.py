@@ -228,6 +228,24 @@ def _median3(arr: np.ndarray) -> np.ndarray:
     return out
 
 
+def load_for_analysis(clip_id: str):
+    """Rebuild (series, beats, counts, bpm, beat_source) from the caches of an analysed clip (no pose run)."""
+    clip = library.clip_dir(clip_id)
+    raw = library.read_json(clip / "poses.raw.json")
+    prev = library.read_json(clip / "analysis.json")
+    meta = ingest.probe(clip / "video.mp4")
+    fps = raw["samplingFps"]
+    times = [f["t"] for f in raw["frames"]]
+    idn = identity.resolve(raw, fps, members=None, overrides=library.load_ids(clip))
+    series = motion.build_series(idn.frames, times, [m["id"] for m in idn.members], fps, meta["width"], meta["height"])
+    c = json.loads((clip / "audio.json").read_text())
+    block = c["block"]
+    if c["source"].startswith("beat_this"):
+        bpm = audio_mod.robust_bpm(np.asarray(block["beats"], float))
+        block["bpm"] = round(bpm, 2) if bpm else block["bpm"]
+    return series, np.array(block["beats"]), block["counts"], block["bpm"], "audio" if c["source"].startswith("beat_this") else "manual"
+
+
 def reapply(clip_id: str, **overrides) -> dict:
     clip = library.clip_dir(clip_id)
     raw = library.read_json(clip / "poses.raw.json")

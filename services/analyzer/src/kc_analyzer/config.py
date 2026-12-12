@@ -40,8 +40,11 @@ MIRROR_SWAP = {"lArm": "rArm", "rArm": "lArm", "lLeg": "rLeg", "rLeg": "lLeg"}
 
 # Judgement thresholds (degrees / seconds / metres) for PERFECT, GREAT, GOOD
 THRESHOLDS = {
-    "arm": [10, 20, 30],
-    "leg": [5, 10, 15],
+    # arm/leg: calibrated on the noise floor of skilled-unison clips (2yP0YdrRn5w + -a1BDL2Jjsw, hold-only
+    # leave-one-out errors, 997 arm / 4481 leg member-windows): arm p35/p65/p85 = 10/19/35 deg, leg p35/p65/p85 =
+    # 7/12/21 deg, so a skilled group lands near 35 % PERFECT / 30 % GREAT / 20 % GOOD / 15 % MISS (see LOG A3).
+    "arm": [10, 20, 35],
+    "leg": [7, 12, 20],
     "timing": [0.03, 0.06, 0.10],  # s from the nearest beat; random phases score ~40 (GOOD), see timing.py
     "position": [0.15, 0.30, 0.45],
 }

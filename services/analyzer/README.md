@@ -28,7 +28,9 @@ uv run kc-analyze video ~/Desktop/KC-local/samples/NeSFp4C3Hf4.mp4 \
 # stage by stage re-runs: cached stages are reused, --force redoes them
 uv run kc-analyze reapply NeSFp4C3Hf4            # re-apply ids.json overrides + recompute judgements (no pose)
 uv run kc-analyze audio song.mp3 --out beats.json # beats / downbeats / 8-count grid / sections only
-uv run kc-analyze debug NeSFp4C3Hf4 -n 6          # skeleton + id overlay frames -> $KC_MEDIA_ROOT/debug/<clipId>/
+uv run kc-analyze debug NeSFp4C3Hf4 -n 6          # skeleton + id overlay frames -> $KC_MEDIA_ROOT/debug/<clipId>/ (+ timing null test)
+uv run kc-analyze nulltest 85lm83M1ydM            # true beat grid vs +-1/4-beat and +-6 %-tempo grids (timing validity)
+uv run kc-analyze calibrate 2yP0YdrRn5w           # arm-angle noise floor per noise-reduction option (skilled-unison clips)
 uv run kc-analyze batch ~/Desktop/KC-local/corpus/manifest.json   # kind=performance; resumable (skips clips with analysis.json), keeps going on failure,
                                                                   # writes library/batch-summary.{md,json}; --force / --kind all / --only=id1,id2 (use '=' for ids starting with '-')
 ```
@@ -66,7 +68,7 @@ flowchart LR
 
 Stage notes
 
-- **Judgement** per half-beat window: arm (25 %), leg (25 %), timing (25 %), formation (25 %); thresholds arm 10/20/30°, leg 5/10/15°, timing 0.08/0.16/0.24 s, position 0.15/0.30/0.45 m; points 100/80/50/0. Arms/legs are image-plane segment angles compared with a **leave-one-out** reference (circular mean of the other members doing the same move), ±1 sample time-shift tolerance. Window/member totals average the available components; grade of an averaged score uses cuts 90/65/25.
+- **Judgement** per half-beat window: arm (25 %), leg (25 %), timing (25 %), formation (25 %); thresholds arm 10/20/35°, leg 7/12/20° (calibrated on the noise floor of skilled-unison clips, `kc-analyze calibrate`), timing 0.03/0.06/0.10 s from the nearest beat (graded only when the stop phases lock to the beat grid, Rayleigh p<0.01), position 0.15/0.30/0.45 m; points 100/80/50/0. Arms/legs are image-plane segment angles (Savitzky-Golay-smoothed keypoints, shoulder-width yaw correction, confidence-weighted) compared with a **leave-one-out** reference (circular mean of the other members doing the same move), ±1 sample time-shift tolerance; arms are compared only while the wrist is holding (< 1 torso/s); members persistently off the group are exempt (`events.roleExempt`). Window/member totals average the available components; grade of an averaged score uses cuts 90/65/25.
 - **Pattern detection** (automatic): `unison`, `mirror` (L-R flipped match clearly better), `canon`/`wave` (monotone lag chain in arm elevation; stagger subtracted before judging, emitted in `events.waves`), `level` (kneeling vs standing -> legs exempt), `transition` (team travelling -> route only, `events.transitions`), and `excluded` windows (`pattern: null`, tags `excluded`+reason) when < 2 comparable members. Per-member `abstain`: `occluded`, `low-conf`, `role-exempt`.
 - **Timing**: stop points = wrist/ankle speed minima after a fast move, snapped to the nearest half-beat (stagger-adjusted).
-- **Limits**: 15 fps analysis (one sample = 67 ms) limits timing precision; at >= 150 BPM a half-beat is 0.2 s so the 0.08/0.16/0.24 s thresholds are lenient (random stops already score high). Identity stitching is validated visually on a few clips only; dense 15+ person rows and far/small dancers (stairs, wide stages) lose detections.
+- **Limits**: 15 fps analysis (one sample = 67 ms) limits timing precision; per-stop timing is noisy (circular sd ~0.08-0.09 s at R~0.3, not reduced by smoothing or 30 fps) so only aggregates are meaningful. Identity stitching is validated visually on a few clips only; dense 15+ person rows and far/small dancers (stairs, wide stages) lose detections.
