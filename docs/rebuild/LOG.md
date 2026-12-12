@@ -35,6 +35,29 @@ Result in `motion-curation.json`: 73 approved (42 relabelled), 47 rejected, 0 bu
 - Pre-existing, not touched: the shared `isValidClipId` rejects ids starting with `-` (YouTube ids can), so the clip `-a1BDL2Jjsw` (30 library snippets) is missing from the library list and `/api/library/*`; the new frame route uses its own looser check (the clip only becomes a directory name, never a CLI option).
 - Windows/ffmpeg: `ffmpeg` must be on PATH (or `KC_FFMPEG`); not tried on Windows.
 
+## 2026-12-13 · A4 · analyzer agent — recall for small/far dancers (`--quality high`)
+What was tried (8 frames spread over each clip, persons detected by RTMO, score>=0.25, after dark-stage enhancement; ms/frame measured while other agents were also using the machine, so absolute numbers are pessimistic, ratios are the point):
+
+| config | AA_L3ujlRN4 persons/frame | ms | Fgrzwi1sR5Q persons/frame | ms |
+|---|---|---|---|---|
+| RTMO-m full frame (current default) | 9.4 | 115 | 5.9 | 113 |
+| RTMO-l full frame | 10.2 | 176 | 6.6 | 200 |
+| m, 3 square tiles over the long side + full | 9.9 | 419 | 11.4 | 377 |
+| l, 3 tiles + full | 10.0 | 734 | 11.4 | 714 |
+| m, 5 tiles + full | 11.0 | 644 | 13.0 | 605 |
+| **m, stage-band tiles + full (`--quality high`)** | 8.9 | 370 | 10.5 | 550 |
+
+Raw person counts are NOT recall: on Fgrzwi1sR5Q the extra boxes in the tile runs are mostly audience heads at the bottom of the frame (green boxes in the debug picture), and in AA the counts include stairs-top staff. The meaningful numbers are members after identity filtering (detections that persist and look like dancers):
+
+| clip (pipeline end to end) | members | people/frame mean | frames with >=6 people | pose fps | total |
+|---|---|---|---|---|---|
+| AA_L3ujlRN4 standard (full 83 s) | 5 | 4.8 | 19 % | 7.2 | 25.1 |
+| AA_L3ujlRN4 `--quality high` | **7** | **6.0** | 63 % | 2.2 | 45.2 |
+| Fgrzwi1sR5Q 60-120 s standard | 8 | 7.0 | - | 8.2 | 79.0 |
+| Fgrzwi1sR5Q 60-120 s `--quality high` | 7 | 7.05 | - | 1.1 (machine was loaded by another job, expect about 2) | 74.5 |
+
+Reading: `--quality high` helps where dancers are small AND on a deep stage (AA: staircase, ~12 on stage, 5 -> 7 tracked members; still not all of them, and the leg score moves 4.2 -> 9.0 only because more members are compared). On Fgrzwi1sR5Q the standard pass already finds the ~7 dancers on the stage floor (the other "dancers" are screen reflections and audience), so there is no member gain, only 3-5x cost and more false boxes for identity to reject. Verdict: default stays `standard`; use `--quality high` for wide/far shots (AA-like). RTMO-l alone is +0.7-0.8 persons for 1.6x cost: not worth it by itself; tiles over the whole long side (`--tiles`) pick up audience, hence the band. Not hand-labelled: "visible" counts come from my reading of the debug pictures (AA ~12, Fgrzwi ~7-9), not from annotation. Cost: pose stage 3-5x slower (about 2 fps vs 7-8). Pose cache key now includes `quality`; `run.json`/`pipeline.pose` records it. 58 pytest pass (stub detector tests for tile mapping, tile-border drop, band None). The three scratch clips were deleted from the library.
+
 ## 2026-12-13 · A3b · analyzer agent — role exemption is a suggestion, not a silent decision
 Why (orchestrator): a struggling junior looks exactly like "57 % bad windows". Now `events.roleExempt[]` carries `status`: **suggested** (member is graded like everybody else; UI should ask), **confirmed** (member id in `ids.json` `roleExempt`: not graded, windows abstain `role-exempt`), **dismissed** (in `roleInclude`: graded, no nag), with evidence (`frac` vs `othersMedian`, `windows`, `excludedFrac`, `medianErrDeg` vs `othersMedianErrDeg`). `kc-ids-v1` gained optional `roleExempt` / `roleInclude` (CONTRACT.md), applied by `reapply`/`video`. I wrote `NeSFp4C3Hf4/ids.json {"roleExempt":["m3"]}` myself (verified on frames: blue soloist, different role); C9er8zlV03g m6 stays "suggested" (frac 0.576 vs 0.204, excluded from the same-move cluster in 51 % of windows, median error when compared 24.6 vs 19.8 deg — not looked at on frames). Note: the per-window same-move cluster test (tau 50 deg) still marks a window "role-exempt" for a member who is far from the group *in that window*; that is visible per window and unchanged. 55 pytest pass (persistent outlier stays graded + suggested; confirmed exempt; dismissed graded). All 9 analyses re-run with `reapply` and pass `parseAnalysisV3`. C9er8zlV03g total 67.3 -> 64.3 (m6 graded again).
 
