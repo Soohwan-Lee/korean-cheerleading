@@ -48,9 +48,9 @@ Generation track: `song.mp3 → [2 audio] → beat grid + sections → kc-gen (v
 | # | Stage | Owner dir | Status |
 |---|---|---|---|
 | S0 | Research: reference systems, 2026 pose/track/beat stack, sample list | `docs/rebuild/` | in progress |
-| S1 | Contract `kc-analysis-v3` + TS types/parser in shared-domain | `packages/shared-domain`, `docs/rebuild/CONTRACT.md` | todo |
-| S2 | Python pipeline `services/analyzer` (stages 1–6), CLI `kc-analyze video.mp4` | `services/analyzer` | todo |
-| S3 | Web app rebuild (Next.js + Tailwind + R3F), dark modern UI: Library / Analyze player / Create | `apps/studio-web` | todo |
+| S1 | Contract `kc-analysis-v3` + TS types/parser in shared-domain | `packages/shared-domain`, `docs/rebuild/CONTRACT.md` | **done** — types + `parseAnalysisV3`/`parseIdsV1` + fixture + synthetic demo generator (`7131af7`) |
+| S2 | Python pipeline `services/analyzer` (stages 1–6), CLI `kc-analyze video.mp4` | `services/analyzer` | **done (v0.3.0)** — 4 local clips analyzed, TS-parser-valid; known gaps in `LOG.md` |
+| S3 | Web app rebuild (Next.js + Tailwind + R3F), dark modern UI: Library / Analyze player / Create | `apps/studio-web` | **done (part 1)** — Library, Analyze player (overlay, HUD, timeline, drawer, ID editor, coach/detail), `/create` placeholder; R3F + generation UI belong to S5 |
 | S4 | Sample corpus: download 30–60 univ. 응원단 action-song clips locally (`~/Desktop/KC-local/corpus`), batch analyze, mine vocabulary & stats | `services/analyzer/corpus`, local only | todo |
 | S5 | Generation v3: beat-synced, vocabulary from corpus, realistic humanoid preview | `packages/kc-gen`, web | todo |
 | S6 | README (KO/EN) with mermaid pipeline diagrams, fresh screenshots, verified numbers only | root | todo |
