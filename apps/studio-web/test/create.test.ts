@@ -102,3 +102,12 @@ test('beats.json parsing and song ids reject bad input', () => {
   assert.equal(isValidSongId('질풍가도'), true);
   assert.equal(isValidSongId('../etc'), false);
 });
+
+test('fitBpm recovers the tempo from beat times and refuses drifting or short grids', async () => {
+  const { fitBpm } = await import('../src/lib/create/grid.ts');
+  const period = 60 / 157;
+  const beats = Array.from({ length: 64 }, (_, i) => 3.1 + i * period + (i % 3 === 0 ? 0.004 : -0.002));
+  assert.ok(Math.abs((fitBpm(beats) ?? 0) - 157) < 0.1);
+  assert.equal(fitBpm(beats.slice(0, 8)), null);
+  assert.equal(fitBpm(beats.map((t, i) => (i > 32 ? t + 0.3 : t))), null);
+});

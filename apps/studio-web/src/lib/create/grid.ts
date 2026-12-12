@@ -36,3 +36,29 @@ export function barLabel(audio: Pick<AnalysisAudio, 'countOffset'>, bar: number)
   if (audio.countOffset > 0) return bar === 0 ? '도입 박' : `${bar}번째 8카운트`;
   return `${bar + 1}번째 8카운트`;
 }
+
+/**
+ * Tempo from the beat times themselves: least-squares slope of time vs beat index (beats are consecutive slots).
+ * Older `beats.json` files carry a `bpm` that was quantised to 20 ms periods (e.g. 158.16); the beat times are right.
+ * Returns null when there are too few beats or the beats are not evenly spaced enough for a single tempo.
+ */
+export function fitBpm(beats: readonly number[]): number | null {
+  const n = beats.length;
+  if (n < 16) return null;
+  let sx = 0;
+  let sy = 0;
+  let sxx = 0;
+  let sxy = 0;
+  beats.forEach((t, i) => {
+    sx += i;
+    sy += t;
+    sxx += i * i;
+    sxy += i * t;
+  });
+  const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+  if (!(slope > 0.2 && slope < 1.5)) return null;
+  const t0 = (sy - slope * sx) / n;
+  const worst = Math.max(...beats.map((t, i) => Math.abs(t - (t0 + slope * i))));
+  if (worst > 0.25 * slope) return null; // drifting or missing beats: keep the stored value
+  return Math.round((60 / slope) * 100) / 100;
+}

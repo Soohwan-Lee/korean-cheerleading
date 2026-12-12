@@ -2,6 +2,7 @@ import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import type { AnalysisAudio } from '@kc/shared-domain';
 import { mediaRoot } from './media';
+import { fitBpm } from '@/lib/create/grid';
 import { isValidSongId, parseBeats, slugify } from './songs-core';
 
 export { isValidSongId, parseBeats, slugify };
@@ -89,7 +90,9 @@ export const songFilePath = (song: SongEntry) => path.join(audioDir(), song.file
 export async function readBeats(songId: string): Promise<AnalysisAudio | null> {
   if (!isValidSongId(songId)) return null;
   try {
-    return parseBeats(JSON.parse(await readFile(beatsPath(songId), 'utf8')));
+    const audio = parseBeats(JSON.parse(await readFile(beatsPath(songId), 'utf8')));
+    const bpm = fitBpm(audio.beats);
+    return bpm === null ? audio : { ...audio, bpm };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
