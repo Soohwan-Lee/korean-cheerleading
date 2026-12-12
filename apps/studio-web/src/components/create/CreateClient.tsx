@@ -72,6 +72,9 @@ type MotionLib =
   | { status: 'missing'; command: string; message: string }
   | { status: 'error'; message: string };
 
+const SPREAD = { tight: 0.1, mid: 0.5, loose: 1 } as const;
+const LOOSENESS_LABEL = { tight: '칼군무', mid: '보통', loose: '느슨' } as const;
+
 interface Selection {
   bar: number;
   count: number;
@@ -127,6 +130,7 @@ export function CreateClient() {
   const locksRef = useRef<LockMap>({});
   const [selection, setSelection] = useState<Selection | null>(null);
 
+  const [looseness, setLooseness] = useState<'tight' | 'mid' | 'loose'>('tight');
   const [skeleton, setSkeleton] = useState(false);
   const [numbers, setNumbers] = useState(false);
   const [topView, setTopView] = useState(true);
@@ -265,12 +269,12 @@ export function CreateClient() {
   const realization = useMemo(() => {
     if (!model || motion.status !== 'ready') return null;
     try {
-      return realizeRoutine(model, motion.library, { seed });
+      return realizeRoutine(model, motion.library, { seed, spread: SPREAD[looseness] });
     } catch (error) {
       console.warn('realizeRoutine failed', error);
       return null;
     }
-  }, [model, motion, seed]);
+  }, [model, motion, seed, looseness]);
   const audit = useMemo(() => (routine ? auditRoutine(routine) : null), [routine]);
   const warnings = useMemo(
     () => (audit ? [...audit.transitionWarnings, ...audit.staminaWarnings, ...audit.crossBarTransitionWarnings, ...audit.sightlineWarnings] : []),
@@ -288,6 +292,10 @@ export function CreateClient() {
   }, [decoded, blocks, countTimes]);
 
   const current = useCurrentCount(model, timeRef);
+  // the pose label follows what the dancers are doing: they start the snap into a count ~0.17 s before its beat
+  const lookAhead = model ? Math.min(0.17, 0.45 * model.period) : 0;
+  const moving = useCurrentCount(model, timeRef, lookAhead);
+  const poseBar = routine?.bars[Math.min(moving.bar, routine.bars.length - 1)];
   const activeBar = Math.min(selection?.bar ?? current.bar, (routine?.bars.length ?? 1) - 1);
 
   useMetronome({
@@ -468,6 +476,13 @@ export function CreateClient() {
               </button>
             ))}
           </div>
+          <div className="flex rounded-[10px] border border-line2 bg-white/4 p-0.5 text-[12.5px] font-semibold" title="같은 동작을 하는 사람들이 얼마나 똑같이 움직이는지. 칼군무는 같은 실제 동작을 함께 쓰고, 느슨은 사람마다 자기 동작을 써요.">
+            {(['tight', 'mid', 'loose'] as const).map((d) => (
+              <button key={d} type="button" onClick={() => setLooseness(d)} className={`h-8 rounded-lg px-2.5 transition-colors ${looseness === d ? 'bg-white/12 text-fg' : 'text-muted hover:text-fg'}`}>
+                {LOOSENESS_LABEL[d]}
+              </button>
+            ))}
+          </div>
           <form
             className="flex items-center gap-1.5"
             onSubmit={(e) => {
@@ -575,7 +590,7 @@ export function CreateClient() {
                   <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-semibold">
                     <span className="rounded-md bg-black/45 px-2 py-0.5 text-muted backdrop-blur">{ROUTINE_PATTERN_LABELS[curBarSpec.pattern]}</span>
                     <span className="rounded-md bg-black/45 px-2 py-0.5 text-muted backdrop-blur">{FORMATION_LABELS[curBarSpec.formation]}</span>
-                    {current.k >= 0 && <span className="rounded-md bg-black/45 px-2 py-0.5 text-fg backdrop-blur">{ROUTINE_POSE_LABELS[curBarSpec.upper[current.count - 1]]}</span>}
+                    {moving.k >= 0 && poseBar && <span className="rounded-md bg-black/45 px-2 py-0.5 text-fg backdrop-blur" title="춤추는 사람들이 지금 만들고 있는 동작이에요. 박 직전 0.17초부터 다음 동작으로 넘어가요.">{ROUTINE_POSE_LABELS[poseBar.upper[moving.count - 1]]}</span>}
                   </div>
                 </div>
               )}

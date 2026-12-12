@@ -43,7 +43,7 @@ export function SilhouetteStage({ real, timeRef, subscribe, skeleton, numbers, t
     const h = el.clientHeight;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const frames = s.real ? sampleRealization(s.real, t) : [];
-    drawScene(ctx, w, h, frames, s.real, { skeleton: s.skeleton, numbers: s.numbers, topView: s.topView, formationLabel: s.formationLabel });
+    drawScene(ctx, w, h, frames, s.real, { skeleton: s.skeleton, numbers: s.numbers, topView: s.topView, formationLabel: s.formationLabel }, t);
   }, []);
 
   useEffect(() => {
@@ -163,7 +163,7 @@ function drawFloor(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.fillText('관객석', view.cx, Math.min(h - 10, fl.sy + 26));
 }
 
-function drawMember(ctx: CanvasRenderingContext2D, view: ReturnType<typeof stageView>, frame: RealizedFrame, unit: number, color: string, opts: SceneOptions) {
+function drawMember(ctx: CanvasRenderingContext2D, view: ReturnType<typeof stageView>, frame: RealizedFrame, unit: number, color: string, opts: SceneOptions, t: number) {
   const { sx, sy, k } = projectFloor(view, frame.x, frame.depth);
   const px = unit * k; // px per torso unit
   const map = (p: Pt): [number, number] => [sx + p.x * px, sy - p.y * px];
@@ -182,7 +182,12 @@ function drawMember(ctx: CanvasRenderingContext2D, view: ReturnType<typeof stage
 
   const joints = frame.joints.map(([x, y]) => [x / unit, y / unit, 1] as [number, number, number]);
   const outline = Math.max(0.8, px * 0.022);
-  for (const shape of silhouetteShapes(joints, { pomRadius: 0.14 })) {
+  for (const shape of silhouetteShapes(joints, {
+    pomRadius: 0.14,
+    skirtSway: Math.max(-0.2, Math.min(0.2, -frame.vx * 0.09)),
+    skirtFlare: Math.max(-0.12, Math.min(0.3, -frame.vy * 0.2)),
+    time: t,
+  })) {
     path(ctx, shape.pts, map);
     const isPom = shape.role === 'pom' || shape.role === 'pomCore';
     ctx.globalAlpha = isPom ? 0.78 : 1;
@@ -263,13 +268,13 @@ function drawTopView(ctx: CanvasRenderingContext2D, frames: RealizedFrame[], opt
   ctx.textAlign = 'left';
 }
 
-function drawScene(ctx: CanvasRenderingContext2D, w: number, h: number, frames: RealizedFrame[], real: Realization | null, opts: SceneOptions) {
+function drawScene(ctx: CanvasRenderingContext2D, w: number, h: number, frames: RealizedFrame[], real: Realization | null, opts: SceneOptions, t: number) {
   drawFloor(ctx, w, h);
   if (!real) return;
   const view = stageView(w, h);
   const depths = frames.map((f) => f.depth);
   for (const i of drawOrder(depths)) {
-    drawMember(ctx, view, frames[i], real.scales[i], memberColor(i), opts);
+    drawMember(ctx, view, frames[i], real.scales[i], memberColor(i), opts, t);
   }
   if (opts.numbers) {
     ctx.font = '800 11px system-ui, sans-serif';

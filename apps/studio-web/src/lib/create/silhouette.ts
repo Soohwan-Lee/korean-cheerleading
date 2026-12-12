@@ -85,6 +85,12 @@ export interface SilhouetteOptions {
   pompoms?: boolean;
   /** pom-pom radius in torso units */
   pomRadius?: number;
+  /** horizontal swing of the skirt hem in torso units (lags behind the body: + = towards viewer-right) */
+  skirtSway?: number;
+  /** widening of the skirt hem (-0.2 .. 0.4), e.g. when the pelvis drops fast */
+  skirtFlare?: number;
+  /** seconds, for a slight ripple of the hem */
+  time?: number;
 }
 
 /** Head centre and radius-ish size, stabilised against noisy face keypoints. */
@@ -128,43 +134,50 @@ export function silhouetteShapes(j: Joints, options: SilhouetteOptions = {}): Sh
     const H = pt(j, h);
     const K = pt(j, k);
     const A = pt(j, a);
-    push('skin', capsule(H, K, 0.135, 0.1), `${part}-thigh`);
-    push('skin', capsule(K, A, 0.1, 0.065), `${part}-shin`);
+    push('skin', capsule(H, K, 0.155, 0.112), `${part}-thigh`);
+    push('skin', capsule(K, A, 0.112, 0.072), `${part}-shin`);
     const dir = norm(sub(A, K));
     // shoe: a short wedge pointing slightly outward and down
     const outward = h === 11 ? -1 : 1;
     const shoeC = add(A, add(mul(dir, 0.03), { x: outward * 0.02, y: 0 }));
-    push('shoe', ellipse(shoeC, 0.105, 0.06, 0), `${part}-shoe`);
+    push('shoe', ellipse(shoeC, 0.12, 0.068, 0), `${part}-shoe`);
   }
 
-  // skirt: hangs from the hips mostly under gravity (a bit with the spine), so a leaning or twisting torso does not shear it
+  // skirt: hangs from the hips mostly under gravity (a bit with the spine), so a leaning or twisting torso does not shear it;
+  // the hem swings against the body's motion and ripples a little
   const skirtDrop = 0.6;
-  const flare = 0.48 + hipSpan * 0.7;
+  const flare = (0.5 + hipSpan * 0.7) * (1 + (options.skirtFlare ?? 0));
   const hang = norm(add(mul(up, -0.35), { x: 0, y: -0.65 }));
   const wside = norm(add(side, { x: -1, y: 0 })); // shoulder axis points to viewer-left in this skeleton; the skirt keeps near level
-  const skirtTopL = add(lH, mul(wside, -0.07));
-  const skirtTopR = add(rH, mul(wside, 0.07));
-  const bottomMid = add(hipMid, mul(hang, skirtDrop));
-  const skirtBL = add(bottomMid, mul(wside, -flare));
-  const skirtBR = add(bottomMid, mul(wside, flare));
-  push('skirt', [skirtTopL, skirtTopR, skirtBR, lerp(skirtBR, skirtBL, 0.5), skirtBL], 'skirt');
-  push('skirtHem', [add(skirtBL, mul(hang, -0.07)), add(skirtBR, mul(hang, -0.07)), skirtBR, skirtBL], 'skirt-hem');
+  const skirtTopL = add(lH, mul(wside, -0.08));
+  const skirtTopR = add(rH, mul(wside, 0.08));
+  const sway = options.skirtSway ?? 0;
+  const bottomMid = add(add(hipMid, mul(hang, skirtDrop)), { x: sway, y: Math.abs(sway) * 0.25 });
+  const ripple = (i: number) => 0.018 * Math.sin((options.time ?? 0) * 11 + i * 1.7);
+  const hem: Pt[] = Array.from({ length: 7 }, (_, i) => {
+    const u = i / 6; // 0 = viewer-left end (skirtBL side) .. 1 = right end
+    const x = (u * 2 - 1) * flare;
+    const dip = 0.05 * Math.sin(u * Math.PI * 3) + ripple(i); // scalloped hem
+    return add(add(bottomMid, mul(wside, x)), { x: 0, y: -dip + 0.045 * (1 - Math.sin(u * Math.PI)) });
+  });
+  push('skirt', [skirtTopL, skirtTopR, ...hem.slice().reverse()], 'skirt');
+  push('skirtHem', [...hem.map((p) => add(p, { x: 0, y: 0.075 })), ...hem.slice().reverse()], 'skirt-hem');
 
   // torso: shoulders -> waist -> hips
   const waistL = lerp(lS, lH, 0.62);
   const waistR = lerp(rS, rH, 0.62);
-  const squeeze = (p: Pt, towards: Pt) => lerp(p, towards, 0.1);
+  const squeeze = (p: Pt, towards: Pt) => lerp(p, towards, 0.16);
   push(
     'top',
     [
-      add(lS, add(mul(side, -0.085), mul(up, 0.045))),
-      add(rS, add(mul(side, 0.085), mul(up, 0.045))),
-      add(rS, mul(side, 0.045)),
+      add(lS, add(mul(side, -0.12), mul(up, 0.05))),
+      add(rS, add(mul(side, 0.12), mul(up, 0.05))),
+      add(rS, mul(side, 0.075)),
       squeeze(waistR, waistL),
-      add(rH, mul(side, 0.05)),
-      add(lH, mul(side, -0.05)),
+      add(rH, mul(side, 0.1)),
+      add(lH, mul(side, -0.1)),
       squeeze(waistL, waistR),
-      add(lS, mul(side, -0.045)),
+      add(lS, mul(side, -0.075)),
     ],
     'torso',
   );
@@ -178,9 +191,9 @@ export function silhouetteShapes(j: Joints, options: SilhouetteOptions = {}): Sh
     const S = pt(j, s);
     const E = pt(j, e);
     const W = pt(j, w);
-    push('top', capsule(S, E, 0.09, 0.07), `${part}-upper`);
-    push('skin', capsule(E, W, 0.066, 0.05), `${part}-fore`);
-    push('skin', ellipse(W, 0.06, 0.06), `${part}-hand`);
+    push('top', capsule(S, E, 0.105, 0.08), `${part}-upper`);
+    push('skin', capsule(E, W, 0.078, 0.058), `${part}-fore`);
+    push('skin', ellipse(W, 0.068, 0.068), `${part}-hand`);
   }
 
   // neck + head + hair
