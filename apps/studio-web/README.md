@@ -9,8 +9,9 @@ Run `npm ci` and `npm run serve` at the repository root, then open
 eight-count Markdown sheet and compares manually entered pose and timing
 observations with the sheet or with team consensus. Tap an upper-body or
 footwork cue to lock that count during regeneration. The page initially loads
-a labeled synthetic example. A local video file can be opened for playback
-alongside manual annotation.
+a labeled synthetic example. The rehearsal JSON saves the sheet and manually
+entered observations for use in a later session. A local video file can be
+opened for playback alongside manual annotation.
 
 ## Planned Views
 

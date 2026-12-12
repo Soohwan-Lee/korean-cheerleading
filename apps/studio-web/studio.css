@@ -62,7 +62,9 @@ textarea { resize: vertical; }
 .message { margin: 0; color: var(--accent); font-size: 0.81rem; }
 .message:empty { display: none; }
 .message[data-error="true"] { color: #8c3c2d; }
-.video { padding-top: 0.85rem; margin-top: 1rem; border-top: 1px solid var(--line); }
+.session, .video { padding-top: 0.85rem; margin-top: 1rem; border-top: 1px solid var(--line); }
+.session p { margin: 0.24rem 0 0.52rem; font-size: 0.8rem; color: var(--soft-ink); }
+.session .message:not(:empty) { margin-bottom: 0; }
 .video summary { color: var(--accent); font-weight: 700; }
 .video p, .video label { margin-top: 0.55rem; }
 .video p { font-size: 0.8rem; color: var(--soft-ink); }

@@ -2,6 +2,7 @@ import {
   BAR_COUNTS, POSES, expandBar, roleForMember,
   type Bar, type Pattern, type Pose, type Step,
 } from '../../../packages/shared-domain/src/index.ts';
+import { parseSession, serializeSession } from '../../../packages/shared-domain/src/session.ts';
 import {
   exportClubSheet, generateBar, regenerateBar, toEvaluationReference, type Difficulty,
 } from '../../../packages/kc-gen/src/index.ts';
@@ -38,13 +39,18 @@ const patternLock = element<HTMLInputElement>('#pattern-lock');
 const editDialog = element<HTMLDialogElement>('#edit-dialog');
 const editPose = element<HTMLSelectElement>('#edit-pose');
 const editTiming = element<HTMLInputElement>('#edit-timing');
+const sessionFile = element<HTMLInputElement>('#session-file');
+const openSession = element<HTMLButtonElement>('#open-session');
 const videoInput = element<HTMLInputElement>('#video-file');
 const video = element<HTMLVideoElement>('#video-preview');
 const closeVideo = element<HTMLButtonElement>('#video-clear');
+let importedMembers: { text: string; names: string[] } | null = null;
 
 function formValues() {
   const bpm = bpmInput.valueAsNumber;
-  const members = membersInput.value.split(/[,\n]/).map((name) => name.trim()).filter(Boolean);
+  const members = importedMembers?.text === membersInput.value
+    ? importedMembers.names
+    : membersInput.value.split(/[,\n]/).map((name) => name.trim()).filter(Boolean);
   const seed = seedInput.value.trim();
   if (!Number.isFinite(bpm) || bpm <= 0 || !Number.isFinite(BAR_COUNTS * 60_000 / bpm)) {
     throw new Error('유효한 양수 템포를 입력하세요.');
@@ -59,6 +65,8 @@ function formValues() {
 }
 
 const locks = { upper: new Set<number>(), lower: new Set<number>() };
+const manualCells = new Set<string>();
+settings.reset();
 let bar = generateBar(formValues());
 let observations: (Observation | null)[][] = demoObservations(bar);
 let synthetic = true;
@@ -68,6 +76,26 @@ let videoUrl: string | null = null;
 
 function blankObservations(): (Observation | null)[][] {
   return bar.members.map(() => Array<null>(BAR_COUNTS).fill(null));
+}
+
+function realObservations(): (Observation | null)[][] {
+  if (!synthetic) return observations;
+  return observations.map((row, member) => row.map((cell, column) => (
+    manualCells.has(`${member}-${column}`) ? cell : null
+  )));
+}
+
+function confirmReplacement(): boolean {
+  const hasRecords = realObservations().some((row) => row.some((cell) => (
+    cell?.pose != null || cell?.timingOffsetMs != null
+  )));
+  return !hasRecords || window.confirm('현재 관찰값이 교체됩니다. 기록을 보관하려면 취소한 뒤 JSON으로 저장하세요. 계속하시겠습니까?');
+}
+
+function setObservations(next: (Observation | null)[][], fromDemo = false) {
+  observations = next;
+  synthetic = fromDemo;
+  manualCells.clear();
 }
 
 function demoObservations(choreography: Bar): (Observation | null)[][] {
@@ -81,8 +109,8 @@ function demoObservations(choreography: Bar): (Observation | null)[][] {
   }));
 }
 
-function setMessage(message: string, error = false) {
-  const status = element<HTMLParagraphElement>('#settings-message');
+function setMessage(message: string, error = false, selector = '#settings-message') {
+  const status = element<HTMLParagraphElement>(selector);
   status.textContent = message;
   status.dataset.error = String(error);
 }
@@ -145,7 +173,10 @@ function offsetLabel(offset: number | null): string {
 
 function openEditor(memberIndex: number, column: number, evaluation: CellEvaluation) {
   editing = { memberIndex, column };
-  const previous = observations[memberIndex][column];
+  const existing = observations[memberIndex][column];
+  const isExample = synthetic && existing !== null && !manualCells.has(`${memberIndex}-${column}`);
+  const previous = isExample ? null : existing;
+  element<HTMLParagraphElement>('#edit-example').hidden = !isExample;
   element('#edit-title').textContent = `${bar.members[memberIndex]} · ${column + 1}카운트`;
   const target = evaluation.pose.expected;
   const source = mode === 'reference' ? '기준 안무' : '팀 다수';
@@ -164,7 +195,10 @@ function renderEvaluation() {
   element('#mode-hint').textContent = mode === 'reference'
     ? '동작표를 기준으로 각 팀원의 자세를 비교합니다.'
     : '두 명 이상이 같은 자세를 기록해 과반이 되면 비교 기준으로 삼습니다.';
-  element('#observation-status').textContent = synthetic
+  const hasExample = synthetic && observations.some((row, member) => row.some((cell, column) => (
+    cell !== null && !manualCells.has(`${member}-${column}`)
+  )));
+  element('#observation-status').textContent = hasExample
     ? '합성 예시가 포함된 관찰값입니다.'
     : '수동으로 입력한 관찰값을 비교합니다.';
 
@@ -237,13 +271,17 @@ function renderEvaluation() {
     : '자세나 박자 편차를 기록하면 피드백이 표시됩니다.';
 }
 
-function updateScore(next: Bar, message: string) {
+function clearCueLocks() {
+  locks.upper.clear();
+  locks.lower.clear();
+}
+
+function updateScore(next: Bar, message: string, resetLocks = false) {
   const changed = JSON.stringify(next) !== JSON.stringify(bar);
+  if (changed && !confirmReplacement()) return;
+  if (resetLocks) clearCueLocks();
   bar = next;
-  if (changed) {
-    observations = blankObservations();
-    synthetic = false;
-  }
+  if (changed) setObservations(blankObservations());
   patternInput.value = bar.pattern;
   renderScore();
   renderEvaluation();
@@ -254,9 +292,7 @@ settings.addEventListener('submit', (event) => {
   event.preventDefault();
   try {
     const next = generateBar(formValues());
-    locks.upper.clear();
-    locks.lower.clear();
-    updateScore(next, '새 안무를 만들었습니다.');
+    updateScore(next, '새 안무를 만들었습니다.', true);
   } catch (error) {
     setMessage(error instanceof Error ? error.message : '안무를 만들 수 없습니다.', true);
   }
@@ -265,8 +301,8 @@ settings.addEventListener('submit', (event) => {
 element<HTMLButtonElement>('#regenerate').addEventListener('click', () => {
   if (!settings.reportValidity()) return;
   try {
-    const { bpm, members, pattern, difficulty, seed } = formValues();
-    const next = regenerateBar({ ...bar, bpm, members, pattern }, {
+    const { bpm, members, difficulty, seed } = formValues();
+    const next = regenerateBar({ ...bar, bpm, members }, {
       difficulty, seed,
       locks: { upper: [...locks.upper], lower: [...locks.lower], pattern: patternLock.checked },
     });
@@ -276,15 +312,57 @@ element<HTMLButtonElement>('#regenerate').addEventListener('click', () => {
   }
 });
 
-element<HTMLButtonElement>('#download').addEventListener('click', () => {
-  const documentUrl = URL.createObjectURL(new Blob([exportClubSheet(bar)], { type: 'text/markdown;charset=utf-8' }));
+function saveText(content: string, mime: string, filename: string) {
+  const documentUrl = URL.createObjectURL(new Blob([content], { type: mime }));
   const link = document.createElement('a');
   link.href = documentUrl;
-  link.download = 'kc-studio-8count.md';
+  link.download = filename;
   document.body.append(link);
   link.click();
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(documentUrl), 1000);
+}
+
+element<HTMLButtonElement>('#download').addEventListener('click', () => {
+  saveText(exportClubSheet(bar), 'text/markdown;charset=utf-8', 'kc-studio-8count.md');
+});
+
+element<HTMLButtonElement>('#save-session').addEventListener('click', () => {
+  try {
+    const json = serializeSession({ bar, observations: realObservations() });
+    saveText(json, 'application/json;charset=utf-8', 'kc-studio-session.json');
+    setMessage('동작표와 직접 입력한 관찰값을 JSON 파일로 만들었습니다.', false, '#session-message');
+  } catch (error) {
+    setMessage(error instanceof Error ? error.message : '기록을 저장할 수 없습니다.', true, '#session-message');
+  }
+});
+
+openSession.addEventListener('click', () => sessionFile.click());
+sessionFile.addEventListener('change', async () => {
+  const file = sessionFile.files?.[0];
+  if (!file) return;
+  sessionFile.value = '';
+  openSession.disabled = true;
+  try {
+    const next = parseSession(await file.text());
+    if (!confirmReplacement()) return;
+    bar = next.bar;
+    setObservations(next.observations);
+    clearCueLocks();
+    bpmInput.value = String(bar.bpm);
+    patternInput.value = bar.pattern;
+    membersInput.value = bar.members.join(', ');
+    importedMembers = { text: membersInput.value, names: bar.members };
+    renderScore();
+    renderEvaluation();
+    setMessage('');
+    setMessage('동작표와 관찰값을 불러왔습니다.', false, '#session-message');
+  } catch (error) {
+    const detail = error instanceof Error ? ` ${error.message}` : '';
+    setMessage(`기록 파일을 열 수 없습니다.${detail}`, true, '#session-message');
+  } finally {
+    openSession.disabled = false;
+  }
 });
 
 document.querySelectorAll<HTMLInputElement>('input[name="mode"]').forEach((radio) => {
@@ -296,14 +374,14 @@ document.querySelectorAll<HTMLInputElement>('input[name="mode"]').forEach((radio
 });
 
 element<HTMLButtonElement>('#load-demo').addEventListener('click', () => {
-  observations = demoObservations(bar);
-  synthetic = true;
+  if (!confirmReplacement()) return;
+  setObservations(demoObservations(bar), true);
   renderEvaluation();
 });
 
 element<HTMLButtonElement>('#reset-observations').addEventListener('click', () => {
-  observations = blankObservations();
-  synthetic = false;
+  if (!confirmReplacement()) return;
+  setObservations(blankObservations());
   renderEvaluation();
 });
 
@@ -314,6 +392,7 @@ element<HTMLFormElement>('#edit-form').addEventListener('submit', (event) => {
   const pose = editPose.value as Pose | '';
   const offset = editTiming.value === '' ? null : editTiming.valueAsNumber;
   observations[memberIndex][column] = pose || offset !== null ? { pose: pose || null, timingOffsetMs: offset } : null;
+  manualCells.add(`${memberIndex}-${column}`);
   editDialog.close();
   renderEvaluation();
   element<HTMLButtonElement>(`button[data-position="${memberIndex}-${column}"]`).focus({ preventScroll: true });
