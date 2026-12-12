@@ -3,8 +3,10 @@ import test from 'node:test';
 import {
   FORMATION_TEMPLATES,
   analyzeFormationTransition,
+  assignFormationSlots,
   expandRoutine,
   formationPositions,
+  interpolateArmAngles,
   parseRoutine,
   parseRoutineSession,
   routineRoleForMember,
@@ -181,4 +183,51 @@ test('validates routine boundaries and round-trips v2 routine sessions', () => {
       ),
     TypeError,
   );
+});
+
+test('interpolates arm angles along shortest arc with snap ease-out', () => {
+  const start = interpolateArmAngles('t', 'low-v', 0);
+  const end = interpolateArmAngles('t', 'low-v', 1);
+  const mid = interpolateArmAngles('t', 'low-v', 0.5);
+
+  assert.equal(start.leftUpper, 180);
+  assert.equal(end.leftUpper, -135);
+  // Shortest arc from 180 to -135 goes through 180..225 without crossing 0
+  assert.ok(mid.leftUpper >= 180 && mid.leftUpper <= 225, `Unexpected mid angle: ${mid.leftUpper}`);
+  // Snap ease-out reaches >90% of transition by t=0.5 (1 - 0.5^4 = 0.9375)
+  assert.ok(mid.leftUpper > 215);
+});
+
+test('assignFormationSlots eliminates crossed paths and minimizes total travel distance', () => {
+  const from = [
+    { x: -0.8, y: 0.5 },
+    { x: 0.8, y: 0.5 },
+  ];
+  const to = [
+    { x: 0.8, y: 0.5 },
+    { x: -0.8, y: 0.5 },
+  ];
+
+  const result = assignFormationSlots(from, to);
+  assert.deepEqual(result.assignment, [1, 0]);
+  assert.equal(result.crossingPairs, 0);
+  assert.equal(result.totalDistanceM, 0);
+  assert.equal(result.improvedOverIdentity, true);
+
+  // Diagonal crossing 4-member swap
+  const quadFrom = [
+    { x: -0.7, y: 0.2 },
+    { x: 0.7, y: 0.2 },
+    { x: -0.7, y: 0.8 },
+    { x: 0.7, y: 0.8 },
+  ];
+  const quadTo = [
+    { x: 0.7, y: 0.8 },
+    { x: -0.7, y: 0.8 },
+    { x: 0.7, y: 0.2 },
+    { x: -0.7, y: 0.2 },
+  ];
+  const quadResult = assignFormationSlots(quadFrom, quadTo);
+  assert.equal(quadResult.crossingPairs, 0);
+  assert.equal(quadResult.improvedOverIdentity, true);
 });

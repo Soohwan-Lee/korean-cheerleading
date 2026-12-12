@@ -329,6 +329,199 @@ export function formationPositions(template: FormationTemplate, memberCount: num
   return points;
 }
 
+export function snapEaseOut(t: number): number {
+  const clamped = Math.max(0, Math.min(1, t));
+  return 1 - (1 - clamped) ** 4;
+}
+
+export function interpolateAngleDeg(fromDeg: number, toDeg: number, t: number): number {
+  if (t <= 0) return fromDeg;
+  if (t >= 1) return toDeg;
+  const delta = (((toDeg - fromDeg + 180) % 360) + 360) % 360 - 180;
+  return fromDeg + delta * t;
+}
+
+export function interpolateArmAngles(
+  fromPose: RoutinePose,
+  toPose: RoutinePose,
+  t: number,
+): ArmPoseAngles {
+  const eased = snapEaseOut(t);
+  const from = POSE_ARM_ANGLES[fromPose];
+  const to = POSE_ARM_ANGLES[toPose];
+  return {
+    leftUpper: roundCoord(interpolateAngleDeg(from.leftUpper, to.leftUpper, eased)),
+    leftForearm: roundCoord(interpolateAngleDeg(from.leftForearm, to.leftForearm, eased)),
+    rightUpper: roundCoord(interpolateAngleDeg(from.rightUpper, to.rightUpper, eased)),
+    rightForearm: roundCoord(interpolateAngleDeg(from.rightForearm, to.rightForearm, eased)),
+  };
+}
+
+function pointOnSegment(p: StagePoint, a: StagePoint, b: StagePoint): boolean {
+  const eps = 1e-6;
+  return (
+    p.x >= Math.min(a.x, b.x) - eps &&
+    p.x <= Math.max(a.x, b.x) + eps &&
+    p.y >= Math.min(a.y, b.y) - eps &&
+    p.y <= Math.max(a.y, b.y) + eps
+  );
+}
+
+function orientation(a: StagePoint, b: StagePoint, c: StagePoint): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+export function segmentsIntersect(
+  a1: StagePoint,
+  a2: StagePoint,
+  b1: StagePoint,
+  b2: StagePoint,
+): boolean {
+  const eps = 1e-6;
+  const aZero = Math.hypot(a2.x - a1.x, a2.y - a1.y) < eps;
+  const bZero = Math.hypot(b2.x - b1.x, b2.y - b1.y) < eps;
+  if (aZero && bZero) {
+    return Math.hypot(a1.x - b1.x, a1.y - b1.y) < eps;
+  }
+
+  const o1 = orientation(a1, a2, b1);
+  const o2 = orientation(a1, a2, b2);
+  const o3 = orientation(b1, b2, a1);
+  const o4 = orientation(b1, b2, a2);
+
+  if (((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) && ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))) {
+    return true;
+  }
+  if (Math.abs(o1) <= eps && pointOnSegment(b1, a1, a2)) return true;
+  if (Math.abs(o2) <= eps && pointOnSegment(b2, a1, a2)) return true;
+  if (Math.abs(o3) <= eps && pointOnSegment(a1, b1, b2)) return true;
+  if (Math.abs(o4) <= eps && pointOnSegment(a2, b1, b2)) return true;
+  return false;
+}
+
+export interface FormationSlotAssignment {
+  assignment: number[];
+  orderedTarget: StagePoint[];
+  totalDistanceM: number;
+  crossingPairs: number;
+  improvedOverIdentity: boolean;
+}
+
+export function assignFormationSlots(
+  from: readonly StagePoint[],
+  to: readonly StagePoint[],
+): FormationSlotAssignment {
+  if (from.length !== to.length) {
+    throw new RangeError('from and to formations must have equal member counts');
+  }
+  const n = from.length;
+  if (n === 0) {
+    return { assignment: [], orderedTarget: [], totalDistanceM: 0, crossingPairs: 0, improvedOverIdentity: false };
+  }
+
+  const dist = Array.from({ length: n }, (_, i) =>
+    Array.from({ length: n }, (_, j) => stageDistanceM(from[i], to[j])),
+  );
+
+  let perm: number[];
+  if (n <= 10) {
+    const size = 1 << n;
+    const dp = new Float64Array(size).fill(Infinity);
+    const parent = new Int32Array(size).fill(-1);
+    dp[0] = 0;
+
+    for (let mask = 0; mask < size; mask++) {
+      if (!Number.isFinite(dp[mask])) continue;
+      let i = 0;
+      for (let bits = mask; bits > 0; bits &= bits - 1) i++;
+      if (i >= n) continue;
+
+      for (let j = 0; j < n; j++) {
+        if (mask & (1 << j)) continue;
+        const nextMask = mask | (1 << j);
+        const cand = dp[mask] + dist[i][j];
+        if (cand < dp[nextMask]) {
+          dp[nextMask] = cand;
+          parent[nextMask] = j;
+        }
+      }
+    }
+
+    perm = new Array<number>(n);
+    let mask = size - 1;
+    for (let i = n - 1; i >= 0; i--) {
+      const chosen = parent[mask];
+      perm[i] = chosen;
+      mask ^= 1 << chosen;
+    }
+  } else {
+    const used = new Set<number>();
+    perm = from.map((_, i) => {
+      let bestIdx = 0;
+      let bestD = Infinity;
+      for (let j = 0; j < n; j++) {
+        if (!used.has(j) && dist[i][j] < bestD) {
+          bestD = dist[i][j];
+          bestIdx = j;
+        }
+      }
+      used.add(bestIdx);
+      return bestIdx;
+    });
+  }
+
+  const countCrossings = (candidate: readonly number[]): number => {
+    let count = 0;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        if (segmentsIntersect(from[i], to[candidate[i]], from[j], to[candidate[j]])) {
+          count++;
+        }
+      }
+    }
+    return count;
+  };
+
+  const totalDist = (candidate: readonly number[]): number =>
+    candidate.reduce((sum, slot, idx) => sum + dist[idx][slot], 0);
+
+  let crossingPairs = countCrossings(perm);
+  let totalDistanceM = totalDist(perm);
+
+  // Deterministic 2-opt pass to eliminate path crossings
+  for (let pass = 0; pass < n * n && crossingPairs > 0; pass++) {
+    let swapped = false;
+    for (let i = 0; i < n && !swapped; i++) {
+      for (let j = i + 1; j < n && !swapped; j++) {
+        if (!segmentsIntersect(from[i], to[perm[i]], from[j], to[perm[j]])) continue;
+        const next = [...perm];
+        [next[i], next[j]] = [next[j], next[i]];
+        const nextCross = countCrossings(next);
+        const nextDist = totalDist(next);
+        if (nextCross < crossingPairs || (nextCross === crossingPairs && nextDist < totalDistanceM - 1e-6)) {
+          perm = next;
+          crossingPairs = nextCross;
+          totalDistanceM = nextDist;
+          swapped = true;
+        }
+      }
+    }
+    if (!swapped) break;
+  }
+
+  const identity = Array.from({ length: n }, (_, i) => i);
+  const identityCrossings = countCrossings(identity);
+  const identityDist = totalDist(identity);
+
+  return {
+    assignment: perm,
+    orderedTarget: perm.map((idx) => to[idx]),
+    totalDistanceM: roundCoord(totalDistanceM),
+    crossingPairs,
+    improvedOverIdentity: crossingPairs < identityCrossings || totalDistanceM < identityDist - 0.05,
+  };
+}
+
 export function analyzeFormationTransition(
   from: readonly StagePoint[],
   to: readonly StagePoint[],
