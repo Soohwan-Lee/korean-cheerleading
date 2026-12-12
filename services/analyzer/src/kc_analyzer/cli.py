@@ -139,6 +139,14 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("-n", type=int, default=6)
     nt = sub.add_parser("nulltest", help="timing validity: true beat grid vs shifted / wrong-tempo grids -> debug/<clipId>/nulltest.{md,json}")
     nt.add_argument("clip_id", nargs="+")
+    ml = sub.add_parser("motionlib", help="mine kc-motion-lib-v1 (real-motion snippets) from analysed clips -> $KC_MEDIA_ROOT/motion-library.json")
+    ml.add_argument("clip_id", nargs="*", help="clips to mine (default: every analysed clip in the library)")
+    ml.add_argument("--out", type=Path, help="output file (default $KC_MEDIA_ROOT/motion-library.json)")
+    ml.add_argument("--curation", type=Path, help="motion-curation.json (default $KC_MEDIA_ROOT/motion-curation.json when present)")
+    ml.add_argument("--no-phrases", action="store_true", help="1-beat holds only")
+    ml.add_argument("--per-move", type=int, default=40)
+    ml.add_argument("--sheet", type=Path, help="write a synthetic stick-figure contact sheet (png)")
+    ml.add_argument("--report", type=Path, help="write the markdown report here")
     cb = sub.add_parser("calibrate", help="arm-angle noise floor: leave-one-out error with each noise-reduction option (skilled-unison clips)")
     cb.add_argument("clip_id", nargs="+")
     cb.add_argument("--out", type=Path, help="write the markdown table here")
@@ -194,6 +202,8 @@ def _dispatch(args) -> int:
         sheet = debug.contact_sheet(paths, out / "sheet.jpg")
         print("\n".join(str(p) for p in paths) + f"\nsheet: {sheet}")
         _nulltest(args.clip_id)
+    elif args.cmd == "motionlib":
+        return _motionlib(args)
     elif args.cmd == "calibrate":
         from .calibrate import report
 
@@ -204,6 +214,33 @@ def _dispatch(args) -> int:
     elif args.cmd == "nulltest":
         for cid in args.clip_id:
             _nulltest(cid)
+    return 0
+
+
+def _motionlib(args) -> int:
+    from . import motionlib, motionsheet
+    from .config import media_root
+
+    root = media_root()
+    ids = args.clip_id or motionlib.discover_clips()
+    clips, skipped = motionlib.pick_clips(ids)
+    if not clips:
+        print("[error] no analysed clip with a measured beat grid", file=sys.stderr)
+        return 2
+    cur_path = args.curation or (root / "motion-curation.json")
+    curation = motionlib.load_curation(cur_path)  # ValueError (-> [error], exit 2) when present but invalid
+    opt = motionlib.Options(per_move=args.per_move, phrases=() if args.no_phrases else (2, 4))
+    lib, rep = motionlib.build(clips, opt, curation)
+    out = args.out or root / "motion-library.json"
+    out.write_text(json.dumps(lib, ensure_ascii=False, separators=(",", ":")))
+    text = motionlib.format_report(rep, skipped)
+    if args.report:
+        args.report.write_text(text + "\n")
+    if args.sheet:
+        motionsheet.write(lib, args.sheet)
+    print(text)
+    n = sum(len(m["snippets"]) for m in lib["moves"])
+    print(f"[done] motion library: {len(lib['moves'])} moves, {n} snippets, curation={'yes' if curation else 'none'} -> {out} ({out.stat().st_size / 1e6:.1f} MB)")
     return 0
 
 

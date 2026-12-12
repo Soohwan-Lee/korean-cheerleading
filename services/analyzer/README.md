@@ -31,6 +31,7 @@ uv run kc-analyze audio song.mp3 --out beats.json # beats / downbeats / 8-count 
 uv run kc-analyze debug NeSFp4C3Hf4 -n 6          # skeleton + id overlay frames -> $KC_MEDIA_ROOT/debug/<clipId>/ (+ timing null test)
 uv run kc-analyze nulltest 85lm83M1ydM            # true beat grid vs +-1/4-beat and +-6 %-tempo grids (timing validity)
 uv run kc-analyze calibrate 2yP0YdrRn5w           # arm-angle noise floor per noise-reduction option (skilled-unison clips)
+uv run kc-analyze motionlib [clipId ...] [--sheet sheet.png] [--report r.md]   # kc-motion-lib-v1 real-motion library -> $KC_MEDIA_ROOT/motion-library.json (honours motion-curation.json)
 uv run kc-analyze batch ~/Desktop/KC-local/corpus/manifest.json   # kind=performance; resumable (skips clips with analysis.json), keeps going on failure,
                                                                   # writes library/batch-summary.{md,json}; --force / --kind all / --only=id1,id2 (use '=' for ids starting with '-')
 ```
