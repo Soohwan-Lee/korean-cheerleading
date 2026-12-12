@@ -33,7 +33,7 @@ export function idsEqual(a: IdsV1, b: IdsV1): boolean {
 }
 
 export function idsIsEmpty(ids: IdsV1): boolean {
-  return ids.merge.length === 0 && ids.split.length === 0 && ids.exclude.length === 0 && Object.keys(ids.rename).length === 0;
+  return ids.merge.length === 0 && ids.split.length === 0 && ids.exclude.length === 0 && Object.keys(ids.rename).length === 0 && !ids.roleExempt?.length && !ids.roleInclude?.length;
 }
 
 /** Immutable edit helpers used by the ID editor. */

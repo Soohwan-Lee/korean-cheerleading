@@ -111,3 +111,28 @@ test('homography maps the four calibration corners and is invertible', () => {
   assert.ok(Math.abs(x - 1.5) < 1e-6 && Math.abs(y - 2.5) < 1e-6);
   assert.equal(homographyFromPoints([[0, 0], [1, 1], [2, 2], [3, 3]], image), null);
 });
+
+test('events.roleExempt (additive): parsed with evidence, optional evidence, strict status', () => {
+  const a = clone(fixture) as any;
+  assert.equal(parseAnalysisV3(a).events.roleExempt, undefined, 'absent stays absent');
+  a.events.roleExempt = [
+    { member: 'm3', status: 'suggested', frac: 0.576, othersMedian: 0.204, windows: 205, excludedFrac: 0.507, medianErrDeg: 24.6, othersMedianErrDeg: 19.8 },
+    { member: 'm1', status: 'confirmed' },
+  ];
+  const parsed = parseAnalysisV3(a);
+  assert.deepEqual(parsed.events.roleExempt?.[0], { member: 'm3', status: 'suggested', frac: 0.576, othersMedian: 0.204, windows: 205, excludedFrac: 0.507, medianErrDeg: 24.6, othersMedianErrDeg: 19.8 });
+  assert.equal(parsed.events.roleExempt?.[1].frac, null);
+  assert.deepEqual(parseAnalysisV3(JSON.parse(JSON.stringify(parsed))), parsed);
+  a.events.roleExempt[0].status = 'maybe';
+  assert.throws(() => parseAnalysisV3(a), /events\.roleExempt\[0\]\.status/);
+});
+
+test('kc-ids-v1 roleExempt / roleInclude survive parsing (they used to be dropped) and stay absent when absent', () => {
+  const ids = parseIdsV1({ schema: 'kc-ids-v1', roleExempt: ['m6'], roleInclude: ['m2'] });
+  assert.deepEqual(ids.roleExempt, ['m6']);
+  assert.deepEqual(ids.roleInclude, ['m2']);
+  assert.equal('roleExempt' in parseIdsV1({ schema: 'kc-ids-v1' }), false);
+  assert.deepEqual(parseIdsV1(JSON.parse(JSON.stringify(ids))), ids);
+  assert.throws(() => parseIdsV1({ schema: 'kc-ids-v1', roleExempt: [''] }), /roleExempt\[0\]/);
+  assert.throws(() => parseIdsV1({ schema: 'kc-ids-v1', roleInclude: 'm1' }), /roleInclude/);
+});

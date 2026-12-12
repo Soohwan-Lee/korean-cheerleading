@@ -184,10 +184,33 @@ export interface TransitionEvent {
   arriveSpreadSec: number | null;
 }
 
+export const ROLE_EXEMPT_STATUSES = ['suggested', 'confirmed', 'dismissed'] as const;
+export type RoleExemptStatus = (typeof ROLE_EXEMPT_STATUSES)[number];
+
+/**
+ * A member persistently far from the group (different role?) — `events.roleExempt[]`. `suggested` = graded as usual,
+ * the UI should ask; `confirmed` = in `ids.json` roleExempt, not graded; `dismissed` = in roleInclude, graded, no nag.
+ * Evidence fields are absent for a confirmed member the analyzer no longer flags.
+ */
+export interface RoleExemptEntry {
+  member: string;
+  status: RoleExemptStatus;
+  /** share of this member's windows with worst arm error > 60 deg or left out of the same-move cluster (0..1) */
+  frac: number | null;
+  /** median of the same share over the other members (0..1) */
+  othersMedian: number | null;
+  windows: number | null;
+  excludedFrac: number | null;
+  medianErrDeg: number | null;
+  othersMedianErrDeg: number | null;
+}
+
 export interface AnalysisEvents {
   stopPoints: StopPoint[];
   waves: WaveEvent[];
   transitions: TransitionEvent[];
+  /** additive, optional: absent when nobody was suggested or exempted */
+  roleExempt?: RoleExemptEntry[];
 }
 
 export interface AnalysisSummary {
@@ -222,6 +245,10 @@ export interface IdsV1 {
   rename: Record<string, string>;
   split: { id: string; at: number; newId: string }[];
   exclude: string[];
+  /** members the user confirmed as a different role: not graded (optional, additive) */
+  roleExempt?: string[];
+  /** role-exempt suggestions the user dismissed: graded, not suggested again (optional, additive) */
+  roleInclude?: string[];
 }
 
 export function emptyIds(): IdsV1 {
@@ -554,7 +581,24 @@ function parseEvents(value: unknown): AnalysisEvents {
       arriveSpreadSec: nullableNum(tr.arriveSpreadSec, `${p}.arriveSpreadSec`),
     };
   });
-  return { stopPoints, waves, transitions };
+  const events: AnalysisEvents = { stopPoints, waves, transitions };
+  if (o.roleExempt !== undefined && o.roleExempt !== null) {
+    events.roleExempt = arr(o.roleExempt, 'events.roleExempt').map((item, i): RoleExemptEntry => {
+      const p = `events.roleExempt[${i}]`;
+      const r = obj(item, p);
+      return {
+        member: nonEmptyStr(r.member, `${p}.member`),
+        status: oneOf(r.status, ROLE_EXEMPT_STATUSES, `${p}.status`),
+        frac: nullableNum(r.frac ?? null, `${p}.frac`),
+        othersMedian: nullableNum(r.othersMedian ?? null, `${p}.othersMedian`),
+        windows: nullableNum(r.windows ?? null, `${p}.windows`),
+        excludedFrac: nullableNum(r.excludedFrac ?? null, `${p}.excludedFrac`),
+        medianErrDeg: nullableNum(r.medianErrDeg ?? null, `${p}.medianErrDeg`),
+        othersMedianErrDeg: nullableNum(r.othersMedianErrDeg ?? null, `${p}.othersMedianErrDeg`),
+      };
+    });
+  }
+  return events;
 }
 
 function parseSummary(value: unknown): AnalysisSummary {
@@ -618,5 +662,9 @@ export function parseIdsV1(input: unknown): IdsV1 {
     return { id: nonEmptyStr(s.id, `split[${i}].id`), at: num(s.at, `split[${i}].at`), newId: nonEmptyStr(s.newId, `split[${i}].newId`) };
   });
   const exclude = arr(o.exclude ?? [], 'exclude').map((id, i) => nonEmptyStr(id, `exclude[${i}]`));
-  return { schema: IDS_SCHEMA, merge, rename, split, exclude };
+  const ids: IdsV1 = { schema: IDS_SCHEMA, merge, rename, split, exclude };
+  // kept only when present, so a file without them stays byte-for-byte what it was
+  if (o.roleExempt !== undefined) ids.roleExempt = arr(o.roleExempt, 'roleExempt').map((id, i) => nonEmptyStr(id, `roleExempt[${i}]`));
+  if (o.roleInclude !== undefined) ids.roleInclude = arr(o.roleInclude, 'roleInclude').map((id, i) => nonEmptyStr(id, `roleInclude[${i}]`));
+  return ids;
 }
