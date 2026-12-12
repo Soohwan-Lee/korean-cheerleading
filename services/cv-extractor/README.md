@@ -11,6 +11,8 @@ python -m unittest discover -s services/cv-extractor -p 'test_*.py'
 
 The JSON includes the requested beat time and the nearest frame at the video's nominal FPS. The default limit is 12 detections per sampled frame. Arm directions are image-plane segment angles in degrees, with 0° pointing right and 90° pointing up. Each segment needs two in-frame endpoints that meet the default 0.6 presence and visibility thresholds. Unavailable directions carry a null angle. Perspective, occlusion, and small motions can limit the measurements.
 
+The detector score threshold defaults to 0.5. `--min-detection-confidence 0.25` admits lower-confidence pose candidates for inspection and can add false positives or duplicate estimates for one person. Read array lengths as counts of pose candidates. The arm direction confidence threshold applies independently.
+
 Left-to-right order uses the midpoint between visible shoulders or hips in that frame. Order can change over time and carries no identity information. Constant frame rate is assumed for sampling times. A count outside the clip or without a decodable frame carries `frame-unavailable`.
 
 ## Planned 2-tier extraction architecture

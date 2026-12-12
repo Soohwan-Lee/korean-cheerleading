@@ -66,15 +66,17 @@ def summarize_detections(poses, width, height, threshold):
     return detections
 
 
-def inspect_video(video, model, start, bpm, max_poses, threshold):
-    import cv2
-    import mediapipe as mp
-
+def inspect_video(video, model, start, bpm, max_poses, threshold, min_detection_confidence=0.5):
     sample_times = count_times(start, bpm)
     if max_poses < 1 or not 0 <= threshold <= 1:
         raise ValueError("max poses must be positive and landmark confidence must be between 0 and 1")
+    if not 0 <= min_detection_confidence <= 1:
+        raise ValueError("detection confidence must be between 0 and 1")
     if not video.is_file() or not model.is_file():
         raise ValueError("video and model must be existing local files")
+
+    import cv2
+    import mediapipe as mp
 
     capture = cv2.VideoCapture(str(video))
     try:
@@ -87,6 +89,7 @@ def inspect_video(video, model, start, bpm, max_poses, threshold):
             base_options=mp.tasks.BaseOptions(model_asset_path=str(model), delegate=mp.tasks.BaseOptions.Delegate.CPU),
             running_mode=mp.tasks.vision.RunningMode.IMAGE,
             num_poses=max_poses,
+            min_pose_detection_confidence=min_detection_confidence,
         )
         counts = []
         with mp.tasks.vision.PoseLandmarker.create_from_options(options) as landmarker:
@@ -129,6 +132,7 @@ def inspect_video(video, model, start, bpm, max_poses, threshold):
         "bpm": bpm,
         "nominalFps": fps,
         "maxPosesPerFrame": max_poses,
+        "minDetectionConfidence": min_detection_confidence,
         "minLandmarkConfidence": threshold,
         "counts": counts,
     }
@@ -141,10 +145,19 @@ def main():
     parser.add_argument("--bpm", type=float, required=True)
     parser.add_argument("--start", type=float, required=True, help="count 1 time in seconds")
     parser.add_argument("--max-poses", type=int, default=12)
+    parser.add_argument("--min-detection-confidence", type=float, default=0.5)
     parser.add_argument("--min-landmark-confidence", type=float, default=0.6)
     args = parser.parse_args()
     try:
-        report = inspect_video(args.video, args.model, args.start, args.bpm, args.max_poses, args.min_landmark_confidence)
+        report = inspect_video(
+            args.video,
+            args.model,
+            args.start,
+            args.bpm,
+            args.max_poses,
+            args.min_landmark_confidence,
+            min_detection_confidence=args.min_detection_confidence,
+        )
     except (ValueError, RuntimeError, OSError) as error:
         parser.exit(2, f"{error}\n")
     print(json.dumps(report, indent=2, allow_nan=False))

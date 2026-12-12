@@ -1,8 +1,9 @@
 import math
+from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from cli import count_times, segment_direction, summarize_detections
+from cli import count_times, inspect_video, segment_direction, summarize_detections
 
 
 def point(x, y, visibility=0.9, presence=0.9):
@@ -15,6 +16,11 @@ class DiagnosticsTest(unittest.TestCase):
         for start, bpm in ((-1, 120), (math.nan, 120), (0, 0), (0, math.inf), (0, 5e-324)):
             with self.subTest(start=start, bpm=bpm), self.assertRaises(ValueError):
                 count_times(start, bpm)
+
+    def test_invalid_detection_threshold_is_rejected_before_opening_inputs(self):
+        for threshold in (-0.01, 1.01, math.nan):
+            with self.subTest(threshold=threshold), self.assertRaisesRegex(ValueError, "detection confidence"):
+                inspect_video(Path("video.mp4"), Path("model.task"), 0, 120, 12, 0.6, min_detection_confidence=threshold)
 
     def test_direction_accounts_for_frame_aspect_and_inverts_image_y(self):
         result = segment_direction(point(0.25, 0.65), point(0.30, 0.55), 1280, 640, 0.6)
