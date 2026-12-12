@@ -2,9 +2,16 @@
 
 Shared domain ontology, Motion DSL schemas, symmetry operators, and cross-service data contracts used across `KC-Eval`, `KC-Gen`, extraction services, and `apps/studio-web`.
 
-> **Status:** Scaffolding only (no implementation code committed yet).
+`src/index.ts` implements the prototype's one-bar contract. A `Bar` holds the
+tempo, ordered members, a team pattern, and eight upper-body and footwork cues.
+`parseBar` validates the input. `expandBar` produces eight cells per member with
+zero-based beat timestamps in milliseconds. Unison assigns the original cues
+to every member. Mirror swaps directional cues for the latter half of the team,
+with the center member in the original role for odd-sized teams. Canon delays
+each successive member by one count, leaves pre-entry cells empty, and ends at
+count eight.
 
-## Responsibilities
+## Planned Responsibilities
 
 - **Cheerleading Motion DSL:** Formal definitions for orthogonal choreography layers:
   - `LowerLoop` (3–4 cyclic footwork primitives + stage transition walks)
