@@ -59,6 +59,13 @@ test("low-confidence and implausible bodies get quality 0", () => {
   assert.equal(snippetQuality(Array.from({ length: 13 }, () => frameOf("t").map((p) => [p[0] * 3, p[1], 0.95] as [number, number, number]))), 0);
 });
 
+test("a person turning side-on in any frame is rejected", () => {
+  const frames = Array.from({ length: 13 }, (_, i) =>
+    frameOf("t").map((p) => [i === 6 ? p[0] * 0.3 : p[0], p[1], 0.95] as [number, number, number]),
+  );
+  assert.equal(snippetQuality(frames), 0);
+});
+
 test("building from a clip yields a valid library with labelled hold moves, mirror links and transitions", () => {
   const poses = ["high-v", "high-v", "t", "t", "diagonal-left", "diagonal-left", "t", "t", "high-v", "high-v", "diagonal-right", "diagonal-right"];
   const { library, report } = buildProvisionalLibrary([{ clipId: "fake", analysis: fakeClip(poses) }], { minQuality: 0.5 });

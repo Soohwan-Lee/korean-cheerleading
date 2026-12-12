@@ -167,6 +167,11 @@ export function snippetQuality(frames: MotionFrame[]): number {
   if (Math.min(...frameConf) < 0.35) return 0;
   const shoulderW = median(frames.map((f) => dist(f[5], f[6])));
   if (shoulderW < 0.45 || shoulderW > 1.15) return 0;
+  // a person turning side-on (narrow shoulders or hips in any frame) cannot be drawn as a frontal silhouette
+  if (Math.min(...frames.map((f) => dist(f[5], f[6]))) < 0.38) return 0;
+  if (Math.min(...frames.map((f) => dist(f[11], f[12]))) < 0.16) return 0;
+  const legFrame = frames.flatMap((f) => [dist(f[11], f[13]), dist(f[12], f[14]), dist(f[13], f[15]), dist(f[14], f[16])]);
+  if (Math.min(...legFrame) < 0.3 || Math.max(...legFrame) > 1.5) return 0;
   const upperArm = median(frames.flatMap((f) => [dist(f[5], f[7]), dist(f[6], f[8])]));
   const foreArm = median(frames.flatMap((f) => [dist(f[7], f[9]), dist(f[8], f[10])]));
   const thigh = median(frames.flatMap((f) => [dist(f[11], f[13]), dist(f[12], f[14])]));
