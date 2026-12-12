@@ -2,9 +2,17 @@
 
 Unified Next.js + TypeScript + Three.js interactive web workspace integrating **Track A (`KC-Eval`)** video coaching and **Track B (`KC-Gen`)** 5-track choreography co-creation.
 
-> **Status:** Scaffolding only (no implementation code committed yet).
+## One-bar prototype
 
-## Core Views
+Run `npm ci` and `npm run serve` at the repository root, then open
+`http://127.0.0.1:4173/`. The Korean-language page generates and exports an
+eight-count Markdown sheet and compares manually entered pose and timing
+observations with the sheet or with team consensus. Tap an upper-body or
+footwork cue to lock that count during regeneration. The page initially loads
+a labeled synthetic example. A local video file can be opened for playback
+alongside manual annotation.
+
+## Planned Views
 
 ### 1. Practice Coaching Workspace (`KC-Eval`)
 - **Synced 4-Panel Layout:** Monocular video player + **Top-Down Formation Minimap** + **8-Count Sync Strip** + **Grounded Drill Cards**.

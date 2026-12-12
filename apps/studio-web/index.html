@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#13282e">
+  <title>KC Studio · 8카운트 안무</title>
+  <link rel="stylesheet" href="./studio.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame header-content">
+      <a class="brand" href="#top" aria-label="KC Studio 처음으로"><span class="brand-mark" aria-hidden="true"></span> KC Studio</a>
+      <nav aria-label="작업 영역">
+        <a href="#settings">안무 설정</a>
+        <a href="#review">관찰·평가</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="frame" id="top">
+    <div class="intro">
+      <h1>8카운트 안무 실습실</h1>
+      <p>한 마디를 만들고, 팀 연습에서 관찰한 자세와 박자를 비교하세요.</p>
+    </div>
+
+    <div class="workspace">
+      <aside class="sidebar" id="settings" aria-labelledby="settings-title">
+        <h2 id="settings-title">안무 설정</h2>
+        <form id="settings-form">
+          <div class="field-pair">
+            <label>템포 <span class="unit">BPM</span><input id="bpm" type="number" step="any" value="120" required></label>
+            <label>난이도<select id="difficulty"><option value="beginner">입문</option><option value="advanced">심화</option></select></label>
+          </div>
+          <div class="field-pair">
+            <label>팀 패턴<select id="pattern"><option value="unison">유니슨</option><option value="mirror" selected>좌우 미러</option><option value="canon">캐논</option></select></label>
+            <label>생성 시드<input id="seed" value="club-8" required></label>
+          </div>
+          <label>팀원 <span class="unit">쉼표 또는 줄바꿈</span><textarea id="members" rows="2" required>가, 나, 다, 라</textarea></label>
+          <button class="primary generate" type="submit">새 안무 만들기 <span aria-hidden="true">↗</span></button>
+          <p id="settings-message" class="message" role="status" aria-live="polite"></p>
+        </form>
+
+        <details class="video">
+          <summary>연습 영상 열기</summary>
+          <p>이 브라우저에서 재생할 영상 파일을 선택하세요. 영상을 보면서 관찰값을 입력할 수 있습니다.</p>
+          <label>영상 파일<input id="video-file" type="file" accept="video/*"></label>
+          <video id="video-preview" controls playsinline hidden></video>
+          <p id="video-message" class="message" role="status"></p>
+          <button id="video-clear" class="quiet" type="button" hidden>영상 닫기</button>
+        </details>
+      </aside>
+
+      <div class="panels">
+        <section class="score panel" aria-labelledby="score-title">
+          <div class="section-header">
+            <div><h2 id="score-title">8카운트 동작표</h2><p id="score-meta"></p></div>
+            <div class="actions">
+              <button id="regenerate" class="secondary" type="button">잠금 적용해 다시 생성</button>
+              <button id="download" class="secondary" type="button">동작표 저장 <span aria-hidden="true">↓</span></button>
+            </div>
+          </div>
+          <div class="scroll-region" tabindex="0" role="region" aria-label="기본 동작표 가로 스크롤">
+            <table class="counts track-grid" aria-label="기본 상체 및 하체 동작"><thead></thead><tbody id="tracks"></tbody></table>
+          </div>
+          <div class="score-note"><p>동작을 눌러 해당 카운트를 잠그세요.</p><label class="checkbox"><input id="pattern-lock" type="checkbox" checked> 팀 패턴 잠금</label></div>
+          <p id="canon-note" class="grid-hint" hidden>캐논은 팀원마다 한 카운트씩 늦게 시작합니다. 8카운트를 넘어가는 동작은 이 표에서 생략합니다.</p>
+        </section>
+
+        <section class="review panel" id="review" aria-labelledby="review-title">
+          <div class="section-header review-header">
+            <div><h2 id="review-title">관찰·평가</h2><p id="mode-hint"></p></div>
+            <fieldset class="segmented" aria-label="비교 기준">
+              <label><input type="radio" name="mode" value="reference" checked><span>기준 안무</span></label>
+              <label><input type="radio" name="mode" value="consensus"><span>팀 다수</span></label>
+            </fieldset>
+          </div>
+          <div class="observation-bar">
+            <p id="observation-status" role="status" aria-live="polite"></p>
+            <div class="actions"><button id="load-demo" class="quiet" type="button">합성 예시 불러오기</button><button id="reset-observations" class="quiet" type="button">관찰 초기화</button></div>
+          </div>
+          <div class="metrics">
+            <div><span>자세 일치</span><strong id="pose-summary">—</strong></div>
+            <div><span>박자 허용 범위 <small id="timing-tolerance"></small></span><strong id="timing-summary">—</strong></div>
+          </div>
+          <p class="grid-hint">칸을 눌러 자세와 박자 편차를 기록하세요.</p>
+          <div class="scroll-region" tabindex="0" role="region" aria-label="팀원별 관찰표 가로 스크롤">
+            <table class="counts observation-grid" aria-label="팀원별 동작 및 평가"><thead></thead><tbody id="observations"></tbody></table>
+          </div>
+          <ul class="legend" aria-label="평가 상태 범례">
+            <li class="legend-match">자세 일치</li><li class="legend-mismatch">자세 불일치</li><li class="legend-unavailable">비교 자료 없음</li><li class="legend-late">박자 편차 초과</li>
+          </ul>
+          <div class="feedback">
+            <h3>연습 피드백</h3>
+            <p id="feedback-empty"></p>
+            <ul id="feedback-list"></ul>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="edit-dialog" aria-labelledby="edit-title">
+    <form id="edit-form">
+      <h2 id="edit-title">관찰 기록</h2>
+      <p id="edit-target"></p>
+      <label>관찰 자세<select id="edit-pose" autofocus><option value="">자세 미기록</option></select></label>
+      <label>박자 편차 <span class="unit">ms</span><input id="edit-timing" type="number" step="any" placeholder="예: -120"></label>
+      <p class="field-help">음수는 이른 박자, 양수는 늦은 박자입니다. 빈칸은 미기록으로 남습니다.</p>
+      <div class="dialog-actions">
+        <button id="cancel-edit" class="quiet" type="button">취소</button>
+        <button class="primary" type="submit">기록 저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./dist/main.js"></script>
+</body>
+</html>
