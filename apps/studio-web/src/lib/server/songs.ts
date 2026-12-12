@@ -28,9 +28,9 @@ function shellQuote(value: string): string {
   return `"${value.replace(/(["\\$`])/g, '\\$1')}"`;
 }
 
-/** `kc-analyze audio` command for this song; paths are shown as they are on this machine. */
+/** `kc-analyze audio` command for this song (run from the repo root); paths are shown as they are on this machine. */
 export function beatsCommand(songId: string, file: string): string {
-  return `cd services/analyzer; uv run kc-analyze audio ${shellQuote(file)} --out ${shellQuote(beatsPath(songId))}`;
+  return `uv run --project services/analyzer kc-analyze audio ${shellQuote(file)} --out ${shellQuote(beatsPath(songId))}`;
 }
 
 async function readTitle(songId: string, fallback: string): Promise<string> {
@@ -127,3 +127,12 @@ export async function saveUpload(fileName: string, data: Uint8Array): Promise<So
 }
 
 export const MAX_UPLOAD_MB = MAX_UPLOAD_BYTES / 1024 / 1024;
+
+export async function writeBeats(songId: string, audio: AnalysisAudio): Promise<void> {
+  if (!isValidSongId(songId)) throw new RangeError('invalid song id');
+  const target = beatsPath(songId);
+  const tmp = `${target}.${process.pid}.tmp`;
+  await mkdir(path.dirname(target), { recursive: true });
+  await writeFile(tmp, JSON.stringify(audio, null, 1));
+  await rename(tmp, target);
+}
