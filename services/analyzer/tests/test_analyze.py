@@ -135,21 +135,33 @@ def test_cluster_members_mirror_vs_symmetric_pose():
 def _group_with_off_role(n_members=5, n=300):
     def f(m, i):
         e = swing(i)
-        if m == n_members - 1:  # a different role all along: arms down
-            return {"arm": (60.0, 60.0, 120.0, 120.0)}
+        if m == n_members - 1:  # one arm 90 deg off all along (mean arm difference 45 < cluster threshold)
+            return {"arm": (-e + 90, -e + 90, 180 + e, 180 + e)}
         return {"arm": (-e, -e, 180 + e, 180 + e)}
 
     return make_series(n_members, n, 15.0, f)
 
 
-def test_persistently_off_role_member_is_exempt_not_graded_absurdly():
+def test_persistent_outlier_is_only_suggested_and_still_graded():
     res = run(_group_with_off_role())
     ex = res["events"].get("roleExempt")
-    assert ex and [e["member"] for e in ex] == ["m5"]
+    assert ex and [(e["member"], e["status"]) for e in ex] == [("m5", "suggested")]
+    assert ex[0]["frac"] > 0.9 and ex[0]["frac"] > 2.5 * ex[0]["othersMedian"]
+    assert ex[0]["medianErrDeg"] > ex[0]["othersMedianErrDeg"] + 30  # evidence: typical pose difference
     mo = [x["members"]["m5"] for x in res["windows"] if "m5" in x["members"]]
+    assert mo and any(m["arm"] is not None and m["abstain"] is None for m in mo)  # a struggling dancer must not vanish
+
+
+def test_confirmed_role_exempt_is_applied_and_dismissed_stays_graded():
+    ser = _group_with_off_role()
+    conf = run(ser, options=analyze.Options(hold_only=False, exempt=("m5",)))
+    assert [(e["member"], e["status"]) for e in conf["events"]["roleExempt"]] == [("m5", "confirmed")]
+    mo = [x["members"]["m5"] for x in conf["windows"] if "m5" in x["members"]]
     assert mo and all(m["abstain"] == "role-exempt" and m["arm"] is None for m in mo)
-    # the others are no longer compared against (or pulled by) the off-role member
-    assert res["summary"]["arm"] >= 90
+    assert conf["summary"]["arm"] >= 90                      # the others are no longer compared with m5
+    dis = run(ser, options=analyze.Options(hold_only=False, include=("m5",)))
+    assert [(e["member"], e["status"]) for e in dis["events"]["roleExempt"]] == [("m5", "dismissed")]
+    assert any(x["members"]["m5"]["arm"] is not None for x in dis["windows"] if "m5" in x["members"])
 
 
 def test_uniformly_noisy_group_exempts_nobody():

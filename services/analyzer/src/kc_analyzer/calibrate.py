@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from . import library
 from .analyze import Options, analyze
 from .pipeline import load_for_analysis
 
@@ -17,14 +18,16 @@ VARIANTS: list[tuple[str, dict]] = [
     ("+ yaw normalisation", {**_B, "smooth": True, "conf_weight": True, "yaw_norm": True}),
     ("+ hold-only (wrist < 1.0 torso/s)", {**_B, "smooth": True, "conf_weight": True, "yaw_norm": True, "hold_only": True}),
     ("+ arms-only clustering", {**_B, "smooth": True, "conf_weight": True, "yaw_norm": True, "hold_only": True, "cluster_arms": True}),
-    ("+ role-exempt = final", {**_B, "smooth": True, "conf_weight": True, "yaw_norm": True, "hold_only": True, "cluster_arms": True, "auto_exempt": True}),
+    ("+ confirmed role-exempt = final", {**_B, "smooth": True, "conf_weight": True, "yaw_norm": True, "hold_only": True, "cluster_arms": True, "auto_exempt": True}),
 ]
 
 
-def run_variant(loaded, opts: dict) -> list[dict]:
+def run_variant(loaded, opts: dict, exempt: tuple = ()) -> list[dict]:
     series, beats, counts, bpm, src = loaded
     rows: list[dict] = []
-    analyze(series, beats, counts, src, None, None, bpm, options=Options(**opts), collect=rows)
+    if not opts.get("auto_exempt"):
+        exempt = ()  # only the final variant applies the user-confirmed exemptions
+    analyze(series, beats, counts, src, None, None, bpm, options=Options(**{**opts, "exempt": tuple(exempt)}), collect=rows)
     return rows
 
 
@@ -52,8 +55,10 @@ def report(clip_ids: list[str], variants=VARIANTS) -> tuple[str, dict]:
     lines = ["| clip | variant | n member-windows | member median | p90 | p99 | >60 deg | n windows | window-median p50 | p75 | p90 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     for cid in clip_ids:
         loaded = load_for_analysis(cid)
+        ov = library.load_ids(library.clip_dir(cid)) or {}
+        confirmed = tuple(m for m in ov.get("roleExempt", []) or [] if m in loaded[0].ids)
         for name, opts in variants:
-            rows = run_variant(loaded, opts)
+            rows = run_variant(loaded, opts, confirmed)
             # population restricted to windows where the member has hold samples, so rows are comparable
             st = summarize_rows(rows, hold_population=True)
             out[(cid, name)] = st

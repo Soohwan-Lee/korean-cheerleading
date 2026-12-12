@@ -12,7 +12,7 @@ import numpy as np
 from . import audio as audio_mod
 from . import floor as floor_mod
 from . import identity, ingest, library, motion, pose, track, writer
-from .analyze import analyze as run_analyze
+from .analyze import Options, analyze as run_analyze
 from .config import DEFAULT_STAGE_D, DEFAULT_STAGE_W
 
 
@@ -189,7 +189,10 @@ def finish(p: Params, clip: Path, meta: dict, raw: dict, t_all: float) -> dict:
     elif p.bpm and not p.audio_file:
         beat_source = "manual"
     beats = np.array(audio_block["beats"])
-    res = run_analyze(series, beats, audio_block["counts"], beat_source, floors, floor["method"] if floor else None, audio_block["bpm"])
+    ov = overrides or {}
+    opts = Options(exempt=tuple(m for m in ov.get("roleExempt", []) or [] if m in member_ids),
+                   include=tuple(m for m in ov.get("roleInclude", []) or [] if m in member_ids))
+    res = run_analyze(series, beats, audio_block["counts"], beat_source, floors, floor["method"] if floor else None, audio_block["bpm"], options=opts)
     log(f"[analyze] windows={len(res['windows'])} stats={res['_stats']} total={res['summary']['total']}")
 
     frames = writer.build_frames(idn.frames, times, floors)

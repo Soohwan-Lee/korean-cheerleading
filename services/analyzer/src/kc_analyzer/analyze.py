@@ -29,8 +29,9 @@ class Options:
     hold_speed: float = 1.0      # torso-lengths/s below which a wrist counts as holding
     yaw_norm: bool = True        # undo shoulder-width foreshortening of x
     cluster_arms: bool = True    # decide "same move" from the arms only
-    exempt: tuple = ()           # member ids doing a different role all along (see role_exempt)
-    auto_exempt: bool = True     # find such members with a first pass
+    exempt: tuple = ()           # member ids the USER confirmed as a different role (ids.json roleExempt): not graded
+    include: tuple = ()          # suggestions the user dismissed (ids.json roleInclude)
+    auto_exempt: bool = True     # suggest persistent outliers (events.roleExempt, status 'suggested')
 
     @staticmethod
     def baseline() -> "Options":
@@ -50,43 +51,63 @@ ROLE_ERR_DEG = 60.0
 ROLE_RATIO = 2.5      # ... and at least this many times the median share of the other members
 
 
-def role_exempt(rows: list[dict]) -> dict[str, dict]:
-    """Members that are persistently far from the group (a different role / costume / choreography, e.g.
-    the soloist of NeSFp4C3Hf4), judged from a first pass. Grading them against the group only produces
-    absurd 120-140 deg 'errors'. A one-off error is not enough: the share of bad windows must be >= 25 % and
-    >= 2.5x the median of the others, so a uniformly noisy clip exempts nobody."""
+def role_suggestions(rows: list[dict]) -> dict[str, dict]:
+    """Members that are persistently far from the group, judged from a first pass, with the evidence.
+
+    Examples: the soloist of NeSFp4C3Hf4 (different costume/choreography, 120-145 deg 'errors') -- but a
+    struggling junior looks the same, so this is only a SUGGESTION: the member stays graded unless the user
+    confirms (`ids.json` roleExempt). A member qualifies when the share of windows with worst arm error >
+    60 deg (or left out of the main same-move cluster) is >= 25 % and >= 2.5x the median of the other
+    members (>= 40 windows, >= 3 members); a uniformly noisy clip suggests nobody.
+    Evidence: bad-window share vs the others' median, windows counted, typical (median) worst-arm error vs the others.
+    """
     byk: dict[str, list[float]] = {}
     for r in rows:
         if r.get("excluded"):                      # left out of the main "same move" cluster of that window
             byk.setdefault(r["member"], []).append(float("inf"))
         elif r.get("armErrWorst") is not None:
             byk.setdefault(r["member"], []).append(r["armErrWorst"])
-    frac = {m: float(np.mean(np.array(v) > ROLE_ERR_DEG)) for m, v in byk.items() if len(v) >= ROLE_MIN_WINDOWS}
-    out = {}
+    ok = {m: np.array(v) for m, v in byk.items() if len(v) >= ROLE_MIN_WINDOWS}
+    frac = {m: float(np.mean(v > ROLE_ERR_DEG)) for m, v in ok.items()}
+    out: dict[str, dict] = {}
     if len(frac) < 3:
         return out
     for m, f in frac.items():
-        others = [v for k, v in frac.items() if k != m]
-        med = float(np.median(others))
+        others = [k for k in frac if k != m]
+        med = float(np.median([frac[k] for k in others]))
         if f >= ROLE_FRAC and f >= ROLE_RATIO * max(med, 0.02):
-            out[m] = {"frac": round(f, 3), "othersMedian": round(med, 3)}
+            fin = ok[m][np.isfinite(ok[m])]
+            ofin = np.concatenate([ok[k][np.isfinite(ok[k])] for k in others])
+            out[m] = {"frac": round(f, 3), "othersMedian": round(med, 3), "windows": int(len(ok[m])),
+                      "excludedFrac": round(float(np.mean(~np.isfinite(ok[m]))), 3),
+                      "medianErrDeg": round(float(np.median(fin)), 1) if len(fin) else None,
+                      "othersMedianErrDeg": round(float(np.median(ofin)), 1) if len(ofin) else None}
     return out
 
 
 def analyze(series: Series, beats: np.ndarray, counts: list[dict], beat_source: str, floors, floor_method, bpm: float,
             options: Options | None = None, collect: list | None = None) -> dict:
-    """Judgements for a clip: one pass, or two when persistent off-role members must be exempted first."""
+    """Judgements for a clip. `options.exempt` = members the user CONFIRMED as a different role (not graded);
+    `options.include` = suggestions the user dismissed. Persistent outliers that are neither are reported in
+    `events.roleExempt` with status "suggested" and are graded like everybody else."""
     opt = options or Options()
-    exempt: dict[str, dict] = {}
-    if opt.auto_exempt and not opt.exempt:
-        rows: list[dict] = []
-        _analyze_once(series, beats, counts, beat_source, floors, floor_method, bpm, opt, rows)
-        exempt = role_exempt(rows)
-        if exempt:
-            opt = Options(**{**opt.__dict__, "exempt": tuple(sorted(exempt))})
-    res = _analyze_once(series, beats, counts, beat_source, floors, floor_method, bpm, opt, collect)
-    if exempt:
-        res["events"]["roleExempt"] = [{"member": m, **v} for m, v in exempt.items()]
+    confirmed = tuple(opt.exempt)
+    rows: list[dict] = []
+    first = _analyze_once(series, beats, counts, beat_source, floors, floor_method, bpm,
+                          Options(**{**opt.__dict__, "exempt": ()}), rows)
+    if confirmed:
+        res = _analyze_once(series, beats, counts, beat_source, floors, floor_method, bpm, opt, collect)
+    else:
+        res = first
+        if collect is not None:
+            collect.extend(rows)
+    cand = role_suggestions(rows) if opt.auto_exempt else {}
+    entries = []
+    for m in sorted(set(cand) | set(confirmed)):
+        status = "confirmed" if m in confirmed else ("dismissed" if m in opt.include else "suggested")
+        entries.append({"member": m, "status": status, **cand.get(m, {})})
+    if entries:
+        res["events"]["roleExempt"] = entries
     return res
 
 

@@ -81,8 +81,14 @@ Conventions: times in **seconds** (float, video timeline); image coords **normal
     // judged (p < 0.01, R >= 0.10, n >= 30); `offsetSec` = clip-level latency removed from errSec (+: stops land after the beat);
     // `halfBeatBars` = 8-count bars graded against beats AND half-beats (their half-beat lock is significant and clearly stronger).
     "beatLock": { "n": 1329, "R": 0.297, "Z": 117.1, "p": 1.4e-51, "offsetSec": -0.017, "periodSec": 0.38, "graded": true, "halfBeatBars": [] },
-    // Members that are persistently off the group (different role/costume/choreography): not graded, windows say abstain "role-exempt".
-    "roleExempt": [ { "member": "m3", "frac": 0.575, "othersMedian": 0.075 } ]
+    // Members persistently far from the group (different role/costume/choreography ... or simply struggling: the
+    // analyzer cannot tell). `status`: "suggested" = graded as usual, UI should ask; "confirmed" = in ids.json
+    // roleExempt, NOT graded (windows abstain "role-exempt"); "dismissed" = in ids.json roleInclude, graded, no nag.
+    // Evidence: share of windows with a worst arm error > 60 deg or left out of the same-move cluster (frac) vs the
+    // others' median share, windows counted, excludedFrac (share of windows left out of the cluster) and the median worst-arm error (deg)
+    // over the windows where the member WAS compared, vs the others'.
+    "roleExempt": [ { "member": "m3", "status": "confirmed", "frac": 0.575, "othersMedian": 0.075, "windows": 520,
+                      "excludedFrac": 0.545, "medianErrDeg": 12.1, "othersMedianErrDeg": 8.2 } ]
   },
 
   "summary": {
@@ -101,9 +107,11 @@ Conventions: times in **seconds** (float, video timeline); image coords **normal
   "merge": [["t17", "m3"]],                     // tracklet t17 belongs to member m3 (from t onward or whole)
   "rename": { "m3": "지민" },
   "split": [ { "id": "m2", "at": 41.2, "newId": "m6" } ],  // ID swap fix
-  "exclude": ["t40"] }                           // not a member (audience, band)
+  "exclude": ["t40"],                            // not a member (audience, band)
+  "roleExempt": ["m3"],                          // optional: user confirmed m3 dances a different role -> not graded
+  "roleInclude": ["m6"] }                        // optional: user dismissed the "role exempt?" suggestion for m6
 ```
-The analyzer re-applies `ids.json` and recomputes judgements without re-running pose.
+The analyzer re-applies `ids.json` (identity overrides, `roleExempt`, `roleInclude`) and recomputes judgements without re-running pose (`kc-analyze reapply`).
 
 ## Directory layout for an analyzed clip (local, gitignored)
 

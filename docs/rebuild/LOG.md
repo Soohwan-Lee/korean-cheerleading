@@ -2,6 +2,9 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-13 · A3b · analyzer agent — role exemption is a suggestion, not a silent decision
+Why (orchestrator): a struggling junior looks exactly like "57 % bad windows". Now `events.roleExempt[]` carries `status`: **suggested** (member is graded like everybody else; UI should ask), **confirmed** (member id in `ids.json` `roleExempt`: not graded, windows abstain `role-exempt`), **dismissed** (in `roleInclude`: graded, no nag), with evidence (`frac` vs `othersMedian`, `windows`, `excludedFrac`, `medianErrDeg` vs `othersMedianErrDeg`). `kc-ids-v1` gained optional `roleExempt` / `roleInclude` (CONTRACT.md), applied by `reapply`/`video`. I wrote `NeSFp4C3Hf4/ids.json {"roleExempt":["m3"]}` myself (verified on frames: blue soloist, different role); C9er8zlV03g m6 stays "suggested" (frac 0.576 vs 0.204, excluded from the same-move cluster in 51 % of windows, median error when compared 24.6 vs 19.8 deg — not looked at on frames). Note: the per-window same-move cluster test (tau 50 deg) still marks a window "role-exempt" for a member who is far from the group *in that window*; that is visible per window and unchanged. 55 pytest pass (persistent outlier stays graded + suggested; confirmed exempt; dismissed graded). All 9 analyses re-run with `reapply` and pass `parseAnalysisV3`. C9er8zlV03g total 67.3 -> 64.3 (m6 graded again).
+
 ## 2026-12-13 · A2b + A3 · analyzer agent — timing follow-ups, arm-angle noise floor
 **Timing follow-ups (small)**
 - (a) CONTRACT.md updated: thresholds example (arm 10/20/35, leg 7/12/20, timing 0.03/0.06/0.10), `events.beatLock`, `events.roleExempt`, tags `timing-no-lock` / others, abstain `role-exempt` — all additive.
