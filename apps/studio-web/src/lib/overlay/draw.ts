@@ -228,20 +228,17 @@ function dashedLine(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: n
 export function drawStage(ctx: CanvasRenderingContext2D, state: OverlayState) {
   const { rect } = state;
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(rect.x, rect.y, rect.w, rect.h);
-  ctx.clip();
-  const bg = ctx.createLinearGradient(0, rect.y, 0, rect.y + rect.h);
+  const bg = ctx.createLinearGradient(0, 0, 0, state.height);
   bg.addColorStop(0, '#0d0f16');
   bg.addColorStop(0.55, '#10131c');
   bg.addColorStop(1, '#161a25');
   ctx.fillStyle = bg;
-  ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  ctx.fillRect(0, 0, state.width, state.height);
   const spot = ctx.createRadialGradient(rect.x + rect.w / 2, rect.y + rect.h * 0.78, 0, rect.x + rect.w / 2, rect.y + rect.h * 0.78, rect.w * 0.6);
   spot.addColorStop(0, 'rgba(124,131,255,0.14)');
   spot.addColorStop(1, 'rgba(124,131,255,0)');
   ctx.fillStyle = spot;
-  ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+  ctx.fillRect(0, 0, state.width, state.height);
   const h = state.homography;
   if (h) {
     const inv = (x: number, y: number) => applyHomography(h, x, y);

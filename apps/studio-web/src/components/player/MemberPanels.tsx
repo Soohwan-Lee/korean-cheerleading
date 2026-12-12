@@ -1,0 +1,228 @@
+'use client';
+
+import { useMemo } from 'react';
+import type { IdsV1, Member } from '@kc/shared-domain';
+import { memberName } from '@/lib/analysis/ids';
+import { worstMoments } from '@/lib/analysis/drill';
+import { formatBarCount } from '@/lib/analysis/format';
+import { memberStats, type AnalysisModel } from '@/lib/analysis/model';
+import { GRADE_COLORS, scoreColor } from '@/lib/overlay/grades';
+
+export function EyeIcon({ on }: { on: boolean }) {
+  return (
+    <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1.8 10S4.7 4.6 10 4.6 18.2 10 18.2 10 15.3 15.4 10 15.4 1.8 10 1.8 10Z" />
+      <circle cx="10" cy="10" r="2.4" fill={on ? 'currentColor' : 'none'} />
+    </svg>
+  );
+}
+
+interface ListProps {
+  model: AnalysisModel;
+  ids: IdsV1;
+  wi: number;
+  sortByScore: boolean;
+  onSortChange: (v: boolean) => void;
+  focusId: string | null;
+  onFocus: (id: string | null) => void;
+  onOpen: (id: string) => void;
+}
+
+/** Slot order by default (left -> right on stage); score ordering is opt-in so newcomers are not ranked in public. */
+export function MemberList({ model, ids, wi, sortByScore, onSortChange, focusId, onFocus, onOpen }: ListProps) {
+  const rows = model.members.map((m) => {
+    const series = model.liveMember.get(m.id);
+    const v = wi >= 0 && series ? series[Math.min(wi, series.length - 1)] : Number.NaN;
+    return { member: m, score: Number.isNaN(v) ? null : v };
+  });
+  const ordered = sortByScore ? [...rows].sort((a, b) => (b.score ?? -1) - (a.score ?? -1)) : [...rows].sort((a, b) => a.member.slotOrder - b.member.slotOrder);
+  return (
+    <section className="panel p-3.5">
+      <div className="mb-2.5 flex items-center justify-between">
+        <div className="text-[12.5px] font-bold">멤버별 보기</div>
+        <button type="button" className="chip !h-6 !px-2 !text-[11px]" data-on={sortByScore} onClick={() => onSortChange(!sortByScore)}>
+          {sortByScore ? '점수순' : '무대 위치순'}
+        </button>
+      </div>
+      <ul className="space-y-0.5">
+        {ordered.map(({ member, score }) => (
+          <li key={member.id}>
+            <div className={`group flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-hover ${focusId === member.id ? 'bg-accent-soft' : ''}`}>
+              <button type="button" onClick={() => onOpen(member.id)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
+                <span className="size-2.5 shrink-0 rounded-full" style={{ background: member.color }} />
+                <span className="w-16 shrink-0 truncate text-[13px] font-semibold">{memberName(member, ids)}</span>
+                <span className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-white/8">
+                  <span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-200" style={{ width: `${score ?? 0}%`, background: scoreColor(score) }} />
+                </span>
+                <span className="w-9 shrink-0 text-right text-[12.5px] font-bold tabular-nums" style={{ color: score === null ? '#646b7d' : scoreColor(score) }}>
+                  {score === null ? '–' : score.toFixed(0)}
+                </span>
+              </button>
+              <button type="button" title="이 멤버만 강조" onClick={() => onFocus(focusId === member.id ? null : member.id)} className={`grid size-6 place-items-center rounded-md text-faint transition-colors hover:text-fg ${focusId === member.id ? '!text-accent' : ''}`}>
+                <EyeIcon on={focusId === member.id} />
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Sparkline({ model, member, t, onSeek }: { model: AnalysisModel; member: Member; t: number; onSeek: (t: number) => void }) {
+  const W = 360;
+  const H = 64;
+  const dur = model.analysis.source.duration;
+  const pts = model.windows.map((w) => ({ x: (w.t0 / dur) * W, v: w.members[member.id]?.total ?? null }));
+  let d = '';
+  let pen = false;
+  for (const p of pts) {
+    if (p.v === null) {
+      pen = false;
+      continue;
+    }
+    const y = H - 4 - (Math.max(40, Math.min(100, p.v)) - 40) / 60 * (H - 8);
+    d += `${pen ? 'L' : 'M'}${p.x.toFixed(1)} ${y.toFixed(1)} `;
+    pen = true;
+  }
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="w-full cursor-pointer"
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        onSeek(((e.clientX - r.left) / r.width) * dur);
+      }}
+    >
+      {[90, 75].map((v) => {
+        const y = H - 4 - ((v - 40) / 60) * (H - 8);
+        return <line key={v} x1={0} x2={W} y1={y} y2={y} stroke="rgba(255,255,255,0.1)" strokeDasharray="3 4" />;
+      })}
+      <path d={d} fill="none" stroke={member.color} strokeWidth={1.6} strokeLinejoin="round" />
+      <line x1={(t / dur) * W} x2={(t / dur) * W} y1={0} y2={H} stroke="#fff" strokeWidth={1.5} />
+    </svg>
+  );
+}
+
+interface DrawerProps {
+  model: AnalysisModel;
+  ids: IdsV1;
+  memberId: string;
+  time: number;
+  focusId: string | null;
+  onFocus: (id: string | null) => void;
+  onSeek: (t: number) => void;
+  onClose: () => void;
+}
+
+export function MemberDrawer({ model, ids, memberId, time, focusId, onFocus, onSeek, onClose }: DrawerProps) {
+  const member = model.memberById.get(memberId);
+  const stats = useMemo(() => memberStats(model, memberId), [model, memberId]);
+  const cards = useMemo(() => worstMoments(model, memberId, 3), [model, memberId]);
+  if (!member) return null;
+  const rank = model.analysis.summary.members[memberId]?.rank;
+  const metric = (label: string, v: number | null) => (
+    <div className="rounded-lg bg-white/4 p-2.5 text-center">
+      <div className="text-[11px] font-medium text-faint">{label}</div>
+      <div className="mt-0.5 text-[18px] font-extrabold" style={{ color: scoreColor(v) }}>{v === null ? '–' : v.toFixed(0)}</div>
+    </div>
+  );
+  return (
+    <aside className="animate-slide-in absolute inset-y-4 right-4 z-30 flex w-[392px] flex-col overflow-hidden rounded-2xl border border-line2 bg-surface/95 shadow-[var(--shadow-pop)] backdrop-blur-xl" data-drawer>
+      <div className="flex items-start justify-between gap-3 p-5 pb-3">
+        <div className="flex items-center gap-3">
+          <span className="grid size-10 place-items-center rounded-xl text-[15px] font-black text-[#0b0c14]" style={{ background: member.color }}>{member.label}</span>
+          <div>
+            <div className="text-[17px] font-extrabold tracking-tight">{memberName(member, ids)}</div>
+            <div className="text-[12px] text-muted">{member.role ? `역할 ${member.role}` : '멤버'}{rank ? ` · 팀 내 ${rank}위` : ''}</div>
+          </div>
+        </div>
+        <button type="button" onClick={onClose} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-hover hover:text-fg" aria-label="닫기">✕</button>
+      </div>
+      <div className="flex-1 space-y-5 overflow-y-auto px-5 pb-6">
+        <div>
+          <div className="flex items-end justify-between">
+            <div className="text-[44px] font-black leading-none tracking-tighter" style={{ color: scoreColor(stats.total) }}>
+              {stats.total === null ? '–' : stats.total.toFixed(1)}<span className="ml-0.5 text-[18px] opacity-60">%</span>
+            </div>
+            <button type="button" className="chip" data-on={focusId === memberId} onClick={() => onFocus(focusId === memberId ? null : memberId)}>
+              <EyeIcon on={focusId === memberId} /> 영상에서 강조
+            </button>
+          </div>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {metric('팔', stats.arm)}
+            {metric('다리', stats.leg)}
+            {metric('박자', stats.timing)}
+          </div>
+        </div>
+        <div>
+          <div className="eyebrow mb-2">시간에 따른 점수</div>
+          <div className="rounded-xl border border-line bg-black/20 p-2"><Sparkline model={model} member={member} t={time} onSeek={onSeek} /></div>
+          <div className="mt-2 flex gap-3 text-[11.5px] text-muted">
+            {(['PERFECT', 'GREAT', 'GOOD', 'MISS'] as const).map((g) => (
+              <span key={g} className="flex items-center gap-1"><span className="size-1.5 rounded-full" style={{ background: GRADE_COLORS[g] }} />{stats.grades[g]}</span>
+            ))}
+          </div>
+        </div>
+        <div>
+          <div className="eyebrow mb-2">연습 포인트 · 가장 아쉬웠던 순간</div>
+          <div className="space-y-2">
+            {cards.length === 0 && <div className="text-[13px] text-faint">판정된 구간이 없습니다</div>}
+            {cards.map((c) => (
+              <button key={c.t} type="button" onClick={() => onSeek(Math.max(0, c.t - 0.5))} className="panel-raised block w-full p-3 text-left transition-colors hover:border-line2 hover:bg-hover">
+                <div className="flex items-center justify-between">
+                  <span className="text-[13.5px] font-bold">{c.where}</span>
+                  <span className="text-[12px] font-bold" style={{ color: scoreColor(c.total) }}>{c.total.toFixed(0)}점</span>
+                </div>
+                <div className="mt-1 text-[12.5px] leading-snug text-muted">{c.detail}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+export function PracticePoints({
+  model,
+  ids,
+  points,
+  onSeek,
+  big,
+}: {
+  model: AnalysisModel;
+  ids: IdsV1;
+  points: { t: number; bar: number; count: number; total: number; memberId: string | null; detail?: string }[];
+  onSeek: (t: number) => void;
+  big?: boolean;
+}) {
+  return (
+    <section className="panel p-3.5">
+      <div className="mb-2.5 flex items-center justify-between">
+        <div className="text-[12.5px] font-bold">연습 포인트</div>
+        <div className="text-[11px] text-faint">눌러서 해당 구간으로 이동</div>
+      </div>
+      <div className="space-y-2">
+        {points.length === 0 && <div className="py-3 text-center text-[12.5px] text-faint">판정된 구간이 없습니다</div>}
+        {points.map((p) => {
+          const m = p.memberId ? model.memberById.get(p.memberId) : null;
+          return (
+            <button key={p.t} type="button" onClick={() => onSeek(Math.max(0, p.t - 0.5))} className="panel-raised block w-full p-3 text-left transition-colors hover:border-line2 hover:bg-hover">
+              <div className="flex items-center justify-between gap-3">
+                <span className={`font-bold ${big ? 'text-[16px]' : 'text-[13.5px]'}`}>{formatBarCount(p.bar, p.count)}</span>
+                <span className="text-[12px] font-bold" style={{ color: scoreColor(p.total) }}>{p.total.toFixed(0)}점</span>
+              </div>
+              {(m || p.detail) && (
+                <div className={`mt-1 flex items-center gap-1.5 leading-snug text-muted ${big ? 'text-[14px]' : 'text-[12.5px]'}`}>
+                  {m && <span className="size-2 shrink-0 rounded-full" style={{ background: m.color }} />}
+                  <span className="truncate">{[m ? memberName(m, ids) : null, p.detail].filter(Boolean).join(' · ')}</span>
+                </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

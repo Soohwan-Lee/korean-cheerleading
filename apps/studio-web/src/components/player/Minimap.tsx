@@ -1,0 +1,76 @@
+'use client';
+
+import type { FloorCalibration } from '@kc/shared-domain';
+import type { Hud } from '@/lib/analysis/hud';
+import type { OverlayPerson, TargetOverlay } from '@/lib/overlay/draw';
+import { Card } from './MetricCards';
+
+interface Props {
+  floor: FloorCalibration | null;
+  people: OverlayPerson[];
+  targets: TargetOverlay[];
+  hud: Hud;
+  focusId: string | null;
+}
+
+/** Top-down stage view: members as dots with names, centre axis, audience at the bottom. */
+export function Minimap({ floor, people, targets, hud, focusId }: Props) {
+  const stage = floor?.stagePoints ?? [[-4, 0], [4, 0], [4, 5], [-4, 5]];
+  const xs = stage.map((p) => p[0]);
+  const ys = stage.map((p) => p[1]);
+  const x0 = Math.min(...xs);
+  const x1 = Math.max(...xs);
+  const y0 = Math.min(...ys);
+  const y1 = Math.max(...ys);
+  const pad = 0.5;
+  const vx = x0 - pad;
+  const vw = x1 - x0 + pad * 2;
+  const vh = y1 - y0 + pad + 0.75;
+  const sx = (x: number) => x;
+  const sy = (y: number) => y1 - y;
+  const placed = people.filter((p) => p.floor && !p.excluded);
+  const pat = hud.patternLabel;
+  return (
+    <div className="relative overflow-hidden rounded-xl border border-line bg-black/25">
+      {!floor && placed.length === 0 ? (
+        <div className="grid h-32 place-items-center px-4 text-center text-[12px] text-faint">바닥 보정 정보가 없어 대형 지도를 그릴 수 없습니다</div>
+      ) : (
+        <svg viewBox={`${vx} ${-pad} ${vw} ${vh}`} className="block w-full" style={{ aspectRatio: `${vw} / ${vh}` }} preserveAspectRatio="xMidYMid meet">
+          <defs>
+            <pattern id="mm-grid" width="1" height="1" patternUnits="userSpaceOnUse" x={x0} y={y0}>
+              <path d="M 1 0 L 0 0 0 1" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="0.02" />
+            </pattern>
+          </defs>
+          <rect x={x0} y={sy(y1)} width={x1 - x0} height={y1 - y0} rx={0.12} fill="url(#mm-grid)" stroke="rgba(255,255,255,0.14)" strokeWidth={0.03} />
+          <line x1={sx(0)} y1={sy(y1)} x2={sx(0)} y2={sy(y0)} stroke="rgba(255,255,255,0.28)" strokeWidth={0.03} strokeDasharray="0.14 0.12" />
+          <text x={sx(0)} y={sy(y0) + 0.42} textAnchor="middle" fontSize={0.3} fill="#646b7d" fontWeight={600}>▼ 관객석</text>
+          {targets.map((t, i) => (
+            <circle key={i} cx={sx(t.floor[0])} cy={sy(t.floor[1])} r={0.34} fill="none" stroke={t.color} strokeWidth={0.04} strokeDasharray="0.12 0.1" opacity={0.9} />
+          ))}
+          {placed.map((p) => {
+            const dim = focusId && p.id !== focusId ? 0.25 : 1;
+            const [fx, fy] = p.floor as [number, number];
+            const color = p.color ?? '#7b8194';
+            return (
+              <g key={p.rawId} opacity={dim}>
+                <circle cx={sx(fx)} cy={sy(fy)} r={0.3} fill={color} opacity={0.22} />
+                <circle cx={sx(fx)} cy={sy(fy)} r={0.17} fill={color} stroke="#0a0b0f" strokeWidth={0.04} />
+                <text x={sx(fx)} y={sy(fy) + 0.58} textAnchor="middle" fontSize={0.3} fill={p.isMember ? '#d8dbe6' : '#7b8194'} fontWeight={600}>{p.isMember ? p.name : p.id}</text>
+              </g>
+            );
+          })}
+        </svg>
+      )}
+      {pat && <span className="absolute left-2 top-2 rounded-md bg-black/50 px-1.5 py-0.5 text-[10.5px] font-bold text-muted backdrop-blur">{pat}</span>}
+    </div>
+  );
+}
+
+export function FormationCard({ hud, ...rest }: Props) {
+  const f = hud.metrics.formation;
+  return (
+    <Card title="대형 · 동선" value={f} raw={hud.window?.team.formation == null ? '이번 구간 판정 없음' : `이번 구간 ${hud.window.team.formation.toFixed(0)}점${hud.window.pattern === 'transition' ? ' · 이동 중' : ''}`}>
+      <Minimap hud={hud} {...rest} />
+    </Card>
+  );
+}

@@ -22,9 +22,9 @@ const person = (id: string, x: number): FramePerson => ({
 
 test('containRect letterboxes and pillarboxes like object-fit: contain', () => {
   const sq = containRect(1000, 1000, 1920, 1080);
-  assert.ok(Math.abs(sq.w - 1000) < 1e-9 && Math.abs(sq.h - 562.5) < 1e-9 && Math.abs(sq.y - 218.75) < 1e-9 && sq.x === 0);
+  assert.ok(Math.abs(sq.w - 1000) < 1e-9 && Math.abs(sq.h - 562.5) < 1e-9 && Math.abs(sq.y - 218.75) < 1e-9 && Math.abs(sq.x) < 1e-9);
   const tall = containRect(500, 1000, 1920, 1080);
-  assert.equal(tall.w, 500);
+  assert.ok(Math.abs(tall.w - 500) < 1e-9);
   const wide = containRect(2000, 500, 1920, 1080);
   assert.ok(Math.abs(wide.h - 500) < 1e-9 && Math.abs(wide.w - 888.888) < 0.01 && Math.abs(wide.x - (2000 - wide.w) / 2) < 1e-9);
   assert.deepEqual(containRect(0, 100, 10, 10), { x: 0, y: 0, w: 0, h: 0 });

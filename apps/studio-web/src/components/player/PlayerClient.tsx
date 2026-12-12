@@ -1,0 +1,466 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { emptyIds, parseAnalysisV3, parseIdsV1, type IdsV1 } from '@kc/shared-domain';
+import { describeIssue, worstMoments } from '@/lib/analysis/drill';
+import { computeHud, teamPracticePoints } from '@/lib/analysis/hud';
+import { memberName, nextMemberId, withExclude, withMerge, withRename, withSplit } from '@/lib/analysis/ids';
+import { barRange, buildModel, neighbourCountTime, windowAt, type AnalysisModel } from '@/lib/analysis/model';
+import { buildScene } from '@/lib/analysis/scene';
+import { formatTime } from '@/lib/analysis/format';
+import { GRADE_COLORS } from '@/lib/overlay/grades';
+import { IdEditor } from './IdEditor';
+import { InfoPopover } from './InfoPopover';
+import { FormationCard } from './Minimap';
+import { MetricCards } from './MetricCards';
+import { MemberDrawer, MemberList, PracticePoints } from './MemberPanels';
+import { ResultCard } from './ResultCard';
+import { Stage, type PickInfo } from './Stage';
+import { ComparePill, TeamCard } from './TeamCard';
+import { Timeline } from './Timeline';
+import { KeyHints, Transport, type ToggleState } from './Transport';
+import { useMetronome } from './useMetronome';
+import { useTransport } from './useTransport';
+
+interface Loaded {
+  model: AnalysisModel;
+  ids: IdsV1;
+  hasVideo: boolean;
+}
+
+type Mode = 'coach' | 'detail';
+type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
+export function PlayerClient({ clipId }: { clipId: string }) {
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const base = `/api/library/${encodeURIComponent(clipId)}`;
+    (async () => {
+      try {
+        const res = await fetch(`${base}/analysis`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(res.status === 404 ? '분석 결과를 찾을 수 없습니다.' : `불러오기 실패 (${res.status})`);
+        const analysis = parseAnalysisV3(await res.json());
+        const videoRes = res.headers.get('x-kc-has-video') === '1';
+        const idsRes: unknown = await fetch(`${base}/ids`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : emptyIds())).catch(() => emptyIds());
+        let ids: IdsV1;
+        try {
+          ids = parseIdsV1(idsRes);
+        } catch {
+          ids = emptyIds();
+        }
+        if (!cancelled) setLoaded({ model: buildModel(analysis), ids, hasVideo: videoRes });
+      } catch (e) {
+        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [clipId]);
+
+  if (error) {
+    return (
+      <div className="mx-auto grid max-w-md place-items-center gap-4 px-6 py-32 text-center">
+        <div className="text-[18px] font-bold">영상을 열 수 없습니다</div>
+        <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-muted">{error}</p>
+        <Link href="/" className="btn">라이브러리로 돌아가기</Link>
+      </div>
+    );
+  }
+  if (!loaded) {
+    return (
+      <div className="grid h-[calc(100dvh-52px)] place-items-center">
+        <div className="flex items-center gap-3 text-[13px] text-muted">
+          <span className="size-4 animate-spin rounded-full border-2 border-line2 border-t-accent" />
+          분석 결과를 불러오는 중…
+        </div>
+      </div>
+    );
+  }
+  return <Player key={clipId} clipId={clipId} initial={loaded} />;
+}
+
+function isTyping(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+}
+
+function Player({ clipId, initial }: { clipId: string; initial: Loaded }) {
+  const { model } = initial;
+  const a = model.analysis;
+  const duration = a.source.duration;
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const stageWrapRef = useRef<HTMLDivElement>(null);
+
+  const [hasVideo, setHasVideo] = useState(initial.hasVideo);
+  const [ids, setIds] = useState<IdsV1>(initial.ids);
+  const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [mode, setMode] = useState<Mode>('detail');
+  const [toggles, setToggles] = useState<ToggleState>({ skeleton: true, labels: true, fx: true, memberColor: false, slow: false, loop: false, metronome: false, editor: false });
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [drawerId, setDrawerId] = useState<string | null>(null);
+  const [sortByScore, setSortByScore] = useState(false);
+  const [pick, setPick] = useState<PickInfo | null>(null);
+  const [resultDismissed, setResultDismissed] = useState(false);
+  const [loopBar, setLoopBar] = useState<number | null>(null);
+
+  const transportCore = useTransport({ videoRef, hasVideo, duration, loop: null });
+  // The loop range depends on the current bar; keep it fresh via a second hook parameter.
+  const { timeRef, time, playing, rate, ended, play, pause, toggle, seek, setRate } = transportCore;
+
+  // Deep links for QA / sharing: ?t=12.4&mode=coach&open=m2&focus=m2&editor=1
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const t = Number(q.get('t'));
+    if (q.get('t') !== null && Number.isFinite(t)) seek(t);
+    if (q.get('mode') === 'coach') setMode('coach');
+    const open = q.get('open');
+    if (open && model.memberById.has(open)) setDrawerId(open);
+    const focus = q.get('focus');
+    if (focus && model.memberById.has(focus)) setFocusId(focus);
+    if (q.get('editor') === '1') setToggles((p) => ({ ...p, editor: true }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Loop: lock onto the bar that is current when looping is switched on.
+  const loopRange = useMemo(() => {
+    if (!toggles.loop || loopBar === null) return null;
+    const r = barRange(model, loopBar);
+    return r ? { start: r.t0, end: r.t1 } : null;
+  }, [toggles.loop, loopBar, model]);
+  const loopRangeRef = useRef(loopRange);
+  loopRangeRef.current = loopRange;
+  useEffect(() => {
+    if (!loopRange || !playing) return;
+    const id = window.setInterval(() => {
+      const r = loopRangeRef.current;
+      if (r && timeRef.current >= r.end) seek(r.start);
+    }, 30);
+    return () => window.clearInterval(id);
+  }, [loopRange, playing, seek, timeRef]);
+
+  useMetronome({ enabled: toggles.metronome, playing, rate, beats: a.audio.beats, downbeats: a.audio.downbeats, timeRef });
+
+  const wi = windowAt(model, time);
+  const nameOf = useCallback(
+    (id: string) => {
+      const m = model.memberById.get(id);
+      return m ? memberName(m, ids) : id;
+    },
+    [model, ids],
+  );
+  const hud = useMemo(() => computeHud(model, time, wi, nameOf), [model, time, wi, nameOf]);
+  const scene = useMemo(() => buildScene(model, ids, time), [model, ids, time]);
+
+  const tallies = useMemo(() => {
+    const t = { PERFECT: 0, GREAT: 0, GOOD: 0, MISS: 0 };
+    for (let i = 0; i <= wi && i < model.windows.length; i++) {
+      const g = model.windows[i].team.grade;
+      if (g) t[g]++;
+    }
+    return t;
+  }, [model, wi]);
+
+  const teamPoints = useMemo(
+    () =>
+      teamPracticePoints(model, 3).map((p) => {
+        const w = model.windows.find((x) => x.t0 === p.t);
+        const mj = w && p.memberId ? w.members[p.memberId] : null;
+        return { ...p, detail: mj ? describeIssue(model, mj) : undefined };
+      }),
+    [model],
+  );
+  const focusPoints = useMemo(
+    () => (focusId ? worstMoments(model, focusId, 3).map((c) => ({ t: c.t, bar: c.bar, count: c.count, total: c.total, memberId: focusId, detail: c.detail })) : null),
+    [model, focusId],
+  );
+
+  const toggleFlag = useCallback(
+    <K extends keyof ToggleState>(key: K) => {
+      setToggles((prev) => ({ ...prev, [key]: !prev[key] }));
+      if (key === 'slow') setRate(toggles.slow ? 1 : 0.5);
+      if (key === 'loop' && !toggles.loop) {
+        const c = model.analysis.audio.counts;
+        const idx = c.findLastIndex((x) => x.t <= timeRef.current + 0.01);
+        setLoopBar(idx >= 0 ? c[idx].bar : (c[0]?.bar ?? 0));
+      }
+      if (key === 'editor') setPick(null);
+    },
+    [model, setRate, timeRef, toggles.loop, toggles.slow],
+  );
+
+  // Keep the loop on the bar the playhead is in only when the user hops bars manually.
+  const seekAndRelock = useCallback(
+    (t: number) => {
+      seek(t);
+      if (toggles.loop) {
+        const c = model.analysis.audio.counts;
+        const idx = c.findLastIndex((x) => x.t <= t + 0.01);
+        if (idx >= 0) setLoopBar(c[idx].bar);
+      }
+    },
+    [model, seek, toggles.loop],
+  );
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === ' ' || e.code === 'Space') {
+        e.preventDefault();
+        toggle();
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const t = neighbourCountTime(model, timeRef.current, e.key === 'ArrowRight' ? 1 : -1);
+        if (t !== null) {
+          pause();
+          seekAndRelock(t);
+        }
+      } else if (e.key === ',' || e.key === '.') {
+        e.preventDefault();
+        pause();
+        seek(timeRef.current + (e.key === '.' ? 1 : -1) / a.source.analysisFps);
+      } else if (e.key === 'Escape') {
+        setPick(null);
+        setDrawerId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [a.source.analysisFps, model, pause, seek, seekAndRelock, timeRef, toggle]);
+
+  // ID persistence
+  const saveTimer = useRef<number | null>(null);
+  const commitIds = useCallback(
+    (next: IdsV1) => {
+      setIds(next);
+      setSaveState('saving');
+      if (saveTimer.current) window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(async () => {
+        try {
+          const res = await fetch(`/api/library/${encodeURIComponent(clipId)}/ids`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
+          setSaveState(res.ok ? 'saved' : 'error');
+        } catch {
+          setSaveState('error');
+        }
+      }, 350);
+    },
+    [clipId],
+  );
+  const needsReanalysis = ids.merge.length + ids.split.length + ids.exclude.length > 0;
+
+  const bounds = (() => {
+    const r = stageWrapRef.current?.getBoundingClientRect();
+    return { w: r?.width ?? 800, h: r?.height ?? 500 };
+  })();
+
+  const coach = mode === 'coach';
+  const showResult = ended && !playing && !resultDismissed;
+  useEffect(() => {
+    if (playing) setResultDismissed(false);
+  }, [playing]);
+
+  const title = a.source.title ?? clipId;
+  const flags = useMemo(
+    () => ({ skeleton: toggles.skeleton, labels: toggles.labels, fx: toggles.fx, colorMode: toggles.memberColor ? ('member' as const) : ('grade' as const), focusId, editor: toggles.editor, selectedId: pick?.person.id ?? null }),
+    [toggles, focusId, pick],
+  );
+
+  return (
+    <div className={`relative mx-auto grid h-[calc(100dvh-52px)] max-w-[1920px] gap-4 ${coach ? "grid-cols-[minmax(0,1fr)_minmax(420px,480px)]" : "grid-cols-[minmax(0,1fr)_minmax(380px,420px)]"} overflow-hidden p-4`}>
+      {/* Left: header + stage + transport + timeline */}
+      <div className="flex min-h-0 min-w-0 flex-col gap-3">
+        <div className="flex items-center justify-between gap-4 px-1">
+          <div className="flex min-w-0 items-center gap-3">
+            <Link href="/" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-fg" aria-label="라이브러리">←</Link>
+            <div className="min-w-0">
+              <h1 className="truncate text-[17px] font-extrabold tracking-tight">{title}</h1>
+              <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
+                <span>{a.audio.bpm.toFixed(1)} BPM</span>
+                <span className="text-faint">·</span>
+                <span>{a.members.length}명</span>
+                <span className="text-faint">·</span>
+                <span>{formatTime(duration, 0)}</span>
+                {!hasVideo && (
+                  <>
+                    <span className="text-faint">·</span>
+                    <span className="text-[#F5C84B]">영상 없음 · 합성 무대</span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <ComparePill hud={hud} />
+            <InfoPopover model={model} />
+            <div className="flex rounded-full border border-line bg-white/3 p-0.5" role="group" aria-label="화면 모드">
+              {(['coach', 'detail'] as const).map((m) => (
+                <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m} className={`h-6 rounded-full px-3 text-[12px] font-bold transition-colors ${mode === m ? 'bg-fg text-bg' : 'text-muted hover:text-fg'}`}>
+                  {m === 'coach' ? '코치 모드' : '상세 모드'}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div ref={stageWrapRef} className="panel relative min-h-[240px] flex-1 overflow-hidden !rounded-2xl">
+          <Stage
+            model={model}
+            ids={ids}
+            timeRef={timeRef}
+            videoRef={videoRef}
+            videoSrc={hasVideo ? `/api/library/${encodeURIComponent(clipId)}/video` : null}
+            flags={flags}
+            onPick={setPick}
+            onVideoError={() => setHasVideo(false)}
+            onTogglePlay={toggle}
+          >
+            {toggles.editor && (
+              <div data-stage-ui className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-xl border border-accent/40 bg-bg/80 px-3 py-2 text-[12.5px] font-semibold text-[#d6d9ff] backdrop-blur">
+                사람 지정 모드 · 영상 속 사람을 눌러 멤버를 연결하거나 제외하세요
+              </div>
+            )}
+            {(needsReanalysis || toggles.editor) && saveState !== 'idle' && (
+              <div data-stage-ui className="absolute bottom-3 left-3 z-10 max-w-[70%] rounded-xl border border-line2 bg-bg/85 px-3 py-2 text-[12px] leading-snug text-muted backdrop-blur">
+                {saveState === 'saving' ? '저장 중…' : saveState === 'error' ? '저장하지 못했습니다' : '저장됨'}
+                {needsReanalysis && <span className="ml-2 font-semibold text-[#F5C84B]">재분석 필요 · 분석 CLI를 같은 영상으로 다시 실행하면 점수에 반영됩니다</span>}
+              </div>
+            )}
+            {pick && toggles.editor && (
+              <IdEditor
+                model={model}
+                ids={ids}
+                person={pick.person}
+                x={pick.x}
+                y={pick.y}
+                bounds={bounds}
+                onClose={() => setPick(null)}
+                onMerge={(raw, to) => {
+                  commitIds(withMerge(ids, raw, to));
+                  setPick(null);
+                }}
+                onRename={(id, name) => commitIds(withRename(ids, id, name))}
+                onExclude={(raw, ex) => {
+                  commitIds(withExclude(ids, raw, ex));
+                  setPick(null);
+                }}
+                onSplit={(id) => {
+                  commitIds(withSplit(ids, id, timeRef.current, nextMemberId([...model.members.map((m) => m.id), ...ids.split.map((s) => s.newId)])));
+                  setPick(null);
+                }}
+              />
+            )}
+            {showResult && (
+              <ResultCard
+                model={model}
+                ids={ids}
+                onClose={() => setResultDismissed(true)}
+                onReplay={() => {
+                  setResultDismissed(true);
+                  seek(0);
+                  play();
+                }}
+                onBest={
+                  model.bestBar !== null
+                    ? () => {
+                        const r = barRange(model, model.bestBar as number);
+                        setResultDismissed(true);
+                        if (r) {
+                          seek(r.t0);
+                          play();
+                        }
+                      }
+                    : null
+                }
+              />
+            )}
+          </Stage>
+        </div>
+
+        <Transport
+          playing={playing}
+          time={time}
+          duration={duration}
+          count={hud.count}
+          toggles={toggles}
+          onToggle={toggleFlag}
+          onPlay={toggle}
+          coach={coach}
+        />
+
+        <div className="panel !rounded-2xl px-4 pb-3 pt-3">
+          <div className="mb-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 text-[12px]">
+              <span className="font-bold text-fg">타임라인</span>
+              <span className="text-faint">반박자마다 한 칸 · 높이 = 점수 · 색 = 판정</span>
+            </div>
+            <div className="flex items-center gap-3 text-[12px] font-bold">
+              {(['PERFECT', 'GREAT', 'GOOD', 'MISS'] as const).map((g) => (
+                <span key={g} className="flex items-center gap-1.5" style={{ color: GRADE_COLORS[g] }}>
+                  <span className="size-2 rounded-[3px]" style={{ background: GRADE_COLORS[g] }} />
+                  <span className="tabular-nums">{tallies[g]}</span>
+                  <span className="hidden font-semibold opacity-60 2xl:inline">{g}</span>
+                </span>
+              ))}
+              <KeyHints />
+            </div>
+          </div>
+          <Timeline model={model} timeRef={timeRef} duration={duration} onSeek={seekAndRelock} />
+        </div>
+      </div>
+
+      {/* Right: HUD */}
+      <aside className="-mr-1 flex min-h-0 flex-col gap-3 overflow-y-auto pr-1 [&>*]:shrink-0">
+        <TeamCard hud={hud} coach={coach} />
+
+        <section className="panel p-3.5">
+          <div className="flex items-center justify-between">
+            <div className="text-[12.5px] font-bold">지금 안무</div>
+            {hud.section && <div className="text-[11.5px] font-semibold text-muted">{hud.section.index + 1} / {hud.section.count} 구간</div>}
+          </div>
+          <div className="mt-2 flex items-center gap-3">
+            <div className="text-[20px] font-extrabold tracking-tight">{hud.section?.label ?? '구간 정보 없음'}</div>
+            {hud.section && (
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/8">
+                <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${hud.section.progress * 100}%` }} />
+              </div>
+            )}
+          </div>
+          <div className="mt-2.5 flex items-center gap-2 rounded-lg bg-white/4 px-3 py-2 text-[12.5px]">
+            <span className="font-bold text-accent">다음 ▶</span>
+            <span className="text-muted">{hud.next ? `${hud.next.label} · ${Math.max(1, Math.round(hud.next.inSec))}초 후` : '이 패턴이 끝까지 이어집니다'}</span>
+          </div>
+        </section>
+
+        <PracticePoints model={model} ids={ids} points={focusPoints ?? teamPoints} onSeek={seekAndRelock} big={coach} />
+
+        {!coach && (
+          <>
+            <MetricCards hud={hud} model={model} people={scene.people} />
+            <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} />
+            <MemberList model={model} ids={ids} wi={wi} sortByScore={sortByScore} onSortChange={setSortByScore} focusId={focusId} onFocus={setFocusId} onOpen={setDrawerId} />
+          </>
+        )}
+        {coach && <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} />}
+
+      </aside>
+
+      {drawerId && (
+          <MemberDrawer
+            model={model}
+            ids={ids}
+            memberId={drawerId}
+            time={time}
+            focusId={focusId}
+            onFocus={setFocusId}
+            onSeek={seekAndRelock}
+            onClose={() => setDrawerId(null)}
+          />
+      )}
+    </div>
+  );
+}
