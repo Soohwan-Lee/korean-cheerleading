@@ -109,7 +109,7 @@ export function routineToReferenceAnalysis(
     const inTransition = bar > 0 && countInBar <= spec.transitionCounts;
     const blank = (): MemberJudgement => ({
       arm: null, leg: null, timing: null, total: null, grade: null, limbs: {},
-      armErrDeg: null, legErrDeg: null, timingErrSec: null, abstain: "role-exempt",
+      armErrDeg: null, legErrDeg: null, timingErrSec: null, abstain: null,
     });
     for (const [half, [a, b]] of [[start, mid], [mid, end]].entries()) {
       windows.push({

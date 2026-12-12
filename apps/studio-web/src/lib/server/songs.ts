@@ -2,6 +2,9 @@ import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import type { AnalysisAudio } from '@kc/shared-domain';
 import { mediaRoot } from './media';
+import { isValidSongId, parseBeats, slugify } from './songs-core';
+
+export { isValidSongId, parseBeats, slugify };
 
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.flac', '.aac']);
 const MAX_UPLOAD_BYTES = 80 * 1024 * 1024;
@@ -19,18 +22,6 @@ export interface SongEntry {
 export const audioDir = () => path.join(mediaRoot(), 'audio');
 export const songsDir = () => path.join(mediaRoot(), 'songs');
 
-/** File stem -> URL-safe id (keeps Hangul so Korean file names stay readable). */
-export function slugify(stem: string): string {
-  const slug = stem
-    .normalize('NFC')
-    .toLowerCase()
-    .replace(/[^a-z0-9\u3131-\u318e\uac00-\ud7a3]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return slug || 'song';
-}
-
-export const isValidSongId = (id: string) => /^[a-z0-9\u3131-\u318e\uac00-\ud7a3-]{1,80}$/.test(id) && !id.includes('..');
-
 export const beatsPath = (songId: string) => path.join(songsDir(), songId, 'beats.json');
 
 function shellQuote(value: string): string {
@@ -39,7 +30,7 @@ function shellQuote(value: string): string {
 
 /** `kc-analyze audio` command for this song; paths are shown as they are on this machine. */
 export function beatsCommand(songId: string, file: string): string {
-  return `cd services/analyzer && uv run kc-analyze audio ${shellQuote(file)} --out ${shellQuote(beatsPath(songId))}`;
+  return `cd services/analyzer; uv run kc-analyze audio ${shellQuote(file)} --out ${shellQuote(beatsPath(songId))}`;
 }
 
 async function readTitle(songId: string, fallback: string): Promise<string> {
@@ -94,37 +85,6 @@ export async function findSong(songId: string): Promise<SongEntry | null> {
 }
 
 export const songFilePath = (song: SongEntry) => path.join(audioDir(), song.file);
-
-/** Checks the fields the generator needs; the file comes from `kc-analyze audio` (same fields as `kc-analysis-v3.audio`). */
-export function parseBeats(value: unknown): AnalysisAudio {
-  const o = value as Record<string, unknown> | null;
-  if (!o || typeof o !== 'object') throw new TypeError('beats.json must be an object');
-  const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-  if (!finite(o.bpm) || o.bpm <= 0) throw new TypeError('beats.json: bpm must be a positive number');
-  if (!Array.isArray(o.beats) || !o.beats.every(finite)) throw new TypeError('beats.json: beats must be numbers');
-  if (!Array.isArray(o.counts) || o.counts.length === 0) throw new TypeError('beats.json: counts is empty');
-  const counts = o.counts.map((c, i) => {
-    const e = c as Record<string, unknown>;
-    if (!e || !finite(e.t) || !Number.isInteger(e.bar) || !Number.isInteger(e.count) || (e.count as number) < 1 || (e.count as number) > 8) {
-      throw new TypeError(`beats.json: counts[${i}] is invalid`);
-    }
-    return { t: e.t, bar: e.bar as number, count: e.count as number };
-  });
-  const sections = Array.isArray(o.sections)
-    ? o.sections.flatMap((s) => {
-        const e = s as Record<string, unknown>;
-        return finite(e?.start) && finite(e?.end) && typeof e?.label === 'string' ? [{ start: e.start, end: e.end, label: e.label }] : [];
-      })
-    : undefined;
-  return {
-    bpm: o.bpm,
-    beats: o.beats as number[],
-    downbeats: Array.isArray(o.downbeats) ? (o.downbeats as unknown[]).filter(finite) : [],
-    countOffset: finite(o.countOffset) ? o.countOffset : 0,
-    counts,
-    ...(sections ? { sections } : {}),
-  };
-}
 
 export async function readBeats(songId: string): Promise<AnalysisAudio | null> {
   if (!isValidSongId(songId)) return null;

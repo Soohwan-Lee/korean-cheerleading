@@ -96,10 +96,10 @@ export function classifyBlocks(energy: readonly number[]): BlockLabel[] {
   const smooth = energy.map((e, i) => {
     const prev = energy[Math.max(0, i - 1)];
     const next = energy[Math.min(n - 1, i + 1)];
-    return (prev + 2 * e + next) / 4;
+    return (prev + 4 * e + next) / 6;
   });
   const sorted = [...smooth].sort((a, b) => a - b);
-  const high = quantile(sorted, 0.6);
+  const high = quantile(sorted, 0.55);
 
   const isHigh = smooth.map((e) => e >= high && e > 0.05);
   // Drop single-block spikes: a chorus has to last at least two blocks.
