@@ -38,6 +38,7 @@ def build_frames(identity_frames, times, floors: dict | None) -> list[dict]:
                 "box": [round(float(b), 4) for b in p.box],
                 "floor": fl,
                 "occluded": bool(p.occluded),
+                **({"idConfidence": round(float(p.id_conf), 2)} if p.id_conf < 0.995 else {}),
             })
         people.sort(key=lambda d: d["id"])
         out.append({"t": round(float(times[i]), 3), "people": people})

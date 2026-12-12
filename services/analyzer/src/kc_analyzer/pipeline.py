@@ -194,6 +194,7 @@ def finish(p: Params, clip: Path, meta: dict, raw: dict, t_all: float) -> dict:
     opts = Options(exempt=tuple(m for m in ov.get("roleExempt", []) or [] if m in member_ids),
                    include=tuple(m for m in ov.get("roleInclude", []) or [] if m in member_ids))
     res = run_analyze(series, beats, audio_block["counts"], beat_source, floors, floor["method"] if floor else None, audio_block["bpm"], options=opts)
+    res["events"]["idUncertain"] = idn.info["uncertain"]
     log(f"[analyze] windows={len(res['windows'])} stats={res['_stats']} total={res['summary']['total']}")
 
     frames = writer.build_frames(idn.frames, times, floors)

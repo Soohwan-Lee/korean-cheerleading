@@ -45,6 +45,8 @@ MIN_VALID_SAMPLES = 2
 
 
 # ------------------------------------------------------------------ helpers
+ID_TAG_FRAC = 0.25
+ID_MIN_CONF = 0.5  # below this a member's identity in a window is in doubt: no timing / formation credit or blame
 ROLE_MIN_WINDOWS = 40
 ROLE_FRAC = 0.25      # share of judged windows with a worst arm error above ROLE_ERR_DEG ...
 ROLE_ERR_DEG = 60.0
@@ -333,16 +335,25 @@ def _analyze_once(
         idx = np.searchsorted(T, ts).clip(0, len(T) - 1)
         present = []
         occl: dict[str, bool] = {}
+        idc: dict[str, float] = {}  # identity confidence of each present member in this window (identity.py)
         for m in ids:
             ok = (series.kp[m][idx][:, :, 2] > CONF).sum(axis=1) >= 6
             if ok.mean() >= 0.5:
                 present.append(m)
                 occl[m] = bool(series.occluded[m][idx].mean() > 0.5)
+                ic = series.idconf.get(m)
+                if ic is not None and np.isfinite(ic[idx]).any():
+                    idc[m] = float(np.nanmean(ic[idx]))
 
         stagger = next((sg for sg in staggers if sg["t0"] <= tmid <= sg["t1"]), None)
         trans = next((tr for tr in transitions if tr["t0"] <= tmid <= tr["t1"]), None)
 
         members_out: dict[str, dict] = {}
+
+        def attach_idc(mo_all: dict[str, dict]) -> None:
+            for m_, mo_ in mo_all.items():
+                if m_ in idc:
+                    mo_["idConfidence"] = _round(idc[m_], 2)
 
         def empty_member(abstain=None):
             return {"arm": None, "leg": None, "timing": None, "total": None, "grade": None, "limbs": {},
@@ -362,6 +373,7 @@ def _analyze_once(
             win.update(team={"arm": None, "leg": None, "timing": None, "formation": _round(f), "total": _round(f),
                              "grade": grade_of_total(f)},
                        members=members_out, pattern="transition", tags=["route-only"])
+            attach_idc(members_out)
             windows.append(win)
             continue
 
@@ -443,6 +455,7 @@ def _analyze_once(
                 members_out.setdefault(m, empty_member("low-conf"))
             win.update(team={"arm": None, "leg": None, "timing": None, "formation": None, "total": None, "grade": None},
                        members=members_out, pattern=None, tags=["excluded", reason])
+            attach_idc(members_out)
             windows.append(win)
             continue
 
@@ -479,6 +492,8 @@ def _analyze_once(
                 continue
             if not timing_gradable:
                 continue  # motion-derived grid (circular) or no significant beat lock: do not grade timing
+            if idc.get(m, 1.0) < ID_MIN_CONF:
+                continue  # a stop attributed to a member whose identity is in doubt here would be charged to the wrong person
             pts = [points_of(grade_of(s["err"], "timing")) for s in lst]
             mo["timing"] = _round(np.mean(pts))
             mo["timingErrSec"] = _round(float(np.median([s["err"] for s in lst])), 3)
@@ -504,14 +519,19 @@ def _analyze_once(
             fi = idx
             pos = {}
             for m in comparable:
+                if idc.get(m, 1.0) < ID_MIN_CONF:
+                    continue  # formation is about WHO stands WHERE: leave out members whose identity is in doubt
                 p = floors[m][fi]
                 if np.isfinite(p).all(axis=1).any():
                     pos[m] = np.nanmedian(p[np.isfinite(p).all(axis=1)], axis=0)
             formation, _ = formation_score(pos)
         total = mean_or_none([arm, leg, timing, formation])
+        if idc and sum(v < ID_MIN_CONF for v in idc.values()) >= max(1.0, ID_TAG_FRAC * len(idc)):
+            tags.append("id-uncertain")  # a quarter of the people on stage may be mislabelled here; see members[*].idConfidence
         win.update(team={"arm": _round(arm), "leg": _round(leg), "timing": _round(timing),
                          "formation": _round(formation), "total": _round(total), "grade": grade_of_total(total)},
                    members=members_out, pattern=pattern, tags=tags)
+        attach_idc(members_out)
         windows.append(win)
 
     # ---- events output

@@ -3,7 +3,7 @@ motion-derived beats (fallback when the video has no audio)."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -21,6 +21,7 @@ class Series:
     H: int
     kp: dict[str, np.ndarray]
     occluded: dict[str, np.ndarray]
+    idconf: dict[str, np.ndarray] = field(default_factory=dict)  # (n,) identity confidence 0-1 (NaN when absent)
 
     @property
     def ids(self) -> list[str]:
@@ -34,13 +35,15 @@ def build_series(frames, times: list[float], member_ids: list[str], fps: float, 
     n = len(frames)
     kp = {m: np.full((n, 17, 3), np.nan) for m in member_ids}
     occ = {m: np.zeros(n, dtype=bool) for m in member_ids}
+    idc = {m: np.full(n, np.nan) for m in member_ids}
     scale = np.array([W, H, 1.0])
     for i, fr in enumerate(frames):
         for pid, p in fr.items():
             if pid in kp:
                 kp[pid][i] = p.kp * scale
                 occ[pid][i] = p.occluded
-    return Series(T=np.asarray(times, dtype=float), fps=fps, W=W, H=H, kp=kp, occluded=occ)
+                idc[pid][i] = getattr(p, "id_conf", 1.0)
+    return Series(T=np.asarray(times, dtype=float), fps=fps, W=W, H=H, kp=kp, occluded=occ, idconf=idc)
 
 
 def torso_len(kp: np.ndarray) -> float:

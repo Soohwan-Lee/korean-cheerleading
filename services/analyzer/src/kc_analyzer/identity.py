@@ -23,6 +23,11 @@ from .config import (L_ANK, L_ELB, L_HIP, L_KNE, L_SHO, L_WRI, R_ANK, R_ELB, R_H
 INF = 1e9
 COST_ACCEPT = 2.2
 COST_FILL = 6.0  # second pass: a long leftover may take a slot that is empty during its whole interval
+GAP_CAP_SEC = 4.0
+OVERLAP_SEC = 0.5  # one person may be split in two tracklets that overlap briefly (re-detected under a new id)
+ORDER_MAX_GAP_SEC = 3.0  # left-to-right prior only means something shortly after the slot was last seen
+SEED_MIN_SEC = 2.0
+ANCHOR_SEC = 3.0  # tracklets at least this long are placed before short fragments
 
 
 # ------------------------------------------------------------------ data
@@ -268,7 +273,10 @@ def pair_cost(a: Trk, b: Trk, fps: float, sig_a: np.ndarray, sig_b: np.ndarray, 
     both = np.isfinite(sig_a) & np.isfinite(sig_b)
     shape = float(np.linalg.norm(sig_a[both] - sig_b[both]) / np.sqrt(both.sum())) / 0.18 if both.sum() >= 2 else 0.0
     colour = bhattacharyya(hist_a, hist_b) / 0.6
-    return pos + 0.5 * size + 0.4 * shape + 0.5 * colour + 0.25 * max(gap, 0.0)
+    # the gap term is capped: a member who left the frame for 20 s is not 5x less likely the same person
+    # than one gone for 4 s (that made post-formation-change re-entries unassignable); position evidence
+    # already fades with the gap (pos denominator)
+    return pos + 0.5 * size + 0.4 * shape + 0.5 * colour + 0.25 * float(np.clip(gap, 0.0, GAP_CAP_SEC))
 
 
 def _is_dup_frame(ka: np.ndarray, ba: np.ndarray, kb: np.ndarray, bb: np.ndarray) -> bool:
@@ -339,6 +347,20 @@ def _box_iou(a: np.ndarray, b: np.ndarray) -> float:
     return inter / ua if ua > 0 else 0.0
 
 
+def _brief_overlap_ok(t: Trk, b: Trk, fps: float) -> bool:
+    """`t` and `b` share a few frames (<= OVERLAP_SEC) and sit on top of each other there: the tracker
+    re-detected one person under a new id, so they may be chained in one slot."""
+    common = np.intersect1d(t.f, b.f)
+    if len(common) == 0:
+        return True
+    if len(common) > max(int(OVERLAP_SEC * fps), 2):
+        return False
+    ia, ib = np.searchsorted(t.f, common), np.searchsorted(b.f, common)
+    d = np.linalg.norm(t.pos[ia] - b.pos[ib], axis=1)
+    h = max(float(np.median(np.concatenate([t.h[ia], b.h[ib]]))), 1.0)
+    return bool(np.median(d) < 0.6 * h)
+
+
 def slot_cost(slot: Slot, b: Trk, fps: float, sigs: dict, hists: dict) -> float:
     """Cost of putting `b` in `slot` (INF if it would overlap an existing tracklet)."""
     tol = 2
@@ -348,9 +370,14 @@ def slot_cost(slot: Slot, b: Trk, fps: float, sigs: dict, hists: dict) -> float:
             if is_duplicate_overlap(t, b):
                 dup_penalty += 0.2
                 continue
+            # brief hand-over overlap: the earlier one must end inside the later one's first frames
+            first, second = (t, b) if t.f0 <= b.f0 else (b, t)
+            if second.f1 > first.f1 and _brief_overlap_ok(first, second, fps):
+                dup_penalty += 0.3
+                continue
             return INF
-    prev = [t for t in slot.trks if t.f1 <= b.f0 + tol and not is_duplicate_overlap(t, b)]
-    nxt = [t for t in slot.trks if t.f0 >= b.f1 - tol and not is_duplicate_overlap(t, b)]
+    prev = [t for t in slot.trks if t.f1 <= b.f0 + max(tol, int(OVERLAP_SEC * fps)) and not is_duplicate_overlap(t, b) and t.f0 < b.f0]
+    nxt = [t for t in slot.trks if t.f0 >= b.f1 - max(tol, int(OVERLAP_SEC * fps)) and not is_duplicate_overlap(t, b) and t.f1 > b.f1]
     costs = []
     if prev:
         a = max(prev, key=lambda t: t.f1)
@@ -363,8 +390,15 @@ def slot_cost(slot: Slot, b: Trk, fps: float, sigs: dict, hists: dict) -> float:
     return float(max(costs)) + dup_penalty
 
 
-def _order_penalty(slots: list[Slot], s_idx: int, b: Trk, order: list[int]) -> float:
-    """Soft left-to-right prior: penalty when `b` would sit on the wrong side of a co-present slot."""
+def _order_penalty(slots: list[Slot], s_idx: int, b: Trk, order: list[int], fps: float) -> float:
+    """Soft left-to-right prior: penalty when `b` would sit on the wrong side of a co-present slot.
+
+    Only used shortly after the slot was last seen: after a formation change the seed-time left-to-right
+    order says nothing, and it used to block every re-entry (the cast stayed unlabelled for minutes).
+    """
+    prev_end = [t.f1 for t in slots[s_idx].trks if t.f1 <= b.f0 + 2]
+    if prev_end and (b.f0 - max(prev_end)) / fps > ORDER_MAX_GAP_SEC:
+        return 0.0
     pen = 0.0
     xb = float(np.median(b.pos[:, 0]))
     for j, other in enumerate(slots):
@@ -377,92 +411,182 @@ def _order_penalty(slots: list[Slot], s_idx: int, b: Trk, order: list[int]) -> f
         want = order[s_idx] - order[j]  # >0 : this slot should be right of `other`
         have = xb - xo
         if want * have < 0:
-            pen += 0.6
+            pen += 0.4
     return pen
 
 
-def seed_frame(cands: list[Trk], n: int, n_frames: int) -> tuple[int, list[Trk]]:
-    """First frame where >= n candidate tracklets coexist (else the frame with the most)."""
+def seed_frame(cands: list[Trk], n: int, n_frames: int, fps: float = 15.0) -> tuple[int, list[Trk]]:
+    """First frame where >= n candidate tracklets coexist (else the frame with the most).
+
+    Only tracklets that live >= SEED_MIN_SEC may seed a slot: a 2-second flicker that happens to coexist
+    with the cast must not become "member 1" while the real person starts a moment later.
+    """
+    min_len = int(SEED_MIN_SEC * fps)
+    pool = [t for t in cands if len(t.f) >= min_len] or list(cands)
     counts = np.zeros(n_frames, dtype=int)
-    for t in cands:
+    for t in pool:
         counts[t.f] += 1
     if n > 0 and (counts >= n).any():
         fi = int(np.argmax(counts >= n))
     else:
         fi = int(np.argmax(counts))
-    present = [t for t in cands if t.f0 <= fi <= t.f1]
+    present = [t for t in pool if t.f0 <= fi <= t.f1]
     present.sort(key=lambda t: float(t.pos[np.searchsorted(t.f, fi).clip(0, len(t.f) - 1), 0]))
     return fi, present[:n] if n > 0 else present
 
 
 def stitch(cands: list[Trk], n: int, n_frames: int, fps: float) -> tuple[list[Slot], list[Trk], int, dict]:
-    """Assign candidates to N slots. Returns (slots left->right, leftover tracklets, seed_frame, info)."""
+    """Assign candidates to N slots. Returns (slots left->right, leftover tracklets, seed_frame, info).
+
+    Anchors first: tracklets of >= ANCHOR_SEC are placed before short fragments, so a 1-second fragment
+    can never occupy the slot a 60-second dancer needs later (that left whole dancers unlabelled after
+    formation changes). Short fragments then fill the gaps that remain. `info["joins"]` holds, per placed
+    tracklet, the cost, the margin to the next-best slot and the pass, used for `idConfidence`.
+    """
     sigs = {t.id: shape_signature(t) for t in cands}
     hists = {t.id: mean_hist(t) for t in cands}
-    fi, seeds = seed_frame(cands, n, n_frames)
+    fi, seeds = seed_frame(cands, n, n_frames, fps)
     slots = [Slot([t]) for t in seeds]
     order = list(range(len(slots)))  # slot x-order at the seed frame
     seeded = {t.id for t in seeds}
     rest = [t for t in cands if t.id not in seeded]
-    rest.sort(key=lambda t: t.f0)
+    min_anchor = int(ANCHOR_SEC * fps)
+    anchors = sorted([t for t in rest if len(t.f) >= min_anchor], key=lambda t: t.f0)
+    shorts = sorted([t for t in rest if len(t.f) < min_anchor], key=lambda t: t.f0)
     leftover: list[Trk] = []
     log: list[dict] = []
-    i = 0
-    while i < len(rest):
-        j = i
-        while j + 1 < len(rest) and rest[j + 1].f0 - rest[i].f0 <= 2:
-            j += 1
-        batch = rest[i : j + 1]
-        i = j + 1
-        if not slots:
-            slots.append(Slot([batch[0]]))
-            order.append(len(order))
-            batch = batch[1:]
-            if not batch:
-                continue
-        cost = np.full((len(batch), len(slots)), INF)
-        for bi, b in enumerate(batch):
-            for si, s in enumerate(slots):
-                c = slot_cost(s, b, fps, sigs, hists)
-                if c < INF:
-                    c += _order_penalty(slots, si, b, order)
-                cost[bi, si] = c
-        rows, cols = linear_sum_assignment(cost)
-        assigned = set()
-        for r, c in zip(rows, cols):
-            if cost[r, c] <= COST_ACCEPT:
-                slots[c].trks.append(batch[r])
-                assigned.add(r)
-                log.append({"tracklet": batch[r].id, "slot": int(c), "cost": round(float(cost[r, c]), 2)})
-        for bi, b in enumerate(batch):
-            if bi in assigned:
-                continue
-            if n > 0 and len(slots) < n:
-                slots.append(Slot([b]))
-                order.append(len(order))
-            else:
-                leftover.append(b)
-    # second pass: slots that are empty while a leftover tracklet is on stage = that member is missing
-    # there (formation change / long dropout), so accept a looser continuity cost. Longest first.
-    leftover.sort(key=lambda t: -len(t.f))
-    still: list[Trk] = []
-    for b in leftover:
-        if len(b.f) < max(int(1.0 * fps), 5):
-            still.append(b)
-            continue
-        best, best_c = None, COST_FILL
-        for si, sl in enumerate(slots):
-            c = slot_cost(sl, b, fps, sigs, hists)
+    joins: dict[str, dict] = {t.id: {"slot": i, "cost": 0.0, "margin": 1.0, "pass": "seed"} for i, t in enumerate(seeds)}
+
+    def costs_for(b: Trk) -> np.ndarray:
+        row = np.full(len(slots), INF)
+        for si, s in enumerate(slots):
+            c = slot_cost(s, b, fps, sigs, hists)
             if c < INF:
-                c += _order_penalty(slots, si, b, order)
-            if c < best_c:
-                best, best_c = si, c
-        if best is None:
-            still.append(b)
-        else:
-            slots[best].trks.append(b)
-            log.append({"tracklet": b.id, "slot": int(best), "cost": round(float(best_c), 2), "pass": 2})
-    return slots, still, fi, {"assignments": log, "seedTracklets": [t.id for t in seeds]}
+                c += _order_penalty(slots, si, b, order, fps)
+            row[si] = c
+        return row
+
+    def place(b: Trk, si: int, cost: float, row: np.ndarray, how: str) -> None:
+        prev_end = [t.f1 for t in slots[si].trks if t.f1 <= b.f0 + 2]
+        gap = (b.f0 - max(prev_end)) / fps if prev_end else None
+        slots[si].trks.append(b)
+        alt = np.delete(row, si)
+        alt = alt[alt < INF]
+        margin = float(alt.min() - cost) if len(alt) else 1.0
+        joins[b.id] = {"slot": int(si), "cost": round(float(cost), 3), "margin": round(margin, 3), "pass": how,
+                       "gap": None if gap is None else round(float(gap), 2)}
+        log.append({"tracklet": b.id, "slot": int(si), "cost": round(float(cost), 2), **({"pass": how} if how != "main" else {})})
+
+    def run(items: list[Trk], allow_new: bool, how: str) -> list[Trk]:
+        left: list[Trk] = []
+        i = 0
+        while i < len(items):
+            j = i
+            while j + 1 < len(items) and items[j + 1].f0 - items[i].f0 <= 2:
+                j += 1
+            batch = items[i : j + 1]
+            i = j + 1
+            if not slots:
+                slots.append(Slot([batch[0]]))
+                order.append(len(order))
+                joins[batch[0].id] = {"slot": 0, "cost": 0.0, "margin": 1.0, "pass": "seed"}
+                batch = batch[1:]
+                if not batch:
+                    continue
+            cost = np.vstack([costs_for(b) for b in batch])
+            rows, cols = linear_sum_assignment(cost)
+            assigned = set()
+            for r, c in zip(rows, cols):
+                if cost[r, c] <= COST_ACCEPT:
+                    place(batch[r], int(c), float(cost[r, c]), cost[r], how)
+                    assigned.add(r)
+            for bi, b in enumerate(batch):
+                if bi in assigned:
+                    continue
+                if allow_new and n > 0 and len(slots) < n:
+                    slots.append(Slot([b]))
+                    order.append(len(order))
+                    joins[b.id] = {"slot": len(slots) - 1, "cost": 0.0, "margin": 1.0, "pass": "new-slot"}
+                else:
+                    left.append(b)
+        return left
+
+    def fill(items: list[Trk], min_len: int) -> list[Trk]:
+        """A leftover may take a slot that is free during its whole interval at a looser continuity cost."""
+        items = sorted(items, key=lambda t: -len(t.f))
+        still: list[Trk] = []
+        for b in items:
+            if len(b.f) < min_len:
+                still.append(b)
+                continue
+            row = costs_for(b)
+            si = int(np.argmin(row))
+            if row[si] < COST_FILL:
+                place(b, si, float(row[si]), row, "fill")
+            else:
+                still.append(b)
+        return still
+
+    left_a = run(anchors, True, "main")
+    left_a = fill(left_a, max(int(1.0 * fps), 5))
+    left_s = run(shorts, False, "short")
+    left_s = fill(left_s, max(int(1.0 * fps), 5))
+    leftover = left_a + left_s
+    _swap_margins(slots, joins, fps, sigs, hists)
+    _competitor_margins(slots, leftover, joins, fps, sigs, hists)
+    return slots, leftover, fi, {"assignments": log, "seedTracklets": [t.id for t in seeds], "joins": joins}
+
+
+SWAP_WINDOW_SEC = 2.0
+COMPETITOR_OVERLAP_SEC = 1.0
+
+
+def _competitor_margins(slots: list[Slot], leftover: list[Trk], joins: dict[str, dict], fps: float, sigs: dict, hists: dict) -> None:
+    """A leftover tracklet that is on stage at the same time as a placed one and would have continued the same
+    slot almost as well (a foreground staff member vs the 7th dancer, a ghost track) makes the join ambiguous:
+    margin = cost(a -> competitor) - cost(a -> chosen)."""
+    for s in slots:
+        chain = sorted(s.trks, key=lambda t: t.f0)
+        for a, b in zip(chain[:-1], chain[1:]):
+            j = joins.get(b.id)
+            if j is None:
+                continue
+            cb = pair_cost(a, b, fps, sigs[a.id], sigs[b.id], hists[a.id], hists[b.id])
+            for L in leftover:
+                if L.id not in sigs or a.f1 > L.f0 + max(2, int(OVERLAP_SEC * fps)):
+                    continue
+                ov = min(b.f1, L.f1) - max(b.f0, L.f0)
+                if ov < COMPETITOR_OVERLAP_SEC * fps:
+                    continue
+                m = pair_cost(a, L, fps, sigs[a.id], sigs[L.id], hists[a.id], hists[L.id]) - cb
+                j["margin"] = round(min(j["margin"], m), 3)
+
+
+def _swap_margins(slots: list[Slot], joins: dict[str, dict], fps: float, sigs: dict, hists: dict) -> None:
+    """Pairwise ambiguity: two slots that took a new tracklet within SWAP_WINDOW_SEC of each other could have
+    exchanged them. margin = cost(swapped) - cost(chosen) (<= 0.3 means a near tie); lowers both joins' margin.
+    This is what a re-entering group (formation change, blackout) looks like: every pair is a near tie."""
+    prev: dict[str, tuple[Trk, int]] = {}
+    for si, s in enumerate(slots):
+        chain = sorted(s.trks, key=lambda t: t.f0)
+        for a, b in zip(chain[:-1], chain[1:]):
+            prev[b.id] = (a, si)
+    byid = {t.id: t for s in slots for t in s.trks}
+    ids = sorted(prev, key=lambda k: byid[k].f0)
+    tol = max(2, int(OVERLAP_SEC * fps))
+    for x, b1 in enumerate(ids):
+        for b2 in ids[x + 1 :]:
+            B1, B2 = byid[b1], byid[b2]
+            if (B2.f0 - B1.f0) / fps > SWAP_WINDOW_SEC:
+                break
+            (a1, s1), (a2, s2) = prev[b1], prev[b2]
+            if s1 == s2 or a1.f1 > B2.f0 + tol or a2.f1 > B1.f0 + tol:
+                continue
+            cur = pair_cost(a1, B1, fps, sigs[a1.id], sigs[b1], hists[a1.id], hists[b1]) + pair_cost(a2, B2, fps, sigs[a2.id], sigs[b2], hists[a2.id], hists[b2])
+            alt = pair_cost(a1, B2, fps, sigs[a1.id], sigs[b2], hists[a1.id], hists[b2]) + pair_cost(a2, B1, fps, sigs[a2.id], sigs[b1], hists[a2.id], hists[b1])
+            m = alt - cur
+            for k in (b1, b2):
+                joins[k]["margin"] = round(min(joins[k]["margin"], m), 3)
 
 
 # ------------------------------------------------------------------ labelling + overrides
@@ -474,6 +598,8 @@ class Person:
     box: np.ndarray  # (4,)
     occluded: bool = False
     interpolated: bool = False
+    id_conf: float = 1.0  # heuristic 0-1 "is this really member <id>" (stitch ambiguity, crossings); not a probability
+    id_why: str = ""
 
 
 @dataclass
@@ -483,11 +609,16 @@ class Identity:
     info: dict
 
 
-def _label_frames(n_frames: int, assignment: list[tuple[str, Trk]]) -> list[dict[str, Person]]:
+def _label_frames(n_frames: int, assignment: list[tuple[str, Trk]], tconf: dict[str, tuple[float, str]] | None = None, fps: float = 15.0) -> list[dict[str, Person]]:
     frames: list[dict[str, Person]] = [dict() for _ in range(n_frames)]
     for label, t in assignment:
+        conf, why = (tconf or {}).get(t.id, (1.0, ""))
         for r, fi in enumerate(t.f):
-            p = Person(id=label, src=t.id, kp=t.kp[r].copy(), box=t.box[r].copy())
+            # the doubt is about the hand-over (is this the same person as the slot's previous tracklet?):
+            # it holds right after the join and fades; deep inside a tracklet the label is as good as the tracker
+            tau = (int(fi) - t.f0) / fps
+            f = conf if tau < JOIN_HOLD_SEC else conf + (1.0 - conf) * min((tau - JOIN_HOLD_SEC) / JOIN_RAMP_SEC, 1.0)
+            p = Person(id=label, src=t.id, kp=t.kp[r].copy(), box=t.box[r].copy(), id_conf=f, id_why=why if f < 1.0 else "")
             cur = frames[fi].get(label)
             if cur is None or float(p.kp[:, 2].mean()) > float(cur.kp[:, 2].mean()):
                 frames[fi][label] = p
@@ -513,6 +644,7 @@ def apply_overrides(frames: list[dict[str, Person]], times: list[float], overrid
             if sp["id"] in frames[fi]:
                 p = frames[fi].pop(sp["id"])
                 p.id = sp["newId"]
+                p.id_conf, p.id_why = 1.0, ""  # the user decided
                 frames[fi][sp["newId"]] = p
     for pair in overrides.get("merge", []) or []:
         src, dst = pair[0], pair[1]
@@ -521,6 +653,7 @@ def apply_overrides(frames: list[dict[str, Person]], times: list[float], overrid
             for k in movers:
                 p = fr.pop(k)
                 p.id = dst
+                p.id_conf, p.id_why = 1.0, ""  # the user decided
                 cur = fr.get(dst)
                 if cur is None or float(p.kp[:, 2].mean()) > float(cur.kp[:, 2].mean()):
                     fr[dst] = p
@@ -568,7 +701,8 @@ def interpolate_gaps(frames: list[dict[str, Person]], max_gap: int = 3) -> int:
                     kp = pa.kp * (1 - w) + pb.kp * w
                     kp[:, 2] = np.minimum(pa.kp[:, 2], pb.kp[:, 2]) * 0.8
                     box = pa.box * (1 - w) + pb.box * w
-                    frames[a + g][pid] = Person(id=pid, src=pa.src, kp=kp, box=box, interpolated=True)
+                    frames[a + g][pid] = Person(id=pid, src=pa.src, kp=kp, box=box, interpolated=True,
+                                                id_conf=min(pa.id_conf, pb.id_conf), id_why=pa.id_why or pb.id_why)
                     filled += 1
     return filled
 
@@ -597,6 +731,98 @@ def flag_occlusion(frames: list[dict[str, Person]], iou_thr: float = 0.35, conf_
             low = float(p.kp[body, 2].mean()) < conf_thr
             over = any(_iou(p.box, q.box) >= iou_thr for j, q in enumerate(ps) if j != i)
             p.occluded = bool(low or (over and float(p.kp[body, 2].mean()) < 0.6))
+
+
+def join_confidence(j: dict) -> tuple[float, str]:
+    """Heuristic confidence that a tracklet belongs to the slot it was stitched into.
+
+    From the continuity cost (low = same place/size/shape/colour as the slot's previous tracklet) and the
+    margin to the next-best slot (a tie means the two members could be swapped). Seeds are 1 by definition.
+    Not a calibrated probability.
+    """
+    if j.get("pass") in ("seed", "new-slot"):
+        return 1.0, ""
+    c_cost = float(np.clip((3.0 - j["cost"]) / 2.2, 0.0, 1.0))
+    c_margin = float(np.clip(j["margin"] / 0.5, 0.0, 1.0))
+    conf = 0.5 * c_cost + 0.5 * c_margin
+    if conf >= 0.5:
+        return round(conf, 3), ""
+    if j["margin"] < 0.15:
+        why = "ambiguous-stitch"
+    elif (j.get("gap") or 0.0) > 8.0:
+        why = "long-gap"
+    else:
+        why = "weak-continuity"
+    return round(conf, 3), why
+
+
+CROSS_IOU = 0.3
+CROSS_CONF = 0.45
+CROSS_RAMP_SEC = 1.0
+CROSS_MIN_SEC = 1.0  # a brief overlap is not worth a flag; a sustained one (lift, huddle) is
+JOIN_HOLD_SEC = 1.0
+JOIN_RAMP_SEC = 1.0
+
+
+def apply_crossing_confidence(frames: list[dict[str, Person]], fps: float) -> None:
+    """A member whose box overlaps another person's (crossing, lift, huddle) may be swapped by the tracker:
+    confidence drops to CROSS_CONF while overlapping and recovers linearly over CROSS_RAMP_SEC after."""
+    last_cross: dict[str, int] = {}
+    ramp = max(int(CROSS_RAMP_SEC * fps), 1)
+    for fi, fr in enumerate(frames):
+        for k, p in fr.items():
+            if not k.startswith("m"):
+                continue
+            over = any(_iou(p.box, q.box) >= CROSS_IOU for kk, q in fr.items() if kk != k)
+            if over:
+                last_cross[k] = fi
+                f = CROSS_CONF
+            elif k in last_cross and fi - last_cross[k] <= ramp:
+                f = CROSS_CONF + (1.0 - CROSS_CONF) * (fi - last_cross[k]) / ramp
+            else:
+                continue
+            if f < p.id_conf:
+                p.id_conf = f
+                p.id_why = "crossing" if over or not p.id_why else p.id_why
+
+
+ID_UNCERTAIN_THR = 0.5
+
+
+def uncertain_spans(frames: list[dict[str, Person]], times: list[float], fps: float,
+                    thr: float = ID_UNCERTAIN_THR, min_dur: float = 0.5) -> list[dict]:
+    """Per-member spans where `id_conf < thr` for at least `min_dur` seconds (kc-analysis-v3 events.idUncertain).
+
+    Runs separated by <= 2 absent/confident samples are merged. `reason` is the cause of the lowest confidence.
+    """
+    ids = sorted({k for fr in frames for k in fr if k.startswith("m")}, key=lambda s: int(s[1:]))
+    n = len(frames)
+    dt = 1.0 / fps
+    out = []
+    for k in ids:
+        conf = np.array([fr[k].id_conf if k in fr else np.nan for fr in frames])
+        low = np.nan_to_num(conf, nan=1.0) < thr
+        idx = np.flatnonzero(low)
+        if len(idx) == 0:
+            continue
+        runs = []
+        start = prev = int(idx[0])
+        for i in idx[1:]:
+            if i - prev > 3:
+                runs.append((start, prev))
+                start = int(i)
+            prev = int(i)
+        runs.append((start, prev))
+        for a_, b_ in runs:
+            t0, t1 = float(times[a_]), float(times[b_]) + dt
+            seg = [(frames[i][k].id_conf, frames[i][k].id_why) for i in range(a_, b_ + 1) if k in frames[i] and frames[i][k].id_conf < thr]
+            lo, why = min(seg, key=lambda x: x[0])
+            if t1 - t0 < (CROSS_MIN_SEC if why == "crossing" else min_dur):
+                continue
+            out.append({"member": k, "t0": round(t0, 3), "t1": round(t1, 3), "reason": why or "low-confidence",
+                        "minConfidence": round(float(lo), 2)})
+    out.sort(key=lambda d: (d["t0"], d["member"]))
+    return out
 
 
 def x_slot_order(frames: list[dict[str, Person]], ids: list[str], fps: float) -> dict[str, int]:
@@ -632,12 +858,14 @@ def resolve(raw: dict, fps: float, members: int | None = None, overrides: dict |
             assignment.append((f"m{si + 1}", t))
     for t in leftover:
         assignment.append((t.id, t))
-    frames = _label_frames(n_frames, assignment)
+    tconf = {tid: join_confidence(j) for tid, j in sinfo["joins"].items()}
+    frames = _label_frames(n_frames, assignment, tconf, fps)
     frames, rename = apply_overrides(frames, times, overrides)
     dedupe_frames(frames)
     interpolate_gaps(frames)
     smooth_members(frames)
     flag_occlusion(frames)
+    apply_crossing_confidence(frames, fps)
 
     member_ids = sorted({k for fr in frames for k in fr if k.startswith("m")}, key=lambda s: int(s[1:]))
     order = x_slot_order(frames, member_ids, fps)
@@ -664,5 +892,6 @@ def resolve(raw: dict, fps: float, members: int | None = None, overrides: dict |
         "excluded": excluded,
         "leftover": [t.id for t in leftover],
         "slots": {f"m{i + 1}": [t.id for t in s.trks] for i, s in enumerate(slots)},
+        "uncertain": uncertain_spans(frames, times, fps),
     }
     return Identity(frames=frames, members=mem, info=info)
