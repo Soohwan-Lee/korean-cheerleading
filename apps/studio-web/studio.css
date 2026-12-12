@@ -79,6 +79,7 @@ textarea { resize: vertical; }
 .video p, .video label { margin-top: 0.5rem; }
 .video p { font-size: 0.79rem; color: var(--soft-ink); }
 .video input { font-size: 0.77rem; }
+.video-sync-actions { margin-top: 0.45rem; }
 video { display: block; width: 100%; max-height: 15rem; margin-top: 0.6rem; background: #13282e; }
 
 .panels { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
@@ -126,8 +127,47 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .counts td button { width: 100%; min-height: 2.6rem; height: 100%; padding: 0.32rem 0.2rem; background: transparent; border: 0; line-height: 1.22; }
 .counts td button:focus-visible { outline-offset: -3px; }
 .counts td button:hover:not(:disabled) { box-shadow: inset 0 0 0 2px #658675; }
-.track-grid td button[aria-pressed="true"] { background: var(--lime); font-weight: 700; }
-.track-grid td button[aria-pressed="true"]::after { content: " •"; color: var(--accent); }
+.track-grid td { padding: 0.2rem; vertical-align: middle; }
+.track-cell { display: grid; gap: 0.18rem; }
+.cue-select {
+  display: block; width: 100%; min-height: 1.85rem; margin: 0; padding: 0.15rem 0.25rem;
+  font-size: 0.74rem; border: 1px solid #cdd3c3; border-radius: 0.2rem; background: #fffef9;
+}
+.track-grid td button.lock-btn {
+  min-height: 1.55rem; height: auto; padding: 0.14rem 0.25rem;
+  font-size: 0.69rem; border: 1px solid #d5dacb; border-radius: 0.18rem; background: #f6f6ec; color: var(--soft-ink);
+}
+.track-grid td button.lock-btn[aria-pressed="true"] { background: var(--lime); border-color: #9bb252; color: var(--ink); font-weight: 700; }
+.track-grid td button.lock-btn[aria-pressed="true"]::after { content: " •"; color: var(--accent); }
+
+.sync-strip-wrap { margin-bottom: 0.65rem; border: 1px solid var(--line); border-radius: 0.28rem; padding: 0.5rem 0.6rem; background: #fafaf2; }
+.sync-strip-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 0.75rem; margin-bottom: 0.4rem; font-size: 0.76rem; }
+.sync-strip-header span { color: var(--soft-ink); font-size: 0.72rem; }
+.sync-strip-scroll { border: 0; }
+.sync-strip { display: grid; gap: 0.22rem; min-width: max-content; }
+.sync-row { display: flex; align-items: center; gap: 0.16rem; }
+.sync-member { width: 4.4rem; flex-shrink: 0; font-size: 0.73rem; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-tile {
+  position: relative; width: 1.05rem; height: 1.25rem; padding: 0; border: 1px solid #cfd4c6; border-radius: 0.14rem;
+  background: var(--empty); flex-shrink: 0;
+}
+.sync-tile[data-bar-end="true"] { margin-right: 0.35rem; }
+.sync-tile[data-pose="match"] { background: var(--match); border-color: #9cb984; }
+.sync-tile[data-pose="mismatch"] { background: var(--mismatch); border-color: #cf7d5c; }
+.sync-tile[data-pose="abstained"] { background: var(--abstained); border-color: #b8a363; }
+.sync-tile[data-pose="overridden"] { background: var(--overridden); border-color: #4c9178; }
+.sync-tile[data-active-col="true"] { outline: 2px solid #13282e; outline-offset: 1px; z-index: 1; }
+.sync-tile[data-timing-alert="true"]::after {
+  content: ""; position: absolute; top: 1px; right: 1px; width: 4px; height: 4px; border-radius: 50%; background: var(--late);
+}
+
+.formation-obs-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem;
+  margin-bottom: 0.55rem; padding: 0.42rem 0.6rem; border: 1px solid var(--line); border-radius: 0.26rem; background: #fafaf2;
+}
+.formation-obs-bar label { display: flex; align-items: center; gap: 0.45rem; font-size: 0.79rem; font-weight: 700; }
+.formation-obs-bar input { width: 6.2rem; min-height: 1.9rem; margin-top: 0; padding: 0.22rem 0.4rem; }
+.formation-obs-bar p { font-size: 0.78rem; color: var(--soft-ink); }
 
 .segmented { display: flex; gap: 0.15rem; border: 1px solid var(--line); background: #ededdf; border-radius: 0.3rem; padding: 0.18rem; margin: 0; }
 .segmented label { position: relative; display: block; cursor: pointer; }

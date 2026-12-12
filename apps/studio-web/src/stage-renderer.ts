@@ -1,11 +1,16 @@
 import {
   BAR_COUNTS,
   POSE_ARM_ANGLES,
+  STAGE_DIMENSIONS_M,
   formationPositions,
+  interpolateArmAngles,
+  type ArmPoseAngles,
   type ExpandedRoutine,
   type Routine,
+  type RoutineFormationObservation,
   type RoutinePose,
   type RoutineStep,
+  type StagePoint,
 } from '../../../packages/shared-domain/src/index.ts';
 import type { RoutineEvaluationReport } from '../../../packages/kc-eval/src/index.ts';
 
@@ -24,6 +29,12 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
 
 function degToRad(deg: number): number {
   return (deg * Math.PI) / 180;
+}
+
+function stageDistanceM(a: StagePoint, b: StagePoint): number {
+  const dx = ((b.x - a.x) / 2) * STAGE_DIMENSIONS_M.width;
+  const dy = (b.y - a.y) * STAGE_DIMENSIONS_M.depth;
+  return Math.hypot(dx, dy);
 }
 
 function armEndpoints(
@@ -109,7 +120,8 @@ export function renderTopDownStage(
   svg: SVGSVGElement,
   routine: Routine,
   expanded: ExpandedRoutine,
-  globalIndex: number,
+  playheadFloat: number,
+  formationObs?: RoutineFormationObservation,
 ): void {
   svg.replaceChildren();
   const W = 400;
@@ -120,6 +132,10 @@ export function renderTopDownStage(
   const stageW = W - padX * 2;
   const stageH = H - padTop - padBottom;
 
+  const globalIndex = ((Math.floor(playheadFloat) % expanded.totalCounts) + expanded.totalCounts) % expanded.totalCounts;
+  const frac = Math.max(0, playheadFloat - Math.floor(playheadFloat));
+  const prevIndex = Math.max(0, globalIndex - 1);
+
   const barIndex = Math.floor(globalIndex / BAR_COUNTS);
   const prevBarIndex = Math.max(0, barIndex - 1);
   const currentBar = routine.bars[barIndex];
@@ -127,7 +143,7 @@ export function renderTopDownStage(
 
   const toCanvas = (x: number, y: number) => ({
     cx: padX + ((x + 1) / 2) * stageW,
-    cy: padTop + (1 - y) * stageH, // y=0 is front (bottom near audience)
+    cy: padTop + (1 - y) * stageH,
   });
 
   svg.append(
@@ -144,7 +160,6 @@ export function renderTopDownStage(
     }),
   );
 
-  // Stage center & depth grid
   svg.append(
     svgEl('line', {
       x1: W / 2,
@@ -190,7 +205,6 @@ export function renderTopDownStage(
   const transition = expanded.transitions[barIndex];
   const collisionSet = new Set(transition.collisionPairs.flat());
 
-  // Transition arrows from previous formation to current target formation
   if (barIndex > 0 && prevBar.formation !== currentBar.formation) {
     routine.members.forEach((_, idx) => {
       const a = toCanvas(prevPts[idx].x, prevPts[idx].y);
@@ -210,9 +224,60 @@ export function renderTopDownStage(
     });
   }
 
+  // Observed arrival error ghost markers
+  if (formationObs?.observedPositions) {
+    nextPts.forEach((plannedPt, idx) => {
+      const observedPt = formationObs.observedPositions?.[idx];
+      if (!observedPt) return;
+      const errM = stageDistanceM(plannedPt, observedPt);
+      if (errM <= 0.35) return;
+      const a = toCanvas(plannedPt.x, plannedPt.y);
+      const b = toCanvas(observedPt.x, observedPt.y);
+      svg.append(
+        svgEl('line', {
+          x1: a.cx,
+          y1: a.cy,
+          x2: b.cx,
+          y2: b.cy,
+          stroke: '#c64226',
+          'stroke-width': 1.8,
+          'stroke-dasharray': '3 2',
+        }),
+        svgEl('circle', {
+          cx: b.cx,
+          cy: b.cy,
+          r: 10,
+          fill: '#f6dbcc',
+          stroke: '#c64226',
+          'stroke-width': 1.8,
+          'stroke-dasharray': '3 2',
+        }),
+      );
+      const tag = svgEl('text', {
+        x: b.cx,
+        y: b.cy + 3,
+        'text-anchor': 'middle',
+        fill: '#7e2e16',
+        'font-size': 8.5,
+        'font-weight': 700,
+      });
+      tag.textContent = `${errM.toFixed(1)}m`;
+      svg.append(tag);
+    });
+  }
+
   routine.members.forEach((member, idx) => {
     const cell = expanded.cells[idx][globalIndex];
-    const point = cell ? cell.position : nextPts[idx];
+    const prevCell = expanded.cells[idx][prevIndex];
+    const targetPt = cell ? cell.position : nextPts[idx];
+    const startPt = prevCell ? prevCell.position : targetPt;
+    const point =
+      frac > 0 && cell?.moving
+        ? {
+            x: startPt.x + (targetPt.x - startPt.x) * frac,
+            y: startPt.y + (targetPt.y - startPt.y) * frac,
+          }
+        : targetPt;
     const { cx, cy } = toCanvas(point.x, point.y);
 
     if (collisionSet.has(idx)) {
@@ -265,7 +330,7 @@ function drawSkeleton(
   parent: SVGGElement,
   cx: number,
   footBaseY: number,
-  pose: RoutinePose,
+  angles: ArmPoseAngles,
   step: RoutineStep | null,
   scale: number,
   strokeColor: string,
@@ -281,7 +346,19 @@ function drawSkeleton(
     ? { 'stroke-dasharray': '4 3', opacity: 0.55 }
     : {};
 
-  // Legs
+  if (!dashed) {
+    parent.append(
+      svgEl('ellipse', {
+        cx,
+        cy: footBaseY + 2,
+        rx: 15 * scale,
+        ry: 4 * scale,
+        fill: '#0a191d',
+        opacity: step === 'jump' ? 0.35 : 0.65,
+      }),
+    );
+  }
+
   parent.append(
     svgEl('line', {
       x1: cx - 4 * scale,
@@ -305,7 +382,6 @@ function drawSkeleton(
     }),
   );
 
-  // Torso & head
   parent.append(
     svgEl('line', {
       x1: cx,
@@ -338,8 +414,6 @@ function drawSkeleton(
     }),
   );
 
-  // Arms from canonical pose angles
-  const angles = POSE_ARM_ANGLES[pose];
   const leftArm = armEndpoints(
     cx - shoulderHalf,
     shoulderY,
@@ -391,13 +465,18 @@ export function renderFrontSquadStage(
   svg: SVGSVGElement,
   routine: Routine,
   expanded: ExpandedRoutine,
-  globalIndex: number,
+  playheadFloat: number,
   evaluation?: RoutineEvaluationReport | null,
   showOverlay = true,
 ): void {
   svg.replaceChildren();
   const W = 540;
   const H = 220;
+
+  const currIndex = ((Math.floor(playheadFloat) % expanded.totalCounts) + expanded.totalCounts) % expanded.totalCounts;
+  const frac = Math.max(0, playheadFloat - Math.floor(playheadFloat));
+  const prevIndex = Math.max(0, currIndex - 1);
+  const snapProgress = frac === 0 ? 1 : Math.min(1, frac / 0.38);
 
   svg.append(
     svgEl('rect', { x: 0, y: 0, width: W, height: H, rx: 8, fill: '#13282e' }),
@@ -409,25 +488,33 @@ export function renderFrontSquadStage(
     }),
   );
 
-  const barIndex = Math.floor(globalIndex / BAR_COUNTS);
+  const barIndex = Math.floor(currIndex / BAR_COUNTS);
   const fallbackPts = formationPositions(routine.bars[barIndex].formation, routine.members.length);
 
-  // Depth sort: render back row first (higher y) so front row appears in front
   const orderedIndices = routine.members
     .map((_, memberIndex) => {
-      const cell = expanded.cells[memberIndex][globalIndex];
-      const pos = cell ? cell.position : fallbackPts[memberIndex];
-      return { memberIndex, cell, pos };
+      const cell = expanded.cells[memberIndex][currIndex];
+      const prevCell = expanded.cells[memberIndex][prevIndex];
+      const targetPos = cell ? cell.position : fallbackPts[memberIndex];
+      const startPos = prevCell ? prevCell.position : targetPos;
+      const pos =
+        frac > 0 && cell?.moving
+          ? {
+              x: startPos.x + (targetPos.x - startPos.x) * frac,
+              y: startPos.y + (targetPos.y - startPos.y) * frac,
+            }
+          : targetPos;
+      return { memberIndex, cell, prevCell, pos };
     })
     .sort((a, b) => b.pos.y - a.pos.y);
 
-  for (const { memberIndex, cell, pos } of orderedIndices) {
+  for (const { memberIndex, cell, prevCell, pos } of orderedIndices) {
     const cx = 65 + ((pos.x + 1) / 2) * (W - 130);
     const footBaseY = H - 22 - pos.y * 38;
     const scale = 1.0 - pos.y * 0.22;
 
     const group = svgEl('g', {});
-    const evalCell = evaluation?.cells[memberIndex]?.[globalIndex];
+    const evalCell = evaluation?.cells[memberIndex]?.[currIndex];
 
     let bodyColor = '#f4f6df';
     let pomColor = '#d7e888';
@@ -441,13 +528,12 @@ export function renderFrontSquadStage(
       badgeBg = '#284044';
     } else if (showOverlay && evalCell) {
       if (evalCell.pose.status === 'mismatch') {
-        // Ghost reference target behind actual observed or planned pose
         if (evalCell.pose.expected) {
           drawSkeleton(
             group,
             cx,
             footBaseY,
-            evalCell.pose.expected,
+            POSE_ARM_ANGLES[evalCell.pose.expected],
             cell.step,
             scale,
             '#d7e888',
@@ -479,11 +565,16 @@ export function renderFrontSquadStage(
         ? evalCell.pose.observed
         : cell?.pose ?? 'neutral';
 
+    const angles =
+      currIndex > 0 && prevCell && cell && !(showOverlay && evalCell?.pose.status === 'mismatch')
+        ? interpolateArmAngles(prevCell.pose, displayPose, snapProgress)
+        : POSE_ARM_ANGLES[displayPose];
+
     drawSkeleton(
       group,
       cx,
       footBaseY,
-      displayPose,
+      angles,
       cell?.step ?? null,
       scale,
       bodyColor,
@@ -491,7 +582,6 @@ export function renderFrontSquadStage(
       !cell,
     );
 
-    // Name tag below feet
     const nameLabel = svgEl('text', {
       x: cx,
       y: footBaseY + 13,

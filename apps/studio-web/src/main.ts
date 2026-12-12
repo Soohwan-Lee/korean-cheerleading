@@ -1,13 +1,16 @@
 import {
   BAR_COUNTS,
   ROUTINE_POSES,
+  ROUTINE_STEPS,
   expandRoutine,
+  formationPositions,
   parseRoutine,
   parseRoutineSession,
   routineRoleForMember,
   serializeRoutineSession,
   type FormationTemplate,
   type Routine,
+  type RoutineFormationObservation,
   type RoutinePattern,
   type RoutinePose,
   type RoutineSessionCellObservation,
@@ -104,6 +107,8 @@ const metronomeCheckbox = el<HTMLInputElement>('#metronome-toggle');
 const overlayCheckbox = el<HTMLInputElement>('#overlay-toggle');
 const timelineContainer = el<HTMLDivElement>('#bar-timeline');
 
+const barSectionSelect = el<HTMLSelectElement>('#bar-section');
+const barMotifSelect = el<HTMLSelectElement>('#bar-motif');
 const barPatternSelect = el<HTMLSelectElement>('#bar-pattern');
 const barWaveWrap = el<HTMLLabelElement>('#bar-wave-wrap');
 const barWaveSelect = el<HTMLSelectElement>('#bar-wave-dir');
@@ -113,6 +118,10 @@ const patternLock = el<HTMLInputElement>('#pattern-lock');
 const formationLock = el<HTMLInputElement>('#formation-lock');
 const motifSyncCheckbox = el<HTMLInputElement>('#motif-sync');
 const auditStrip = el<HTMLDivElement>('#audit-strip');
+
+const syncStripEl = el<HTMLDivElement>('#sync-strip');
+const barArrivalOffsetInput = el<HTMLInputElement>('#bar-arrival-offset');
+const formationEvalDetail = el<HTMLParagraphElement>('#formation-eval-detail');
 
 const editDialog = el<HTMLDialogElement>('#edit-dialog');
 const editPose = el<HTMLSelectElement>('#edit-pose');
@@ -128,25 +137,37 @@ const openSession = el<HTMLButtonElement>('#open-session');
 const videoInput = el<HTMLInputElement>('#video-file');
 const video = el<HTMLVideoElement>('#video-preview');
 const closeVideo = el<HTMLButtonElement>('#video-clear');
+const videoSyncStartBtn = el<HTMLButtonElement>('#video-sync-start');
+const videoSyncClearBtn = el<HTMLButtonElement>('#video-sync-clear');
+const videoSyncStatus = el<HTMLParagraphElement>('#video-sync-status');
 
 const metronome = new MetronomePlayer();
 
 let activePreset: RoutinePresetId | null = 'elka-5-front';
 let routine: Routine = generateRoutine({ seed: 'elka-2026', preset: 'elka-5-front' });
 let activeBarIndex = 0;
-let playheadGlobal = 0;
-let playTimer: number | null = null;
+let playheadFloat = 0;
+let rafId: number | null = null;
+let lastRafTs: number | null = null;
 let mode: 'reference' | 'consensus' = 'reference';
 let syntheticScenario: 'wave-delay' | 'retry-improved' | null = 'wave-delay';
 
 const locks = { upper: new Set<number>(), lower: new Set<number>() };
 const manualCells = new Set<string>();
 let observations: (RoutineSessionCellObservation | null)[][] = buildScenarioObservations(routine, 'wave-delay');
+let formationObservations: RoutineFormationObservation[] = buildScenarioFormations(routine, 'wave-delay');
 let overrides: RoutineSessionOverride[] = [];
 let attempt1Snapshot: RoutineEvaluationReport | null = null;
+let latestReport: RoutineEvaluationReport | null = null;
 let editing: { memberIndex: number; globalIndex: number } | null = null;
 let videoUrl: string | null = null;
+let videoStartSeconds: number | null = null;
 let importedMembers: { text: string; names: string[] } | null = null;
+
+function playheadInt(): number {
+  const total = routine.bars.length * BAR_COUNTS;
+  return ((Math.floor(playheadFloat) % total) + total) % total;
+}
 
 function formValues() {
   const title = titleInput.value.trim();
@@ -236,7 +257,6 @@ function buildScenarioObservations(
     return grid;
   }
 
-  // retry-improved: wave delay & member 0 pose fixed; occluded cell verified; only 1 minor timing note left
   const chorusStart = chorusBarIndex * BAR_COUNTS;
   if (target.members.length > 1 && expanded.cells[1][chorusStart + 4]) {
     grid[1][chorusStart + 4] = {
@@ -246,6 +266,37 @@ function buildScenarioObservations(
     };
   }
   return grid;
+}
+
+function buildScenarioFormations(
+  target: Routine,
+  scenario: 'wave-delay' | 'retry-improved',
+): RoutineFormationObservation[] {
+  const chorusBarIndex = Math.min(2, target.bars.length - 1);
+  const pts = formationPositions(target.bars[chorusBarIndex].formation, target.members.length).map(
+    (pt) => ({ ...pt }),
+  );
+  if (scenario === 'wave-delay' && pts.length > 1) {
+    const lastIdx = pts.length - 1;
+    pts[lastIdx] = {
+      x: Math.max(-0.95, pts[lastIdx].x - 0.21), // ~0.84m inward drift
+      y: pts[lastIdx].y,
+    };
+    return [
+      {
+        barIndex: chorusBarIndex,
+        observedPositions: pts,
+        arrivalOffsetMs: 145,
+      },
+    ];
+  }
+  return [
+    {
+      barIndex: chorusBarIndex,
+      observedPositions: pts,
+      arrivalOffsetMs: 35,
+    },
+  ];
 }
 
 function realObservations(): (RoutineSessionCellObservation | null)[][] {
@@ -265,40 +316,105 @@ function confirmReplacement(): boolean {
   );
 }
 
+function syncVideoToPlayhead() {
+  if (videoStartSeconds === null || video.hidden) return;
+  const targetTime = videoStartSeconds + playheadInt() * (60 / routine.bpm);
+  if (!Number.isFinite(targetTime)) return;
+  const clamped = Number.isFinite(video.duration)
+    ? Math.min(video.duration, Math.max(0, targetTime))
+    : Math.max(0, targetTime);
+  video.currentTime = clamped;
+}
+
 function stopPlayback() {
-  if (playTimer !== null) {
-    window.clearInterval(playTimer);
-    playTimer = null;
+  if (rafId !== null) {
+    window.cancelAnimationFrame(rafId);
+    rafId = null;
   }
+  lastRafTs = null;
+  playheadFloat = playheadInt();
   playToggle.textContent = '재생';
+}
+
+function renderPreviewFrame(report: RoutineEvaluationReport) {
+  const expanded = expandRoutine(routine);
+  const curr = playheadInt();
+  const playBar = Math.floor(curr / BAR_COUNTS);
+  const countInBar = (curr % BAR_COUNTS) + 1;
+  playheadLabel.textContent = `${playBar + 1}마디 · ${sectionLabels[routine.bars[playBar].section]} · ${countInBar}카운트 (${curr + 1} / ${expanded.totalCounts})`;
+
+  renderFrontSquadStage(
+    frontSvg,
+    routine,
+    expanded,
+    playheadFloat,
+    report,
+    overlayCheckbox.checked,
+  );
+  const fObs = formationObservations.find((item) => item.barIndex === playBar);
+  renderTopDownStage(topDownSvg, routine, expanded, playheadFloat, fObs);
+}
+
+function tickPlayback(now: number) {
+  if (rafId === null) return;
+  if (lastRafTs === null) lastRafTs = now;
+  const dt = Math.max(0, Math.min(0.1, (now - lastRafTs) / 1000));
+  lastRafTs = now;
+
+  const prevGlobal = playheadInt();
+  const total = routine.bars.length * BAR_COUNTS;
+  const deltaBeats = dt * (routine.bpm / 60);
+
+  if (loopBarCheckbox.checked) {
+    const start = activeBarIndex * BAR_COUNTS;
+    const rel = ((playheadFloat - start + deltaBeats) % BAR_COUNTS + BAR_COUNTS) % BAR_COUNTS;
+    playheadFloat = start + rel;
+  } else {
+    playheadFloat = (playheadFloat + deltaBeats) % total;
+  }
+
+  const nextGlobal = playheadInt();
+  if (nextGlobal !== prevGlobal) {
+    if (!loopBarCheckbox.checked) {
+      activeBarIndex = Math.floor(nextGlobal / BAR_COUNTS);
+    }
+    metronome.playCountClick((nextGlobal % BAR_COUNTS) + 1, !metronomeCheckbox.checked);
+    renderAll();
+  } else if (latestReport) {
+    renderPreviewFrame(latestReport);
+  }
+
+  rafId = window.requestAnimationFrame(tickPlayback);
 }
 
 function stepPlayhead(delta: number, playAudio = false) {
   const total = routine.bars.length * BAR_COUNTS;
+  const base = playheadInt();
   if (loopBarCheckbox.checked) {
     const start = activeBarIndex * BAR_COUNTS;
-    const rel = (playheadGlobal - start + delta + BAR_COUNTS) % BAR_COUNTS;
-    playheadGlobal = start + rel;
+    const rel = (base - start + delta + BAR_COUNTS) % BAR_COUNTS;
+    playheadFloat = start + rel;
   } else {
-    playheadGlobal = (playheadGlobal + delta + total) % total;
-    activeBarIndex = Math.floor(playheadGlobal / BAR_COUNTS);
+    playheadFloat = (base + delta + total) % total;
+    activeBarIndex = Math.floor(playheadFloat / BAR_COUNTS);
   }
   if (playAudio) {
-    metronome.playCountClick((playheadGlobal % BAR_COUNTS) + 1, !metronomeCheckbox.checked);
+    metronome.playCountClick((playheadInt() % BAR_COUNTS) + 1, !metronomeCheckbox.checked);
   }
+  syncVideoToPlayhead();
   renderAll();
 }
 
 function togglePlayback() {
-  if (playTimer !== null) {
+  if (rafId !== null) {
     stopPlayback();
+    renderAll();
     return;
   }
   playToggle.textContent = '일시정지';
-  metronome.playCountClick((playheadGlobal % BAR_COUNTS) + 1, !metronomeCheckbox.checked);
-  playTimer = window.setInterval(() => {
-    stepPlayhead(1, true);
-  }, 60_000 / routine.bpm);
+  metronome.playCountClick((playheadInt() % BAR_COUNTS) + 1, !metronomeCheckbox.checked);
+  lastRafTs = null;
+  rafId = window.requestAnimationFrame(tickPlayback);
 }
 
 function insertHead(selector: string, firstLabel: string, highlightCol?: number) {
@@ -330,21 +446,8 @@ function appendRowLabel(row: HTMLTableRowElement, label: string, role?: string) 
 }
 
 function renderStageAndTimeline(report: RoutineEvaluationReport) {
-  const expanded = expandRoutine(routine);
   const currentBar = routine.bars[activeBarIndex];
-  const playBar = Math.floor(playheadGlobal / BAR_COUNTS);
-  const countInBar = (playheadGlobal % BAR_COUNTS) + 1;
-  playheadLabel.textContent = `${playBar + 1}마디 · ${sectionLabels[routine.bars[playBar].section]} · ${countInBar}카운트 (${playheadGlobal + 1} / ${expanded.totalCounts})`;
-
-  renderFrontSquadStage(
-    frontSvg,
-    routine,
-    expanded,
-    playheadGlobal,
-    report,
-    overlayCheckbox.checked,
-  );
-  renderTopDownStage(topDownSvg, routine, expanded, playheadGlobal);
+  renderPreviewFrame(report);
 
   timelineContainer.replaceChildren();
   routine.bars.forEach((bar, barIndex) => {
@@ -369,20 +472,21 @@ function renderStageAndTimeline(report: RoutineEvaluationReport) {
 
     btn.addEventListener('click', () => {
       activeBarIndex = barIndex;
-      playheadGlobal = barIndex * BAR_COUNTS;
+      playheadFloat = barIndex * BAR_COUNTS;
       locks.upper.clear();
       locks.lower.clear();
+      syncVideoToPlayhead();
       renderAll();
     });
     timelineContainer.append(btn);
   });
 
-  // Sync preset buttons state
   document.querySelectorAll<HTMLButtonElement>('.preset-btn').forEach((btn) => {
     btn.setAttribute('aria-pressed', String(btn.dataset.preset === activePreset));
   });
 
-  // Active bar controls
+  barSectionSelect.value = currentBar.section;
+  barMotifSelect.value = currentBar.motifId ?? '';
   barPatternSelect.value = currentBar.pattern;
   barWaveWrap.hidden = currentBar.pattern !== 'canon';
   barWaveSelect.value = currentBar.waveDirection ?? 'left-to-right';
@@ -396,33 +500,75 @@ function renderScore() {
   const totalCounts = routine.bars.length * BAR_COUNTS;
   el('#score-meta').textContent = `${routine.bpm} BPM · ${routine.members.length}명 · 총 ${totalCounts}카운트 · 현재 ${activeBarIndex + 1}마디 편집 중`;
 
+  const currGlobal = playheadInt();
   const activeColInBar =
-    Math.floor(playheadGlobal / BAR_COUNTS) === activeBarIndex ? playheadGlobal % BAR_COUNTS : undefined;
+    Math.floor(currGlobal / BAR_COUNTS) === activeBarIndex ? currGlobal % BAR_COUNTS : undefined;
   insertHead('.track-grid thead', '트랙', activeColInBar);
 
   const body = el<HTMLTableSectionElement>('#tracks');
   body.replaceChildren();
   for (const track of ['upper', 'lower'] as const) {
     const title = track === 'upper' ? '상체' : '발동작';
-    const labels =
-      track === 'upper'
-        ? currentBar.upper.map((pose) => poseLabels[pose])
-        : currentBar.lower.map((step) => stepLabels[step]);
     const row = body.insertRow();
     appendRowLabel(row, title);
-    labels.forEach((label, index) => {
+
+    for (let index = 0; index < BAR_COUNTS; index++) {
       const count = index + 1;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = label;
-      btn.setAttribute('aria-label', `${activeBarIndex + 1}마디 ${title} ${count}카운트 ${label} 잠금`);
-      btn.setAttribute('aria-pressed', String(locks[track].has(count)));
-      btn.addEventListener('click', () => {
-        if (!locks[track].delete(count)) locks[track].add(count);
-        btn.setAttribute('aria-pressed', String(locks[track].has(count)));
+      const cellDiv = document.createElement('div');
+      cellDiv.className = 'track-cell';
+
+      const select = document.createElement('select');
+      select.className = 'cue-select';
+      select.setAttribute('aria-label', `${activeBarIndex + 1}마디 ${title} ${count}카운트 동작 선택`);
+      if (track === 'upper') {
+        ROUTINE_POSES.forEach((pose) => {
+          select.add(new Option(poseLabels[pose], pose));
+        });
+        select.value = currentBar.upper[index];
+      } else {
+        ROUTINE_STEPS.forEach((step) => {
+          select.add(new Option(stepLabels[step], step));
+        });
+        select.value = currentBar.lower[index];
+      }
+
+      select.addEventListener('change', () => {
+        const nextBars = routine.bars.map((bar, idx) => {
+          const clone = structuredClone(bar);
+          if (idx === activeBarIndex) {
+            if (track === 'upper') clone.upper[index] = select.value as RoutinePose;
+            else clone.lower[index] = select.value as RoutineStep;
+          } else if (
+            track === 'upper' &&
+            motifSyncCheckbox.checked &&
+            currentBar.motifId &&
+            bar.motifId === currentBar.motifId
+          ) {
+            clone.upper[index] = select.value as RoutinePose;
+          }
+          return clone;
+        });
+        routine = parseRoutine({ ...routine, bars: nextBars });
+        renderAll();
       });
-      row.insertCell().append(btn);
-    });
+
+      const lockBtn = document.createElement('button');
+      lockBtn.type = 'button';
+      lockBtn.className = 'lock-btn';
+      const locked = locks[track].has(count);
+      lockBtn.textContent = locked ? '잠김' : '잠금';
+      lockBtn.setAttribute('aria-label', `${activeBarIndex + 1}마디 ${title} ${count}카운트 잠금`);
+      lockBtn.setAttribute('aria-pressed', String(locked));
+      lockBtn.addEventListener('click', () => {
+        if (!locks[track].delete(count)) locks[track].add(count);
+        const nowLocked = locks[track].has(count);
+        lockBtn.textContent = nowLocked ? '잠김' : '잠금';
+        lockBtn.setAttribute('aria-pressed', String(nowLocked));
+      });
+
+      cellDiv.append(select, lockBtn);
+      row.insertCell().append(cellDiv);
+    }
   }
 
   const audit = auditRoutine(routine);
@@ -460,6 +606,45 @@ function renderScore() {
   }
 }
 
+function renderSyncStrip(report: RoutineEvaluationReport) {
+  syncStripEl.replaceChildren();
+  const total = routine.bars.length * BAR_COUNTS;
+  const currGlobal = playheadInt();
+
+  routine.members.forEach((member, m) => {
+    const rowDiv = document.createElement('div');
+    rowDiv.className = 'sync-row';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'sync-member';
+    nameSpan.textContent = member;
+    rowDiv.append(nameSpan);
+
+    for (let g = 0; g < total; g++) {
+      const cell = report.cells[m][g];
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'sync-tile';
+      tile.dataset.pose = cell.pose.status;
+      tile.dataset.timingAlert = String(cell.timing.status === 'early' || cell.timing.status === 'late');
+      tile.dataset.barEnd = String((g + 1) % BAR_COUNTS === 0 && g + 1 < total);
+      tile.dataset.activeCol = String(g === currGlobal);
+      const label = `${member} ${cell.barIndex + 1}마디 ${cell.countInBar}카운트`;
+      tile.setAttribute('aria-label', label);
+      tile.title = label;
+      tile.addEventListener('click', () => {
+        stopPlayback();
+        activeBarIndex = cell.barIndex;
+        playheadFloat = g;
+        syncVideoToPlayhead();
+        renderAll();
+      });
+      rowDiv.append(tile);
+    }
+    syncStripEl.append(rowDiv);
+  });
+}
+
 function offsetLabel(offset: number | null): string {
   return offset === null ? '— ms' : `${offset > 0 ? '+' : ''}${offset} ms`;
 }
@@ -495,7 +680,12 @@ function openEditor(memberIndex: number, globalIndex: number, evalCell: RoutineE
 
 function renderEvaluation(): RoutineEvaluationReport {
   const expanded = expandRoutine(routine);
-  const report = evaluateRoutine(routine, observations, { mode, overrides });
+  const report = evaluateRoutine(routine, observations, {
+    mode,
+    formationObservations,
+    overrides,
+  });
+  latestReport = report;
 
   el('#mode-hint').textContent =
     mode === 'reference'
@@ -507,9 +697,11 @@ function renderEvaluation(): RoutineEvaluationReport {
     observations.some((row, m) => row.some((cell, g) => cell !== null && !manualCells.has(`${m}-${g}`)));
   el('#observation-status').textContent = hasExample
     ? syntheticScenario === 'wave-delay'
-      ? '합성 시나리오 1 적용 중 (파도 전체 지연 + 가림 보류 예시). 실제 연습 전 관찰 초기화를 누르세요.'
-      : '합성 시나리오 2 적용 중 (교정 후 재시도 예시).'
+      ? '합성 시나리오 1 적용 중 (파도 전체 지연 + 3마디 대형 이탈 + 가림 보류 예시).'
+      : '합성 시나리오 2 적용 중 (파도·대형·자세 교정 후 재시도 예시).'
     : '직접 입력한 관찰값을 기준으로 평가 중입니다.';
+
+  renderSyncStrip(report);
 
   const {
     poseCompared,
@@ -529,6 +721,10 @@ function renderEvaluation(): RoutineEvaluationReport {
   el('#safety-summary').textContent = `보류 ${abstainedCount} · 허용 ${overriddenCount}${falseAlarmsPrevented ? ` (오경보 ${falseAlarmsPrevented}건 방지)` : ''}`;
 
   const barSummary = report.bars[activeBarIndex];
+  const fObs = formationObservations.find((item) => item.barIndex === activeBarIndex);
+  barArrivalOffsetInput.value = fObs?.arrivalOffsetMs != null ? String(fObs.arrivalOffsetMs) : '';
+  formationEvalDetail.textContent = barSummary.formationEval.summary;
+
   const waveCard = el<HTMLDivElement>('#wave-card');
   if (barSummary.waveAnalysis) {
     waveCard.hidden = false;
@@ -550,8 +746,9 @@ function renderEvaluation(): RoutineEvaluationReport {
     waveCard.hidden = true;
   }
 
+  const currGlobal = playheadInt();
   const activeColInBar =
-    Math.floor(playheadGlobal / BAR_COUNTS) === activeBarIndex ? playheadGlobal % BAR_COUNTS : undefined;
+    Math.floor(currGlobal / BAR_COUNTS) === activeBarIndex ? currGlobal % BAR_COUNTS : undefined;
   insertHead('.observation-grid thead', `${activeBarIndex + 1}마디 팀원`, activeColInBar);
 
   const barStart = activeBarIndex * BAR_COUNTS;
@@ -662,7 +859,7 @@ function applyNewRoutine(next: Routine, msg: string, scenario: 'wave-delay' | nu
   stopPlayback();
   routine = next;
   activeBarIndex = 0;
-  playheadGlobal = 0;
+  playheadFloat = 0;
   locks.upper.clear();
   locks.lower.clear();
   overrides = [];
@@ -670,6 +867,7 @@ function applyNewRoutine(next: Routine, msg: string, scenario: 'wave-delay' | nu
   manualCells.clear();
   syntheticScenario = scenario;
   observations = scenario ? buildScenarioObservations(next, scenario) : blankObservations(next);
+  formationObservations = scenario ? buildScenarioFormations(next, scenario) : [];
   syncFormFromRoutine(next);
   renderAll();
   setMessage(msg);
@@ -724,6 +922,16 @@ function updateActiveBarField(mutator: (draft: Routine['bars'][number]) => void)
   renderAll();
 }
 
+barSectionSelect.addEventListener('change', () => {
+  updateActiveBarField((bar) => {
+    bar.section = barSectionSelect.value as SectionType;
+  });
+});
+barMotifSelect.addEventListener('change', () => {
+  updateActiveBarField((bar) => {
+    bar.motifId = barMotifSelect.value === '' ? null : barMotifSelect.value;
+  });
+});
 barPatternSelect.addEventListener('change', () => {
   updateActiveBarField((bar) => {
     bar.pattern = barPatternSelect.value as RoutinePattern;
@@ -743,6 +951,20 @@ barTransitionSelect.addEventListener('change', () => {
   updateActiveBarField((bar) => {
     bar.transitionCounts = Number(barTransitionSelect.value);
   });
+});
+
+barArrivalOffsetInput.addEventListener('change', () => {
+  const offset =
+    barArrivalOffsetInput.value !== '' && Number.isFinite(barArrivalOffsetInput.valueAsNumber)
+      ? barArrivalOffsetInput.valueAsNumber
+      : null;
+  const existing = formationObservations.find((item) => item.barIndex === activeBarIndex);
+  if (existing) {
+    existing.arrivalOffsetMs = offset;
+  } else if (offset !== null) {
+    formationObservations.push({ barIndex: activeBarIndex, arrivalOffsetMs: offset });
+  }
+  renderAll();
 });
 
 el<HTMLButtonElement>('#regenerate').addEventListener('click', () => {
@@ -786,6 +1008,7 @@ el<HTMLButtonElement>('#save-session').addEventListener('click', () => {
     const json = serializeRoutineSession({
       routine,
       observations: realObservations(),
+      formationObservations,
       overrides,
     });
     saveText(json, 'application/json;charset=utf-8', 'kc-studio-routine-session.json');
@@ -805,12 +1028,14 @@ sessionFile.addEventListener('change', async () => {
     const text = await file.text();
     let loadedRoutine: Routine;
     let loadedObs: (RoutineSessionCellObservation | null)[][];
+    let loadedFormations: RoutineFormationObservation[] = [];
     let loadedOverrides: RoutineSessionOverride[] = [];
 
     try {
       const v2 = parseRoutineSession(text);
       loadedRoutine = v2.routine;
       loadedObs = v2.observations;
+      loadedFormations = v2.formationObservations ?? [];
       loadedOverrides = v2.overrides ?? [];
     } catch {
       const v1 = parseSession(text);
@@ -838,6 +1063,7 @@ sessionFile.addEventListener('change', async () => {
     activePreset = null;
     routine = loadedRoutine;
     observations = loadedObs;
+    formationObservations = loadedFormations;
     overrides = loadedOverrides;
     syntheticScenario = null;
     manualCells.clear();
@@ -847,7 +1073,7 @@ sessionFile.addEventListener('change', async () => {
       }),
     );
     activeBarIndex = 0;
-    playheadGlobal = 0;
+    playheadFloat = 0;
     attempt1Snapshot = null;
     locks.upper.clear();
     locks.lower.clear();
@@ -885,6 +1111,7 @@ el<HTMLButtonElement>('#load-demo').addEventListener('click', () => {
   syntheticScenario = 'wave-delay';
   manualCells.clear();
   observations = buildScenarioObservations(routine, 'wave-delay');
+  formationObservations = buildScenarioFormations(routine, 'wave-delay');
   renderAll();
 });
 
@@ -893,6 +1120,7 @@ el<HTMLButtonElement>('#load-retry-demo').addEventListener('click', () => {
   syntheticScenario = 'retry-improved';
   manualCells.clear();
   observations = buildScenarioObservations(routine, 'retry-improved');
+  formationObservations = buildScenarioFormations(routine, 'retry-improved');
   renderAll();
 });
 
@@ -901,12 +1129,17 @@ el<HTMLButtonElement>('#reset-observations').addEventListener('click', () => {
   syntheticScenario = null;
   manualCells.clear();
   overrides = [];
+  formationObservations = [];
   observations = blankObservations(routine);
   renderAll();
 });
 
 el<HTMLButtonElement>('#snapshot-attempt1').addEventListener('click', () => {
-  attempt1Snapshot = evaluateRoutine(routine, observations, { mode, overrides });
+  attempt1Snapshot = evaluateRoutine(routine, observations, {
+    mode,
+    formationObservations,
+    overrides,
+  });
   renderAll();
 });
 
@@ -969,8 +1202,12 @@ function removeVideo() {
   video.load();
   if (videoUrl) URL.revokeObjectURL(videoUrl);
   videoUrl = null;
+  videoStartSeconds = null;
   video.hidden = true;
   closeVideo.hidden = true;
+  videoSyncStartBtn.hidden = true;
+  videoSyncClearBtn.hidden = true;
+  videoSyncStatus.textContent = '';
   el('#video-message').textContent = '';
 }
 
@@ -982,9 +1219,21 @@ videoInput.addEventListener('change', () => {
   video.src = videoUrl;
   video.hidden = false;
   closeVideo.hidden = false;
+  videoSyncStartBtn.hidden = false;
 });
 video.addEventListener('error', () => {
   if (videoUrl) el('#video-message').textContent = '이 브라우저에서 재생할 수 없는 영상입니다.';
+});
+videoSyncStartBtn.addEventListener('click', () => {
+  videoStartSeconds = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+  videoSyncClearBtn.hidden = false;
+  videoSyncStatus.textContent = `1카운트 기준 ${videoStartSeconds.toFixed(2)}초로 동기화됨 (스텝·히트맵 클릭 시 영상 이동)`;
+  syncVideoToPlayhead();
+});
+videoSyncClearBtn.addEventListener('click', () => {
+  videoStartSeconds = null;
+  videoSyncClearBtn.hidden = true;
+  videoSyncStatus.textContent = '';
 });
 closeVideo.addEventListener('click', () => {
   removeVideo();

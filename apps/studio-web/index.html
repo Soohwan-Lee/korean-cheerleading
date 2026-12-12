@@ -69,6 +69,11 @@
           <p>로컬 영상 파일을 열어 재생하면서 아래 관찰표를 수동으로 입력·검토할 수 있습니다. 자동 포즈 추출은 오프라인 연구 파이프라인(`services/cv-extractor`)에서 별도 진행 중입니다.</p>
           <label>영상 파일<input id="video-file" type="file" accept="video/*"></label>
           <video id="video-preview" controls playsinline hidden></video>
+          <div class="actions video-sync-actions">
+            <button id="video-sync-start" class="secondary" type="button" hidden>현재 영상 위치 = 1카운트 동기화</button>
+            <button id="video-sync-clear" class="quiet" type="button" hidden>동기화 해제</button>
+          </div>
+          <p id="video-sync-status" class="message" role="status"></p>
           <p id="video-message" class="message" role="status"></p>
           <button id="video-clear" class="quiet" type="button" hidden>영상 닫기</button>
         </details>
@@ -118,6 +123,22 @@
           </div>
 
           <div class="bar-controls">
+            <label>구간 (Section)
+              <select id="bar-section">
+                <option value="intro">인트로</option>
+                <option value="verse">절 (Verse)</option>
+                <option value="pre-chorus">프리코러스</option>
+                <option value="chorus">후렴 (Chorus)</option>
+                <option value="outro">아웃트로</option>
+              </select>
+            </label>
+            <label>모티프 ID
+              <select id="bar-motif">
+                <option value="">없음</option>
+                <option value="M1">후렴 모티프 M1</option>
+                <option value="M2">서브 모티프 M2</option>
+              </select>
+            </label>
             <label>팀 패턴
               <select id="bar-pattern">
                 <option value="unison">유니슨 (전원 동일)</option>
@@ -187,11 +208,28 @@
             </div>
           </div>
 
+          <div class="sync-strip-wrap">
+            <div class="sync-strip-header">
+              <strong>전체 카운트 싱크 히트맵 (클릭 시 해당 박자로 이동)</strong>
+              <span id="sync-strip-legend">초록 일치 · 주황 불일치 · 노랑 보류 · 청록 의도허용 · 점 박자오차</span>
+            </div>
+            <div class="scroll-region sync-strip-scroll" tabindex="0" role="region" aria-label="전체 카운트 히트맵">
+              <div id="sync-strip" class="sync-strip"></div>
+            </div>
+          </div>
+
           <div class="metrics-4">
             <div><span>자세 일치</span><strong id="pose-summary">—</strong></div>
             <div><span>박자 허용 <small id="timing-tolerance"></small></span><strong id="timing-summary">—</strong></div>
             <div><span>대형 · 동선 알림</span><strong id="formation-summary">—</strong></div>
             <div><span>보류 / 오경보 해제</span><strong id="safety-summary">—</strong></div>
+          </div>
+
+          <div class="formation-obs-bar">
+            <label>선택 마디 대형 도착 박자 편차 <span class="unit">ms (음수=빠름, 양수=늦음)</span>
+              <input id="bar-arrival-offset" type="number" step="any" placeholder="미기록">
+            </label>
+            <p id="formation-eval-detail"></p>
           </div>
 
           <div class="wave-card" id="wave-card" hidden>
