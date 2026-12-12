@@ -2,6 +2,26 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-13 · S5 · web-rebuild agent — `/create` v3: real-grid routines, 3D mannequins, editing, export
+**Built** (`packages/kc-gen`, `apps/studio-web`)
+- Songs: `GET/POST /api/songs`, `/api/songs/<id>/audio` (Range 206/416), `/api/songs/<id>/beats` (404 + CLI hint, 422 if unparsable). Songs = `$KC_MEDIA_ROOT/audio/*.mp3` + uploads (`songs/<id>/audio.*`); beats cache `songs/<id>/beats.json` (same fields as `kc-analysis-v3.audio`). Missing -> panel with `cd services/analyzer; uv run kc-analyze audio <song> --out <songs/id/beats.json>` (`--out` is needed: default `beats.json` next to the song would collide between songs) or an in-browser "임시 추정" (onset-flux autocorrelation, single global tempo, count-1 guessed).
+- `kc-gen/song.ts`: 8-count blocks from measured counts, loudness-rank energy per block (decoded in the browser), section rule (intro / verse / pre-chorus / chorus runs / outro), chorus motif reuse (M1/M2), energy -> step/pose intensity, `generateSongRoutine` deterministic per seed, partial regenerate with locks (upper/lower counts, pattern, formation, whole bar), 4-20 members.
+- `kc-gen/motion.ts`: humanoid proportions, FK arms from the 16-pose angles, two-bone IK legs with pelvis sink, COCO-17 keypoints, playback model (hold, snap-arrive on the beat in 0.17 s ease-out, footwork, formation moves arriving on the count).
+- `kc-gen/reference.ts`: `routineToReferenceAnalysis` -> valid `kc-analysis-v3` (`pipeline.kind = reference-routine`, synthetic COCO-17 from a virtual front camera, metric floor positions, null judgements); `exportSongSheet` -> Korean timed 8-count markdown.
+- `/create`: R3F stage (dark floor, backdrop, spot cones, hourglass-torso dancers in dress/ribbon/pompoms with contact shadows, COCO-17 overlay), camera 관객석 정면 / 위에서 / 자유 회전 (+ `close` via `?cam=close`), HUD, metronome, rate 0.5/0.75/1x, playback driven only by `audio.currentTime` (`useAudioClock`), timeline lanes (음원 waveform / 구간 / 대형 / 패턴 / 상체 / 하체), inspector with pose picker thumbnails, locks, regenerate bar, seed, 입문/숙련, 8카운트표 .md and 기준 안무 .json export. Deep link `?t=<sec>&cam=front|top|close`.
+
+**Verified** (this machine only)
+- `npm test` 87/87 (15 new kc-gen song tests incl. snap arrival, rigid bone lengths over time, stage bounds, reference parse; 6 new studio-web tests), `npm run typecheck`, `npm run build` clean.
+- API checked with curl (list, beats, Range 206/416, traversal 404). Playwright (Chrome for Testing, swiftshader) at 1440x900: 질풍가도 playing (audio.currentTime advances, HUD count matches), Returns loads (157.9 BPM), 0.5x sets playbackRate, pose edit -> auto-lock, regenerate bar and full regenerate keep locks, both downloads fire, no console errors (only THREE.Clock deprecation and swiftshader ReadPixels warnings).
+- Exported 질풍가도 reference JSON passes `parseAnalysisV3` and opens in `/analyze/<id>` (stage mode, 8 synthetic skeletons, floor distances; all judgements null by design).
+- Screenshots: `docs/screenshots/v3-create-{front,skeleton,top,sequence}.png` (synthetic mannequins only, no real people).
+
+**Gaps / not verified**
+- Not done: a `reference` overlay inside the analyze player (reference JSON is only loadable as a clip); next step = compare a real clip against it per count.
+- Not verified: upload route in browser, Windows/Safari, real-GPU performance (only software GL; 20 members renders but frame rate unmeasured), audible metronome.
+- Section labels come from a loudness rule, not the analyzer's "구간 A/B" labels or a learned model. Songs are ~55 s clips. Mannequin is a low-poly primitive figure (no faces, small notches where skirt meets torso); pompom is 90 instanced streamers. "Realism" was judged by eye only; no user study.
+- The generator is rule-based over the existing 16 poses / 7 steps, not learned from the corpus keypoints yet (that is the planned S6 step).
+
 ## 2026-12-13 · S2b · analyzer agent — corpus `batch` + generalization check
 - `kc-analyze batch <manifest.json>`: resumable (skips clips that already have `analysis.json`, `--force` redoes), continues after a failed clip, prints and writes `KC-local/library/batch-summary.{md,json}` (members, BPM, total/arm/leg/timing, grade counts, seconds). Video paths are resolved to absolute, so ids like `-a1BDL2Jjsw` work (pass `--only=-a1BDL2Jjsw`).
 - New: `drop_duplicate_tracklets` (a tracklet that mostly shadows a stronger one is dropped before slot seeding, so ghost detections can no longer occupy a member slot) and a stronger frame-level duplicate test (box nesting / keypoint overlap).

@@ -25,11 +25,13 @@ Route handlers read from `KC_MEDIA_ROOT` (default `~/Desktop/KC-local`); nothing
 
 ## Layout
 
-- `src/app` — pages (`/` library, `/analyze/[clipId]`, `/create` placeholder) and API routes.
+- `src/app` — pages (`/` library, `/analyze/[clipId]`, `/create`) and API routes (`/api/library/*`, `/api/songs/*`).
 - `src/components/player` — player UI (stage, timeline, HUD cards, drawer, ID editor).
 - `src/lib/overlay` — pure drawing/geometry/interpolation (`draw.ts`, `geometry.ts`, `interpolate.ts`, `grades.ts`).
 - `src/lib/analysis` — pure selectors over an analysis (`model.ts`, `hud.ts`, `drill.ts`, `bars.ts`, `ids.ts`, `scene.ts`).
 - `src/lib/server` — media root, path guards, Range parsing.
+
+`/create`: songs come from `$KC_MEDIA_ROOT/audio/*.mp3` or uploads; beats are read from `$KC_MEDIA_ROOT/songs/<id>/beats.json` (create with `cd services/analyzer; uv run kc-analyze audio <song> --out <that path>`), otherwise a labelled rough in-browser estimate is offered. Deep link: `/create?t=<sec>&cam=front|top|close`.
 
 Deep links for QA: `/analyze/demo?t=11.3&mode=coach&open=m2&focus=m2&editor=1`.
 

@@ -52,7 +52,7 @@ Generation track: `song.mp3 → [2 audio] → beat grid + sections → kc-gen (v
 | S2 | Python pipeline `services/analyzer` (stages 1–6), CLI `kc-analyze video.mp4` | `services/analyzer` | **done (v0.3.0)** — 4 local clips analyzed, TS-parser-valid; known gaps in `LOG.md` |
 | S3 | Web app rebuild (Next.js + Tailwind + R3F), dark modern UI: Library / Analyze player / Create | `apps/studio-web` | **done (part 1)** — Library, Analyze player (overlay, HUD, timeline, drawer, ID editor, coach/detail), `/create` placeholder; R3F + generation UI belong to S5 |
 | S4 | Sample corpus: download 30–60 univ. 응원단 action-song clips locally (`~/Desktop/KC-local/corpus`), batch analyze, mine vocabulary & stats | `services/analyzer/corpus`, local only | todo |
-| S5 | Generation v3: beat-synced, vocabulary from corpus, realistic humanoid preview | `packages/kc-gen`, web | todo |
+| S5 | Generation v3: beat-synced, vocabulary from corpus, realistic humanoid preview | `packages/kc-gen`, web | **done (rule-based v3)** — real-grid routines, FK/IK mannequins, editing UI, exports; corpus-mined vocabulary and `reference` overlay in /analyze still open |
 | S6 | README (KO/EN) with mermaid pipeline diagrams, fresh screenshots, verified numbers only | root | todo |
 
 ## Ground rules
