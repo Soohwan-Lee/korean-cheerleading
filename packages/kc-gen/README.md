@@ -2,7 +2,13 @@
 
 Music-driven 3-stage neuro-symbolic generator and club-constraint solver producing human-readable, teachable Korean cheerleading choreographies for arbitrary squad sizes $N$.
 
-The runnable prototype generates one eight-count `Bar` from a seed, tempo and member list. It supports `unison`, `mirror` and `canon` patterns and shares its `Bar` with `KC-Eval`.
+The runnable prototype now provides both:
+1. One-bar `Bar` generation (`generateBar`, `regenerateBar`, `exportClubSheet`).
+2. Multi-bar cheerleading `Routine` generation (`src/routine.ts`):
+   - `generateRoutine(options)` — builds 1–16 bar routines from Korean university cheerleading set-phrases (`CHEER_SET_PHRASES`), cyclic footwork loops (`CHEER_LOWER_LOOPS`), presets (`elka-5-front`, `wave-showcase`, `standard-32`), Chorus motif locking (`M1`), and safe formation transition counts.
+   - `regenerateRoutineBar(routine, barIndex, options)` — orthogonal locks per bar (`upper`, `lower`, `pattern`, `formation`) with optional Chorus `motifSync`.
+   - `auditRoutine(routine)` — checks motif consistency, canon tail continuity, formation movement speed/collisions, front-back sightlines, stamina jump limits, and cross-bar transitions.
+   - `exportRoutineSheet(routine)` — exports multi-bar Korean Markdown 8-count club sheets including `[파도 이어짐]` tail annotations.
 
 ## Prototype API
 
