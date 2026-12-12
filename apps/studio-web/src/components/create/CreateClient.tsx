@@ -1,16 +1,57 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AnalysisAudio } from '@kc/shared-domain';
+import {
+  BAR_COUNTS,
+  type AnalysisAudio,
+  type FormationTemplate,
+  type MotionLibrary,
+  type Routine,
+  type RoutinePattern,
+  type RoutinePose,
+  type RoutineStep,
+} from '@kc/shared-domain';
+import {
+  MAX_MEMBERS,
+  MIN_MEMBERS,
+  auditRoutine,
+  blockEnergy,
+  buildPlayback,
+  defaultMemberNames,
+  exportSongSheet,
+  generateSongRoutine,
+  realizeRoutine,
+  routineToReferenceAnalysis,
+  songBlocks,
+  songCountTimes,
+  FORMATION_LABELS,
+  ROUTINE_PATTERN_LABELS,
+  ROUTINE_POSE_LABELS,
+  SECTION_LABELS,
+  type Difficulty,
+} from '@kc/gen';
 import { useMetronome } from '@/components/player/useMetronome';
-import { decodeSong, waveformColumns, type DecodedSong } from '@/lib/create/decode';
+import { decodeSong, peaksPerSlice, type DecodedSong } from '@/lib/create/decode';
+import {
+  regenerateBar,
+  restoreLocked,
+  setBarField,
+  setPose,
+  setStep,
+  toggleCountLock,
+  toggleFlag,
+  lockedCountTotal,
+  type LockMap,
+} from '@/lib/create/edit';
 import { estimateBeats } from '@/lib/create/estimate';
-import { countIndexAt } from '@/lib/create/grid';
+import { barLabel } from '@/lib/create/grid';
 import { useAudioClock } from '@/lib/create/useAudioClock';
-import { BeatStrip, CELL_PX } from './BeatStrip';
 import { BeatsJob } from './BeatsJob';
-import { CountHud } from './CountHud';
-import { clock } from './labels';
+import { Inspector } from './Inspector';
+import { SilhouetteStage } from './SilhouetteStage';
+import { Timeline } from './Timeline';
+import { SECTION_COLORS, clock } from './labels';
+import { useCurrentCount } from './useCurrentCount';
 
 interface SongInfo {
   songId: string;
@@ -25,7 +66,43 @@ type Grid =
   | { status: 'missing' }
   | { status: 'error'; message: string };
 
-const RATES = [0.5, 0.75, 1] as const;
+type MotionLib =
+  | { status: 'loading' }
+  | { status: 'ready'; library: MotionLibrary; provisional: boolean }
+  | { status: 'missing'; command: string; message: string }
+  | { status: 'error'; message: string };
+
+interface Selection {
+  bar: number;
+  count: number;
+  track: 'upper' | 'lower';
+}
+
+function download(name: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function Stepper({ value, min, max, onChange, suffix }: { value: number; min: number; max: number; onChange: (v: number) => void; suffix: string }) {
+  return (
+    <div className="flex h-9 items-center rounded-[10px] border border-line2 bg-white/4">
+      <button type="button" aria-label="줄이기" disabled={value <= min} onClick={() => onChange(value - 1)} className="grid size-9 place-items-center text-[16px] text-muted hover:text-fg disabled:opacity-30">
+        −
+      </button>
+      <span className="min-w-[46px] text-center text-[13.5px] font-bold tabular-nums">
+        {value}
+        <span className="ml-0.5 text-[12px] font-medium text-muted">{suffix}</span>
+      </span>
+      <button type="button" aria-label="늘리기" disabled={value >= max} onClick={() => onChange(value + 1)} className="grid size-9 place-items-center text-[16px] text-muted hover:text-fg disabled:opacity-30">
+        +
+      </button>
+    </div>
+  );
+}
 
 export function CreateClient() {
   const clockApi = useAudioClock();
@@ -37,18 +114,55 @@ export function CreateClient() {
   const [songId, setSongId] = useState<string | null>(null);
   const [grid, setGrid] = useState<Grid>({ status: 'loading' });
   const [decoded, setDecoded] = useState<DecodedSong | null>(null);
+  const [decodeFailed, setDecodeFailed] = useState(false);
+  const [motion, setMotion] = useState<MotionLib>({ status: 'loading' });
+
+  const [memberCount, setMemberCount] = useState(8);
+  const [seedInput, setSeedInput] = useState('kc-2026');
+  const [seed, setSeed] = useState('kc-2026');
+  const [difficulty, setDifficulty] = useState<Difficulty>('beginner');
+  const [routine, setRoutine] = useState<Routine | null>(null);
+  const routineRef = useRef<Routine | null>(null);
+  const [locks, setLocks] = useState<LockMap>({});
+  const locksRef = useRef<LockMap>({});
+  const [selection, setSelection] = useState<Selection | null>(null);
+
+  const [skeleton, setSkeleton] = useState(false);
+  const [numbers, setNumbers] = useState(false);
+  const [topView, setTopView] = useState(true);
   const [metronome, setMetronome] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [savingOffset, setSavingOffset] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const pendingSeek = useRef<number | null>(null);
 
+  routineRef.current = routine;
+  locksRef.current = locks;
+
   const flash = useCallback((message: string) => {
     setToast(message);
     window.setTimeout(() => setToast((m) => (m === message ? null : m)), 2800);
   }, []);
 
-  // ---- songs -----------------------------------------------------------------------------------
+  // ---- motion library (real keypoints) -------------------------------------------------------
+  const loadMotion = useCallback(async () => {
+    setMotion({ status: 'loading' });
+    try {
+      const response = await fetch('/api/motion-library', { cache: 'no-store' });
+      const data = (await response.json()) as { library?: MotionLibrary; provisional?: boolean; error?: string; command?: string };
+      if (response.ok && data.library) setMotion({ status: 'ready', library: data.library, provisional: data.provisional === true });
+      else if (response.status === 404) setMotion({ status: 'missing', command: data.command ?? '', message: data.error ?? '' });
+      else setMotion({ status: 'error', message: data.error ?? '모션 라이브러리를 읽지 못했어요.' });
+    } catch (error) {
+      setMotion({ status: 'error', message: error instanceof Error ? error.message : '모션 라이브러리를 읽지 못했어요.' });
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMotion();
+  }, [loadMotion]);
+
+  // ---- songs -------------------------------------------------------------------------------
   const loadSongs = useCallback(async (select?: string) => {
     const response = await fetch('/api/songs', { cache: 'no-store' });
     const data = (await response.json()) as { songs: SongInfo[] };
@@ -85,15 +199,22 @@ export function CreateClient() {
     if (!songId) return;
     clockApi.pause();
     clockApi.setRate(1);
-    setGrid({ status: 'loading' });
+    setRoutine(null);
+    setLocks({});
+    setSelection(null);
     setDecoded(null);
+    setDecodeFailed(false);
+    setGrid({ status: 'loading' });
     if (songsRef.current?.find((s) => s.songId === songId)?.hasBeats === false) setGrid({ status: 'missing' });
     else void loadBeats(songId);
     const controller = new AbortController();
     decodeSong(`/api/songs/${encodeURIComponent(songId)}/audio`, controller.signal)
       .then(setDecoded)
       .catch((error) => {
-        if (!controller.signal.aborted) console.warn('audio decode failed', error);
+        if (!controller.signal.aborted) {
+          console.warn('audio decode failed', error);
+          setDecodeFailed(true);
+        }
       });
     const audio = audioRef.current;
     if (audio) {
@@ -109,37 +230,121 @@ export function CreateClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [songId, loadBeats]);
 
-  const audioGrid = grid.status === 'ready' ? grid.audio : null;
   const reloadBeats = useCallback(() => {
     if (!songId) return;
     void loadBeats(songId);
     void loadSongs(); // clears the "needs analysis" dot
   }, [songId, loadBeats, loadSongs]);
 
-  // ---- derived -----------------------------------------------------------------------------------
-  const pxPerSec = audioGrid ? CELL_PX / (60 / audioGrid.bpm) : 70;
-  const columns = useMemo(() => {
-    if (!decoded) return null;
-    return waveformColumns(decoded.samples, decoded.sampleRate, pxPerSec, Math.ceil(decoded.duration * pxPerSec));
-  }, [decoded, pxPerSec]);
+  // ---- grid / generation ---------------------------------------------------------------------
+  const audioGrid = grid.status === 'ready' ? grid.audio : null;
+  const blocks = useMemo(() => (audioGrid ? songBlocks(audioGrid) : []), [audioGrid]);
+  const energy = useMemo(
+    () => (decoded && blocks.length ? blockEnergy(decoded.samples, decoded.sampleRate, blocks) : null),
+    [decoded, blocks],
+  );
+  const ready = audioGrid !== null && blocks.length > 0 && (energy !== null || decodeFailed);
 
-  const accentBeats = useMemo(() => (audioGrid ? audioGrid.counts.filter((c) => c.count === 1).map((c) => c.t) : []), [audioGrid]);
-  useMetronome({ enabled: metronome, playing, rate, beats: audioGrid?.beats ?? [], downbeats: accentBeats, timeRef });
-
-  const bars = useMemo(() => (audioGrid ? new Set(audioGrid.counts.map((c) => c.bar)).size : 0), [audioGrid]);
-
-  // ---- transport helpers -----------------------------------------------------------------------
-  const stepCount = useCallback(
-    (delta: number) => {
-      if (!audioGrid) return;
-      const k = countIndexAt(audioGrid.counts, timeRef.current);
-      const next = Math.min(Math.max(0, k + delta), audioGrid.counts.length - 1);
-      clockApi.seek(audioGrid.counts[next].t);
-    },
+  useEffect(() => {
+    if (!ready || !audioGrid) return;
+    const members = defaultMemberNames(memberCount);
+    const result = generateSongRoutine(audioGrid, {
+      seed,
+      members,
+      difficulty,
+      title: `${song?.title ?? '노래'} 응원단 안무`,
+      energy: energy ?? undefined,
+    });
+    setRoutine(restoreLocked(result.routine, routineRef.current, locksRef.current));
+    // generation inputs only; edits live in `routine`
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [audioGrid],
+  }, [ready, audioGrid, energy, memberCount, seed, difficulty]);
+
+  const countTimes = useMemo(() => songCountTimes(blocks), [blocks]);
+  const model = useMemo(() => (routine && countTimes.length >= routine.bars.length * BAR_COUNTS ? buildPlayback(routine, countTimes) : null), [routine, countTimes]);
+  const realization = useMemo(() => {
+    if (!model || motion.status !== 'ready') return null;
+    try {
+      return realizeRoutine(model, motion.library, { seed });
+    } catch (error) {
+      console.warn('realizeRoutine failed', error);
+      return null;
+    }
+  }, [model, motion, seed]);
+  const audit = useMemo(() => (routine ? auditRoutine(routine) : null), [routine]);
+  const warnings = useMemo(
+    () => (audit ? [...audit.transitionWarnings, ...audit.staminaWarnings, ...audit.crossBarTransitionWarnings, ...audit.sightlineWarnings] : []),
+    [audit],
+  );
+  const peaks = useMemo(() => {
+    if (!decoded || !blocks.length) return null;
+    // 4 slices per count so the lane reads as a waveform rather than one block per beat
+    const end = blocks[blocks.length - 1].end;
+    const fine = countTimes.flatMap((t, k) => {
+      const next = countTimes[k + 1] ?? end;
+      return [0, 1, 2, 3].map((j) => t + ((next - t) * j) / 4);
+    });
+    return peaksPerSlice(decoded.samples, decoded.sampleRate, fine, end);
+  }, [decoded, blocks, countTimes]);
+
+  const current = useCurrentCount(model, timeRef);
+  const activeBar = Math.min(selection?.bar ?? current.bar, (routine?.bars.length ?? 1) - 1);
+
+  useMetronome({
+    enabled: metronome,
+    playing,
+    rate,
+    beats: audioGrid?.beats ?? [],
+    downbeats: audioGrid ? audioGrid.counts.filter((c) => c.count === 1).map((c) => c.t) : [],
+    timeRef,
+  });
+
+  // ---- edits ---------------------------------------------------------------------------------
+  const applyPose = useCallback((bar: number, count: number, pose: RoutinePose) => {
+    const r = routineRef.current;
+    if (!r) return;
+    const next = setPose(r, locksRef.current, bar, count, pose);
+    setRoutine(next.routine);
+    setLocks(next.locks);
+  }, []);
+  const applyStep = useCallback((bar: number, count: number, step: RoutineStep) => {
+    const r = routineRef.current;
+    if (!r) return;
+    const next = setStep(r, locksRef.current, bar, count, step);
+    setRoutine(next.routine);
+    setLocks(next.locks);
+  }, []);
+  const applyPattern = useCallback((bar: number, pattern: RoutinePattern) => {
+    setRoutine((r) => (r ? setBarField(r, bar, 'pattern', pattern) : r));
+  }, []);
+  const applyFormation = useCallback((bar: number, formation: FormationTemplate) => {
+    setRoutine((r) => (r ? setBarField(r, bar, 'formation', formation) : r));
+  }, []);
+  const regenerateOne = useCallback(
+    (bar: number) => {
+      const r = routineRef.current;
+      if (!r) return;
+      try {
+        const nextSeed = `${seed}:${bar}:${Math.floor(Math.random() * 1e6)}`;
+        setRoutine(regenerateBar(r, locksRef.current, bar, nextSeed, difficulty));
+        flash(`${bar + 1}번째 8카운트를 다시 만들었어요.`);
+      } catch (error) {
+        flash(error instanceof Error ? error.message : '다시 만들지 못했어요.');
+      }
+    },
+    [seed, difficulty, flash],
   );
 
+  const seekCount = useCallback(
+    (bar: number, count: number) => {
+      const t = countTimes[bar * BAR_COUNTS + count - 1];
+      if (t !== undefined) clockApi.seek(t);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [countTimes],
+  );
+
+  // ---- keyboard --------------------------------------------------------------------------------
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -147,17 +352,29 @@ export function CreateClient() {
       if (e.code === 'Space') {
         e.preventDefault();
         clockApi.toggle();
-      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && model) {
         e.preventDefault();
-        stepCount((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 8 : 1));
+        const k = Math.max(0, current.k) + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? BAR_COUNTS : 1);
+        const t = countTimes[Math.min(Math.max(0, k), countTimes.length - 1)];
+        clockApi.seek(t);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stepCount]);
+  }, [model, current.k, countTimes]);
 
-  // ---- actions -----------------------------------------------------------------------------------
+  // ---- export ----------------------------------------------------------------------------------
+  const exportSheet = () => {
+    if (!routine || !audioGrid) return;
+    download(`${song?.title ?? 'routine'}-8count.md`, exportSongSheet(routine, countTimes, { songTitle: song?.title ?? '노래', seed }), 'text/markdown');
+  };
+  const exportReference = () => {
+    if (!routine || !audioGrid) return;
+    const doc = routineToReferenceAnalysis(routine, countTimes, audioGrid, { title: routine.title, seed });
+    download(`${song?.title ?? 'routine'}-reference.kc-analysis-v3.json`, JSON.stringify(doc), 'application/json');
+  };
+
   const upload = async (file: File) => {
     const form = new FormData();
     form.set('file', file);
@@ -191,6 +408,7 @@ export function CreateClient() {
       const data = (await response.json()) as { audio?: AnalysisAudio; error?: string };
       if (!response.ok || !data.audio) throw new Error(data.error ?? '저장하지 못했어요.');
       setGrid({ status: 'ready', audio: data.audio, source: 'analyzer' });
+      flash(offset === 0 ? '1카운트 위치를 처음 박으로 되돌렸어요.' : `1카운트를 ${offset}박 옮겼어요. 안무가 새 박자에 맞춰 다시 만들어져요.`);
     } catch (error) {
       flash(error instanceof Error ? error.message : '저장하지 못했어요.');
     } finally {
@@ -198,14 +416,26 @@ export function CreateClient() {
     }
   };
 
-  // ---- render --------------------------------------------------------------------------------------
-  const firstCount = audioGrid?.counts[0]?.t ?? 0;
+  // ---- render ----------------------------------------------------------------------------------
+  const curBarSpec = routine?.bars[Math.min(current.bar, routine.bars.length - 1)];
+  const bpmText = audioGrid ? `${audioGrid.bpm.toFixed(1)} BPM` : '';
   const estimated = grid.status === 'ready' && grid.source === 'estimate';
+  const stageMessage =
+    motion.status === 'loading' || (audioGrid && !ready)
+      ? '박자와 동작 데이터를 불러오는 중…'
+      : grid.status === 'loading'
+        ? '박자를 불러오는 중…'
+        : audioGrid && !realization
+          ? motion.status === 'ready'
+            ? '안무를 만드는 중…'
+            : null
+          : null;
 
   return (
     <div className="mx-auto flex w-full max-w-[1680px] flex-col gap-3 px-5 pb-6 pt-4">
       <audio ref={audioRef} preload="auto" className="hidden" />
 
+      {/* toolbar */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex flex-wrap items-center gap-1.5">
           {(songs ?? []).map((s) => (
@@ -229,31 +459,58 @@ export function CreateClient() {
             + 노래 올리기
           </button>
         </div>
-        <div className="ml-auto text-[12.5px] text-faint">1단계 · 노래와 박자 확인 — 안무 만들기는 다음 단계에서 이어져요</div>
-      </div>
-
-      {songs !== null && songs.length === 0 && (
-        <div className="panel mx-auto w-full max-w-[720px] p-8 text-center">
-          <h2 className="text-[20px] font-extrabold">아직 노래가 없어요</h2>
-          <p className="mt-2 text-[14px] text-muted">mp3 파일을 올리면 박자와 8카운트를 찾아 줘요.</p>
-          <button type="button" className="btn btn-primary mt-4" onClick={() => fileInput.current?.click()}>
-            노래 올리기
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Stepper value={memberCount} min={MIN_MEMBERS} max={MAX_MEMBERS} onChange={setMemberCount} suffix="명" />
+          <div className="flex rounded-[10px] border border-line2 bg-white/4 p-0.5 text-[12.5px] font-semibold">
+            {(['beginner', 'advanced'] as const).map((d) => (
+              <button key={d} type="button" onClick={() => setDifficulty(d)} className={`h-8 rounded-lg px-3 transition-colors ${difficulty === d ? 'bg-white/12 text-fg' : 'text-muted hover:text-fg'}`}>
+                {d === 'beginner' ? '입문' : '숙련'}
+              </button>
+            ))}
+          </div>
+          <form
+            className="flex items-center gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSeed(seedInput.trim() || 'kc');
+            }}
+          >
+            <label className="flex h-9 items-center gap-2 rounded-[10px] border border-line2 bg-white/4 pl-3 pr-1 text-[12px] font-semibold text-faint">
+              시드
+              <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="h-7 w-[104px] rounded-md bg-black/30 px-2 text-[13px] font-semibold text-fg outline-none focus:ring-1 focus:ring-accent" aria-label="시드" />
+            </label>
+            <button type="submit" className="btn" title="같은 시드와 설정이면 같은 안무가 나와요. 잠근 칸은 그대로 둡니다.">
+              전체 다시 만들기
+            </button>
+            <button
+              type="button"
+              className="btn"
+              title="새 시드로 다시 만들기"
+              aria-label="새 시드"
+              onClick={() => {
+                const next = `kc-${Math.floor(Math.random() * 9000 + 1000)}`;
+                setSeedInput(next);
+                setSeed(next);
+              }}
+            >
+              <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M16.5 10a6.5 6.5 0 1 1-2-4.7" />
+                <path d="M16.5 3.5v3.3h-3.3" />
+              </svg>
+            </button>
+          </form>
+          <button type="button" className="btn" onClick={exportSheet} disabled={!routine}>
+            8카운트표
+          </button>
+          <button type="button" className="btn" onClick={exportReference} disabled={!routine} title="kc-analysis-v3 형식의 기준 안무. 아직은 각도표로 만든 합성 키포인트예요(실제 동작 기반으로 바꾸는 건 다음 단계).">
+            기준 안무
           </button>
         </div>
-      )}
+      </div>
 
       {song && grid.status === 'missing' && (
-        <BeatsJob
-          key={song.songId}
-          songId={song.songId}
-          title={song.title}
-          onReady={reloadBeats}
-          canEstimate={!!decoded}
-          onEstimate={estimate}
-          flash={flash}
-        />
+        <BeatsJob key={song.songId} songId={song.songId} title={song.title} onReady={reloadBeats} canEstimate={!!decoded} onEstimate={estimate} flash={flash} />
       )}
-
       {grid.status === 'error' && (
         <div className="panel mx-auto w-full max-w-[720px] p-8">
           <h2 className="text-[18px] font-extrabold">박자 파일을 읽지 못했어요</h2>
@@ -261,67 +518,139 @@ export function CreateClient() {
           <button type="button" className="btn mt-4" onClick={() => songId && void loadBeats(songId)}>다시 시도</button>
         </div>
       )}
+      {songs !== null && songs.length === 0 && (
+        <div className="panel mx-auto w-full max-w-[720px] p-8 text-center">
+          <h2 className="text-[20px] font-extrabold">아직 노래가 없어요</h2>
+          <p className="mt-2 text-[14px] text-muted">mp3 파일을 올리면 박자와 8카운트를 찾아 줘요.</p>
+          <button type="button" className="btn btn-primary mt-4" onClick={() => fileInput.current?.click()}>노래 올리기</button>
+        </div>
+      )}
 
-      {audioGrid && (
+      {grid.status !== 'missing' && grid.status !== 'error' && (
         <>
-          <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_380px]">
-            <div className="panel flex min-h-[300px] items-center px-10 py-7">
-              <CountHud audio={audioGrid} subscribe={subscribe} />
-            </div>
-
-            <div className="panel flex flex-col gap-4 p-5">
-              <div>
-                <div className="eyebrow mb-1">노래</div>
-                <div className="text-[19px] font-extrabold tracking-tight">{song?.title}</div>
-              </div>
-              <div className="grid grid-cols-3 gap-3">
-                <Stat label="BPM" value={audioGrid.bpm.toFixed(1)} />
-                <Stat label="8카운트" value={`${bars}개`} />
-                <Stat label="첫 카운트" value={clock(firstCount)} />
-              </div>
-              <div className="flex items-center gap-2 text-[12.5px]">
-                {estimated ? (
-                  <span className="rounded-md bg-good/15 px-2 py-0.5 text-[11.5px] font-bold text-good" title="브라우저에서 간단히 추정한 박자예요. 정확한 분석은 박자 분석을 실행하세요.">임시 추정</span>
-                ) : (
-                  <span className="rounded-md bg-perfect/15 px-2 py-0.5 text-[11.5px] font-bold text-perfect" title="beat-this 박자 분석 결과(beats.json)">분석 박자</span>
-                )}
-                <span className="text-faint">{estimated ? '정확하지 않을 수 있어요' : '비트 위치는 분석기가 찾았어요'}</span>
-              </div>
-
-              <div className="rounded-xl border border-line bg-white/3 p-3.5">
-                <div className="mb-2 text-[12.5px] font-bold">1카운트 위치 맞추기</div>
-                <p className="mb-3 text-[12px] leading-relaxed text-muted">
-                  들리는 “하나”가 화면의 1과 다르면 한 박씩 옮겨요. 저장돼서 다음에도 그대로 써요.
-                </p>
-                <div className="flex gap-2">
-                  <button type="button" className="btn flex-1" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(-1)}>
-                    ◀ 한 박 앞으로
-                  </button>
-                  <button type="button" className="btn flex-1" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(1)}>
-                    한 박 뒤로 ▶
-                  </button>
+          <div className="grid min-h-0 gap-3 xl:grid-cols-[minmax(0,1fr)_372px]" style={{ height: 'clamp(430px, calc(100dvh - 408px), 760px)' }}>
+            <div className="panel relative min-h-0 overflow-hidden">
+              <SilhouetteStage
+                real={realization}
+                timeRef={timeRef}
+                subscribe={subscribe}
+                skeleton={skeleton}
+                numbers={numbers}
+                topView={topView}
+                formationLabel={curBarSpec ? FORMATION_LABELS[curBarSpec.formation] : '-'}
+              />
+              {stageMessage && (
+                <div className="absolute inset-0 grid place-items-center bg-bg/55 text-[13.5px] font-medium text-muted backdrop-blur-[2px]">{stageMessage}</div>
+              )}
+              {motion.status === 'missing' && <MotionMissing command={motion.command} onRetry={() => void loadMotion()} flash={flash} />}
+              {motion.status === 'error' && (
+                <div className="absolute inset-x-0 top-1/3 mx-auto w-[min(520px,90%)] rounded-xl border border-line2 bg-raised/95 p-5 text-[13.5px]">
+                  <div className="font-bold text-miss">모션 라이브러리를 읽지 못했어요</div>
+                  <p className="mt-1 text-muted">{motion.message}</p>
+                  <button type="button" className="btn mt-3" onClick={() => void loadMotion()}>다시 시도</button>
                 </div>
-              </div>
+              )}
 
-              <button type="button" className="chip h-9 justify-center text-[13px]" data-on={metronome} onClick={() => setMetronome((v) => !v)} title="분석된 박자에 맞춰 클릭음을 내요. 1카운트는 높은 소리예요.">
-                메트로놈 {metronome ? '켜짐' : '꺼짐'}
-              </button>
-              {toast && <div className="animate-pop rounded-xl border border-line2 bg-raised px-3.5 py-2 text-[12.5px] font-medium">{toast}</div>}
+              {/* HUD: where we are */}
+              {routine && curBarSpec && (
+                <div className="pointer-events-none absolute bottom-4 left-4 flex flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-lg px-2.5 py-1 text-[12.5px] font-bold backdrop-blur" style={{ background: `${SECTION_COLORS[curBarSpec.section]}2e`, color: SECTION_COLORS[curBarSpec.section], boxShadow: `inset 0 0 0 1px ${SECTION_COLORS[curBarSpec.section]}66` }}>
+                      {SECTION_LABELS[curBarSpec.section].replace(/\(.*\)/, '')}
+                    </span>
+                    <span className="rounded-lg bg-black/45 px-2.5 py-1 text-[12.5px] font-semibold text-muted backdrop-blur">
+                      {audioGrid ? barLabel(audioGrid, current.bar) : `${current.bar + 1}번째 8카운트`}
+                    </span>
+                  </div>
+                  <div className="flex items-end gap-3">
+                    <div key={current.k} data-testid="count-digit" data-k={current.k} className="animate-pop text-[64px] font-black leading-[0.85] tracking-tight text-white drop-shadow-[0_2px_18px_rgba(124,131,255,0.55)]">
+                      {current.k < 0 ? '–' : current.count}
+                    </div>
+                    <div className="mb-1 flex gap-1">
+                      {Array.from({ length: BAR_COUNTS }, (_, i) => (
+                        <span key={i} className="h-1.5 w-4 rounded-full" style={{ background: current.k >= 0 && i + 1 <= current.count ? '#fff' : 'rgba(255,255,255,0.2)', opacity: i + 1 === current.count ? 1 : 0.75 }} />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-semibold">
+                    <span className="rounded-md bg-black/45 px-2 py-0.5 text-muted backdrop-blur">{ROUTINE_PATTERN_LABELS[curBarSpec.pattern]}</span>
+                    <span className="rounded-md bg-black/45 px-2 py-0.5 text-muted backdrop-blur">{FORMATION_LABELS[curBarSpec.formation]}</span>
+                    {current.k >= 0 && <span className="rounded-md bg-black/45 px-2 py-0.5 text-fg backdrop-blur">{ROUTINE_POSE_LABELS[curBarSpec.upper[current.count - 1]]}</span>}
+                  </div>
+                </div>
+              )}
+
+              {/* data provenance + overlays */}
+              <div className="absolute right-4 top-3 flex max-w-[60%] flex-wrap items-center justify-end gap-1.5">
+                {motion.status === 'ready' && (
+                  <span
+                    className="rounded-md bg-black/50 px-2 py-1 text-[11.5px] font-bold backdrop-blur"
+                    style={{ color: motion.provisional ? '#ff9a3d' : '#3ccb7f' }}
+                    title={
+                      motion.provisional
+                        ? `임시 모션 라이브러리: 분석된 영상 ${motion.library.sources.length}개에서 박자마다 잘라 모은 실제 사람 동작이에요. 자동 라벨이라 틀린 동작이 섞였을 수 있어요.`
+                        : `분석기가 만든 모션 라이브러리(영상 ${motion.library.sources.length}개)`
+                    }
+                  >
+                    {motion.provisional ? '임시 라이브러리' : '모션 라이브러리'} · 영상 {motion.library.sources.length}개
+                  </span>
+                )}
+                {realization && realization.stats.substituted > 0 && (
+                  <span className="rounded-md bg-black/50 px-2 py-1 text-[11.5px] font-bold text-good backdrop-blur" title="라이브러리에 그 자세(또는 좌우 반전)가 없어 가장 가까운 동작으로 대신 보여준 칸이에요.">
+                    대체 동작 {realization.stats.substituted}칸
+                  </span>
+                )}
+              </div>
+              <div className="absolute bottom-3 right-4 flex gap-1.5">
+                <button type="button" className="chip bg-black/45 backdrop-blur" data-on={topView} onClick={() => setTopView((v) => !v)} title="위에서 본 대형">대형도</button>
+                <button type="button" className="chip bg-black/45 backdrop-blur" data-on={skeleton} onClick={() => setSkeleton((v) => !v)} title="COCO-17 스켈레톤 겹쳐 보기">스켈레톤</button>
+                <button type="button" className="chip bg-black/45 backdrop-blur" data-on={numbers} onClick={() => setNumbers((v) => !v)}>번호</button>
+                <button type="button" className="chip bg-black/45 backdrop-blur" data-on={metronome} onClick={() => setMetronome((v) => !v)} title="분석된 박자에 맞춰 클릭음을 냅니다. 1카운트는 높은 소리예요.">메트로놈</button>
+              </div>
+              {toast && <div className="animate-pop absolute bottom-14 left-1/2 -translate-x-1/2 rounded-xl border border-line2 bg-raised px-4 py-2 text-[13px] font-medium shadow-[var(--shadow-pop)]">{toast}</div>}
             </div>
+
+            {routine && audioGrid ? (
+              <Inspector
+                routine={routine}
+                countTimes={countTimes}
+                locks={locks}
+                bar={activeBar}
+                selection={selection}
+                currentCount={current.bar === activeBar && current.k >= 0 ? current.count : null}
+                warnings={warnings}
+                onSelect={setSelection}
+                following={selection === null}
+                currentBar={current.bar}
+                onFollow={() => setSelection(null)}
+                onPose={applyPose}
+                onStep={applyStep}
+                onPattern={applyPattern}
+                onFormation={applyFormation}
+                onToggleCountLock={(bar, track, count) => setLocks((l) => toggleCountLock(l, bar, track, count))}
+                onToggleFlag={(bar, flag) => setLocks((l) => toggleFlag(l, bar, flag))}
+                onRegenerate={regenerateOne}
+                onSeekCount={seekCount}
+              />
+            ) : (
+              <div className="panel hidden xl:block" />
+            )}
           </div>
 
-          <BeatStrip audio={audioGrid} duration={duration || decoded?.duration || 0} columns={columns} pxPerSec={pxPerSec} subscribe={subscribe} onSeek={clockApi.seek} />
-
+          {/* transport */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1">
-            <button type="button" onClick={clockApi.toggle} aria-label={playing ? '일시정지' : '재생'} title="재생 / 일시정지 (Space)" className="grid size-11 place-items-center rounded-full bg-fg text-bg transition-transform hover:scale-105 active:scale-95">
+            <button type="button" onClick={clockApi.toggle} disabled={!audioGrid} aria-label={playing ? '일시정지' : '재생'} title="재생 / 일시정지 (Space)" className="grid size-10 place-items-center rounded-full bg-fg text-bg transition-transform hover:scale-105 active:scale-95 disabled:opacity-40">
               {playing ? (
                 <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor"><rect x="4.5" y="3.5" width="4" height="13" rx="1.2" /><rect x="11.5" y="3.5" width="4" height="13" rx="1.2" /></svg>
               ) : (
                 <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor"><path d="M6 3.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 6 3.8Z" /></svg>
               )}
             </button>
-            <div className="min-w-[96px] text-[15px] font-bold tabular-nums">
-              {clock(time)} <span className="font-medium text-faint">/ {clock(duration)}</span>
+            <div className="leading-tight">
+              <div className="text-[15px] font-bold tabular-nums">
+                {clock(time)} <span className="font-medium text-faint">/ {clock(duration)}</span>
+              </div>
+              <div className="text-[11.5px] font-medium text-muted">{current.k >= 0 ? `${audioGrid ? barLabel(audioGrid, current.bar) : ''} · ${current.count}카운트` : '카운트 시작 전'}</div>
             </div>
             <input
               type="range"
@@ -334,32 +663,88 @@ export function CreateClient() {
               className="h-1 min-w-[220px] flex-1 accent-[var(--color-accent)]"
             />
             <div className="flex items-center gap-1.5">
-              {RATES.map((r) => (
+              {[0.5, 0.75, 1].map((r) => (
                 <button key={r} type="button" className="chip" data-on={rate === r} onClick={() => clockApi.setRate(r)}>
                   {r}×
                 </button>
               ))}
             </div>
-            <div className="hidden text-[11.5px] text-faint lg:block">
+            {audioGrid && (
+              <div className="flex items-center gap-2 text-[12.5px] text-muted">
+                <span className="font-bold text-fg">{bpmText}</span>
+                <span className="hidden 2xl:inline">· {blocks.length}개 8카운트 · {clock(blocks[0]?.start ?? 0)} 시작</span>
+                {estimated ? (
+                  <span className="rounded-md bg-good/15 px-2 py-0.5 text-[11.5px] font-bold text-good" title="브라우저에서 간단히 추정한 박자예요. 정확한 분석은 박자 분석을 실행하세요.">임시 추정</span>
+                ) : (
+                  <span className="rounded-md bg-perfect/15 px-2 py-0.5 text-[11.5px] font-bold text-perfect" title="beat-this 박자 분석 결과(beats.json)">분석 박자</span>
+                )}
+                <span className="flex items-center overflow-hidden rounded-lg border border-line2 text-[11.5px] font-semibold" title="들리는 “하나”가 화면의 1과 다르면 한 박씩 옮겨요. 저장되고 안무가 새 박자에 맞춰 다시 만들어져요.">
+                  <button type="button" className="h-7 px-2 hover:bg-white/8 disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(-1)}>◀</button>
+                  <span className="px-1 text-faint">1카운트 위치</span>
+                  <button type="button" className="h-7 px-2 hover:bg-white/8 disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(1)}>▶</button>
+                </span>
+              </div>
+            )}
+            <div className="hidden text-[11.5px] text-faint xl:block">
               <span className="kbd">Space</span> 재생 <span className="kbd ml-2">←</span>
-              <span className="kbd">→</span> 1카운트 <span className="kbd ml-2">Shift</span>+<span className="kbd">←→</span> 8카운트
+              <span className="kbd">→</span> 카운트 이동 <span className="kbd ml-1">Shift</span> 8카운트
+              {lockedCountTotal(locks) > 0 && <span className="ml-3 text-great">잠금 {lockedCountTotal(locks)}곳</span>}
             </div>
           </div>
-        </>
-      )}
 
-      {grid.status === 'loading' && songId && (
-        <div className="panel grid h-[300px] place-items-center text-[13.5px] text-muted">박자 파일을 불러오는 중…</div>
+          {routine && model ? (
+            <Timeline
+              routine={routine}
+              model={model}
+              peaks={peaks}
+              locks={locks}
+              selection={selection}
+              currentBar={current.bar}
+              currentCount={current.k >= 0 ? current.count : 0}
+              timeRef={timeRef}
+              playing={playing}
+              onSelect={(s) => {
+                setSelection(s);
+                seekCount(s.bar, s.count);
+              }}
+              onSeekBar={(bar) => {
+                setSelection(null);
+                clockApi.seek(countTimes[bar * BAR_COUNTS]);
+              }}
+            />
+          ) : (
+            <div className="panel grid h-[200px] place-items-center text-[13px] text-faint">타임라인 준비 중…</div>
+          )}
+        </>
       )}
     </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function MotionMissing({ command, onRetry, flash }: { command: string; onRetry: () => void; flash: (m: string) => void }) {
   return (
-    <div className="rounded-xl border border-line bg-white/3 px-3 py-2.5">
-      <div className="text-[11px] font-semibold text-faint">{label}</div>
-      <div className="mt-0.5 text-[17px] font-extrabold tabular-nums">{value}</div>
+    <div className="absolute inset-x-0 top-[22%] mx-auto flex w-[min(620px,92%)] flex-col gap-3 rounded-2xl border border-line2 bg-raised/95 p-6 shadow-[var(--shadow-pop)]">
+      <div>
+        <div className="eyebrow mb-1.5">실제 동작 데이터가 필요해요</div>
+        <h2 className="text-[18px] font-extrabold tracking-tight">모션 라이브러리가 아직 없어요</h2>
+        <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted">
+          분석된 영상 속 실제 사람의 동작을 모아 두어야 안무를 사람 모습으로 보여줄 수 있어요. 아래 명령을 한 번 실행하면 로컬 영상 라이브러리에서 임시 라이브러리를 만들어요(파일은 이 컴퓨터에만 저장돼요).
+        </p>
+      </div>
+      {command && (
+        <div className="rounded-xl border border-line2 bg-black/40 p-3">
+          <div className="mb-1.5 flex items-center justify-between text-[11.5px] font-semibold text-faint">
+            <span>저장소 폴더에서 실행</span>
+            <button type="button" className="rounded-md px-2 py-0.5 text-muted hover:bg-white/8 hover:text-fg" onClick={() => void navigator.clipboard?.writeText(command).then(() => flash('명령을 복사했어요.'))}>
+              복사
+            </button>
+          </div>
+          <code className="block whitespace-pre-wrap break-all font-mono text-[12.5px] leading-relaxed text-[#cfd3ff]">{command}</code>
+        </div>
+      )}
+      <div>
+        <button type="button" className="btn btn-primary" onClick={onRetry}>실행했어요 · 다시 확인</button>
+      </div>
     </div>
   );
 }
