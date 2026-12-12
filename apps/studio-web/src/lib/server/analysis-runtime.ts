@@ -1,13 +1,14 @@
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseAnalysisV3 } from '@kc/shared-domain';
-import type { CorpusFile } from '../analysis/job-types';
+import type { CorpusFile } from '../analysis/job-types.ts';
 import { analyzerProject, uvBinary } from './analyzer';
-import { AnalysisQueue, type JobInput, type Runner } from './analysis-queue';
-import { lineSplitter } from './lines';
-import { killTree, spawnTree } from './proc';
+import { AnalysisQueue, type JobInput, type PersistedJob, type Runner } from './analysis-queue.ts';
+import { createJobsWriter, readJobsFile } from './job-store.ts';
+import { LogTail } from './log-tail.ts';
+import { killPid, killTree, pidExists, pidIsOurs, spawnTree } from './proc.ts';
 import { clipDir, isValidClipId, libraryDir, mediaRoot } from './media';
 
 export const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv']);
@@ -17,49 +18,106 @@ function shellQuote(value: string): string {
   return `"${value.replace(/(["\\$`])/g, '\\$1')}"`;
 }
 
-/** The same analysis as a terminal command (run from the repo root); `--flag=value` so ids starting with `-` are safe. */
+/** The same job as a terminal command (run from the repo root); `--flag=value` / `--` so ids starting with `-` are safe. */
 export function analysisCommand(input: JobInput): string {
+  if (input.kind === 'reapply') return `uv run --project services/analyzer kc-analyze reapply -- ${shellQuote(input.clipId)}`;
   const parts = ['uv run --project services/analyzer kc-analyze video', shellQuote(input.videoPath), `--clip-id=${shellQuote(input.clipId)}`, `--title=${shellQuote(input.title)}`];
   if (input.members) parts.push(`--members=${input.members}`);
   return parts.join(' ');
 }
 
+export const jobsDir = () => path.join(mediaRoot(), 'jobs');
+export const jobsFile = () => path.join(jobsDir(), 'jobs.json');
+
+/** Arguments after `uv run --project <analyzer>` for a job. */
+export function analyzerArgs(input: JobInput): string[] {
+  if (input.kind === 'reapply') return ['kc-analyze', 'reapply', '--', input.clipId];
+  const args = ['kc-analyze', 'video', input.videoPath, `--clip-id=${input.clipId}`, `--title=${input.title}`];
+  if (input.members) args.push(`--members=${input.members}`);
+  return args;
+}
+
+const NO_ANALYZER = 'services/analyzer 폴더를 찾지 못했어요. KC_ANALYZER_DIR 환경 변수로 위치를 알려 주세요.';
+
+/**
+ * Runs the analyzer with its output going to a log file (`jobs/<jobId>.log`) instead of a pipe: a pipe would break when
+ * the server restarts and kill the analysis at its next print, a file keeps working and can be read again.
+ */
 const processRunner: Runner = {
-  run(input, { onLine, onExit }) {
+  run(input, jobId, { onLine, onExit }) {
     const project = analyzerProject();
+    const logFile = path.join(jobsDir(), `${jobId}.log`);
     if (!project) {
-      queueMicrotask(() => onExit({ code: null, error: 'services/analyzer 폴더를 찾지 못했어요. KC_ANALYZER_DIR 환경 변수로 위치를 알려 주세요.' }));
-      return { kill() {} };
+      queueMicrotask(() => onExit({ code: null, error: NO_ANALYZER }));
+      return { pid: null, logFile: null, kill() {} };
     }
-    const args = ['run', '--project', project, 'kc-analyze', 'video', input.videoPath, `--clip-id=${input.clipId}`, `--title=${input.title}`];
-    if (input.members) args.push(`--members=${input.members}`);
-    const child = spawnTree(uvBinary(), args, { cwd: path.dirname(project), env: { ...process.env, PYTHONUNBUFFERED: '1' } });
-    const out = lineSplitter(onLine);
-    const err = lineSplitter(onLine);
-    child.stdout?.on('data', (c: Buffer) => out.push(c));
-    child.stderr?.on('data', (c: Buffer) => err.push(c));
+    mkdirSync(jobsDir(), { recursive: true });
+    const fd = openSync(logFile, 'a');
+    let child;
+    try {
+      child = spawnTree(uvBinary(), ['run', '--project', project, ...analyzerArgs(input)], {
+        cwd: path.dirname(project),
+        env: { ...process.env, PYTHONUNBUFFERED: '1' },
+        stdio: ['ignore', fd, fd],
+      });
+    } finally {
+      closeSync(fd);
+    }
+    const tail = new LogTail(logFile, onLine);
+    tail.start();
     let ended = false;
     child.on('error', (e: NodeJS.ErrnoException) => {
       if (ended) return;
       ended = true;
-      onExit({ code: null, error: e.code === 'ENOENT' ? `실행 파일을 찾지 못했어요: ${uvBinary()}` : e.message });
+      void tail.stop().then(() => onExit({ code: null, error: e.code === 'ENOENT' ? `실행 파일을 찾지 못했어요: ${uvBinary()}` : e.message }));
     });
-    child.on('close', (code) => {
-      out.flush();
-      err.flush();
+    child.on('exit', (code) => {
       if (ended) return;
       ended = true;
-      onExit({ code });
+      void tail.stop().then(() => onExit({ code }));
     });
-    return { kill: () => killTree(child) };
+    child.unref();
+    return { pid: child.pid ?? null, logFile, kill: () => killTree(child) };
+  },
+
+  attach({ input, pid, logFile }, { onLine, onExit }) {
+    const tail = logFile ? new LogTail(logFile, onLine) : null;
+    tail?.start();
+    let stopped = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const finish = () => {
+      if (stopped) return;
+      stopped = true;
+      if (timer) clearInterval(timer);
+      void (tail?.stop() ?? Promise.resolve()).then(() => onExit({ code: null, unknown: true }));
+    };
+    const ours = pid ? pidIsOurs(pid, ['kc-analyze', input.clipId]) : Promise.resolve(false);
+    let verified = false;
+    void ours.then((yes) => {
+      if (!yes || !pid) return finish();
+      verified = true;
+      timer = setInterval(() => {
+        if (!pidExists(pid)) finish();
+      }, 1000);
+      timer.unref?.();
+    });
+    return {
+      pid,
+      logFile,
+      kill() {
+        if (pid && verified && !stopped) killPid(pid, () => pidExists(pid));
+      },
+    };
   },
 };
 
-/** analysis.json of the clip exists, parses as `kc-analysis-v3`, and has frames. */
-export async function verifyAnalysis(input: JobInput): Promise<void> {
+/** analysis.json of the clip parses as `kc-analysis-v3`, has frames, and was written after the job started. */
+export async function verifyAnalysis(input: JobInput, since: number): Promise<void> {
   const file = path.join(clipDir(input.clipId), 'analysis.json');
   let analysis;
   try {
+    const info = await stat(file);
+    if (info.mtimeMs < since - 2000) throw new Error('분석 결과 파일이 이번 작업보다 오래됐어요');
     analysis = parseAnalysisV3(JSON.parse(await readFile(file, 'utf8')));
   } catch (e) {
     throw new Error(`분석은 끝났지만 결과 파일을 읽지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
@@ -98,10 +156,39 @@ export async function refreshTypical(): Promise<void> {
   typicalNow = await typicalPoseFps();
 }
 
-const globalQueue = globalThis as unknown as { __kcAnalysisQueue?: AnalysisQueue };
-/** One queue per server process (survives dev hot reloads). */
-export function analysisQueue(): AnalysisQueue {
-  return (globalQueue.__kcAnalysisQueue ??= new AnalysisQueue({ runner: processRunner, verify: verifyAnalysis, command: analysisCommand, typicalPoseFps: () => typicalNow }));
+const globalQueue = globalThis as unknown as { __kcAnalysisQueue?: Promise<AnalysisQueue> };
+
+/**
+ * The one queue of this server process (survives dev hot reloads). The first call reads `jobs/jobs.json`, re-attaches
+ * to a job an earlier server run left running, and deletes logs nobody refers to.
+ */
+export function analysisQueue(): Promise<AnalysisQueue> {
+  return (globalQueue.__kcAnalysisQueue ??= (async () => {
+    const writer = createJobsWriter(jobsFile());
+    const queue = new AnalysisQueue({
+      runner: processRunner,
+      verify: verifyAnalysis,
+      command: analysisCommand,
+      typicalPoseFps: () => typicalNow,
+      save: (jobs) => writer.save(jobs),
+      onDrop: (job) => {
+        if (job.logFile) void rm(/*turbopackIgnore: true*/ job.logFile, { force: true });
+      },
+    });
+    const persisted = await readJobsFile(jobsFile());
+    queue.restore(persisted);
+    await removeStaleLogs(persisted);
+    return queue;
+  })());
+}
+
+async function removeStaleLogs(kept: PersistedJob[]): Promise<void> {
+  const used = new Set(kept.map((j) => (j.logFile ? path.basename(j.logFile) : '')));
+  try {
+    for (const name of await readdir(jobsDir())) if (name.endsWith('.log') && !used.has(name)) await rm(path.join(/*turbopackIgnore: true*/ jobsDir(), name), { force: true });
+  } catch {
+    /* no jobs folder yet */
+  }
 }
 
 function ffprobeBinary(): string {

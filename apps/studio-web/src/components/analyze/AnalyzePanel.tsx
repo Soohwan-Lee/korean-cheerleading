@@ -350,19 +350,29 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
   const fraction = job.state === 'done' ? 1 : est ? Math.min(0.99, (live / 1000) / Math.max(1, est.totalSec)) : 0;
   const [copied, setCopied] = useState(false);
   // the analyzer's own status lines start with `[stage]`; library warnings (onnxruntime, numpy) are noise here
+  const reapply = job.kind === 'reapply';
   const lastStatus = [...job.tail].reverse().find((line) => line.startsWith('[')) ?? null;
   const errorLines = job.tail.filter((line) => !/^[\^~\s]*$/.test(line)).slice(-6);
   const headline =
-    job.state === 'done' ? '분석이 끝났어요' : job.state === 'failed' ? '분석하지 못했어요' : job.state === 'cancelled' ? '분석을 취소했어요' : queued ? `대기 중 · 앞에 ${job.queuePosition}개` : '분석하는 중';
+    job.state === 'done'
+      ? '분석이 끝났어요'
+      : job.state === 'failed'
+        ? '분석하지 못했어요'
+        : job.state === 'interrupted'
+          ? '분석이 중단됐어요'
+          : job.state === 'cancelled'
+            ? '분석을 취소했어요'
+            : queued
+              ? `대기 중 · 앞에 ${job.queuePosition}개`
+              : '분석하는 중';
   return (
     <div className="panel flex flex-col gap-4 p-5" data-testid="analyze-job" data-state={job.state} data-clip={job.clipId}>
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="eyebrow mb-1">{headline}</div>
-          <div className="truncate text-[16px] font-bold tracking-tight">{job.title}</div>
+          <div className="truncate text-[16px] font-bold tracking-tight">{reapply ? `판정 다시 계산 · ${job.clipId}` : job.title}</div>
           <div className="mt-0.5 truncate font-mono text-[11.5px] text-faint">
-            {job.clipId} · {job.fileName}
-            {job.durationSec ? ` · ${fmtDur(job.durationSec)}` : ''}
+            {reapply ? 'kc-analyze reapply' : `${job.clipId} · ${job.fileName}${job.durationSec ? ` · ${fmtDur(job.durationSec)}` : ''}`}
           </div>
         </div>
         {(running || queued) && (
@@ -370,7 +380,7 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
             {running ? '분석 중단' : '대기 취소'}
           </button>
         )}
-        {(job.state === 'failed' || job.state === 'cancelled') && (
+        {(job.state === 'failed' || job.state === 'cancelled' || job.state === 'interrupted') && (
           <button type="button" className="btn !h-8 shrink-0 !px-3 !text-[12.5px]" onClick={onDismiss} data-testid="analyze-dismiss">
             지우기
           </button>
@@ -382,7 +392,9 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
         )}
       </div>
 
-      {(running || job.state === 'done') && (
+      {reapply && running && <div className="text-[12.5px] text-muted">ids.json을 반영해 판정을 다시 계산하는 중이에요 ({fmtDur(live / 1000)} 경과). 영상은 다시 분석하지 않아요.</div>}
+
+      {!reapply && (running || job.state === 'done') && (
         <>
           <ol className="grid grid-cols-7 gap-1.5" data-testid="analyze-stages">
             {STAGES.map((stage, i) => {
@@ -415,10 +427,10 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
 
       {queued && est && <div className="text-[12.5px] text-faint">시작하면 약 {fmtDur(est.totalSec)} 걸릴 것으로 예상해요 (이전 분석 속도 기준 추정).</div>}
 
-      {job.state === 'failed' && (
+      {(job.state === 'failed' || job.state === 'interrupted') && (
         <div className="flex flex-col gap-3" data-testid="analyze-failed">
           <div className="rounded-xl border border-miss/40 bg-miss/10 p-4 text-[13.5px] leading-relaxed">
-            <div className="font-bold text-miss">오류</div>
+            <div className="font-bold text-miss">{job.state === 'interrupted' ? '중단됨' : '오류'}</div>
             <div className="mt-1 text-muted">{job.error}</div>
             {errorLines.length > 0 && <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[11.5px] text-faint">{errorLines.join('\n')}</pre>}
           </div>

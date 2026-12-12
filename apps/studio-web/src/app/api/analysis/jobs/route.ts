@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 /** All analysis jobs: the running one, the queue, and recent results. */
 export async function GET() {
   await refreshTypical();
-  return NextResponse.json({ jobs: analysisQueue().list() }, { headers: { 'cache-control': 'no-store' } });
+  return NextResponse.json({ jobs: (await analysisQueue()).list() }, { headers: { 'cache-control': 'no-store' } });
 }
 
 /** Queues `kc-analyze video` for a video that is already in the corpus folder: `{ file, clipId?, title?, members? }`. */

@@ -1,10 +1,13 @@
 import type { Estimate, JobProgress } from './job-progress.ts';
 
-export type AnalysisJobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+export type AnalysisJobState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
+/** `video` = full `kc-analyze video`; `reapply` = `kc-analyze reapply` (ids.json changes, no pose run). */
+export type AnalysisJobKind = 'video' | 'reapply';
 
 /** What the API returns for one analysis job (and what the library page renders). */
 export interface AnalysisJobView {
   id: string;
+  kind: AnalysisJobKind;
   clipId: string;
   title: string;
   /** file name of the source video (corpus copy) */

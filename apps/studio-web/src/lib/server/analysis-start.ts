@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { AnalysisJobView } from '../analysis/job-types';
-import { DuplicateJobError } from './analysis-queue';
+import type { AnalysisJobView } from '../analysis/job-types.ts';
+import { DuplicateJobError } from './analysis-queue.ts';
 import { analysisQueue, corpusDir, ffprobeMissing, probeVideo, VIDEO_EXT } from './analysis-runtime';
 import { isValidClipId, libraryDir } from './media';
 import { UploadError } from './upload';
@@ -43,7 +43,7 @@ export async function enqueueVideo(opts: StartOptions): Promise<AnalysisJobView>
   if (!probe) return fail(415, '영상 파일이 아니거나 읽을 수 없어요. mp4, mov, webm 영상을 올려 주세요.');
   const title = (opts.title ?? '').trim() || opts.clipId;
   try {
-    return analysisQueue().enqueue({
+    return (await analysisQueue()).enqueue({
       clipId: opts.clipId,
       title,
       fileName: path.basename(opts.videoPath),
@@ -58,3 +58,15 @@ export async function enqueueVideo(opts: StartOptions): Promise<AnalysisJobView>
 }
 
 export { corpusDir };
+
+/** Queues `kc-analyze reapply` for an analysed clip: re-reads ids.json and recomputes the judgements (no pose run). */
+export async function enqueueReapply(clipId: string): Promise<AnalysisJobView> {
+  if (!isValidClipId(clipId)) throw new UploadError(400, '클립 ID에는 영문, 숫자, - _ . 만 쓸 수 있어요.');
+  if (!existsSync(path.join(libraryDir(), clipId, 'poses.raw.json'))) throw new UploadError(409, '이 영상은 포즈 캐시(poses.raw.json)가 없어서 다시 계산할 수 없어요. 영상을 다시 분석해 주세요.');
+  try {
+    return (await analysisQueue()).enqueue({ kind: 'reapply', clipId, title: clipId, fileName: 'ids.json', videoPath: '', durationSec: null, members: null });
+  } catch (e) {
+    if (e instanceof DuplicateJobError) throw new UploadError(409, e.message);
+    throw e;
+  }
+}
