@@ -1,7 +1,7 @@
 import type { NextConfig } from 'next';
 
 const config: NextConfig = {
-  transpilePackages: ['@kc/shared-domain'],
+  transpilePackages: ['@kc/shared-domain', '@kc/gen'],
   reactStrictMode: true,
   devIndicators: false,
   poweredByHeader: false,
