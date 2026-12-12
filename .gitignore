@@ -61,3 +61,6 @@ kc-studio-8count*.md
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Next.js app
+next-env.d.ts

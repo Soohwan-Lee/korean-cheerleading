@@ -1,0 +1,214 @@
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { emptyIds, makeDemoAnalysis, parseAnalysisV3, parseIdsV1, type AnalysisV3, type IdsV1 } from '@kc/shared-domain';
+
+export const DEMO_CLIP_ID = 'demo';
+
+export interface LibraryEntry {
+  clipId: string;
+  title: string;
+  school: string | null;
+  song: string | null;
+  duration: number | null;
+  members: number | null;
+  total: number | null;
+  demo?: boolean;
+}
+
+export function mediaRoot(): string {
+  return process.env.KC_MEDIA_ROOT || path.join(os.homedir(), 'Desktop', 'KC-local');
+}
+
+export function libraryDir(): string {
+  return path.join(mediaRoot(), 'library');
+}
+
+const CLIP_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+/** True for ids that cannot escape the library directory. */
+export function isValidClipId(clipId: string): boolean {
+  return CLIP_ID.test(clipId) && !clipId.includes('..');
+}
+
+/** Absolute directory of a clip; throws on invalid ids and double-checks containment. */
+export function clipDir(clipId: string): string {
+  if (!isValidClipId(clipId)) throw new Error('invalid clip id');
+  const root = path.resolve(libraryDir());
+  const dir = path.resolve(root, clipId);
+  if (path.dirname(dir) !== root) throw new Error('invalid clip id');
+  return dir;
+}
+
+let demoCache: AnalysisV3 | null = null;
+export function demoAnalysis(): AnalysisV3 {
+  demoCache ??= makeDemoAnalysis();
+  return demoCache;
+}
+
+function demoEntry(): LibraryEntry {
+  const a = demoAnalysis();
+  return { clipId: DEMO_CLIP_ID, title: a.source.title ?? '데모', school: 'KC 스튜디오', song: '합성 시연 데이터', duration: a.source.duration, members: a.members.length, total: a.summary.total, demo: true };
+}
+
+function splitTitle(title: string): { school: string | null; song: string | null } {
+  const parts = title.split(/\s+[—–-]\s+/);
+  return parts.length >= 2 ? { school: parts[0].trim(), song: parts.slice(1).join(' — ').trim() } : { school: null, song: null };
+}
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await stat(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null);
+
+function normalizeEntry(raw: unknown): LibraryEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const clipId = text(r.clipId);
+  if (!clipId || !isValidClipId(clipId)) return null;
+  const title = text(r.title) ?? clipId;
+  const guess = splitTitle(title);
+  return {
+    clipId,
+    title,
+    school: text(r.school) ?? guess.school,
+    song: text(r.song) ?? guess.song,
+    duration: num(r.duration),
+    members: typeof r.members === 'number' ? num(r.members) : Array.isArray(r.members) ? r.members.length : null,
+    total: num(r.total),
+  };
+}
+
+async function scanLibrary(dir: string): Promise<LibraryEntry[]> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return [];
+  }
+  const entries: LibraryEntry[] = [];
+  for (const name of names.sort()) {
+    if (!isValidClipId(name)) continue;
+    const file = path.join(dir, name, 'analysis.json');
+    try {
+      const raw = JSON.parse(await readFile(file, 'utf8')) as Partial<AnalysisV3>;
+      const title = raw.source?.title ?? name;
+      const guess = splitTitle(title);
+      entries.push({
+        clipId: name,
+        title,
+        school: guess.school,
+        song: guess.song,
+        duration: num(raw.source?.duration),
+        members: Array.isArray(raw.members) ? raw.members.length : null,
+        total: num(raw.summary?.total),
+      });
+    } catch {
+      // not an analyzed clip (or unreadable); skip
+    }
+  }
+  return entries;
+}
+
+/** Library listing: `library/index.json`, else a scan of `library/*\/analysis.json`, else the built-in demo. */
+export async function readLibrary(): Promise<LibraryEntry[]> {
+  const dir = libraryDir();
+  let entries: LibraryEntry[] = [];
+  try {
+    const raw: unknown = JSON.parse(await readFile(path.join(dir, 'index.json'), 'utf8'));
+    if (Array.isArray(raw)) entries = raw.map(normalizeEntry).filter((e): e is LibraryEntry => e !== null);
+  } catch {
+    entries = [];
+  }
+  if (entries.length === 0) entries = await scanLibrary(dir);
+  return entries.length > 0 ? entries : [demoEntry()];
+}
+
+/** Raw `analysis.json` text for a clip, or null. The built-in demo is served when no real clip has that id. */
+export async function readAnalysisText(clipId: string): Promise<string | null> {
+  if (!isValidClipId(clipId)) return null;
+  try {
+    return await readFile(path.join(clipDir(clipId), 'analysis.json'), 'utf8');
+  } catch {
+    return clipId === DEMO_CLIP_ID ? JSON.stringify(demoAnalysis()) : null;
+  }
+}
+
+/** Parsed analysis (server-side use, e.g. to find the video filename). */
+export async function readAnalysis(clipId: string): Promise<AnalysisV3 | null> {
+  const t = await readAnalysisText(clipId);
+  if (t === null) return null;
+  try {
+    return parseAnalysisV3(JSON.parse(t));
+  } catch {
+    return null;
+  }
+}
+
+const VIDEO_FALLBACKS = ['video.mp4', 'video.mov', 'video.webm', 'video.mkv', 'video.m4v'];
+
+/** Absolute path of the clip's video file, or null (the demo has none). */
+export async function findVideoFile(clipId: string): Promise<string | null> {
+  if (!isValidClipId(clipId)) return null;
+  const dir = clipDir(clipId);
+  const candidates: string[] = [];
+  try {
+    const raw = JSON.parse(await readFile(path.join(dir, 'analysis.json'), 'utf8')) as { source?: { videoFile?: unknown } };
+    const name = raw.source?.videoFile;
+    if (typeof name === 'string' && name) candidates.push(path.basename(name.replace(/\\/g, '/')));
+  } catch {
+    // fall through to defaults
+  }
+  candidates.push(...VIDEO_FALLBACKS);
+  for (const name of candidates) {
+    const file = path.join(dir, name);
+    if (path.dirname(file) === dir && (await exists(file))) return file;
+  }
+  return null;
+}
+
+export async function findThumbFile(clipId: string): Promise<string | null> {
+  if (!isValidClipId(clipId)) return null;
+  const dir = clipDir(clipId);
+  for (const name of ['thumb.jpg', 'thumb.jpeg', 'thumb.png']) {
+    const file = path.join(dir, name);
+    if (await exists(file)) return file;
+  }
+  return null;
+}
+
+function idsFile(clipId: string): string {
+  // The built-in demo has no clip directory; keep its overrides next to the library instead.
+  return clipId === DEMO_CLIP_ID && !existsSync(clipDir(clipId)) ? path.join(mediaRoot(), 'demo.ids.json') : path.join(clipDir(clipId), 'ids.json');
+}
+
+export async function readIds(clipId: string): Promise<IdsV1> {
+  if (!isValidClipId(clipId)) return emptyIds();
+  try {
+    return parseIdsV1(JSON.parse(await readFile(idsFile(clipId), 'utf8')));
+  } catch {
+    return emptyIds();
+  }
+}
+
+export async function writeIds(clipId: string, ids: IdsV1): Promise<void> {
+  const file = idsFile(clipId);
+  await mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(ids, null, 2) + '\n');
+  await rename(tmp, file);
+}
+
+export async function clipExists(clipId: string): Promise<boolean> {
+  if (!isValidClipId(clipId)) return false;
+  if (clipId === DEMO_CLIP_ID) return true;
+  return exists(path.join(clipDir(clipId), 'analysis.json'));
+}

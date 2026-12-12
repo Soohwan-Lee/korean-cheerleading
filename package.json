@@ -10,10 +10,11 @@
     "packages/*"
   ],
   "scripts": {
+    "dev": "npm run dev -w @kc/studio-web",
+    "build": "npm run build -w @kc/studio-web",
+    "start": "npm run start -w @kc/studio-web",
     "test": "node --experimental-strip-types --test",
-    "typecheck": "tsc --noEmit",
-    "build": "esbuild apps/studio-web/src/main.ts --bundle --format=esm --outfile=apps/studio-web/dist/main.js",
-    "serve": "npm run build -- --servedir=apps/studio-web --serve=127.0.0.1:4173"
+    "typecheck": "tsc --noEmit && npm run typecheck -w @kc/studio-web"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
