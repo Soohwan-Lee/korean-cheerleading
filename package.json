@@ -1,0 +1,23 @@
+{
+  "name": "korean-cheerleading",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "workspaces": [
+    "apps/studio-web",
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types --test",
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild apps/studio-web/src/main.ts --bundle --format=esm --outfile=apps/studio-web/dist/main.js",
+    "serve": "npm run build -- --servedir=apps/studio-web --serve=127.0.0.1:4173"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.27.0",
+    "typescript": "^5.9.0"
+  }
+}
