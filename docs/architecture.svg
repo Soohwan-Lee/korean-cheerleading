@@ -36,7 +36,7 @@
 
   <rect x="42" y="222" width="448" height="48" rx="8" fill="#ffffff" stroke="#c8d3be" stroke-width="1.2"/>
   <text x="56" y="242" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" fill="#182c31">2. Factorized Sequencer &amp; Locks (regenerateRoutineBar)</text>
-  <text x="56" y="260" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">8 Set-Phrases x 6 Lower Loops · Count/Pattern/Formation Locks + Motif Sync</text>
+  <text x="56" y="260" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">12 Set-Phrases x 6 Lower Loops · Audio-Driven Bars + Motif Sync</text>
 
   <line x1="266" y1="270" x2="266" y2="284" stroke="#284d41" stroke-width="1.4" marker-end="url(#arrow-teal)"/>
 
@@ -65,16 +65,16 @@
   <text x="774" y="332" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#fdebe0">Safe Occlusion Hold · Zero False Alarms · Attempt 1 vs. 2 Progress</text>
 
   <!-- Interactive Studio Banner -->
-  <rect x="24" y="382" width="664" height="106" rx="10" fill="#13282e"/>
-  <text x="42" y="408" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#d7e888">INTERACTIVE STUDIO  (apps/studio-web · Implemented on :4173)</text>
-  <text x="42" y="432" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" fill="#f4f6df">• 60fps Snap-Curve Audience View + Ghost Targets + Top-Down 8m×4m Minimap</text>
-  <text x="42" y="452" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" fill="#f4f6df">• 32-Count Sync Strip Heatmap · Direct 5-Track Cue Editor · Web Audio Metronome</text>
-  <text x="42" y="472" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" fill="#cbd5e1">• Video-to-Beat Sync + Portable v1/v2 JSON Session Persistence</text>
+  <rect x="24" y="382" width="600" height="106" rx="10" fill="#13282e"/>
+  <text x="42" y="408" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="700" fill="#d7e888">INTERACTIVE PRO STUDIO  (apps/studio-web · Implemented on :4173)</text>
+  <text x="42" y="431" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.2" fill="#f4f6df">• Dark Obsidian UI: 60fps 2.5D Stage + 8m×4m Radar + In-Browser Audio Drop</text>
+  <text x="42" y="451" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.2" fill="#f4f6df">• 5-Track Co-Creation (#gen) · 32-Count Sync Strip &amp; CV Import (#eval)</text>
+  <text x="42" y="471" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.2" fill="#cbd5e1">• Reference Video Sync · Retry Diff · Portable v1/v2 Sessions &amp; .md Sheets</text>
 
-  <!-- Offline / Research Roadmap Box (Dashed Boundary) -->
-  <rect x="704" y="382" width="312" height="106" rx="10" fill="#f1f1e8" stroke="#54645e" stroke-width="1.5" stroke-dasharray="6 4"/>
-  <text x="720" y="408" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12.5" font-weight="700" fill="#182c31">OFFLINE &amp; RESEARCH ROADMAP</text>
-  <text x="720" y="431" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">• services/cv-extractor: MediaPipe CLI</text>
-  <text x="720" y="449" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">  → 2026 Tier A/B (YOLO11/Multi-HMR)</text>
-  <text x="720" y="469" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#54645e">• services/audio-analyzer (Beat This!)</text>
+  <!-- Offline Services & Research Roadmap Box (Dashed Boundary) -->
+  <rect x="640" y="382" width="376" height="106" rx="10" fill="#f1f1e8" stroke="#284d41" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="656" y="408" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12.5" font-weight="700" fill="#182c31">OFFLINE EXTRACTORS &amp; ROADMAP</text>
+  <text x="656" y="430" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10.8" fill="#182c31">• audio-analyzer CLI (Implemented): librosa BPM, 8-count &amp; M1</text>
+  <text x="656" y="449" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10.8" fill="#182c31">• cv-extractor Tier B (Implemented): YOLO11 + ByteTrack + Recovery</text>
+  <text x="656" y="469" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="10.8" fill="#54645e">• Next: Beat This!, Tier A 3D (Multi-HMR/SAM 2) &amp; Club Studies</text>
 </svg>

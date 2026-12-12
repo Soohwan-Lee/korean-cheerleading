@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-> **Current phase** — Multi-bar prototype (`Routine` DSL, `kc-gen` set-phrase/motif/formation generator, `kc-eval` wave/formation/abstention/retry evaluator, and interactive dual-view `studio-web`). The phases below describe longer-term research &amp; automated CV/MIR goals.
+> **Current phase** — Multi-bar prototype (`Routine` v2 DSL, `kc-gen` 12 set-phrase/motif/audio-driven generator, `kc-eval` wave/formation/abstention/retry evaluator, dark Pro Studio `apps/studio-web` with browser audio sync & CV JSON import, plus offline Python `services/audio-analyzer` and `services/cv-extractor` Tier B `YOLO11-Pose` + `ByteTrack` CLI). The phases below cover longer-term research &amp; Tier A 3D goals.
 
 ## Next validation steps
 

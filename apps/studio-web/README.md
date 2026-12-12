@@ -1,35 +1,45 @@
 # `apps/studio-web`
 
-Unified Next.js + TypeScript + Three.js interactive web workspace integrating **Track A (`KC-Eval`)** video coaching and **Track B (`KC-Gen`)** 5-track choreography co-creation.
+Dark Obsidian Pro Creative Studio integrating **Track B (`KC-Gen`)** 5-track choreography co-creation and **Track A (`KC-Eval`)** Beyond-SyncUp rehearsal coaching in a zero-dependency TypeScript + SVG + Web Audio browser application.
 
-## Multi-bar prototype (current)
+## Run Locally
 
-Run `npm ci` and `npm run serve` at the repository root, then open
-`http://127.0.0.1:4173/`. The Korean-language workspace supports:
+```sh
+npm ci
+npm test
+npm run typecheck
+npm run serve
+```
 
-- **Presets & multi-bar generation:** Load `ELKA 5인 정면`, `파도·2열 대형`, or `입문 4인 루틴` presets (or specify custom BPM, difficulty, bar count, seed, and members) to build multi-bar choreographies with set-phrases, Chorus motif locking, and formation transitions.
-- **Live dual-view stage preview & metronome:** Play back count by count with Web Audio metronome ticks, audience-view articulated stick-figure skeletons (with depth scaling and ghost target overlays), and a top-down 8m × 4m formation minimap showing transition paths and collision alerts.
-- **5-track per-bar editor & locks:** Switch bars along the timeline, edit pattern (`unison`, `mirror`, `alternating`, `level`, `canon` with wave direction), formation (`line`, `v-shape`, `two-rows`, `diagonal`, `diamond`), and transition counts, lock upper/lower counts, audit feasibility, and export a multi-bar Korean Markdown sheet.
-- **Beyond-SyncUp coaching & retry comparison:** Inspect synthetic scenarios or enter manual cell observations (pose, timing offset, confidence, occlusion/ID-switch abstention, and leader intent overrides), read wave 3-factor diagnoses and drill cards, snapshot Attempt 1 vs Attempt 2 changes, and save/load `v2` sessions (with backward-compatible `v1` import) alongside local video playback.
+Open **`http://127.0.0.1:4173`** (`#gen` for Choreography Co-Creation, `#eval` for Practice Coaching).
 
-## Planned Views
+## Implemented Capabilities & Modules
 
-### 1. Practice Coaching Workspace (`KC-Eval`)
-- **Synced 4-Panel Layout:** Monocular video player + **Top-Down Formation Minimap** + **8-Count Sync Strip** + **Grounded Drill Cards**.
-- **Visual Comparators:** Ideal (`45°` High-V) / team-mean ghost skeleton overlay and side-by-side `Mirror-LR` left-right pair comparison.
-- **Role Graph Editor:** Quick 8-count assignment or confirmation of `Unison`, `Mirror-LR`, `Canon`, and `Level` rules.
+- **Command Bar & Presets (`index.html`, `studio.css`, `src/main.ts`):** Sticky DAW-style transport bar with `ELKA 5인 정면`, `파도·2열 대형`, and `입문 4인 루틴` presets, `Space` / `←` / `→` / `L` / `M` / `O` keyboard shortcuts, global drag-and-drop file detection (audio, `kc-audio-analysis-v1`, `kc-pose-track-v2`, `v1`/`v2` sessions, video), and popover routine settings.
+- **In-Browser Audio Engine (`src/audio-browser.ts`):** Decodes `.mp3`/`.wav`/`.m4a` files locally with Web Audio `AudioContext.decodeAudioData`, estimates BPM (`90–175` range) and 8-count beat phase, extracts normalized per-bar RMS energy and onset flux, detects repeated chorus motifs (`M1`), invokes `generateRoutineFromAudio`, and keeps `<audio>` playback synchronized with the playhead (`AudioTransport`). Also imports offline `services/audio-analyzer` `kc-audio-analysis-v1` JSON directly.
+- **60fps 2.5D Dual-View Stage (`src/stage-renderer.ts`):** Separates static defs/stage backdrops from dynamic per-frame animation layers:
+  - **Audience View (`renderFrontSquadStage`):** Depth-sorted articulated dancers, glowing Volt-Lime pom-poms, `snapEaseOut` arm interpolation (`interpolateArmAngles`), shoulder angle arc indicators, ghost reference overlays on mismatches, and status badges (`불일치` / `보류` / `의도허용` / `대기`).
+  - **Top-Down Radar (`renderTopDownStage`):** `8m × 4m` formation minimap with animated transition vectors, collision warning rings, and arrival-drift vectors (`> 0.35 m`).
+- **Tab 1 — Co-Creation (`#gen`):** Horizontal multi-bar dock, bar inspector (`section`, `motifId`, `pattern`, `waveDirection`, `formation`, `transitionCounts`) with Motif Sync / Pattern Lock / Formation Lock toggles, 8-count Upper Pose & Lower Step selector grid with per-cell locks, live Feasibility Audit pills, Bar Energy/Onset chart, and Korean `.md` club sheet export.
+- **Tab 2 — Coaching (`#eval`):** Reference vs. Team Consensus toggle, `kc-pose-track-v2` CV Track JSON import (`parseCvTrackImport`), synthetic Demo Scenarios 1 & 2, interactive full-routine Sync Strip heatmap, 4-axis KPI cards, Wave 3-Factor diagnosis, formation arrival offset editor, native `<dialog>` cell editor (pose, timing `ms`, confidence, occlusion & ID-switch checkboxes, leader override), Grounded Drill Cards, Retry Diff banner, and reference video sync drawer.
 
-### 2. Choreography Co-Creation Studio (`KC-Gen`)
-- **5-Track Orthogonal Timeline:** `Music Structure` / `Formation & Path` / `Symmetry Rule` / `Upper-Body Pose` / `Lower-Body Loop`.
-- **Track-Lock & Partial Regeneration:** Lock preferred layers (e.g., footwork + formation) while regenerating or swapping upper-body phrases for selected bars.
-- **3D Squad Simulator (`Three.js / React Three Fiber`):** Real-time rigged multi-dancer preview with **Audience POV**, **Top-Down Formation**, and **Mirror Practice POV**.
-- **Club Export & Eval Handoff:** One-click printable **8-count 동작표** (Markdown/PDF) and export to `KC-Eval` as a practice reference.
+## Verification Files
 
-## Planned Structure
+- `test/audio-browser.test.ts` — verifies synthetic-track tempo recovery, beat/downbeat grids, chorus `M1` motif lock, short-clip rejection, and `AudioTransport` time/beat mapping.
+- `test/dom-contract.test.ts` — verifies every DOM ID/selector referenced in `src/main.ts` exists uniquely in `index.html` and `#gen` / `#eval` tab links remain valid.
+
+## Structure
 
 ```text
 apps/studio-web/
-├── README.md
-├── app/              # / (overview), /eval (coaching studio), /gen (co-creation studio)
-└── components/       # Timeline strips, 3D squad stage, formation minimap, drill cards
+├── index.html               # Semantic Obsidian dark workstation shell + dialogs
+├── studio.css               # Pro Studio theme (#090B10 canvas, #CCFF00 accent)
+├── src/
+│   ├── main.ts              # 3-tier render loop, tabs, shortcuts, file drop, dialogs
+│   ├── stage-renderer.ts    # Static/dynamic layered SVG audience stage & top-down radar
+│   ├── audio-browser.ts     # Web Audio FFT onset/BPM/bar/motif analyzer + AudioTransport
+│   └── metronome.ts         # Web Audio count click synthesizer
+└── test/
+    ├── audio-browser.test.ts
+    └── dom-contract.test.ts
 ```
