@@ -47,6 +47,8 @@ export function buildScene(model: AnalysisModel, ids: IdsV1, t: number): Scene {
       box: p.box,
       floor: p.floor,
       occluded: p.occluded,
+      // a person the user re-labelled has been decided by a human: the analyzer's doubt no longer applies
+      idConfidence: resolved.id === p.id && p.idConfidence !== undefined ? p.idConfidence : null,
       color: member?.color ?? null,
       name: member ? memberName(member, ids) : resolved.id,
       judgement: member && window ? window.members[member.id] ?? null : null,

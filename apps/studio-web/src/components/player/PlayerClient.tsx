@@ -17,6 +17,7 @@ import { FormationCard } from './Minimap';
 import { MetricCards } from './MetricCards';
 import { MemberDrawer, MemberList, PracticePoints } from './MemberPanels';
 import { ResultCard } from './ResultCard';
+import { IdUncertainCard } from './IdUncertainCard';
 import { RoleExemptCards } from './RoleExemptCards';
 import { useReapply } from './useReapply';
 import { Stage, type PickInfo } from './Stage';
@@ -471,6 +472,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           onRetry={reapply.request}
           onDismissError={reapply.clearError}
         />
+        <IdUncertainCard model={model} ids={ids} time={time} onSeek={seekAndRelock} />
         <TeamCard hud={hud} coach={coach} />
 
         <section className="panel p-3.5">

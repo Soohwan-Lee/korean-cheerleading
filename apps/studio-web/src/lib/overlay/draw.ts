@@ -1,6 +1,7 @@
 import type { AbstainReason, Grade, Keypoint, LimbKey, MemberJudgement } from '@kc/shared-domain';
 import { applyHomography, type Homography } from '@kc/shared-domain';
 import { GRADE_COLORS, NEUTRAL_LIMB, scoreColor, withAlpha } from './grades.ts';
+import { isIdUncertain } from '../analysis/id-uncertain.ts';
 import { toScreen, type Box, type Rect } from './geometry.ts';
 
 export type ColorMode = 'grade' | 'member';
@@ -14,6 +15,8 @@ export interface OverlayPerson {
   box: Box;
   floor: [number, number] | null;
   occluded: boolean;
+  /** Identity confidence 0..1 of this label (null = fully confident or decided by the user). */
+  idConfidence: number | null;
   /** Member colour, or null for unassigned tracklets. */
   color: string | null;
   name: string;
@@ -78,6 +81,9 @@ const ABSTAIN_LABEL: Record<AbstainReason, string> = {
   'low-conf': '신뢰도 낮음 · 판정 보류',
   'role-exempt': '역할 제외',
 };
+
+/** Members whose identity label is in doubt are drawn dashed and faded; this is the alpha factor. */
+export const ID_DOUBT_ALPHA = 0.6;
 
 export function abstainLabel(reason: AbstainReason): string {
   return ABSTAIN_LABEL[reason];
@@ -466,6 +472,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
     if (s.p.occluded) return 0.55;
     return 1;
   };
+  const doubtOf = (s: ScreenPerson): boolean => s.p.isMember && isIdUncertain(s.p.idConfidence);
 
   if (state.fx) {
     drawTargets(ctx, state);
@@ -477,13 +484,15 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
   const ordered = [...screen].sort((a, b) => a.feet[1] - b.feet[1]);
   for (const sp of ordered) {
     const { p } = sp;
-    const dim = dimOf(sp);
+    const doubt = doubtOf(sp);
+    const dim = dimOf(sp) * (doubt ? ID_DOUBT_ALPHA : 1);
     const glowColor = p.color ?? NEUTRAL_LIMB;
     if (state.fx && p.isMember && !p.excluded) drawFloorGlow(ctx, sp, glowColor, dim);
     const lw = Math.min(12, Math.max(3, sp.heightPx * 0.03));
     const abstain = p.judgement?.abstain ?? null;
     ctx.save();
     if (p.excluded || (!p.isMember && !abstain)) ctx.setLineDash([]);
+    if (doubt) ctx.setLineDash([lw * 1.5, lw * 1.2]);
     // torso
     strokeBones(ctx, sp, TORSO, torsoColor(sp, state.colorMode), lw * 0.8, dim * (abstain ? 0.5 : 0.9));
     (Object.keys(LIMB_BONES) as LimbKey[]).forEach((limb) => strokeBones(ctx, sp, LIMB_BONES[limb], limbColor(sp, limb, state.colorMode), lw, dim * (abstain ? 0.5 : 1)));
@@ -508,6 +517,17 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
     ctx.beginPath();
     ctx.arc(sp.head[0], sp.head[1], sp.headR, 0, Math.PI * 2);
     ctx.fill();
+    if (doubt) {
+      // dashed ring around the head: "this label may belong to someone else"
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = Math.min(1, dim + 0.3);
+      ctx.strokeStyle = '#F5C84B';
+      ctx.lineWidth = Math.max(1.5, lw * 0.5);
+      ctx.setLineDash([lw * 0.9, lw * 0.9]);
+      ctx.beginPath();
+      ctx.arc(sp.head[0], sp.head[1], sp.headR * 1.9, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
 
     // wrist rings on the pose-defining moves (point moves) are left to later work.
@@ -522,6 +542,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
     for (const sp of items) {
       const { p } = sp;
       const dim = dimOf(sp);
+      const doubt = doubtOf(sp);
       const fontPx = Math.min(15, Math.max(11, sp.heightPx * 0.034));
       const x = sp.top[0];
       const baseY = Math.min(sp.head[1] - sp.headR - 8, sp.top[1] - 4);
@@ -533,9 +554,11 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
         dot = null;
       } else if (abstain) {
         parts = [{ text: p.name, color: '#E9EBF2' }, { text: abstainLabel(abstain), color: '#F5C84B', weight: 500 }];
+        if (doubt) parts.push({ text: 'ID 확인 필요', color: '#F5C84B', weight: 500 });
       } else {
         parts = [{ text: p.name, color: '#E9EBF2' }];
         if (p.live !== null) parts.push({ text: `${p.live.toFixed(0)}%`, color: scoreColor(p.live) });
+        if (doubt) parts.push({ text: 'ID 확인 필요', color: '#F5C84B', weight: 500 });
       }
       const { w, h } = measurePill(ctx, parts, dot, fontPx);
       let y = baseY;

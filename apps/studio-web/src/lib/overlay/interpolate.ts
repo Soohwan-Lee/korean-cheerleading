@@ -22,6 +22,8 @@ function blendPerson(a: FramePerson, b: FramePerson, k: number): InterpPerson {
     box: [lerp(a.box[0], b.box[0], k), lerp(a.box[1], b.box[1], k), lerp(a.box[2], b.box[2], k), lerp(a.box[3], b.box[3], k)],
     floor,
     occluded: k < 0.5 ? a.occluded : b.occluded,
+    ...(a.idConfidence !== undefined || b.idConfidence !== undefined
+      ? { idConfidence: Math.min(a.idConfidence ?? 1, b.idConfidence ?? 1) } : {}),
     alpha: k,
   };
 }
