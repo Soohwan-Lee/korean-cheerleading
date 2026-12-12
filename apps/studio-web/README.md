@@ -1,6 +1,6 @@
 # `apps/studio-web`
 
-Dark Obsidian Pro Creative Studio integrating **Track B (`KC-Gen`)** 5-track choreography co-creation and **Track A (`KC-Eval`)** Beyond-SyncUp rehearsal coaching in a zero-dependency TypeScript + SVG + Web Audio browser application.
+응원안무 스튜디오 — a warm, daylight, zero-dependency TypeScript + SVG + Canvas + Web Audio web app for Korean university cheerleading clubs. It combines **Track B (`KC-Gen`)** choreography creation and **Track A (`KC-Eval`)** practice-video coaching. All on-screen copy is plain Korean, written so a first-year member can follow it without a tutorial.
 
 ## Run Locally
 
@@ -11,35 +11,43 @@ npm run typecheck
 npm run serve
 ```
 
-Open **`http://127.0.0.1:4173`** (`#gen` for Choreography Co-Creation, `#eval` for Practice Coaching).
+Open **`http://127.0.0.1:4173`**. `#gen` opens **1. 안무 만들기** and `#eval` opens **2. 영상으로 연습 점검**.
 
-## Implemented Capabilities & Modules
+## What Is Implemented
 
-- **Command Bar & Presets (`index.html`, `studio.css`, `src/main.ts`):** Sticky DAW-style transport bar with `ELKA 5인 정면`, `파도·2열 대형`, and `입문 4인 루틴` presets, `Space` / `←` / `→` / `L` / `M` / `O` keyboard shortcuts, global drag-and-drop file detection (audio, `kc-audio-analysis-v1`, `kc-pose-track-v2`, `v1`/`v2` sessions, video), and popover routine settings.
-- **In-Browser Audio Engine (`src/audio-browser.ts`):** Decodes `.mp3`/`.wav`/`.m4a` files locally with Web Audio `AudioContext.decodeAudioData`, estimates BPM (`90–175` range) and 8-count beat phase, extracts normalized per-bar RMS energy and onset flux, detects repeated chorus motifs (`M1`), invokes `generateRoutineFromAudio`, and keeps `<audio>` playback synchronized with the playhead (`AudioTransport`). Also imports offline `services/audio-analyzer` `kc-audio-analysis-v1` JSON directly.
-- **60fps 2.5D Dual-View Stage (`src/stage-renderer.ts`):** Separates static defs/stage backdrops from dynamic per-frame animation layers:
-  - **Audience View (`renderFrontSquadStage`):** Depth-sorted articulated dancers, glowing Volt-Lime pom-poms, `snapEaseOut` arm interpolation (`interpolateArmAngles`), shoulder angle arc indicators, ghost reference overlays on mismatches, and status badges (`불일치` / `보류` / `의도허용` / `대기`).
-  - **Top-Down Radar (`renderTopDownStage`):** `8m × 4m` formation minimap with animated transition vectors, collision warning rings, and arrival-drift vectors (`> 0.35 m`).
-- **Tab 1 — Co-Creation (`#gen`):** Horizontal multi-bar dock, bar inspector (`section`, `motifId`, `pattern`, `waveDirection`, `formation`, `transitionCounts`) with Motif Sync / Pattern Lock / Formation Lock toggles, 8-count Upper Pose & Lower Step selector grid with per-cell locks, live Feasibility Audit pills, Bar Energy/Onset chart, and Korean `.md` club sheet export.
-- **Tab 2 — Coaching (`#eval`):** Reference vs. Team Consensus toggle, `kc-pose-track-v2` CV Track JSON import (`parseCvTrackImport`), synthetic Demo Scenarios 1 & 2, interactive full-routine Sync Strip heatmap, 4-axis KPI cards, Wave 3-Factor diagnosis, formation arrival offset editor, native `<dialog>` cell editor (pose, timing `ms`, confidence, occlusion & ID-switch checkboxes, leader override), Grounded Drill Cards, Retry Diff banner, and reference video sync drawer.
-
-## Verification Files
-
-- `test/audio-browser.test.ts` — verifies synthetic-track tempo recovery, beat/downbeat grids, chorus `M1` motif lock, short-clip rejection, and `AudioTransport` time/beat mapping.
-- `test/dom-contract.test.ts` — verifies every DOM ID/selector referenced in `src/main.ts` exists uniquely in `index.html` and `#gen` / `#eval` tab links remain valid.
+- **Top bar:** brand, two mode tabs (`#gen` / `#eval`), **동작표 받기 (.md)** (`exportRoutineSheet`), and a **더보기** menu with 세션 저장 (v2 JSON), 세션 열기 (v1/v2 JSON), and the 인원·속도·마디 수 설정 dialog.
+- **1. 안무 만들기 (`#gen`):**
+  - Song strip: ELKA 5인 기본, 파도타기·2열, and 입문 4인 루틴 (from `ROUTINE_PRESETS`). It also has two built-in 152 BPM song-structure templates, 질풍가도 스타일 and Returns 스타일 (`src/song-templates.ts`). These are hand-written bar-energy profiles passed to `generateRoutineFromAudio`, so no audio files are bundled. You can also upload your own song: MP3/WAV is analyzed in the browser (`audio-browser.ts`) and plays in sync, or you can load a `kc-audio-analysis-v1` JSON.
+  - Single focal stage with a **앞에서 보기 / 위에서 대형 보기** toggle (`src/stage.ts`). It draws articulated SVG figures (`src/figure.ts`) with bent elbows, bouncing legs, pom-poms, and shadows. Arms snap to each pose within that pose's `snapWindowFraction`. The transport offers play, a slider, prev/next, 0.5x speed, and a metronome click.
+  - **이 마디 설정** card: formation, team pattern, wave direction, transition counts, **이 마디 새로 짜기** (`regenerateRoutineBar` with per-count locks), and a plain-Korean safety pill.
+  - Picture editor: bar chips (plus an energy curve when a song is loaded), 8 count cards, a 16-pose picture picker with `POSE_KINEMATICS` hints, step chips, **이 카운트 잠금**, and **후렴 전체 함께 바꾸기** (motif sync).
+- **2. 영상으로 연습 점검 (`#eval`):**
+  - `src/video-overlay.ts` layers a real `<video>` with a pixel-synced `<canvas>`. It draws COCO-17 skeletons from `kc-pose-track-v2` `overlayFrames`, upper-arm angle arcs, green/coral match colouring, dotted green target arms, and amber **가림 · 자동 보류** badges. Controls: 뼈대 보기, 목표 자세 겹치기, 0.5x 느리게, and **1카운트 맞추기**, which re-anchors count 1 to the current video time.
+  - **예시 연습 결과 보기** (`src/practice-demo.ts`) runs a deterministic synthetic rehearsal with synthetic skeleton frames. It is labelled as an example on screen.
+  - Coaching summary: three metric cards, **지금 고치면 좋은 점** drill cards with **이 장면 보기 ▶** seek, and **1차 연습 기록 · 다시 비교** (`compareRoutineReports`).
+  - **단원별 연습 타임라인** with 팀 다수와 비교 / 기준 안무와 비교 switching. Clicking a cell opens a `<dialog>` for pose, timing, occlusion, ID switch, and leader-intent override.
+- Global drag-and-drop accepts audio, video, `kc-audio-analysis-v1`, `kc-pose-track-v2`, and v1/v2 session JSON.
 
 ## Structure
 
 ```text
 apps/studio-web/
-├── index.html               # Semantic Obsidian dark workstation shell + dialogs
-├── studio.css               # Pro Studio theme (#090B10 canvas, #CCFF00 accent)
+├── index.html            # Daylight shell, dialogs, hidden file inputs
+├── studio.css            # Warm daylight theme (#F7F8FA canvas, 18px cards)
 ├── src/
-│   ├── main.ts              # 3-tier render loop, tabs, shortcuts, file drop, dialogs
-│   ├── stage-renderer.ts    # Static/dynamic layered SVG audience stage & top-down radar
-│   ├── audio-browser.ts     # Web Audio FFT onset/BPM/bar/motif analyzer + AudioTransport
-│   └── metronome.ts         # Web Audio count click synthesizer
+│   ├── main.ts           # State, rendering, playback clocks, files, dialogs
+│   ├── figure.ts         # Articulated cheer figure joints + SVG
+│   ├── stage.ts          # Front stage & top formation SVG markup
+│   ├── video-overlay.ts  # <video> + <canvas> skeleton overlay
+│   ├── practice-demo.ts  # Example rehearsal + synthetic COCO frames
+│   ├── song-templates.ts # Built-in 152 BPM energy profiles
+│   ├── labels.ts         # Plain-Korean on-screen copy
+│   ├── audio-browser.ts  # In-browser beat/section analysis + AudioTransport
+│   └── metronome.ts      # Count click
 └── test/
     ├── audio-browser.test.ts
+    ├── studio-modules.test.ts
     └── dom-contract.test.ts
 ```
+
+Claim hygiene: the built-in song templates and the example rehearsal are synthetic illustrations, not measured data.

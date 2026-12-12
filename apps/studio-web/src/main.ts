@@ -1,16 +1,20 @@
 import {
   BAR_COUNTS,
+  FORMATION_TEMPLATES,
+  ROUTINE_PATTERNS,
   ROUTINE_POSES,
   ROUTINE_STEPS,
+  WAVE_DIRECTIONS,
+  analyzeFormationTransition,
   expandRoutine,
   formationPositions,
   parseAudioAnalysis,
   parseCvTrackImport,
   parseRoutine,
   parseRoutineSession,
-  routineRoleForMember,
   serializeRoutineSession,
   type AudioAnalysisResult,
+  type CvOverlayDancer,
   type ExpandedRoutine,
   type FormationTemplate,
   type Routine,
@@ -21,13 +25,10 @@ import {
   type RoutineSessionCellObservation,
   type RoutineSessionOverride,
   type RoutineStep,
-  type SectionType,
   type WaveDirection,
 } from '../../../packages/shared-domain/src/index.ts';
 import { parseSession } from '../../../packages/shared-domain/src/session.ts';
 import {
-  ROUTINE_PRESETS,
-  auditRoutine,
   exportRoutineSheet,
   generateRoutine,
   generateRoutineFromAudio,
@@ -39,1230 +40,289 @@ import {
   compareRoutineReports,
   evaluateRoutine,
   type RoutineCellEvaluation,
+  type RoutineDrillCard,
   type RoutineEvaluationReport,
 } from '../../../packages/kc-eval/src/index.ts';
-import { AudioTransport, analyzeAudioFile, type AudioAnalysisDiagnostics } from './audio-browser.ts';
+import { AudioTransport, analyzeAudioFile } from './audio-browser.ts';
+import { poseThumbnail } from './figure.ts';
+import {
+  FORMATION_LABELS,
+  PATTERN_HINTS,
+  PATTERN_LABELS,
+  SECTION_LABELS,
+  STEP_LABELS,
+  WAVE_LABELS,
+  plainCoachText,
+  poseHint,
+  poseLabel,
+} from './labels.ts';
 import { MetronomePlayer } from './metronome.ts';
-import { renderFrontSquadStage, renderTopDownStage } from './stage-renderer.ts';
-
-/* ───────────────────────────── Labels ───────────────────────────── */
-
-const poseLabels: Record<RoutinePose, string> = {
-  neutral: '기본 자세',
-  'high-v': '하이 V',
-  'low-v': '로우 V',
-  t: 'T 자세',
-  'diagonal-left': '왼쪽 대각',
-  'diagonal-right': '오른쪽 대각',
-  touchdown: '터치다운',
-  clasp: '클라스프',
-  'punch-left': '왼팔 펀치',
-  'punch-right': '오른팔 펀치',
-  'broken-t': '브로큰 T',
-  dagger: '대거',
-  'bow-arrow-left': '왼 활시위',
-  'bow-arrow-right': '오른 활시위',
-  'k-left': 'K 왼하이',
-  'k-right': 'K 오른하이',
-};
-
-const stepLabels: Record<RoutineStep, string> = {
-  hold: '제자리',
-  'step-left': '왼쪽 스텝',
-  'step-right': '오른쪽 스텝',
-  jump: '점프',
-  bounce: '바운스',
-  march: '마치',
-  'v-step': 'V-스텝',
-};
-
-const patternLabels: Record<RoutinePattern, string> = {
-  unison: '유니슨',
-  mirror: '좌우 미러',
-  alternating: '사이사이 교차',
-  level: '앞뒤 높이차',
-  canon: '파도타기',
-};
-
-const formationLabels: Record<FormationTemplate, string> = {
-  line: '1열',
-  'v-shape': 'V자',
-  'two-rows': '2열 교차',
-  diagonal: '사선',
-  diamond: '다이아몬드',
-};
-
-const sectionLabels: Record<SectionType, string> = {
-  intro: '인트로',
-  verse: '절',
-  'pre-chorus': '프리코러스',
-  chorus: '후렴',
-  outro: '아웃트로',
-};
-
-const drillCategoryLabels: Record<string, string> = {
-  pose: 'POSE',
-  timing: 'TIMING',
-  wave: 'WAVE',
-  formation: 'FORMATION',
-  abstention: 'ABSTAIN',
-};
+import { buildPracticeDemo } from './practice-demo.ts';
+import { SONG_TEMPLATES, TEMPLATE_MEMBERS, type SongTemplateId } from './song-templates.ts';
+import { frontStageMarkup, topStageMarkup } from './stage.ts';
+import { VideoOverlay, type DancerJudge, type Judgement } from './video-overlay.ts';
 
 /* ───────────────────────────── DOM ───────────────────────────── */
 
 function el<T extends Element = HTMLElement>(selector: string): T {
   const found = document.querySelector<T>(selector);
-  if (!found) throw new Error(`Missing element ${selector}`);
+  if (!found) throw new Error(`화면 요소를 찾을 수 없어요: ${selector}`);
   return found;
 }
 
 function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
-  props: { className?: string; text?: string; attrs?: Record<string, string> } = {},
-  ...children: (Node | string)[]
+  props: { className?: string; text?: string; html?: string; attrs?: Record<string, string> } = {},
+  children: (Node | string)[] = [],
 ): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (props.className) node.className = props.className;
   if (props.text !== undefined) node.textContent = props.text;
+  if (props.html !== undefined) node.innerHTML = props.html;
   for (const [k, v] of Object.entries(props.attrs ?? {})) node.setAttribute(k, v);
   node.append(...children);
   return node;
 }
 
-const pad2 = (n: number) => String(n).padStart(2, '0');
-
 const ui = {
-  settingsPop: el<HTMLElement>('#settings-pop'),
-  musicPop: el<HTMLElement>('#music-pop'),
-  settingsForm: el<HTMLFormElement>('#settings-form'),
-  settingsNote: el<HTMLParagraphElement>('#settings-note'),
-  titleInput: el<HTMLInputElement>('#title-input'),
-  bpmInput: el<HTMLInputElement>('#bpm'),
-  difficultyInput: el<HTMLSelectElement>('#difficulty'),
-  barCountInput: el<HTMLSelectElement>('#bar-count'),
-  seedInput: el<HTMLInputElement>('#seed'),
-  membersInput: el<HTMLTextAreaElement>('#members'),
+  tabGen: el<HTMLAnchorElement>('#tabGen'),
+  tabEval: el<HTMLAnchorElement>('#tabEval'),
+  viewGen: el('#viewGen'),
+  viewEval: el('#viewEval'),
+  exportSheet: el<HTMLButtonElement>('#exportSheet'),
+  moreBtn: el<HTMLButtonElement>('#moreBtn'),
+  moreMenu: el('#moreMenu'),
+  menuSave: el<HTMLButtonElement>('#menuSave'),
+  menuOpen: el<HTMLButtonElement>('#menuOpen'),
+  menuSettings: el<HTMLButtonElement>('#menuSettings'),
 
-  musicPill: el<HTMLButtonElement>('#music-pill'),
-  musicStatus: el<HTMLSpanElement>('#music-status'),
-  musicClear: el<HTMLButtonElement>('#music-clear'),
-  audioFile: el<HTMLInputElement>('#audio-file'),
-  analysisFile: el<HTMLInputElement>('#analysis-file'),
-  audioEl: el<HTMLAudioElement>('#audio-el'),
+  songCards: el('#songCards'),
+  uploadSongCard: el<HTMLButtonElement>('#uploadSongCard'),
+  analysisJsonBtn: el<HTMLButtonElement>('#analysisJsonBtn'),
+  songStatus: el('#songStatus'),
+  songStatusText: el('#songStatusText'),
+  songClear: el<HTMLButtonElement>('#songClear'),
 
-  playToggle: el<HTMLButtonElement>('#play-toggle'),
-  lcdBar: el<HTMLElement>('#lcd-bar'),
-  lcdBeat: el<HTMLElement>('#lcd-beat'),
-  lcdDots: el<HTMLElement>('#lcd-dots'),
-  bpmBadge: el<HTMLElement>('#bpm-badge'),
-  loopToggle: el<HTMLButtonElement>('#loop-bar'),
-  metronomeToggle: el<HTMLButtonElement>('#metronome-toggle'),
-  overlayToggle: el<HTMLButtonElement>('#overlay-toggle'),
+  viewFront: el<HTMLButtonElement>('#viewFront'),
+  viewTop: el<HTMLButtonElement>('#viewTop'),
+  frontStage: el<SVGSVGElement>('#frontStage'),
+  topStage: el<SVGSVGElement>('#topStage'),
+  stageCaption: el('#stageCaption'),
+  playBtn: el<HTMLButtonElement>('#playBtn'),
+  prevBtn: el<HTMLButtonElement>('#prevBtn'),
+  nextBtn: el<HTMLButtonElement>('#nextBtn'),
+  beatSlider: el<HTMLInputElement>('#beatSlider'),
+  beatLabel: el('#beatLabel'),
+  slowBtn: el<HTMLButtonElement>('#slowBtn'),
+  clickBtn: el<HTMLButtonElement>('#clickBtn'),
+  songAudio: el<HTMLAudioElement>('#songAudio'),
 
-  frontSvg: el<SVGSVGElement>('#front-stage-svg'),
-  topDownSvg: el<SVGSVGElement>('#topdown-stage-svg'),
-  stageCaption: el<HTMLElement>('#stage-caption'),
-  radarStats: el<HTMLElement>('#radar-stats'),
-  radarCaption: el<HTMLElement>('#radar-caption'),
-  timeline: el<HTMLDivElement>('#bar-timeline'),
-  scoreMeta: el<HTMLElement>('#score-meta'),
+  barCardSection: el('#barCardSection'),
+  formationChips: el('#formationChips'),
+  patternChips: el('#patternChips'),
+  patternHint: el('#patternHint'),
+  waveRow: el('#waveRow'),
+  waveChips: el('#waveChips'),
+  moveChips: el('#moveChips'),
+  safetyPill: el('#safetyPill'),
+  regenBar: el<HTMLButtonElement>('#regenBar'),
 
-  tabGen: el<HTMLAnchorElement>('#tab-gen'),
-  tabEval: el<HTMLAnchorElement>('#tab-eval'),
-  panelGen: el<HTMLElement>('#panel-gen'),
-  panelEval: el<HTMLElement>('#panel-eval'),
+  energyCurve: el<SVGSVGElement>('#energyCurve'),
+  barChips: el('#barChips'),
+  countCards: el('#countCards'),
+  pickerTitle: el('#pickerTitle'),
+  lockCount: el<HTMLButtonElement>('#lockCount'),
+  motifSync: el<HTMLButtonElement>('#motifSync'),
+  posePicker: el('#posePicker'),
+  stepChips: el('#stepChips'),
 
-  inspectorTitle: el<HTMLElement>('#inspector-title'),
-  barSection: el<HTMLSelectElement>('#bar-section'),
-  barMotif: el<HTMLSelectElement>('#bar-motif'),
-  barPattern: el<HTMLSelectElement>('#bar-pattern'),
-  barWaveWrap: el<HTMLLabelElement>('#bar-wave-wrap'),
-  barWave: el<HTMLSelectElement>('#bar-wave-dir'),
-  barFormation: el<HTMLSelectElement>('#bar-formation'),
-  barTransition: el<HTMLSelectElement>('#bar-transition'),
-  motifSync: el<HTMLButtonElement>('#motif-sync'),
-  patternLock: el<HTMLButtonElement>('#pattern-lock'),
-  formationLock: el<HTMLButtonElement>('#formation-lock'),
-  trackHead: el<HTMLTableSectionElement>('.track-grid thead'),
-  tracks: el<HTMLTableSectionElement>('#tracks'),
-  auditStrip: el<HTMLDivElement>('#audit-strip'),
-  auditDetails: el<HTMLUListElement>('#audit-details'),
-  energyBars: el<HTMLDivElement>('#energy-bars'),
-  energyCaption: el<HTMLElement>('#energy-caption'),
-  energyEmpty: el<HTMLElement>('#energy-empty'),
+  videoSource: el('#videoSource'),
+  addVideoBtn: el<HTMLButtonElement>('#addVideoBtn'),
+  addJsonBtn: el<HTMLButtonElement>('#addJsonBtn'),
+  videoBox: el('#videoBox'),
+  practiceVideo: el<HTMLVideoElement>('#practiceVideo'),
+  overlayCanvas: el<HTMLCanvasElement>('#overlayCanvas'),
+  videoEmpty: el('#videoEmpty'),
+  emptyVideoBtn: el<HTMLButtonElement>('#emptyVideoBtn'),
+  emptyJsonBtn: el<HTMLButtonElement>('#emptyJsonBtn'),
+  emptyDemoBtn: el<HTMLButtonElement>('#emptyDemoBtn'),
+  vPlay: el<HTMLButtonElement>('#vPlay'),
+  vSlider: el<HTMLInputElement>('#vSlider'),
+  vTime: el('#vTime'),
+  optSkeleton: el<HTMLButtonElement>('#optSkeleton'),
+  optTarget: el<HTMLButtonElement>('#optTarget'),
+  optSlow: el<HTMLButtonElement>('#optSlow'),
+  syncCount: el<HTMLButtonElement>('#syncCount'),
 
-  modeReference: el<HTMLButtonElement>('#mode-reference'),
-  modeConsensus: el<HTMLButtonElement>('#mode-consensus'),
-  cvFile: el<HTMLInputElement>('#cv-file'),
-  observationStatus: el<HTMLElement>('#observation-status'),
-  retryBanner: el<HTMLElement>('#retry-banner'),
-  retryChips: el<HTMLElement>('#retry-chips'),
-  retrySummary: el<HTMLElement>('#retry-diff-summary'),
-  syncStrip: el<HTMLDivElement>('#sync-strip'),
-  evalGridTitle: el<HTMLElement>('#eval-grid-title'),
-  obsHead: el<HTMLTableSectionElement>('.observation-grid thead'),
-  observationsBody: el<HTMLTableSectionElement>('#observations'),
-  waveCard: el<HTMLElement>('#wave-card'),
-  waveStats: el<HTMLElement>('#wave-stats'),
-  waveDiagnosis: el<HTMLElement>('#wave-diagnosis'),
-  arrivalOffset: el<HTMLInputElement>('#bar-arrival-offset'),
-  formationDetail: el<HTMLElement>('#formation-eval-detail'),
-  drillList: el<HTMLUListElement>('#feedback-list'),
-  drillEmpty: el<HTMLElement>('#feedback-empty'),
+  coachSource: el('#coachSource'),
+  metricPose: el('#metricPose'),
+  metricPoseSub: el('#metricPoseSub'),
+  metricWave: el('#metricWave'),
+  metricWaveSub: el('#metricWaveSub'),
+  metricHold: el('#metricHold'),
+  metricHoldSub: el('#metricHoldSub'),
+  drillList: el('#drillList'),
+  drillEmpty: el('#drillEmpty'),
+  snapshotBtn: el<HTMLButtonElement>('#snapshotBtn'),
+  compareBox: el('#compareBox'),
+  modeConsensus: el<HTMLButtonElement>('#modeConsensus'),
+  modeReference: el<HTMLButtonElement>('#modeReference'),
+  timeline: el('#timeline'),
 
-  editDialog: el<HTMLDialogElement>('#edit-dialog'),
-  editTitle: el<HTMLElement>('#edit-title'),
-  editTarget: el<HTMLElement>('#edit-target'),
-  editExample: el<HTMLElement>('#edit-example'),
-  editPose: el<HTMLSelectElement>('#edit-pose'),
-  editTiming: el<HTMLInputElement>('#edit-timing'),
-  editConfidence: el<HTMLInputElement>('#edit-confidence'),
-  editOccluded: el<HTMLInputElement>('#edit-occluded'),
-  editIdSwitch: el<HTMLInputElement>('#edit-idswitch'),
-  editOverride: el<HTMLInputElement>('#edit-override'),
-  editOverrideReasonWrap: el<HTMLLabelElement>('#edit-override-reason-wrap'),
-  editOverrideReason: el<HTMLInputElement>('#edit-override-reason'),
+  cellDialog: el<HTMLDialogElement>('#cellDialog'),
+  cellDialogTitle: el('#cellDialogTitle'),
+  cellExpected: el('#cellExpected'),
+  cellPose: el<HTMLSelectElement>('#cellPose'),
+  cellTiming: el<HTMLInputElement>('#cellTiming'),
+  cellOccluded: el<HTMLInputElement>('#cellOccluded'),
+  cellIdSwitch: el<HTMLInputElement>('#cellIdSwitch'),
+  cellIntent: el<HTMLInputElement>('#cellIntent'),
+  cellIntentReason: el<HTMLInputElement>('#cellIntentReason'),
+  cellSave: el<HTMLButtonElement>('#cellSave'),
+  cellClear: el<HTMLButtonElement>('#cellClear'),
+  cellCancel: el<HTMLButtonElement>('#cellCancel'),
 
-  sessionFile: el<HTMLInputElement>('#session-file'),
-  openSession: el<HTMLButtonElement>('#open-session'),
-  videoDrawer: el<HTMLDetailsElement>('#video-drawer'),
-  videoInput: el<HTMLInputElement>('#video-file'),
-  video: el<HTMLVideoElement>('#video-preview'),
-  videoClear: el<HTMLButtonElement>('#video-clear'),
-  videoSyncStart: el<HTMLButtonElement>('#video-sync-start'),
-  videoSyncClear: el<HTMLButtonElement>('#video-sync-clear'),
-  videoSyncStatus: el<HTMLElement>('#video-sync-status'),
-  videoMessage: el<HTMLElement>('#video-message'),
-  toast: el<HTMLElement>('#toast'),
+  settingsDialog: el<HTMLDialogElement>('#settingsDialog'),
+  setMembers: el<HTMLInputElement>('#setMembers'),
+  setMembersOut: el<HTMLOutputElement>('#setMembersOut'),
+  setNames: el<HTMLInputElement>('#setNames'),
+  setBpm: el<HTMLInputElement>('#setBpm'),
+  setBpmOut: el<HTMLOutputElement>('#setBpmOut'),
+  bpmNote: el('#bpmNote'),
+  setBars: el<HTMLInputElement>('#setBars'),
+  setBarsOut: el<HTMLOutputElement>('#setBarsOut'),
+  setLevelEasy: el<HTMLButtonElement>('#setLevelEasy'),
+  setLevelHard: el<HTMLButtonElement>('#setLevelHard'),
+  settingsApply: el<HTMLButtonElement>('#settingsApply'),
+  settingsCancel: el<HTMLButtonElement>('#settingsCancel'),
+
+  fileAudio: el<HTMLInputElement>('#fileAudio'),
+  fileAnalysis: el<HTMLInputElement>('#fileAnalysis'),
+  fileSession: el<HTMLInputElement>('#fileSession'),
+  fileVideo: el<HTMLInputElement>('#fileVideo'),
+  fileTrack: el<HTMLInputElement>('#fileTrack'),
+  dropZone: el('#dropZone'),
+  toast: el('#toast'),
 };
 
 /* ───────────────────────────── State ───────────────────────────── */
 
-type Scenario = 'wave-delay' | 'retry-improved';
-type ObservationGrid = (RoutineSessionCellObservation | null)[][];
+type Tab = 'gen' | 'eval';
+type TemplateId = RoutinePresetId | SongTemplateId;
+type Grid = (RoutineSessionCellObservation | null)[][];
+type EvalSource = 'none' | 'demo' | 'track' | 'session' | 'manual';
 
-const metronome = new MetronomePlayer();
-const transport = new AudioTransport(ui.audioEl);
+const PRESET_IDS: readonly RoutinePresetId[] = ['elka-5-front', 'wave-showcase', 'standard-32'];
+const SONG_IDS: readonly SongTemplateId[] = ['jilpung', 'returns'];
 
-let activePreset: RoutinePresetId | null = 'elka-5-front';
-let routine: Routine = generateRoutine({ seed: 'elka-5-front-2026', preset: 'elka-5-front' });
+let seed = 'kc-studio';
+let seedCounter = 0;
+let difficulty: Difficulty = 'beginner';
+let template: TemplateId | null = 'elka-5-front';
+let routine: Routine = generateRoutine({ seed, preset: 'elka-5-front', difficulty });
 let expanded: ExpandedRoutine = expandRoutine(routine);
-let report: RoutineEvaluationReport;
-let activeBarIndex = 0;
-let playheadFloat = 0;
+
+let audio: AudioAnalysisResult | null = null;
+const transport = new AudioTransport(ui.songAudio);
+const metronome = new MetronomePlayer();
+
+let tab: Tab = 'gen';
+let stageView: 'front' | 'top' = 'front';
+let playhead = 0;
+let playing = false;
 let rafId: number | null = null;
-let lastRafTs: number | null = null;
+let lastTs = 0;
 let lastCount = -1;
+let slowGen = false;
+let slowEval = false;
+let clickOn = true;
 
-const prefs = { loopBar: false, metronome: true, overlay: true, motifSync: true, patternLock: false, formationLock: false };
-let mode: 'reference' | 'consensus' = 'reference';
-let syntheticScenario: Scenario | null = 'wave-delay';
-let focusMember: number | null = null;
+let barIndex = 0;
+let countIndex = 0;
+const locks = new Set<string>();
+let motifSync = true;
 
-const locks = { upper: new Set<number>(), lower: new Set<number>() };
-const manualCells = new Set<string>();
-let observations: ObservationGrid = buildScenarioObservations(routine, 'wave-delay');
-let formationObservations: RoutineFormationObservation[] = buildScenarioFormations(routine, 'wave-delay');
+let observations: Grid = blankGrid(routine);
+let formationObservations: RoutineFormationObservation[] = [];
 let overrides: RoutineSessionOverride[] = [];
-let attempt1Snapshot: RoutineEvaluationReport | null = null;
-let editing: { memberIndex: number; globalIndex: number } | null = null;
+let evalSource: EvalSource = 'none';
+let evalMode: 'reference' | 'consensus' = 'reference';
+let report: RoutineEvaluationReport | null = null;
+let attempt1: RoutineEvaluationReport | null = null;
 
-let audioAnalysis: AudioAnalysisResult | null = null;
-let audioDiagnostics: AudioAnalysisDiagnostics | null = null;
-let audioBusy = false;
-
+const overlay = new VideoOverlay(ui.overlayCanvas, ui.practiceVideo);
 let videoUrl: string | null = null;
-let videoStartSeconds: number | null = null;
-let importedMembers: { text: string; names: string[] } | null = null;
+let videoName = '';
+let videoStart = 0;
+let trackBpm: number | null = null;
+let editing: { m: number; g: number } | null = null;
+
+/* ───────────────────────────── Helpers ───────────────────────────── */
+
+function blankGrid(target: Routine): Grid {
+  const total = target.bars.length * BAR_COUNTS;
+  return target.members.map(() => Array<RoutineSessionCellObservation | null>(total).fill(null));
+}
 
 function totalCounts(): number {
-  return routine.bars.length * BAR_COUNTS;
+  return expanded.totalCounts;
 }
 
-function playheadInt(): number {
-  const total = totalCounts();
-  return ((Math.floor(playheadFloat) % total) + total) % total;
+function countAt(beat = playhead): number {
+  return Math.max(0, Math.min(totalCounts() - 1, Math.floor(beat)));
 }
 
-function setRoutine(next: Routine): void {
-  routine = next;
-  expanded = expandRoutine(next);
-  if (activeBarIndex >= next.bars.length) activeBarIndex = next.bars.length - 1;
-  if (focusMember !== null && focusMember >= next.members.length) focusMember = null;
+function positionText(g: number): string {
+  return `${Math.floor(g / BAR_COUNTS) + 1}마디 · ${(g % BAR_COUNTS) + 1}카운트`;
+}
+
+function hasEvalData(): boolean {
+  return observations.some((row) => row.some((cell) => cell !== null));
 }
 
 function audioSynced(): boolean {
-  return transport.loaded && audioAnalysis !== null && Math.abs(audioAnalysis.bpm - routine.bpm) < 1e-6;
+  return audio !== null && transport.loaded && Math.abs(audio.bpm - routine.bpm) < 0.01;
 }
 
-let toastTimer: number | undefined;
+let toastTimer = 0;
 function toast(message: string, error = false): void {
   ui.toast.textContent = message;
   ui.toast.dataset.error = String(error);
   ui.toast.dataset.show = 'true';
   window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (ui.toast.dataset.show = 'false'), error ? 6000 : 3200);
+  toastTimer = window.setTimeout(() => (ui.toast.dataset.show = 'false'), error ? 5500 : 3000);
 }
 
-/* ───────────────────────────── Synthetic scenarios ───────────────────────────── */
-
-function blankObservations(target: Routine): ObservationGrid {
-  const total = target.bars.length * BAR_COUNTS;
-  return target.members.map(() => Array<null>(total).fill(null));
+function friendlyError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(error);
+  return /[가-힣]/.test(message) ? message : '파일 내용을 읽지 못했어요. 올바른 파일인지 확인해 주세요.';
 }
 
-function buildScenarioObservations(target: Routine, scenario: Scenario): ObservationGrid {
-  const exp = expandRoutine(target);
-  const grid: ObservationGrid = exp.cells.map((row, m) =>
-    row.map((cell, g): RoutineSessionCellObservation | null =>
-      cell ? { pose: cell.pose, timingOffsetMs: (((m + g) % 5) - 2) * 14, confidence: 0.93 } : null,
-    ),
-  );
-  const canonBarIndex = target.bars.findIndex((b) => b.pattern === 'canon');
-  const chorusBarIndex = Math.min(2, target.bars.length - 1);
-  const chorusStart = chorusBarIndex * BAR_COUNTS;
-
-  if (scenario === 'wave-delay') {
-    if (canonBarIndex >= 0) {
-      const start = canonBarIndex * BAR_COUNTS;
-      target.members.forEach((_, m) => {
-        for (let g = start; g < start + BAR_COUNTS; g++) {
-          const cell = exp.cells[m][g];
-          if (cell && cell.sourceBarIndex === canonBarIndex && cell.sourceCountInBar === 1) {
-            grid[m][g] = { ...grid[m][g], timingOffsetMs: 145 };
-          }
-        }
-      });
-    }
-    const planned = exp.cells[0][chorusStart + 3];
-    if (planned) {
-      grid[0][chorusStart + 3] = { pose: planned.pose === 't' ? 'high-v' : 't', timingOffsetMs: -135, confidence: 0.9 };
-    }
-    if (target.members.length > 1 && exp.cells[1][chorusStart + 4]) {
-      grid[1][chorusStart + 4] = { pose: 'neutral', timingOffsetMs: 220, occluded: true, confidence: 0.38 };
-    }
-    return grid;
-  }
-
-  const second = exp.cells[1]?.[chorusStart + 4];
-  if (target.members.length > 1 && second) {
-    grid[1][chorusStart + 4] = { pose: second.pose, timingOffsetMs: 125, confidence: 0.88 };
-  }
-  return grid;
-}
-
-function buildScenarioFormations(target: Routine, scenario: Scenario): RoutineFormationObservation[] {
-  const chorusBarIndex = Math.min(2, target.bars.length - 1);
-  const pts = formationPositions(target.bars[chorusBarIndex].formation, target.members.length).map((pt) => ({ ...pt }));
-  if (scenario === 'wave-delay' && pts.length > 1) {
-    const last = pts.length - 1;
-    pts[last] = { x: Math.max(-0.95, pts[last].x - 0.21), y: pts[last].y }; // ≈0.84 m inward drift
-    return [{ barIndex: chorusBarIndex, observedPositions: pts, arrivalOffsetMs: 145 }];
-  }
-  return [{ barIndex: chorusBarIndex, observedPositions: pts, arrivalOffsetMs: 35 }];
-}
-
-function realObservations(): ObservationGrid {
-  if (!syntheticScenario) return observations;
-  return observations.map((row, m) => row.map((cell, g) => (manualCells.has(`${m}-${g}`) ? cell : null)));
-}
-
-function confirmReplacement(): boolean {
-  const hasManual = realObservations().some((row) =>
-    row.some((cell) => cell?.pose != null || cell?.timingOffsetMs != null || cell?.occluded || cell?.idSwitchRisk),
-  );
-  return (
-    (!hasManual && overrides.length === 0) ||
-    window.confirm('직접 입력한 관찰값이나 의도 허용 기록이 초기화됩니다. 계속하시겠습니까?')
-  );
-}
-
-/* ───────────────────────────── Playback ───────────────────────────── */
-
-function syncVideoToPlayhead(): void {
-  if (videoStartSeconds === null || ui.video.hidden) return;
-  const target = videoStartSeconds + playheadInt() * (60 / routine.bpm);
-  if (!Number.isFinite(target)) return;
-  ui.video.currentTime = Number.isFinite(ui.video.duration)
-    ? Math.min(ui.video.duration, Math.max(0, target))
-    : Math.max(0, target);
-}
-
-function seekTo(beat: number): void {
-  playheadFloat = beat;
-  if (audioSynced() && audioAnalysis) transport.seekToBeat(playheadFloat, audioAnalysis);
-  syncVideoToPlayhead();
-}
-
-function setPlayingUi(playing: boolean): void {
-  ui.playToggle.setAttribute('aria-pressed', String(playing));
-  ui.playToggle.setAttribute('aria-label', playing ? '일시정지 (Space)' : '재생 (Space)');
-  document.body.dataset.playing = String(playing);
-}
-
-function stopPlayback(): void {
-  if (rafId !== null) window.cancelAnimationFrame(rafId);
-  rafId = null;
-  lastRafTs = null;
-  transport.pause();
-  playheadFloat = playheadInt();
-  setPlayingUi(false);
-}
-
-function startPlayback(): void {
-  if (rafId !== null) return;
-  setPlayingUi(true);
-  if (audioSynced() && audioAnalysis) {
-    transport.seekToBeat(playheadFloat, audioAnalysis);
-    void transport.play().then((ok) => {
-      if (!ok) toast('브라우저가 오디오 재생을 막았습니다. 다시 재생을 눌러 주세요.', true);
-    });
-  }
-  metronome.playCountClick((playheadInt() % BAR_COUNTS) + 1, !prefs.metronome);
-  lastRafTs = null;
-  rafId = window.requestAnimationFrame(tick);
-}
-
-function togglePlayback(): void {
-  if (rafId !== null) {
-    stopPlayback();
-    updatePlayhead(true);
-    drawStage();
-  } else {
-    startPlayback();
-  }
-}
-
-function tick(nowTs: number): void {
-  if (rafId === null) return;
-  const total = totalCounts();
-  const barStart = activeBarIndex * BAR_COUNTS;
-
-  if (audioSynced() && audioAnalysis && transport.loaded) {
-    let beat = transport.beatAt(audioAnalysis);
-    if (prefs.loopBar && (beat >= barStart + BAR_COUNTS || beat < barStart - 0.5)) {
-      beat = barStart;
-      transport.seekToBeat(beat, audioAnalysis);
-    } else if (!prefs.loopBar && (beat >= total || transport.element.ended)) {
-      beat = 0;
-      transport.seekToBeat(0, audioAnalysis);
-      if (transport.element.paused) void transport.play();
-    }
-    playheadFloat = Math.max(0, beat);
-  } else {
-    if (lastRafTs === null) lastRafTs = nowTs;
-    const dt = Math.max(0, Math.min(0.1, (nowTs - lastRafTs) / 1000));
-    const delta = dt * (routine.bpm / 60);
-    playheadFloat = prefs.loopBar
-      ? barStart + ((((playheadFloat - barStart + delta) % BAR_COUNTS) + BAR_COUNTS) % BAR_COUNTS)
-      : (playheadFloat + delta) % total;
-  }
-  lastRafTs = nowTs;
-
-  const curr = playheadInt();
-  if (curr !== lastCount) {
-    metronome.playCountClick((curr % BAR_COUNTS) + 1, !prefs.metronome);
-    const bar = Math.floor(curr / BAR_COUNTS);
-    if (!prefs.loopBar && bar !== activeBarIndex) {
-      activeBarIndex = bar;
-      locks.upper.clear();
-      locks.lower.clear();
-      refresh();
-    } else {
-      updatePlayhead();
-    }
-  }
-  drawStage();
-  rafId = window.requestAnimationFrame(tick);
-}
-
-function stepPlayhead(delta: number): void {
-  stopPlayback();
-  const total = totalCounts();
-  const base = playheadInt();
-  if (prefs.loopBar) {
-    const start = activeBarIndex * BAR_COUNTS;
-    seekTo(start + ((base - start + delta + BAR_COUNTS) % BAR_COUNTS));
-  } else {
-    seekTo((base + delta + total) % total);
-  }
-  metronome.playCountClick((playheadInt() % BAR_COUNTS) + 1, !prefs.metronome);
-  const bar = Math.floor(playheadInt() / BAR_COUNTS);
-  if (bar !== activeBarIndex) {
-    activeBarIndex = bar;
-    locks.upper.clear();
-    locks.lower.clear();
-    refresh();
-  } else {
-    updatePlayhead(true);
-    drawStage();
-  }
-}
-
-function jumpTo(globalIndex: number, member: number | null = focusMember): void {
-  stopPlayback();
-  const bar = Math.floor(globalIndex / BAR_COUNTS);
-  if (bar !== activeBarIndex) {
-    locks.upper.clear();
-    locks.lower.clear();
-  }
-  activeBarIndex = bar;
-  focusMember = member;
-  seekTo(globalIndex);
-  refresh();
-}
-
-/* ───────────────────────────── Per-frame + per-count ───────────────────────────── */
-
-function drawStage(): void {
-  const curr = playheadInt();
-  const playBar = Math.floor(curr / BAR_COUNTS);
-  renderFrontSquadStage(ui.frontSvg, routine, expanded, playheadFloat, {
-    evaluation: report,
-    showOverlay: prefs.overlay,
-    focusMember,
-  });
-  renderTopDownStage(ui.topDownSvg, routine, expanded, playheadFloat, {
-    formationObservation: formationObservations.find((f) => f.barIndex === playBar),
-    focusMember,
-  });
-  const progress = ui.timeline.querySelector<HTMLElement>(`.bar-card[data-bar="${playBar}"] .bar-progress`);
-  ui.timeline.querySelectorAll<HTMLElement>('.bar-progress').forEach((bar) => {
-    if (bar !== progress) bar.style.width = '0';
-  });
-  if (progress) {
-    const within = playheadFloat - playBar * BAR_COUNTS;
-    progress.style.width = `${Math.max(0, Math.min(1, (within + (rafId === null ? 1 : 0)) / BAR_COUNTS)) * 100}%`;
-  }
-}
-
-function updatePlayhead(force = false): void {
-  const curr = playheadInt();
-  if (!force && curr === lastCount) return;
-  lastCount = curr;
-  const playBar = Math.floor(curr / BAR_COUNTS);
-  const countInBar = curr % BAR_COUNTS;
-  const bar = routine.bars[playBar];
-
-  ui.lcdBar.textContent = pad2(playBar + 1);
-  ui.lcdBeat.textContent = `${pad2(curr + 1)}/${pad2(totalCounts())}`;
-  ui.lcdDots.querySelectorAll('i').forEach((dot, i) => {
-    dot.dataset.on = String(i === countInBar);
-    dot.dataset.past = String(i < countInBar);
-  });
-
-  ui.stageCaption.textContent = `BAR ${pad2(playBar + 1)} · ${sectionLabels[bar.section]}${bar.motifId ? ` [${bar.motifId}]` : ''} · ${patternLabels[bar.pattern]} · ${formationLabels[bar.formation]} · ${countInBar + 1}카운트`;
-  const tr = expanded.transitions[playBar];
-  ui.radarStats.textContent =
-    playBar > 0 && bar.transitionCounts > 0
-      ? `${bar.transitionCounts}박 이동 · ${tr.maxDistanceM}m · ${tr.maxSpeedMps}m/s · 간격 ${tr.minSeparationM}m`
-      : `${formationLabels[bar.formation]} 유지`;
-  const fEval = report.bars[playBar].formationEval;
-  ui.radarCaption.textContent = fEval.summary;
-  ui.radarCaption.dataset.alert = String(fEval.hasAlert);
-
-  const activeCol = playBar === activeBarIndex ? countInBar : -1;
-  for (const head of [ui.trackHead, ui.obsHead]) {
-    head.querySelectorAll<HTMLElement>('th[data-col]').forEach((th) => {
-      th.dataset.activeCol = String(Number(th.dataset.col) === activeCol);
-    });
-  }
-  ui.tracks.querySelectorAll<HTMLElement>('.track-cell').forEach((cell) => {
-    cell.dataset.active = String(Number(cell.dataset.col) === activeCol);
-  });
-  ui.observationsBody.querySelectorAll<HTMLElement>('.obs-cell').forEach((cell) => {
-    cell.dataset.active = String(Number(cell.dataset.col) === activeCol);
-  });
-  ui.syncStrip.querySelectorAll<HTMLElement>('.sync-tile[data-active-col="true"]').forEach((t) => (t.dataset.activeCol = 'false'));
-  ui.syncStrip.querySelectorAll<HTMLElement>(`.sync-tile[data-g="${curr}"]`).forEach((t) => (t.dataset.activeCol = 'true'));
-}
-
-/* ───────────────────────────── Full refresh ───────────────────────────── */
-
-function refresh(): void {
-  report = evaluateRoutine(routine, observations, { mode, formationObservations, overrides });
-  renderCommandBar();
-  renderDock();
-  renderInspector();
-  renderTracks();
-  renderAudit();
-  renderEnergy();
-  renderEvaluation();
-  updatePlayhead(true);
-  drawStage();
-}
-
-function renderCommandBar(): void {
-  document.querySelectorAll<HTMLButtonElement>('.preset-btn').forEach((btn) => {
-    btn.setAttribute('aria-pressed', String(btn.dataset.preset === activePreset));
-  });
-  const synced = audioSynced();
-  ui.bpmBadge.innerHTML = '';
-  ui.bpmBadge.append(h('b', { text: String(routine.bpm) }), ' BPM');
-  ui.bpmBadge.dataset.source = synced ? 'audio' : 'routine';
-  ui.bpmBadge.title = synced ? '음원 분석 BPM에 동기화됨' : '루틴 템포';
-
-  if (audioBusy) return;
-  if (audioAnalysis) {
-    const conf = audioDiagnostics ? ` · 신뢰 ${Math.round(audioDiagnostics.bpmConfidence * 100)}%` : '';
-    const base = `${audioAnalysis.title} · ${audioAnalysis.bpm} BPM · ${audioAnalysis.bars.length}마디`;
-    if (transport.loaded) {
-      ui.musicPill.dataset.state = synced ? 'ready' : 'json';
-      ui.musicStatus.textContent = synced ? `${base}${conf}` : `${base} · BPM 불일치로 동기화 해제`;
-    } else {
-      ui.musicPill.dataset.state = 'json';
-      ui.musicStatus.textContent = `${base} · 분석 JSON`;
-    }
-    ui.musicClear.hidden = false;
-  } else {
-    ui.musicPill.dataset.state = 'empty';
-    ui.musicStatus.textContent = '음원 드롭 · 선택';
-    ui.musicClear.hidden = true;
-  }
-  ui.bpmInput.disabled = audioAnalysis !== null;
-  ui.settingsNote.textContent = audioAnalysis
-    ? `음원 분석(${audioAnalysis.bpm} BPM · ${audioAnalysis.bars.length}마디)으로 생성합니다. 마디 수는 음원 마디 수 이하로 제한됩니다.`
-    : '시드가 같으면 같은 안무가 생성됩니다.';
-  ui.scoreMeta.textContent = `${routine.title} · ${routine.bpm} BPM · ${routine.members.length}명 · ${routine.bars.length}마디 ${totalCounts()}카운트`;
-}
-
-function barHasAlert(barIndex: number): boolean {
-  const b = report.bars[barIndex];
-  return (
-    b.formationEval.hasAlert ||
-    (b.waveAnalysis !== null && b.waveAnalysis.status !== 'ok' && b.waveAnalysis.status !== 'insufficient') ||
-    b.poseCompared - b.poseMatched > 0
-  );
-}
-
-function renderDock(): void {
-  const frag = document.createDocumentFragment();
-  routine.bars.forEach((bar, barIndex) => {
-    const btn = h('button', {
-      className: 'bar-card',
-      attrs: { type: 'button', role: 'option', 'aria-selected': String(barIndex === activeBarIndex), 'data-bar': String(barIndex) },
-    });
-    const top = h('span', { className: 'bar-card-top' }, h('span', { className: 'bar-idx', text: pad2(barIndex + 1) }), h('span', { className: 'bar-section', text: sectionLabels[bar.section] }));
-    if (bar.motifId) top.append(h('span', { className: 'motif-tag', text: bar.motifId }));
-    const issues = report.bars[barIndex];
-    if (barHasAlert(barIndex)) {
-      const count = (issues.poseCompared - issues.poseMatched) + Number(issues.formationEval.hasAlert) + Number(issues.waveAnalysis !== null && issues.waveAnalysis.status !== 'ok' && issues.waveAnalysis.status !== 'insufficient');
-      top.append(h('span', { className: 'alert-tag', text: String(Math.min(9, count)), attrs: { title: '평가 경고' } }));
-    }
-    const pattern = bar.pattern === 'canon' && bar.waveDirection ? `${patternLabels.canon}·${bar.waveDirection === 'center-out' ? '센터' : bar.waveDirection === 'left-to-right' ? '→' : '←'}` : patternLabels[bar.pattern];
-    const meta = h('span', { className: 'bar-meta' });
-    meta.append(pattern, ' · ', h('b', { text: formationLabels[bar.formation] }), barIndex > 0 && bar.transitionCounts ? ` · ${bar.transitionCounts}박 이동` : '');
-    btn.append(top, meta, h('span', { className: 'bar-progress' }));
-    const audioBar = audioAnalysis?.bars[barIndex];
-    if (audioBar) {
-      const e = h('span', { className: 'bar-energy', attrs: { title: `에너지 ${Math.round(audioBar.energy * 100)}%` } }, h('i'));
-      (e.firstChild as HTMLElement).style.width = `${audioBar.energy * 100}%`;
-      btn.append(e);
-    }
-    btn.addEventListener('click', () => jumpTo(barIndex * BAR_COUNTS));
-    frag.append(btn);
-  });
-  ui.timeline.replaceChildren(frag);
-}
-
-function renderInspector(): void {
-  const bar = routine.bars[activeBarIndex];
-  ui.inspectorTitle.textContent = `BAR ${pad2(activeBarIndex + 1)} 인스펙터`;
-  ui.barSection.value = bar.section;
-  if (bar.motifId && ![...ui.barMotif.options].some((o) => o.value === bar.motifId)) {
-    ui.barMotif.add(new Option(bar.motifId, bar.motifId));
-  }
-  ui.barMotif.value = bar.motifId ?? '';
-  ui.barPattern.value = bar.pattern;
-  ui.barWave.value = bar.waveDirection ?? 'left-to-right';
-  ui.barWave.disabled = bar.pattern !== 'canon';
-  ui.barWaveWrap.dataset.disabled = String(bar.pattern !== 'canon');
-  ui.barFormation.value = bar.formation;
-  ui.barTransition.value = String(bar.transitionCounts);
-  ui.barTransition.disabled = activeBarIndex === 0;
-  ui.motifSync.setAttribute('aria-pressed', String(prefs.motifSync));
-  ui.patternLock.setAttribute('aria-pressed', String(prefs.patternLock));
-  ui.formationLock.setAttribute('aria-pressed', String(prefs.formationLock));
-}
-
-const LOCK_ICON = '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="5.5" width="7" height="5" rx="1"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5"/></svg>';
-
-function headerRow(head: HTMLTableSectionElement, first: string): void {
-  const row = h('tr');
-  row.append(h('th', { text: first, attrs: { scope: 'col' } }));
-  for (let i = 0; i < BAR_COUNTS; i++) row.append(h('th', { text: String(i + 1), attrs: { scope: 'col', 'data-col': String(i) } }));
-  head.replaceChildren(row);
-}
-
-function applyBarEdit(track: 'upper' | 'lower', index: number, value: string): void {
-  const current = routine.bars[activeBarIndex];
-  const nextBars = routine.bars.map((bar, idx) => {
-    const clone = structuredClone(bar);
-    if (idx === activeBarIndex) {
-      if (track === 'upper') clone.upper[index] = value as RoutinePose;
-      else clone.lower[index] = value as RoutineStep;
-    } else if (track === 'upper' && prefs.motifSync && current.motifId && bar.motifId === current.motifId) {
-      clone.upper[index] = value as RoutinePose;
-    }
-    return clone;
-  });
-  setRoutine(parseRoutine({ ...routine, bars: nextBars }));
-  refresh();
-}
-
-function renderTracks(): void {
-  const bar = routine.bars[activeBarIndex];
-  headerRow(ui.trackHead, `BAR ${pad2(activeBarIndex + 1)}`);
-  const body = document.createDocumentFragment();
-  for (const track of ['upper', 'lower'] as const) {
-    const title = track === 'upper' ? '상체 포즈' : '하체 스텝';
-    const row = h('tr');
-    const allLocked = locks[track].size === BAR_COUNTS;
-    const labelBtn = h('button', {
-      className: 'row-label-btn',
-      attrs: { type: 'button', 'aria-pressed': String(allLocked), title: `${title} 전체 잠금 전환` },
-    }, title, h('small', { text: allLocked ? '전체 잠김' : `${locks[track].size}/8 잠김` }));
-    labelBtn.addEventListener('click', () => {
-      if (locks[track].size === BAR_COUNTS) locks[track].clear();
-      else for (let c = 1; c <= BAR_COUNTS; c++) locks[track].add(c);
-      renderTracks();
-      updatePlayhead(true);
-    });
-    row.append(h('th', { className: 'row-label', attrs: { scope: 'row' } }, labelBtn));
-
-    for (let index = 0; index < BAR_COUNTS; index++) {
-      const count = index + 1;
-      const locked = locks[track].has(count);
-      const cell = h('div', { className: 'track-cell', attrs: { 'data-col': String(index), 'data-locked': String(locked) } });
-      const select = h('select', {
-        className: 'cue-select',
-        attrs: { 'aria-label': `${activeBarIndex + 1}마디 ${title} ${count}카운트` },
-      });
-      if (track === 'upper') ROUTINE_POSES.forEach((p) => select.add(new Option(poseLabels[p], p)));
-      else ROUTINE_STEPS.forEach((s) => select.add(new Option(stepLabels[s], s)));
-      select.value = track === 'upper' ? bar.upper[index] : bar.lower[index];
-      select.addEventListener('change', () => applyBarEdit(track, index, select.value));
-
-      const lock = h('button', {
-        className: 'lock-pill',
-        attrs: { type: 'button', 'aria-pressed': String(locked), 'aria-label': `${activeBarIndex + 1}마디 ${title} ${count}카운트 잠금` },
-      });
-      lock.innerHTML = `${LOCK_ICON}${locked ? '잠김' : '잠금'}`;
-      lock.addEventListener('click', () => {
-        if (!locks[track].delete(count)) locks[track].add(count);
-        renderTracks();
-        updatePlayhead(true);
-      });
-      cell.append(select, lock);
-      row.append(h('td', {}, cell));
-    }
-    body.append(row);
-  }
-  ui.tracks.replaceChildren(body);
-}
-
-function renderAudit(): void {
-  const audit = auditRoutine(routine);
-  const pills: { tag: string; text: string; state: 'ok' | 'warn' | 'error' }[] = [
-    {
-      tag: '동선·속도',
-      text: audit.transitionWarnings.length
-        ? `주의 ${audit.transitionWarnings.length}건`
-        : `최대 ${audit.maxTransitionSpeedMps}m/s · 최소간격 ${audit.minSeparationM}m`,
-      state: audit.transitionWarnings.length ? 'error' : 'ok',
-    },
-    {
-      tag: '파도 꼬리',
-      text: `${audit.canonTailPreserved}셀 다음 마디 연결${audit.canonTailTruncated ? ` · ${audit.canonTailTruncated}셀 절단` : ''}`,
-      state: audit.canonTailTruncated ? 'warn' : 'ok',
-    },
-    {
-      tag: '후렴 모티프',
-      text: audit.motifConsistent ? '일관성 유지' : '모티프 분리됨',
-      state: audit.motifConsistent ? 'ok' : 'error',
-    },
-    {
-      tag: '시야·체력',
-      text:
-        audit.sightlineWarnings.length || audit.staminaWarnings.length || audit.crossBarTransitionWarnings.length
-          ? `시야 ${audit.sightlineWarnings.length} · 체력 ${audit.staminaWarnings.length} · 연결 ${audit.crossBarTransitionWarnings.length}`
-          : '기준 양호',
-      state: audit.staminaWarnings.length || audit.crossBarTransitionWarnings.length ? 'error' : audit.sightlineWarnings.length ? 'warn' : 'ok',
-    },
-  ];
-  ui.auditStrip.replaceChildren(
-    ...pills.map((p) =>
-      h('span', {
-        className: 'audit-pill',
-        attrs: { 'data-warn': String(p.state === 'warn'), 'data-error': String(p.state === 'error') },
-      }, h('b', { text: p.tag }), p.text),
-    ),
-  );
-  const warnings = [
-    ...audit.transitionWarnings,
-    ...audit.staminaWarnings,
-    ...audit.crossBarTransitionWarnings,
-    ...audit.sightlineWarnings,
-  ];
-  ui.auditDetails.replaceChildren(...warnings.map((w) => h('li', { text: w })));
-  ui.auditDetails.hidden = warnings.length === 0;
-}
-
-function renderEnergy(): void {
-  if (!audioAnalysis) {
-    ui.energyBars.replaceChildren();
-    ui.energyBars.hidden = true;
-    ui.energyEmpty.hidden = false;
-    ui.energyCaption.textContent = '';
-    return;
-  }
-  ui.energyBars.hidden = false;
-  ui.energyEmpty.hidden = true;
-  const conf = audioDiagnostics ? ` · 템포 신뢰 ${Math.round(audioDiagnostics.bpmConfidence * 100)}%` : '';
-  ui.energyCaption.textContent = `${audioAnalysis.bpm} BPM · 시작 ${audioAnalysis.startSeconds.toFixed(2)}s${conf}`;
-  ui.energyBars.replaceChildren(
-    ...audioAnalysis.bars.map((bar, i) => {
-      const col = h('button', {
-        className: 'energy-col',
-        attrs: {
-          type: 'button',
-          'data-chorus': String(bar.section === 'chorus'),
-          'aria-current': String(i === activeBarIndex),
-          title: `${i + 1}마디 ${sectionLabels[bar.section]} · 에너지 ${Math.round(bar.energy * 100)}% · onset ${Math.round(bar.onsetDensity * 100)}% · ${bar.startSeconds.toFixed(1)}s`,
-        },
-      });
-      const stack = h('span', { className: 'energy-stack' }, h('i', { className: 'e' }), h('i', { className: 'o' }));
-      (stack.children[0] as HTMLElement).style.height = `${Math.max(2, bar.energy * 100)}%`;
-      (stack.children[1] as HTMLElement).style.height = `${Math.max(2, bar.onsetDensity * 100)}%`;
-      col.append(stack, h('span', { text: `${pad2(i + 1)} ${sectionLabels[bar.section]}${bar.motifId ? `·${bar.motifId}` : ''}` }));
-      col.disabled = i >= routine.bars.length;
-      col.addEventListener('click', () => jumpTo(i * BAR_COUNTS));
-      return col;
-    }),
-  );
-}
-
-/* ───────────────────────────── Coaching tab ───────────────────────────── */
-
-function offsetLabel(offset: number | null): string {
-  return offset === null ? '— ms' : `${offset > 0 ? '+' : ''}${offset} ms`;
-}
-
-function setMeter(id: string, ratio: number): void {
-  el<HTMLElement>(id).style.width = `${Math.round(Math.max(0, Math.min(1, ratio)) * 100)}%`;
-}
-
-function setKpi(valueId: string, main: string, unit = ''): void {
-  const node = el<HTMLElement>(valueId);
-  node.replaceChildren(main);
-  if (unit) node.append(h('small', { text: unit }));
-}
-
-function renderSyncStrip(): void {
-  const total = totalCounts();
-  const curr = playheadInt();
-  const frag = document.createDocumentFragment();
-
-  const ruler = h('div', { className: 'sync-ruler', attrs: { 'aria-hidden': 'true' } }, h('span'));
-  const rulerCells = h('div', { className: 'sync-cells' });
-  rulerCells.style.setProperty('--counts', String(total));
-  for (let g = 0; g < total; g++) {
-    const barStart = g % BAR_COUNTS === 0;
-    rulerCells.append(h('span', { text: barStart ? `B${g / BAR_COUNTS + 1}` : String((g % BAR_COUNTS) + 1), attrs: { 'data-bar-start': String(barStart && g > 0) } }));
-  }
-  ruler.append(rulerCells);
-  frag.append(ruler);
-
-  routine.members.forEach((member, m) => {
-    const cells = h('div', { className: 'sync-cells' });
-    cells.style.setProperty('--counts', String(total));
-    for (let g = 0; g < total; g++) {
-      const cell = report.cells[m][g];
-      const tile = h('button', {
-        className: 'sync-tile',
-        attrs: {
-          type: 'button',
-          'data-g': String(g),
-          'data-pose': cell.pose.status,
-          'data-timing-alert': String(cell.timing.status === 'early' || cell.timing.status === 'late'),
-          'data-bar-start': String(g % BAR_COUNTS === 0 && g > 0),
-          'data-active-col': String(g === curr),
-        },
-      });
-      const label = `${member} ${cell.barIndex + 1}마디 ${cell.countInBar}카운트 · ${cell.pose.status}${cell.timing.offsetMs !== null ? ` · ${offsetLabel(cell.timing.offsetMs)}` : ''}`;
-      tile.title = label;
-      tile.setAttribute('aria-label', label);
-      tile.addEventListener('click', () => jumpTo(g, m));
-      cells.append(tile);
-    }
-    frag.append(h('div', { className: 'sync-row' }, h('span', { className: 'sync-member', text: member }), cells));
-  });
-  ui.syncStrip.replaceChildren(frag);
-}
-
-function renderKpis(): void {
-  const s = report.summary;
-  const posePct = s.poseCompared ? s.poseMatched / s.poseCompared : 0;
-  setKpi('#pose-summary', s.poseCompared ? `${Math.round(posePct * 100)}%` : '—', s.poseCompared ? `${s.poseMatched}/${s.poseCompared}` : '');
-  setMeter('#pose-meter', posePct);
-  el('#pose-sub').textContent = s.poseCompared ? `불일치 ${s.poseCompared - s.poseMatched}셀 · ${mode === 'reference' ? '기준 안무' : '팀 다수'} 대비` : '관찰 자세가 없습니다';
-
-  const timingPct = s.timingCompared ? s.timingWithinTolerance / s.timingCompared : 0;
-  const waveIssues = report.bars.filter((b) => b.waveAnalysis && b.waveAnalysis.status !== 'ok' && b.waveAnalysis.status !== 'insufficient').length;
-  setKpi('#timing-summary', s.timingCompared ? `${Math.round(timingPct * 100)}%` : '—', s.timingCompared ? `±${report.timingToleranceMs}ms` : '');
-  setMeter('#timing-meter', timingPct);
-  el('#timing-sub').textContent = `허용 ${s.timingWithinTolerance}/${s.timingCompared} · 파도 ${s.waveBarsEvaluated}마디 평가${waveIssues ? ` · 이상 ${waveIssues}` : ''}`;
-
-  setKpi('#formation-summary', String(s.formationAlerts), `/${routine.bars.length}마디 주의`);
-  setMeter('#formation-meter', s.formationAlerts / routine.bars.length);
-  el('#formation-sub').textContent = s.formationAlerts ? `도착 허용 ±${report.formationToleranceM}m · 경로·속도·박자 포함` : '경로·도착·박자 모두 양호';
-
-  const guarded = s.abstainedCount + s.overriddenCount;
-  setKpi('#safety-summary', `${s.abstainedCount}·${s.overriddenCount}`, '보류·허용');
-  setMeter('#safety-meter', guarded / Math.max(1, s.poseCompared + guarded));
-  el('#safety-sub').textContent = `오경보 ${s.falseAlarmsPrevented}건 방지 · 신뢰도 < ${report.minConfidence}`;
-}
-
-function renderRetry(): void {
-  if (!attempt1Snapshot) {
-    ui.retryBanner.dataset.active = 'false';
-    ui.retryChips.replaceChildren();
-    ui.retrySummary.textContent = '1차 시도를 저장한 뒤 관찰값을 수정하거나 시나리오 2를 불러오면 교정 변화를 비교합니다.';
-    return;
-  }
-  const diff = compareRoutineReports(attempt1Snapshot, report);
-  ui.retryBanner.dataset.active = 'true';
-  ui.retryChips.replaceChildren(
-    h('span', { className: 'chip emerald', text: `해결 ${diff.resolvedIssues.length}` }),
-    h('span', { className: 'chip amber', text: `유지 ${diff.persistingIssues.length}` }),
-    h('span', { className: 'chip coral', text: `신규 ${diff.newlyIntroducedIssues.length}` }),
-  );
-  ui.retrySummary.textContent = diff.summaryLines[1] ?? '';
-}
-
-function openEditor(memberIndex: number, globalIndex: number, evalCell: RoutineCellEvaluation): void {
-  editing = { memberIndex, globalIndex };
-  focusMember = memberIndex;
-  const existing = observations[memberIndex][globalIndex];
-  ui.editExample.hidden = !(syntheticScenario !== null && existing !== null && !manualCells.has(`${memberIndex}-${globalIndex}`));
-  ui.editTitle.textContent = `${routine.members[memberIndex]} · ${evalCell.barIndex + 1}마디 ${evalCell.countInBar}카운트`;
-  const target = evalCell.pose.expected;
-  ui.editTarget.textContent = target
-    ? `${mode === 'reference' ? '기준 안무' : '팀 다수'} 기대 자세 · ${poseLabels[target]}`
-    : '이 카운트의 비교 목표가 없습니다.';
-  ui.editPose.value = existing?.pose ?? '';
-  ui.editTiming.value = existing?.timingOffsetMs != null ? String(existing.timingOffsetMs) : '';
-  ui.editConfidence.value = existing?.confidence != null ? String(existing.confidence) : '0.90';
-  ui.editOccluded.checked = Boolean(existing?.occluded);
-  ui.editIdSwitch.checked = Boolean(existing?.idSwitchRisk);
-  const ov = overrides.find((o) => o.barIndex === evalCell.barIndex && o.memberIndex === memberIndex && o.countInBar === evalCell.countInBar);
-  ui.editOverride.checked = Boolean(ov);
-  ui.editOverrideReason.value = ov?.reason ?? '리더 의도 변형';
-  ui.editOverrideReasonWrap.hidden = !ui.editOverride.checked;
-  ui.editDialog.showModal();
-  drawStage();
-}
-
-function renderEvalGrid(): void {
-  const barStart = activeBarIndex * BAR_COUNTS;
-  const bar = routine.bars[activeBarIndex];
-  ui.evalGridTitle.textContent = `BAR ${pad2(activeBarIndex + 1)} 평가 그리드 · ${patternLabels[bar.pattern]}`;
-  headerRow(ui.obsHead, '단원 · 역할');
-  const body = document.createDocumentFragment();
-  routine.members.forEach((member, memberIndex) => {
-    const role = routineRoleForMember(bar, memberIndex, routine.members.length);
-    const row = h('tr');
-    row.append(h('th', { className: 'row-label', attrs: { scope: 'row' } }, h('span', { className: 'member-label' }, member, h('small', { text: role.roleLabel }))));
-    for (let col = 0; col < BAR_COUNTS; col++) {
-      const g = barStart + col;
-      const planned = expanded.cells[memberIndex][g];
-      const evalCell = report.cells[memberIndex][g];
-      const btn = h('button', { className: 'obs-cell', attrs: { type: 'button', 'data-col': String(col), 'data-position': `${memberIndex}-${col}` } });
-      if (!planned) {
-        btn.textContent = '진입 전';
-        btn.disabled = true;
-      } else {
-        btn.dataset.pose = evalCell.pose.status;
-        btn.dataset.timing = evalCell.timing.status;
-        const obsText =
-          evalCell.pose.status === 'abstained'
-            ? `보류 · ${evalCell.pose.abstentionReason}`
-            : evalCell.pose.status === 'overridden'
-              ? `의도 · ${evalCell.pose.overrideReason}`
-              : `관찰 · ${evalCell.pose.observed ? poseLabels[evalCell.pose.observed] : '미기록'}`;
-        btn.append(
-          h('span', { className: 'planned', text: poseLabels[planned.pose] }),
-          h('span', { className: 'footwork', text: planned.tailCarry ? `파도 꼬리 (${planned.sourceBarIndex + 1}마디)` : stepLabels[planned.step] }),
-          h('span', { className: 'observation-value', text: obsText }),
-          h('span', { className: 'ms', text: offsetLabel(evalCell.timing.offsetMs) }),
-        );
-        btn.title = `${member} ${activeBarIndex + 1}마디 ${col + 1}카운트 — ${obsText}`;
-        btn.addEventListener('click', () => openEditor(memberIndex, g, evalCell));
-      }
-      row.append(h('td', {}, btn));
-    }
-    body.append(row);
-  });
-  ui.observationsBody.replaceChildren(body);
-}
-
-function renderBarDiagnostics(): void {
-  const summary = report.bars[activeBarIndex];
-  const w = summary.waveAnalysis;
-  ui.waveCard.hidden = !w;
-  if (w) {
-    const stat = (label: string, value: string, bad: boolean) =>
-      h('span', { className: 'wave-stat', attrs: { 'data-bad': String(bad) } }, label, h('b', { text: value }));
-    ui.waveStats.replaceChildren(
-      stat('진입 순서', w.orderCorrect ? '정상' : `역전 ${w.orderInversions}`, !w.orderCorrect),
-      stat('간격 편차', w.intervalSpreadMs !== null ? `±${w.intervalSpreadMs}ms` : '—', w.status === 'spacing-drift'),
-      stat('음악 대비', w.globalMusicOffsetMs !== null ? `${w.globalMusicOffsetMs > 0 ? '+' : ''}${w.globalMusicOffsetMs}ms` : '—', w.status === 'global-shift'),
-    );
-    ui.waveDiagnosis.textContent = w.diagnosis;
-  }
-  const fObs = formationObservations.find((f) => f.barIndex === activeBarIndex);
-  if (document.activeElement !== ui.arrivalOffset) {
-    ui.arrivalOffset.value = fObs?.arrivalOffsetMs != null ? String(fObs.arrivalOffsetMs) : '';
-  }
-  ui.formationDetail.textContent = summary.formationEval.summary;
-  ui.formationDetail.dataset.alert = String(summary.formationEval.hasAlert);
-}
-
-function renderDrills(): void {
-  const frag = document.createDocumentFragment();
-  for (const card of report.drillCards) {
-    const li = h('li', { className: 'drill-card', attrs: { 'data-category': card.category, tabindex: '0', role: 'button' } });
-    li.append(
-      h('span', { className: 'drill-top' }, h('span', { className: 'drill-cat', text: drillCategoryLabels[card.category] ?? card.category }), h('strong', { text: card.title })),
-      h('span', { className: 'detail', text: card.detail }),
-      h('span', { className: 'targets', text: `대상 · ${card.targetMembers.join(', ')}` }),
-    );
-    const go = () => jumpTo(card.barIndex * BAR_COUNTS);
-    li.addEventListener('click', go);
-    li.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        go();
-      }
-    });
-    frag.append(li);
-  }
-  ui.drillList.replaceChildren(frag);
-  ui.drillList.hidden = report.drillCards.length === 0;
-  ui.drillEmpty.hidden = report.drillCards.length > 0;
-  ui.drillEmpty.textContent =
-    report.summary.poseCompared || report.summary.timingCompared
-      ? '현재 기록된 범위에서 교정이 필요한 항목이 없습니다.'
-      : '관찰값을 입력하거나 CV 포즈 JSON을 불러오면 근거 기반 드릴 카드가 표시됩니다.';
-}
-
-function renderEvaluation(): void {
-  const hasExample =
-    syntheticScenario !== null &&
-    observations.some((row, m) => row.some((cell, g) => cell !== null && !manualCells.has(`${m}-${g}`)));
-  ui.observationStatus.textContent = hasExample
-    ? syntheticScenario === 'wave-delay'
-      ? '합성 시나리오 1 · 파도 전체 지연 + 3마디 대형 이탈 + 가림 보류 예시 (실측 아님)'
-      : '합성 시나리오 2 · 교정 후 재시도 예시 (실측 아님)'
-    : '직접 입력하거나 불러온 관찰값으로 평가 중입니다.';
-  ui.modeReference.setAttribute('aria-checked', String(mode === 'reference'));
-  ui.modeConsensus.setAttribute('aria-checked', String(mode === 'consensus'));
-  renderSyncStrip();
-  renderKpis();
-  renderRetry();
-  renderEvalGrid();
-  renderBarDiagnostics();
-  renderDrills();
-}
-
-/* ───────────────────────────── Routine lifecycle ───────────────────────────── */
-
-function syncFormFromRoutine(target: Routine): void {
-  ui.titleInput.value = target.title;
-  ui.bpmInput.value = String(target.bpm);
-  const bars = String(target.bars.length);
-  if (![...ui.barCountInput.options].some((o) => o.value === bars)) {
-    ui.barCountInput.add(new Option(`${bars}마디 (${target.bars.length * BAR_COUNTS})`, bars));
-  }
-  ui.barCountInput.value = bars;
-  ui.membersInput.value = target.members.join(', ');
-  importedMembers = { text: ui.membersInput.value, names: [...target.members] };
-}
-
-function applyNewRoutine(next: Routine, message: string, scenario: Scenario | null): void {
-  stopPlayback();
-  setRoutine(next);
-  activeBarIndex = 0;
-  playheadFloat = 0;
-  focusMember = null;
-  locks.upper.clear();
-  locks.lower.clear();
-  overrides = [];
-  attempt1Snapshot = null;
-  manualCells.clear();
-  syntheticScenario = scenario;
-  observations = scenario ? buildScenarioObservations(next, scenario) : blankObservations(next);
-  formationObservations = scenario ? buildScenarioFormations(next, scenario) : [];
-  syncFormFromRoutine(next);
-  seekTo(0);
-  refresh();
-  toast(message);
-}
-
-function formValues() {
-  const title = ui.titleInput.value.trim();
-  const bpm = ui.bpmInput.valueAsNumber;
-  const members =
-    importedMembers?.text === ui.membersInput.value
-      ? importedMembers.names
-      : ui.membersInput.value.split(/[,\n]/).map((n) => n.trim()).filter(Boolean);
-  const seed = ui.seedInput.value.trim();
-  const barCount = Number(ui.barCountInput.value);
-  const difficulty = ui.difficultyInput.value as Difficulty;
-  if (!title) throw new Error('루틴 제목을 입력하세요.');
-  if (!audioAnalysis && (!Number.isFinite(bpm) || bpm <= 0)) throw new Error('유효한 양수 템포를 입력하세요.');
-  if (!members.length || new Set(members).size !== members.length) {
-    throw new Error('팀원 이름을 하나 이상, 중복 없이 입력해 주세요.');
-  }
-  if (!seed) throw new Error('생성 시드를 입력하세요.');
-  return { title, bpm, members, seed, barCount, difficulty };
-}
-
-function routineFromAudio(analysis: AudioAnalysisResult, members: readonly string[], seed: string, title?: string, maxBars?: number): Routine {
-  return generateRoutineFromAudio(analysis, {
-    seed,
-    members,
-    difficulty: ui.difficultyInput.value as Difficulty,
-    title,
-    maxBars: Math.min(maxBars ?? analysis.bars.length, analysis.bars.length),
-  });
-}
-
-/* ───────────────────────────── Music input ───────────────────────────── */
-
-function setMusicBusy(text: string): void {
-  audioBusy = true;
-  ui.musicPill.dataset.state = 'busy';
-  ui.musicStatus.textContent = text;
-}
-
-function adoptAnalysis(analysis: AudioAnalysisResult, diagnostics: AudioAnalysisDiagnostics | null, sourceLabel: string): void {
-  audioAnalysis = analysis;
-  audioDiagnostics = diagnostics;
-  activePreset = null;
-  const members = importedMembers?.names ?? routine.members;
-  const seed = ui.seedInput.value.trim() || 'audio-2026';
-  const next = routineFromAudio(analysis, members, seed);
-  if (transport.loaded && prefs.metronome) setPref('metronome', false);
-  applyNewRoutine(
-    next,
-    `${sourceLabel}: ${analysis.bpm} BPM · ${analysis.bars.length}마디 · 후렴 ${analysis.bars.filter((b) => b.section === 'chorus').length}마디로 안무를 생성했습니다.`,
-    null,
-  );
-}
-
-async function loadAudioFile(file: File): Promise<void> {
-  if (audioBusy || !confirmReplacement()) return;
-  stopPlayback();
-  setMusicBusy(`분석 중 · ${file.name}`);
-  try {
-    const { analysis, diagnostics } = await analyzeAudioFile(file);
-    transport.load(file);
-    audioBusy = false;
-    adoptAnalysis(analysis, diagnostics, '음원 분석 완료');
-  } catch (error) {
-    audioBusy = false;
-    renderCommandBar();
-    ui.musicPill.dataset.state = 'error';
-    ui.musicStatus.textContent = '분석 실패 · 다시 선택';
-    toast(error instanceof Error ? error.message : '음원을 분석할 수 없습니다.', true);
-  }
-}
-
-function loadAnalysisJson(raw: unknown): void {
-  const analysis = parseAudioAnalysis(raw);
-  if (!confirmReplacement()) return;
-  stopPlayback();
-  transport.unload();
-  adoptAnalysis(analysis, null, '분석 JSON 적용');
-}
-
-function clearMusic(): void {
-  stopPlayback();
-  transport.unload();
-  audioAnalysis = null;
-  audioDiagnostics = null;
-  ui.musicPop.hidePopover();
-  refresh();
-  toast('음원 연결을 해제했습니다. 현재 안무는 유지됩니다.');
-}
-
-/* ───────────────────────────── Sessions & CV ───────────────────────────── */
-
-function loadSessionText(text: string): void {
-  let loadedRoutine: Routine;
-  let loadedObs: ObservationGrid;
-  let loadedFormations: RoutineFormationObservation[] = [];
-  let loadedOverrides: RoutineSessionOverride[] = [];
-  let version = 2;
-  try {
-    const v2 = parseRoutineSession(text);
-    loadedRoutine = v2.routine;
-    loadedObs = v2.observations;
-    loadedFormations = v2.formationObservations ?? [];
-    loadedOverrides = v2.overrides ?? [];
-  } catch (v2Error) {
-    let v1;
+function guard<A extends unknown[]>(fn: (...args: A) => unknown): (...args: A) => void {
+  return (...args: A) => {
     try {
-      v1 = parseSession(text);
-    } catch {
-      throw v2Error;
+      const result = fn(...args);
+      if (result instanceof Promise) result.catch((e: unknown) => toast(friendlyError(e), true));
+    } catch (e) {
+      toast(friendlyError(e), true);
     }
-    version = 1;
-    loadedRoutine = parseRoutine({
-      title: '불러온 1마디 세션',
-      bpm: v1.bar.bpm,
-      members: v1.bar.members,
-      bars: [{ section: 'chorus', motifId: null, pattern: v1.bar.pattern, formation: 'line', transitionCounts: 0, upper: v1.bar.upper, lower: v1.bar.lower }],
-    });
-    loadedObs = v1.observations;
-  }
-  if (!confirmReplacement()) return;
-  stopPlayback();
-  activePreset = null;
-  setRoutine(loadedRoutine);
-  observations = loadedObs;
-  formationObservations = loadedFormations;
-  overrides = loadedOverrides;
-  syntheticScenario = null;
-  manualCells.clear();
-  loadedObs.forEach((row, m) => row.forEach((cell, g) => cell && manualCells.add(`${m}-${g}`)));
-  activeBarIndex = 0;
-  focusMember = null;
-  attempt1Snapshot = null;
-  locks.upper.clear();
-  locks.lower.clear();
-  syncFormFromRoutine(routine);
-  seekTo(0);
-  refresh();
-  const syncNote = audioAnalysis && transport.loaded && !audioSynced() ? ' (BPM이 달라 음원 동기화는 해제됨)' : '';
-  toast(`세션 v${version}을 불러왔습니다${syncNote}.`);
+  };
 }
 
-function importCvText(text: string): void {
-  const result = parseCvTrackImport(text, routine.members.length, totalCounts());
-  if (!confirmReplacement()) return;
-  if (syntheticScenario) formationObservations = [];
-  observations = result.observations;
-  syntheticScenario = null;
-  manualCells.clear();
-  observations.forEach((row, m) => row.forEach((cell, g) => cell && manualCells.add(`${m}-${g}`)));
-  attempt1Snapshot = null;
-  setTab('eval');
-  refresh();
-  const { detector, glitchesRepaired, abstainedCells, idSwitchRiskCells } = result.summary;
-  const labelNote = result.memberLabels.length !== routine.members.length ? ` · 트랙 ${result.memberLabels.length}/${routine.members.length}명` : '';
-  toast(`CV 포즈(${detector}) 적용 · 보정 ${glitchesRepaired} · 보류 ${abstainedCells} · ID 위험 ${idSwitchRiskCells}${labelNote}`);
+function pressed(button: HTMLElement, on: boolean): void {
+  button.setAttribute('aria-pressed', String(on));
+}
+
+const thumbCache = new Map<string, string>();
+function thumb(pose: RoutinePose, step: RoutineStep = 'hold'): string {
+  const key = `${pose}|${step}`;
+  let svg = thumbCache.get(key);
+  if (!svg) {
+    svg = poseThumbnail(pose, step);
+    thumbCache.set(key, svg);
+  }
+  return svg;
 }
 
 function saveText(content: string, mime: string, filename: string): void {
@@ -1274,440 +334,1426 @@ function saveText(content: string, mime: string, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function readJsonFile(file: File): Promise<{ text: string; json: unknown }> {
-  const text = await file.text();
+function safeFileName(text: string): string {
+  return text.replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '-').slice(0, 40) || '응원안무';
+}
+
+/* ───────────────────────────── Routine changes ───────────────────────────── */
+
+/**
+ * Replace the routine. Practice data survives only for in-place edits (same members and length);
+ * `fresh` marks a brand-new routine (template, song, session, settings) that always starts clean.
+ */
+function setRoutine(next: Routine, fresh = false): void {
+  const sameShape =
+    !fresh &&
+    next.members.length === routine.members.length &&
+    next.members.every((m, i) => m === routine.members[i]) &&
+    next.bars.length === routine.bars.length;
+  routine = next;
+  expanded = expandRoutine(routine);
+  if (!sameShape) {
+    observations = blankGrid(routine);
+    formationObservations = [];
+    overrides = [];
+    attempt1 = null;
+    if (evalSource === 'demo') overlay.frames = [];
+    evalSource = 'none';
+    locks.clear();
+  }
+  barIndex = Math.min(barIndex, routine.bars.length - 1);
+  playhead = Math.min(playhead, totalCounts() - 1);
+  recomputeReport();
+}
+
+function cloneBars(): RoutineBar[] {
+  return routine.bars.map((bar) => {
+    const copy: RoutineBar = { ...bar, upper: [...bar.upper], lower: [...bar.lower] };
+    if (bar.alternateUpper) copy.alternateUpper = [...bar.alternateUpper];
+    return copy;
+  });
+}
+
+function mutateBars(mutator: (bars: RoutineBar[]) => void): void {
+  const bars = cloneBars();
+  mutator(bars);
+  setRoutine(parseRoutine({ ...routine, bars }));
+  renderGen();
+  renderEval();
+}
+
+function isSafeMove(from: FormationTemplate, to: FormationTemplate, counts: number): boolean {
+  const n = routine.members.length;
+  const t = analyzeFormationTransition(formationPositions(from, n), formationPositions(to, n), counts, routine.bpm);
+  return !t.isTooFast && !t.hasCollisionRisk;
+}
+
+function safeMoveCounts(from: FormationTemplate, to: FormationTemplate, current: number): number {
+  if (from === to || isSafeMove(from, to, current)) return current;
+  for (let c = Math.max(1, current + 1); c <= 4; c++) if (isSafeMove(from, to, c)) return c;
+  return 4;
+}
+
+function confirmDropPractice(): boolean {
+  if (!hasEvalData() || evalSource === 'demo') return true;
+  return window.confirm('지금 불러온 연습 기록이 지워져요. 계속할까요?');
+}
+
+function routineForTemplate(id: TemplateId): Routine {
+  if (id === 'jilpung' || id === 'returns') {
+    const song = SONG_TEMPLATES[id];
+    return generateRoutineFromAudio(song, { seed, members: TEMPLATE_MEMBERS, difficulty, title: `${song.title} 응원 안무` });
+  }
+  return generateRoutine({ seed, preset: id, difficulty });
+}
+
+function applyTemplate(id: TemplateId): void {
+  if (!confirmDropPractice()) return;
+  pause();
+  clearSong(false);
+  template = id;
+  setRoutine(routineForTemplate(id), true);
+  barIndex = 0;
+  countIndex = 0;
+  playhead = 0;
+  renderAll();
+  toast(`‘${templateName(id)}’ 안무를 만들었어요. 카운트를 눌러 바꿔 보세요!`);
+}
+
+function templateName(id: TemplateId): string {
+  const card = ui.songCards.querySelector<HTMLElement>(`[data-template="${id}"] b`);
+  return card?.textContent ?? '기본';
+}
+
+/* ───────────────────────────── Song (audio) ───────────────────────────── */
+
+/** Callers confirm dropping practice data before analysis work starts. */
+function adoptAnalysis(analysis: AudioAnalysisResult, withPlayback: boolean): void {
+  pause();
+  audio = analysis;
+  if (!withPlayback) transport.unload();
+  template = null;
+  setRoutine(generateRoutineFromAudio(analysis, { seed, members: routine.members, difficulty }), true);
+  barIndex = 0;
+  countIndex = 0;
+  playhead = 0;
+  renderAll();
+}
+
+async function loadAudioFile(file: File): Promise<void> {
+  if (!confirmDropPractice()) return;
+  setTab('gen');
+  const card = ui.uploadSongCard.parentElement!;
+  card.dataset.busy = 'true';
+  ui.songStatus.hidden = false;
+  ui.songStatusText.textContent = `‘${file.name}’ 박자를 찾는 중…`;
   try {
-    return { text, json: JSON.parse(text) as unknown };
-  } catch {
-    throw new SyntaxError(`${file.name}: 유효한 JSON이 아닙니다.`);
+    const { analysis, diagnostics } = await analyzeAudioFile(file);
+    transport.load(file);
+    adoptAnalysis(analysis, true);
+    const sure = diagnostics.bpmConfidence >= 0.35 ? '' : ' (박자가 애매하면 다른 구간의 노래로 다시 시도해 보세요)';
+    toast(`노래 박자를 찾았어요 · ${analysis.bpm} BPM · ${analysis.bars.length}마디${sure}`);
+  } catch (e) {
+    transport.unload();
+    renderSongStatus();
+    throw e;
+  } finally {
+    delete card.dataset.busy;
   }
 }
 
-async function routeDroppedFile(file: File): Promise<void> {
-  const name = file.name.toLowerCase();
-  if (file.type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|flac)$/.test(name)) {
-    await loadAudioFile(file);
+function loadAnalysisJson(raw: unknown): void {
+  const analysis = parseAudioAnalysis(raw);
+  if (!confirmDropPractice()) return;
+  adoptAnalysis(analysis, false);
+  setTab('gen');
+  toast(`분석 파일로 안무를 만들었어요 · ${analysis.bpm} BPM. 소리는 MP3를 올리면 함께 나와요.`);
+}
+
+function clearSong(render = true): void {
+  pause();
+  transport.unload();
+  audio = null;
+  if (render) {
+    renderSongStatus();
+    renderBarChips();
+  }
+}
+
+/* ───────────────────────────── Playback ───────────────────────────── */
+
+type ClockKind = 'video' | 'audio' | 'internal';
+
+function clockKind(): ClockKind {
+  if (tab === 'eval' && overlay.hasVideo) return 'video';
+  if (tab === 'gen' && audioSynced()) return 'audio';
+  return 'internal';
+}
+
+function overlayBpm(): number {
+  return trackBpm ?? routine.bpm;
+}
+
+function videoBeat(): number {
+  return ((ui.practiceVideo.currentTime - videoStart) * overlayBpm()) / 60;
+}
+
+function seekVideoToBeat(beat: number): void {
+  if (!overlay.hasVideo) return;
+  const target = videoStart + (beat * 60) / overlayBpm();
+  const max = Number.isFinite(ui.practiceVideo.duration) ? ui.practiceVideo.duration : target;
+  ui.practiceVideo.currentTime = Math.max(0, Math.min(max, target));
+}
+
+function setPlayingUi(): void {
+  for (const b of [ui.playBtn, ui.vPlay]) {
+    b.dataset.playing = String(playing);
+    b.setAttribute('aria-label', playing ? '일시정지' : '재생');
+  }
+}
+
+function play(): void {
+  if (playing) return;
+  const kind = clockKind();
+  if (playhead >= totalCounts() - 0.01) playhead = 0;
+  playing = true;
+  if (kind === 'video') {
+    ui.practiceVideo.playbackRate = slowEval ? 0.5 : 1;
+    if (ui.practiceVideo.ended || videoBeat() >= totalCounts()) seekVideoToBeat(0);
+    void ui.practiceVideo.play().catch(() => pause());
+  } else if (kind === 'audio' && audio) {
+    transport.seekToBeat(playhead, audio);
+    ui.songAudio.playbackRate = slowGen ? 0.5 : 1;
+    void transport.play().then((ok) => {
+      if (!ok) toast('노래를 재생하지 못했어요. 한 번 더 눌러 주세요.', true);
+    });
+  }
+  lastTs = performance.now();
+  lastCount = Math.floor(playhead) - 1;
+  rafId = requestAnimationFrame(tick);
+  setPlayingUi();
+}
+
+function pause(): void {
+  playing = false;
+  ui.practiceVideo.pause();
+  transport.pause();
+  if (rafId !== null) cancelAnimationFrame(rafId);
+  rafId = null;
+  setPlayingUi();
+}
+
+function togglePlay(): void {
+  if (playing) pause();
+  else play();
+}
+
+function tick(ts: number): void {
+  const kind = clockKind();
+  const total = totalCounts();
+  if (kind === 'video') {
+    playhead = videoBeat();
+    if (ui.practiceVideo.ended) pause();
+  } else if (kind === 'audio' && audio) {
+    playhead = transport.beatAt(audio);
+    if (playhead >= total || ui.songAudio.ended) {
+      transport.seekToBeat(0, audio);
+      playhead = 0;
+    }
+  } else {
+    const rate = (tab === 'gen' ? slowGen : slowEval) ? 0.5 : 1;
+    playhead += (((ts - lastTs) / 1000) * routine.bpm * rate) / 60;
+    if (playhead >= total) playhead = 0;
+  }
+  lastTs = ts;
+
+  const count = Math.floor(playhead);
+  if (count !== lastCount && count >= 0) {
+    if (tab === 'gen') metronome.playCountClick((count % BAR_COUNTS) + 1, !clickOn);
+    lastCount = count;
+    if (tab === 'gen') {
+      const bar = Math.min(routine.bars.length - 1, Math.floor(countAt() / BAR_COUNTS));
+      if (bar !== barIndex) {
+        barIndex = bar;
+        renderBarCard();
+        renderBarChips();
+        renderCountCards();
+        renderPicker();
+      }
+    }
+  }
+  renderPlayhead();
+  if (playing) rafId = requestAnimationFrame(tick);
+}
+
+function seekTo(beat: number): void {
+  playhead = Math.max(0, Math.min(totalCounts() - 1, beat));
+  lastCount = Math.floor(playhead);
+  if (audioSynced() && audio) transport.seekToBeat(playhead, audio);
+  seekVideoToBeat(playhead);
+  renderPlayhead();
+}
+
+function stepCount(delta: number): void {
+  pause();
+  const g = Math.max(0, Math.min(totalCounts() - 1, countAt() + delta));
+  selectCount(g);
+}
+
+function selectCount(g: number): void {
+  barIndex = Math.floor(g / BAR_COUNTS);
+  countIndex = g % BAR_COUNTS;
+  seekTo(g);
+  renderBarCard();
+  renderBarChips();
+  renderCountCards();
+  renderPicker();
+}
+
+/* ───────────────────────────── Render: Gen ───────────────────────────── */
+
+function renderPlayhead(): void {
+  const g = countAt();
+  const label = positionText(g);
+  if (tab === 'gen') {
+    const bar = routine.bars[Math.floor(g / BAR_COUNTS)];
+    ui.stageCaption.textContent = `${label} · ${SECTION_LABELS[bar.section]}`;
+    if (stageView === 'front') ui.frontStage.innerHTML = frontStageMarkup(routine, expanded, Math.max(0, playhead));
+    else ui.topStage.innerHTML = topStageMarkup(routine, expanded, Math.max(0, playhead));
+    ui.beatSlider.max = String(totalCounts() - 1);
+    ui.beatSlider.value = String(g);
+    ui.beatLabel.textContent = label;
+    ui.countCards.querySelectorAll<HTMLElement>('.count-card').forEach((card, i) => {
+      card.dataset.now = String(playing && barIndex * BAR_COUNTS + i === g);
+    });
+  } else {
+    drawOverlay();
+    if (overlay.hasVideo) {
+      const v = ui.practiceVideo;
+      const dur = Number.isFinite(v.duration) ? v.duration : 0;
+      ui.vSlider.max = '1000';
+      ui.vSlider.value = String(dur > 0 ? Math.round((v.currentTime / dur) * 1000) : 0);
+      ui.vTime.textContent = `${clock(v.currentTime)} · ${playhead < 0 ? '시작 전' : label}`;
+    } else {
+      ui.vSlider.max = String(totalCounts() - 1);
+      ui.vSlider.value = String(g);
+      ui.vTime.textContent = label;
+    }
+    if (g !== lastTimelineCount) {
+      ui.timeline.querySelectorAll('[data-now="true"]').forEach((c) => c.removeAttribute('data-now'));
+      ui.timeline.querySelectorAll<HTMLElement>(`.cell[data-g="${g}"]`).forEach((c) => (c.dataset.now = 'true'));
+      lastTimelineCount = g;
+    }
+  }
+}
+let lastTimelineCount = -1;
+
+function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function renderSongStatus(): void {
+  ui.songCards.querySelectorAll<HTMLElement>('[data-template]').forEach((card) => {
+    pressed(card, card.dataset.template === template);
+  });
+  ui.uploadSongCard.parentElement!.dataset.active = String(audio !== null);
+  if (audio) {
+    ui.songStatus.hidden = false;
+    const sound = transport.loaded ? '노래와 함께 재생돼요' : '소리 없이 박자만';
+    ui.songStatusText.textContent = `${audio.title} · ${audio.bpm} BPM · ${sound}`;
+  } else {
+    ui.songStatus.hidden = true;
+  }
+}
+
+function formationIcon(f: FormationTemplate): string {
+  const pts = formationPositions(f, 5);
+  const dots = pts.map((p) => `<circle cx="${(11 + p.x * 9).toFixed(1)}" cy="${(14 - p.y * 12).toFixed(1)}" r="2.2"/>`).join('');
+  return `<svg viewBox="0 0 22 16" aria-hidden="true" fill="currentColor">${dots}</svg>`;
+}
+
+function chip(label: string, on: boolean, data: Record<string, string>, html = ''): HTMLButtonElement {
+  const b = h('button', { className: 'chip', attrs: { type: 'button', 'aria-pressed': String(on) }, html: `${html}${label}` });
+  for (const [k, v] of Object.entries(data)) b.dataset[k] = v;
+  return b;
+}
+
+function barWarnings(b: number): { tone: 'ok' | 'warn' | 'danger'; text: string } {
+  const bar = routine.bars[b];
+  const tr = expanded.transitions[b];
+  if (b > 0 && tr.hasCollisionRisk) {
+    return { tone: 'danger', text: '이동할 때 서로 너무 가까워져요. 이동 박자를 늘리거나 대형을 바꿔 보세요.' };
+  }
+  if (b > 0 && tr.isTooFast) return { tone: 'warn', text: '이동이 너무 빨라요. 이동 박자를 늘려 보세요.' };
+  const jumps = bar.lower.filter((s) => s === 'jump').length;
+  if (jumps > 2 || bar.lower.some((s, i) => i > 0 && s === 'jump' && bar.lower[i - 1] === 'jump')) {
+    return { tone: 'warn', text: '점프가 많아 금방 지칠 수 있어요. 점프 사이에 쉬는 카운트를 넣어 보세요.' };
+  }
+  if (b > 0) {
+    const prevEnd = routine.bars[b - 1].upper[BAR_COUNTS - 1];
+    const start = bar.upper[0];
+    if ((prevEnd === 'high-v' && start === 'low-v') || (prevEnd === 'low-v' && start === 'high-v')) {
+      return { tone: 'warn', text: '앞 마디 끝에서 바로 넘어오기 어려운 동작이에요. 1카운트를 바꿔 보세요.' };
+    }
+  }
+  if (
+    (bar.formation === 'two-rows' || bar.formation === 'diamond') &&
+    bar.pattern !== 'level' &&
+    bar.upper.some((p) => p === 'high-v' || p === 'touchdown')
+  ) {
+    return { tone: 'warn', text: '앞줄이 팔을 높이 들면 뒷줄이 가려질 수 있어요. ‘앞뒤 높낮이’를 써 보세요.' };
+  }
+  return { tone: 'ok', text: b === 0 ? '첫 대형이에요 · 안전해요' : '안전해요 · 부딪힐 걱정 없어요' };
+}
+
+function renderBarCard(): void {
+  const bar = routine.bars[barIndex];
+  ui.barCardSection.textContent = `${barIndex + 1}마디 · ${SECTION_LABELS[bar.section]}`;
+  ui.formationChips.replaceChildren(
+    ...FORMATION_TEMPLATES.map((f) => chip(FORMATION_LABELS[f], bar.formation === f, { formation: f }, formationIcon(f))),
+  );
+  ui.patternChips.replaceChildren(...ROUTINE_PATTERNS.map((p) => chip(PATTERN_LABELS[p], bar.pattern === p, { pattern: p })));
+  ui.patternHint.textContent = PATTERN_HINTS[bar.pattern];
+  ui.waveRow.hidden = bar.pattern !== 'canon';
+  ui.waveChips.replaceChildren(
+    ...WAVE_DIRECTIONS.map((w) => chip(WAVE_LABELS[w], (bar.waveDirection ?? 'left-to-right') === w, { wave: w })),
+  );
+  ui.moveChips.replaceChildren(
+    ...[0, 1, 2, 3, 4].map((c) => {
+      const b = chip(c === 0 ? '바로' : `${c}박`, bar.transitionCounts === c, { move: String(c) });
+      b.disabled = barIndex === 0;
+      return b;
+    }),
+  );
+  const w = barWarnings(barIndex);
+  ui.safetyPill.dataset.tone = w.tone;
+  ui.safetyPill.textContent = w.text;
+}
+
+function renderBarChips(): void {
+  const chorusSeen = new Map<string, number>();
+  ui.barChips.replaceChildren(
+    ...routine.bars.map((bar, i) => {
+      let sub = PATTERN_LABELS[bar.pattern];
+      if (bar.motifId) {
+        const n = (chorusSeen.get(bar.motifId) ?? 0) + 1;
+        chorusSeen.set(bar.motifId, n);
+        if (n > 1) sub = `후렴 반복 · ${sub}`;
+      }
+      const b = h('button', {
+        className: 'bar-chip',
+        attrs: { type: 'button', role: 'tab', 'aria-selected': String(i === barIndex) },
+        text: `${i + 1}마디 · ${SECTION_LABELS[bar.section]}`,
+      }, [h('span', { text: sub })]);
+      b.dataset.bar = String(i);
+      b.dataset.warn = String(barWarnings(i).tone !== 'ok');
+      return b;
+    }),
+  );
+  // Scroll only the chip row horizontally — never the page — so playback does not yank the view
+  const active = ui.barChips.querySelector<HTMLElement>('[aria-selected="true"]');
+  if (active) {
+    const row = ui.barChips;
+    const left = active.offsetLeft - row.offsetLeft;
+    if (left < row.scrollLeft || left + active.offsetWidth > row.scrollLeft + row.clientWidth) {
+      row.scrollLeft = Math.max(0, left - row.clientWidth / 2 + active.offsetWidth / 2);
+    }
+  }
+
+  if (audio) {
+    const bars = audio.bars.slice(0, routine.bars.length);
+    const n = bars.length;
+    const pts = bars.map((b, i) => `${(((i + 0.5) / n) * 1000).toFixed(1)},${(40 - b.energy * 34).toFixed(1)}`);
+    const active = (((barIndex + 0.5) / n) * 1000).toFixed(1);
+    ui.energyCurve.innerHTML =
+      `<defs><linearGradient id="ecFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F43F5E" stop-opacity=".28"/><stop offset="1" stop-color="#F43F5E" stop-opacity="0"/></linearGradient></defs>` +
+      `<polygon points="0,44 ${pts.join(' ')} 1000,44" fill="url(#ecFill)"/>` +
+      `<polyline points="${pts.join(' ')}" fill="none" stroke="#F43F5E" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>` +
+      `<line x1="${active}" x2="${active}" y1="0" y2="44" stroke="#2563EB" stroke-width="2" vector-effect="non-scaling-stroke" stroke-dasharray="3 3"/>`;
+    ui.energyCurve.removeAttribute('hidden');
+  } else {
+    ui.energyCurve.setAttribute('hidden', '');
+  }
+}
+
+const LOCK_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.6" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>';
+
+function renderCountCards(): void {
+  const bar = routine.bars[barIndex];
+  ui.countCards.replaceChildren(
+    ...bar.upper.map((pose, c) => {
+      const locked = locks.has(`${barIndex}:${c}`);
+      const card = h('div', {
+        className: 'count-card',
+        attrs: { role: 'button', tabindex: '0', 'aria-selected': String(c === countIndex), 'aria-label': `${c + 1}카운트 ${poseLabel(pose)}` },
+        html:
+          `<span class="count-num">${c + 1}</span>${thumb(pose, bar.lower[c])}` +
+          `<span class="count-pose">${poseLabel(pose)}</span><span class="step-pill">${STEP_LABELS[bar.lower[c]]}</span>`,
+      });
+      card.dataset.count = String(c);
+      const lock = h('button', {
+        className: 'lock-mini',
+        attrs: { type: 'button', 'aria-pressed': String(locked), 'aria-label': `${c + 1}카운트 잠금`, title: '새로 짜기에서 지키기' },
+        html: LOCK_SVG,
+      });
+      lock.dataset.lock = String(c);
+      card.append(lock);
+      return card;
+    }),
+  );
+}
+
+function buildPicker(): void {
+  ui.posePicker.replaceChildren(
+    ...ROUTINE_POSES.map((pose) => {
+      const b = h('button', {
+        className: 'pose-option',
+        attrs: { type: 'button', role: 'option', 'aria-selected': 'false', title: poseHint(pose) },
+        html: `${thumb(pose)}<b>${poseLabel(pose)}</b><span>${poseHint(pose)}</span>`,
+      });
+      b.dataset.pose = pose;
+      return b;
+    }),
+  );
+}
+
+function renderPicker(): void {
+  const bar = routine.bars[barIndex];
+  const pose = bar.upper[countIndex];
+  ui.pickerTitle.textContent = `${barIndex + 1}마디 ${countIndex + 1}카운트 동작 고르기`;
+  ui.posePicker.querySelectorAll<HTMLElement>('.pose-option').forEach((opt) => {
+    opt.setAttribute('aria-selected', String(opt.dataset.pose === pose));
+  });
+  ui.stepChips.replaceChildren(...ROUTINE_STEPS.map((s) => chip(STEP_LABELS[s], bar.lower[countIndex] === s, { step: s })));
+  pressed(ui.lockCount, locks.has(`${barIndex}:${countIndex}`));
+  pressed(ui.motifSync, motifSync);
+  ui.motifSync.hidden = bar.motifId === null || routine.bars.filter((b) => b.motifId === bar.motifId).length < 2;
+}
+
+function renderStageView(): void {
+  pressed(ui.viewFront, stageView === 'front');
+  pressed(ui.viewTop, stageView === 'top');
+  ui.frontStage.toggleAttribute('hidden', stageView !== 'front');
+  ui.topStage.toggleAttribute('hidden', stageView !== 'top');
+}
+
+function renderGen(): void {
+  renderSongStatus();
+  renderStageView();
+  renderBarCard();
+  renderBarChips();
+  renderCountCards();
+  renderPicker();
+  pressed(ui.slowBtn, slowGen);
+  pressed(ui.clickBtn, clickOn);
+  if (tab === 'gen') renderPlayhead();
+}
+
+/* ───────────────────────────── Evaluation ───────────────────────────── */
+
+function recomputeReport(): void {
+  try {
+    report = evaluateRoutine(routine, observations, { mode: evalMode, formationObservations, overrides });
+  } catch (e) {
+    console.error(e);
+    report = null;
+  }
+}
+
+function cellTone(c: RoutineCellEvaluation): 'good' | 'fix' | 'hold' | 'intent' | 'none' {
+  if (c.pose.status === 'overridden') return 'intent';
+  if (c.pose.status === 'abstained') return 'hold';
+  if (c.pose.status === 'mismatch' || c.timing.status === 'early' || c.timing.status === 'late') return 'fix';
+  if (c.pose.status === 'match' || c.timing.status === 'within') return 'good';
+  return 'none';
+}
+
+function judgeDancer(dancer: CvOverlayDancer): DancerJudge {
+  const cell = report?.cells[dancer.memberIndex]?.[countAt()];
+  if (!cell || !hasEvalData()) return { judgement: 'none', target: null };
+  const byStatus: Partial<Record<RoutineCellEvaluation['pose']['status'], Judgement>> = {
+    match: 'match',
+    mismatch: 'mismatch',
+    abstained: 'hold',
+    overridden: 'intent',
+  };
+  return { judgement: byStatus[cell.pose.status] ?? 'none', target: cell.pose.expected };
+}
+
+function drawOverlay(): void {
+  const hasContent = overlay.hasVideo || overlay.frames.length > 0;
+  ui.videoEmpty.hidden = hasContent;
+  if (!hasContent) {
+    overlay.drawIdle();
     return;
   }
-  if (file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v)$/.test(name)) {
-    loadVideo(file);
+  const t = overlay.hasVideo ? ui.practiceVideo.currentTime : videoStart + (Math.max(0, playhead) * 60) / overlayBpm();
+  overlay.draw({ t, hud: playhead < 0 ? '시작 전' : positionText(countAt()), judge: judgeDancer });
+}
+
+const DRILL_META: Record<RoutineDrillCard['category'], { icon: string; title: (bar: number) => string }> = {
+  pose: { icon: '🙆', title: (b) => `${b}마디 · 팔 모양 맞추기` },
+  timing: { icon: '⏱️', title: (b) => `${b}마디 · 박자에 딱 맞추기` },
+  wave: { icon: '🌊', title: (b) => `${b}마디 · 파도 순서와 간격` },
+  formation: { icon: '📍', title: (b) => `${b}마디 · 자리 이동` },
+  abstention: { icon: '👀', title: (b) => `${b}마디 · 가려진 장면 직접 확인` },
+};
+
+function drillJumpCount(card: RoutineDrillCard): number {
+  const start = card.barIndex * BAR_COUNTS;
+  if (!report) return start;
+  const targets = new Set(card.targetMembers);
+  for (let g = start; g < start + BAR_COUNTS; g++) {
+    for (let m = 0; m < report.members.length; m++) {
+      if (!targets.has(report.members[m])) continue;
+      const c = report.cells[m][g];
+      const hit =
+        (card.category === 'pose' && c.pose.status === 'mismatch') ||
+        (card.category === 'timing' && (c.timing.status === 'early' || c.timing.status === 'late')) ||
+        (card.category === 'abstention' && c.pose.status === 'abstained');
+      if (hit) return g;
+    }
+  }
+  return start;
+}
+
+function renderMetrics(): void {
+  const tone = (node: HTMLElement, value: 'good' | 'fix' | '') => {
+    const metric = node.parentElement!;
+    if (value) metric.dataset.tone = value;
+    else delete metric.dataset.tone;
+  };
+  if (!report || !hasEvalData()) {
+    ui.metricPose.textContent = '—';
+    ui.metricPoseSub.textContent = '기록이 아직 없어요';
+    ui.metricWave.textContent = '—';
+    ui.metricWaveSub.textContent = '기록이 아직 없어요';
+    ui.metricHold.textContent = '—';
+    ui.metricHoldSub.textContent = '가려진 장면은 점수에서 빼요';
+    tone(ui.metricPose, '');
+    tone(ui.metricWave, '');
     return;
   }
-  const { text, json } = await readJsonFile(file);
-  const schema = json && typeof json === 'object' ? (json as Record<string, unknown>).schema : undefined;
-  const version = json && typeof json === 'object' ? (json as Record<string, unknown>).version : undefined;
-  if (schema === 'kc-audio-analysis-v1') loadAnalysisJson(json);
-  else if (schema === 'kc-pose-track-v2') importCvText(text);
-  else if (version === 1 || version === 2) loadSessionText(text);
-  else throw new TypeError('인식할 수 없는 JSON입니다 (kc-audio-analysis-v1 · kc-pose-track-v2 · 세션 v1/v2 지원).');
+  const s = report.summary;
+  const posePct = s.poseCompared ? Math.round((s.poseMatched / s.poseCompared) * 100) : null;
+  ui.metricPose.textContent = posePct === null ? '—' : `${posePct}%`;
+  ui.metricPoseSub.textContent = s.poseCompared ? `${s.poseCompared}칸 중 ${s.poseMatched}칸` : '비교할 칸이 없어요';
+  tone(ui.metricPose, posePct === null ? '' : posePct >= 85 ? 'good' : 'fix');
+
+  const timingPct = s.timingCompared ? Math.round((s.timingWithinTolerance / s.timingCompared) * 100) : null;
+  const waveIssues = report.bars.filter((b) => b.waveAnalysis && b.waveAnalysis.status !== 'ok' && b.waveAnalysis.status !== 'insufficient').length;
+  ui.metricWave.textContent = timingPct === null ? '—' : `${timingPct}%`;
+  ui.metricWaveSub.textContent = waveIssues
+    ? `파도 ${waveIssues}곳 다시 맞추기`
+    : s.waveBarsEvaluated
+      ? '파도 순서·간격 좋아요'
+      : '박자에 맞은 비율';
+  tone(ui.metricWave, timingPct === null ? '' : timingPct >= 85 && waveIssues === 0 ? 'good' : 'fix');
+
+  ui.metricHold.textContent = `${s.abstainedCount}칸`;
+  ui.metricHoldSub.textContent = s.overriddenCount
+    ? `의도 허용 ${s.overriddenCount}칸 · 감점 안 해요`
+    : s.abstainedCount
+      ? '가려진 장면은 점수에서 뺐어요'
+      : '모두 잘 보였어요';
+}
+
+function renderDrills(): void {
+  const cards = report && hasEvalData() ? [...report.drillCards] : [];
+  cards.sort((a, b) => (a.severity === b.severity ? a.barIndex - b.barIndex : a.severity === 'action' ? -1 : 1));
+  ui.drillEmpty.hidden = cards.length > 0;
+  ui.drillEmpty.textContent = hasEvalData() ? '고칠 점이 없어요. 아주 잘했어요! 🎉' : '영상 분석 결과를 불러오면 고칠 점을 골라 드려요.';
+  ui.drillList.replaceChildren(
+    ...cards.map((card) => {
+      const meta = DRILL_META[card.category];
+      const detail =
+        card.category === 'abstention'
+          ? '다른 사람에 가려졌거나 사람이 겹쳐 잡힌 장면이라 점수에서 뺐어요. 영상을 보고 직접 확인해 주세요.'
+          : plainCoachText(card.detail);
+      const li = h('li', { className: 'drill' }, [
+        h('span', { className: 'drill-icon', text: meta.icon, attrs: { 'aria-hidden': 'true' } }),
+        h('div', {}, [
+          h('b', { text: meta.title(card.barIndex + 1) }),
+          h('p', { text: detail }),
+          h('div', { className: 'who', text: card.targetMembers.length === report!.members.length ? '팀 전체' : card.targetMembers.join(', ') }),
+        ]),
+        h('button', { className: 'jump-btn', text: '이 장면 보기 ▶', attrs: { type: 'button' } }),
+      ]);
+      li.dataset.cat = card.category;
+      li.querySelector<HTMLButtonElement>('.jump-btn')!.dataset.jump = String(drillJumpCount(card));
+      return li;
+    }),
+  );
+}
+
+function renderTimeline(): void {
+  pressed(ui.modeConsensus, evalMode === 'consensus');
+  pressed(ui.modeReference, evalMode === 'reference');
+  const grid = h('div', { className: 'tl-grid' });
+  const head = h('div', { className: 'tl-row' }, [h('span', { className: 'tl-name', text: '' })]);
+  routine.bars.forEach((bar, b) => {
+    const label = h('div', { className: 'tl-bar tl-head', attrs: { style: `width:${BAR_COUNTS * 25 - 3 + 10}px` } }, [
+      h('button', { text: `${b + 1}마디 · ${SECTION_LABELS[bar.section]}`, attrs: { type: 'button', 'data-jump': String(b * BAR_COUNTS) } }),
+    ]);
+    head.append(label);
+  });
+  grid.append(head);
+  routine.members.forEach((name, m) => {
+    const row = h('div', { className: 'tl-row' }, [h('span', { className: 'tl-name', text: name, attrs: { title: name } })]);
+    routine.bars.forEach((_, b) => {
+      const group = h('div', { className: 'tl-bar' });
+      for (let c = 0; c < BAR_COUNTS; c++) {
+        const g = b * BAR_COUNTS + c;
+        const ev = report?.cells[m]?.[g];
+        const t = ev ? cellTone(ev) : 'none';
+        const expectedText = ev?.pose.expected ? poseLabel(ev.pose.expected) : '없음';
+        const observedText = ev?.pose.observed ? poseLabel(ev.pose.observed) : '기록 없음';
+        const btn = h('button', {
+          className: `cell ${t}`,
+          attrs: { type: 'button', title: `${name} · ${positionText(g)} · 목표 ${expectedText} / 실제 ${observedText}`, 'aria-label': `${name} ${positionText(g)}` },
+        });
+        btn.dataset.m = String(m);
+        btn.dataset.g = String(g);
+        group.append(btn);
+      }
+      row.append(group);
+    });
+    grid.append(row);
+  });
+  ui.timeline.replaceChildren(grid);
+  lastTimelineCount = -1;
+}
+
+function renderCompare(): void {
+  if (!attempt1) {
+    ui.compareBox.hidden = true;
+    return;
+  }
+  ui.compareBox.hidden = false;
+  ui.compareBox.replaceChildren();
+  if (!report || attempt1 === report) {
+    ui.compareBox.append(
+      h('b', { text: '1차 연습을 기록했어요 ✍️' }),
+      h('span', { text: '다시 연습한 영상 결과를 불러온 뒤 버튼을 한 번 더 눌러 주세요.' }),
+    );
+  } else {
+    const cmp = compareRoutineReports(attempt1, report);
+    const delta = cmp.poseMatchedDelta;
+    ui.compareBox.append(
+      h('b', { text: `고친 점 ${cmp.resolvedIssues.length}개 · 아직 남은 점 ${cmp.persistingIssues.length}개 · 새로 생긴 점 ${cmp.newlyIntroducedIssues.length}개` }),
+      h('span', { text: `자세 맞은 칸이 ${delta >= 0 ? `${delta}칸 늘었어요` : `${-delta}칸 줄었어요`}.` }),
+    );
+    if (cmp.resolvedIssues.length) {
+      ui.compareBox.append(h('ul', {}, cmp.resolvedIssues.slice(0, 3).map((i) => h('li', { text: `✓ ${i.label}` }))));
+    }
+  }
+  const actions = h('div', { className: 'chip-row' });
+  if (evalSource === 'demo') {
+    actions.append(h('button', { className: 'link-btn', text: '예시 2차 연습 불러오기', attrs: { type: 'button', 'data-action': 'demo-retry' } }));
+  }
+  actions.append(h('button', { className: 'link-btn', text: '1차 기록 지우기', attrs: { type: 'button', 'data-action': 'reset-attempt' } }));
+  ui.compareBox.append(actions);
+}
+
+function renderEval(): void {
+  const sourceText: Record<EvalSource, string> = { none: '', demo: '예시 결과', track: 'AI 분석', session: '불러온 기록', manual: '직접 입력' };
+  ui.coachSource.textContent = sourceText[evalSource];
+  ui.videoSource.textContent = overlay.hasVideo ? videoName : overlay.frames.length ? '영상 없이 뼈대만' : '';
+  pressed(ui.optSkeleton, overlay.showSkeleton);
+  pressed(ui.optTarget, overlay.showTarget);
+  pressed(ui.optSlow, slowEval);
+  renderMetrics();
+  renderDrills();
+  renderTimeline();
+  renderCompare();
+  if (tab === 'eval') renderPlayhead();
+}
+
+function renderAll(): void {
+  renderGen();
+  renderEval();
+}
+
+/* ───────────────────────────── Practice data ───────────────────────────── */
+
+function loadDemo(improved = false): void {
+  pause();
+  removeVideo(false);
+  const demo = buildPracticeDemo(routine);
+  if (improved) {
+    // A second, better attempt: arm shapes and late hits fixed, occlusion still there
+    demo.observations = demo.observations.map((row, m) =>
+      row.map((cell, g) => {
+        if (!cell) return cell;
+        const planned = expanded.cells[m][g];
+        return {
+          ...cell,
+          pose: cell.occluded ? cell.pose : planned?.pose ?? cell.pose,
+          timingOffsetMs: Math.abs(cell.timingOffsetMs ?? 0) > 100 ? 20 : cell.timingOffsetMs,
+        };
+      }),
+    );
+    demo.formationObservations = [];
+  }
+  observations = demo.observations;
+  formationObservations = demo.formationObservations;
+  overrides = [];
+  overlay.frames = demo.overlayFrames;
+  videoStart = demo.startSeconds;
+  trackBpm = null;
+  evalSource = 'demo';
+  if (!improved) attempt1 = null;
+  recomputeReport();
+  playhead = 0;
+  setTab('eval');
+  renderEval();
+  toast(improved ? '예시 2차 연습을 불러왔어요. 비교 버튼을 눌러 보세요.' : '예시 연습 결과예요. 초록=좋아요, 빨강=고치기, 주황=가림 보류');
+  play();
+}
+
+function importTrackText(text: string): void {
+  const result = parseCvTrackImport(text, routine.members.length, totalCounts());
+  if (!confirmDropPractice()) return;
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  pause();
+  if (evalSource === 'demo') formationObservations = [];
+  observations = result.observations;
+  overrides = [];
+  overlay.frames = result.overlayFrames ?? [];
+  videoStart = typeof raw.startSeconds === 'number' && Number.isFinite(raw.startSeconds) ? raw.startSeconds : 0;
+  trackBpm = typeof raw.bpm === 'number' && Number.isFinite(raw.bpm) && raw.bpm > 0 ? raw.bpm : null;
+  evalSource = 'track';
+  recomputeReport();
+  setTab('eval');
+  seekTo(0);
+  renderEval();
+  const frames = overlay.frames.length ? '' : ' (뼈대 그림 정보는 없어요)';
+  toast(`AI 분석을 불러왔어요 · 가림 ${result.summary.abstainedCells}칸 자동 보류${frames}`);
+}
+
+function loadSessionText(text: string): void {
+  let loaded: Routine;
+  let grid: Grid;
+  let formations: RoutineFormationObservation[] = [];
+  let ovs: RoutineSessionOverride[] = [];
+  let version = 2;
+  try {
+    const v2 = parseRoutineSession(text);
+    loaded = v2.routine;
+    grid = v2.observations;
+    formations = v2.formationObservations ?? [];
+    ovs = v2.overrides ?? [];
+  } catch (v2Error) {
+    let v1;
+    try {
+      v1 = parseSession(text);
+    } catch {
+      throw v2Error;
+    }
+    version = 1;
+    loaded = parseRoutine({
+      title: '불러온 1마디 세션',
+      bpm: v1.bar.bpm,
+      members: v1.bar.members,
+      bars: [{ section: 'chorus', motifId: null, pattern: v1.bar.pattern, formation: 'line', transitionCounts: 0, upper: v1.bar.upper, lower: v1.bar.lower }],
+    });
+    grid = v1.observations;
+  }
+  if (!confirmDropPractice()) return;
+  pause();
+  template = null;
+  if (evalSource === 'demo' || !overlay.hasVideo) overlay.frames = [];
+  setRoutine(loaded, true);
+  observations = grid;
+  formationObservations = formations;
+  overrides = ovs;
+  evalSource = hasEvalData() ? 'session' : 'none';
+  barIndex = 0;
+  countIndex = 0;
+  playhead = 0;
+  recomputeReport();
+  renderAll();
+  const note = audio && !audioSynced() ? ' 노래 속도와 달라 노래는 함께 재생되지 않아요.' : '';
+  toast(`세션(v${version})을 불러왔어요.${note}`);
 }
 
 /* ───────────────────────────── Video ───────────────────────────── */
 
-function removeVideo(): void {
-  ui.video.pause();
-  ui.video.removeAttribute('src');
-  ui.video.load();
-  if (videoUrl) URL.revokeObjectURL(videoUrl);
+function removeVideo(render = true): void {
+  ui.practiceVideo.pause();
+  if (videoUrl) {
+    ui.practiceVideo.removeAttribute('src');
+    ui.practiceVideo.load();
+    URL.revokeObjectURL(videoUrl);
+  }
   videoUrl = null;
-  videoStartSeconds = null;
-  ui.video.hidden = true;
-  ui.videoClear.hidden = true;
-  ui.videoSyncStart.hidden = true;
-  ui.videoSyncClear.hidden = true;
-  ui.videoSyncStatus.textContent = '';
-  ui.videoMessage.textContent = '';
+  videoName = '';
+  if (render) renderEval();
 }
 
 function loadVideo(file: File): void {
-  removeVideo();
+  pause();
+  removeVideo(false);
+  if (evalSource === 'demo') {
+    overlay.frames = [];
+    observations = blankGrid(routine);
+    formationObservations = [];
+    evalSource = 'none';
+    recomputeReport();
+  }
   videoUrl = URL.createObjectURL(file);
-  ui.video.src = videoUrl;
-  ui.video.hidden = false;
-  ui.videoClear.hidden = false;
-  ui.videoSyncStart.hidden = false;
-  ui.videoDrawer.open = true;
+  videoName = file.name;
+  ui.practiceVideo.src = videoUrl;
+  ui.practiceVideo.load();
   setTab('eval');
+  renderEval();
+  toast(overlay.frames.length ? '영상을 열었어요. 뼈대를 겹쳐 보여 드릴게요.' : '영상을 열었어요. AI 분석 JSON을 불러오면 뼈대가 겹쳐 보여요.');
 }
 
-/* ───────────────────────────── Tabs, prefs, shortcuts ───────────────────────────── */
+/* ───────────────────────────── Files ───────────────────────────── */
 
-function setTab(tab: 'gen' | 'eval', updateHash = true): void {
-  const isEval = tab === 'eval';
-  ui.tabGen.setAttribute('aria-selected', String(!isEval));
-  ui.tabEval.setAttribute('aria-selected', String(isEval));
-  ui.tabGen.tabIndex = isEval ? -1 : 0;
-  ui.tabEval.tabIndex = isEval ? 0 : -1;
-  ui.panelGen.hidden = isEval;
-  ui.panelEval.hidden = !isEval;
-  if (updateHash && location.hash !== `#${tab}`) history.replaceState(null, '', `#${tab}`);
+async function readJson(file: File): Promise<{ text: string; json: unknown }> {
+  const text = await file.text();
+  try {
+    return { text, json: JSON.parse(text) as unknown };
+  } catch {
+    throw new SyntaxError(`‘${file.name}’은(는) 열 수 있는 JSON 파일이 아니에요.`);
+  }
 }
 
-function tabFromHash(): 'gen' | 'eval' {
+async function routeFile(file: File): Promise<void> {
+  const name = file.name.toLowerCase();
+  if (file.type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|flac)$/.test(name)) return loadAudioFile(file);
+  if (file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/.test(name)) return loadVideo(file);
+  const { text, json } = await readJson(file);
+  const obj = json && typeof json === 'object' ? (json as Record<string, unknown>) : {};
+  if (obj.schema === 'kc-audio-analysis-v1') return loadAnalysisJson(json);
+  if (obj.schema === 'kc-pose-track-v2') return importTrackText(text);
+  if (obj.version === 1 || obj.version === 2) return loadSessionText(text);
+  throw new TypeError('어떤 파일인지 알 수 없어요. 노래·영상·분석·세션 파일을 올려 주세요.');
+}
+
+function bindFile(input: HTMLInputElement, handler: (file: File) => Promise<void> | void): void {
+  input.addEventListener(
+    'change',
+    guard(async () => {
+      const file = input.files?.[0];
+      input.value = '';
+      if (file) await handler(file);
+    }),
+  );
+}
+
+/* ───────────────────────────── Tabs ───────────────────────────── */
+
+function tabFromHash(): Tab {
   return location.hash === '#eval' ? 'eval' : 'gen';
 }
 
-type PrefKey = keyof typeof prefs;
-const prefButtons: Record<PrefKey, HTMLButtonElement> = {
-  loopBar: ui.loopToggle,
-  metronome: ui.metronomeToggle,
-  overlay: ui.overlayToggle,
-  motifSync: ui.motifSync,
-  patternLock: ui.patternLock,
-  formationLock: ui.formationLock,
-};
+function setTab(next: Tab): void {
+  if (location.hash !== `#${next}`) history.replaceState(null, '', `#${next}`);
+  pause();
+  tab = next;
+  const isEval = tab === 'eval';
+  ui.viewGen.hidden = isEval;
+  ui.viewEval.hidden = !isEval;
+  ui.tabGen.setAttribute('aria-selected', String(!isEval));
+  ui.tabEval.setAttribute('aria-selected', String(isEval));
+  if (isEval && overlay.hasVideo) seekVideoToBeat(Math.max(0, playhead));
+  lastTimelineCount = -1;
+  renderPlayhead();
+}
 
-function setPref(key: PrefKey, value: boolean): void {
-  prefs[key] = value;
-  prefButtons[key].setAttribute('aria-pressed', String(value));
-  if (key === 'overlay') drawStage();
-  if (key === 'loopBar' && value) {
-    const bar = Math.floor(playheadInt() / BAR_COUNTS);
-    if (bar !== activeBarIndex) {
-      activeBarIndex = bar;
-      refresh();
+/* ───────────────────────────── Dialogs ───────────────────────────── */
+
+function openCellEditor(m: number, g: number): void {
+  editing = { m, g };
+  const obs = observations[m]?.[g] ?? null;
+  const ev = report?.cells[m]?.[g];
+  const bar = Math.floor(g / BAR_COUNTS);
+  const countInBar = (g % BAR_COUNTS) + 1;
+  const ov = overrides.find((o) => o.barIndex === bar && o.memberIndex === m && o.countInBar === countInBar);
+  ui.cellDialogTitle.textContent = `${routine.members[m]} · ${positionText(g)}`;
+  ui.cellExpected.textContent = ev?.pose.expected ? `목표 동작: ${poseLabel(ev.pose.expected)}` : '이 카운트엔 비교할 목표 동작이 없어요.';
+  ui.cellPose.replaceChildren(
+    h('option', { text: '모름 / 안 보였어요', attrs: { value: '' } }),
+    ...ROUTINE_POSES.map((p) => h('option', { text: poseLabel(p), attrs: { value: p } })),
+  );
+  ui.cellPose.value = obs?.pose ?? '';
+  ui.cellTiming.value = obs?.timingOffsetMs != null ? String(Math.round(obs.timingOffsetMs)) : '';
+  ui.cellOccluded.checked = obs?.occluded === true;
+  ui.cellIdSwitch.checked = obs?.idSwitchRisk === true;
+  ui.cellIntent.checked = ov !== undefined;
+  ui.cellIntentReason.value = ov?.reason ?? '';
+  ui.cellIntentReason.hidden = !ui.cellIntent.checked;
+  ui.cellDialog.showModal();
+}
+
+function commitCell(clear: boolean): void {
+  if (!editing) return;
+  const { m, g } = editing;
+  const bar = Math.floor(g / BAR_COUNTS);
+  const countInBar = (g % BAR_COUNTS) + 1;
+  overrides = overrides.filter((o) => !(o.barIndex === bar && o.memberIndex === m && o.countInBar === countInBar));
+  if (clear) {
+    observations[m][g] = null;
+  } else {
+    const timing = ui.cellTiming.value.trim() === '' ? null : Number(ui.cellTiming.value);
+    const occluded = ui.cellOccluded.checked;
+    const idSwitchRisk = ui.cellIdSwitch.checked;
+    const prev = observations[m][g];
+    observations[m][g] = {
+      pose: (ui.cellPose.value || null) as RoutinePose | null,
+      timingOffsetMs: timing !== null && Number.isFinite(timing) ? timing : null,
+      confidence: occluded || idSwitchRisk ? prev?.confidence ?? 0.5 : 1,
+      occluded,
+      idSwitchRisk,
+    };
+    if (ui.cellIntent.checked) {
+      overrides.push({ barIndex: bar, memberIndex: m, countInBar, reason: ui.cellIntentReason.value.trim() || '리더가 의도한 동작' });
     }
   }
+  if (evalSource === 'none') evalSource = 'manual';
+  editing = null;
+  ui.cellDialog.close();
+  recomputeReport();
+  renderEval();
 }
 
-(Object.keys(prefButtons) as PrefKey[]).forEach((key) => {
-  prefButtons[key].addEventListener('click', () => setPref(key, !prefs[key]));
-});
+let settingsLevel: Difficulty = 'beginner';
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName));
+function openSettings(): void {
+  ui.setMembers.value = String(routine.members.length);
+  ui.setNames.value = routine.members.join(', ');
+  ui.setBpm.value = String(Math.round(routine.bpm));
+  ui.setBpm.disabled = audio !== null;
+  ui.bpmNote.hidden = audio === null;
+  ui.setBars.max = String(audio ? audio.bars.length : 8);
+  ui.setBars.value = String(routine.bars.length);
+  settingsLevel = difficulty;
+  syncSettingsOutputs();
+  ui.settingsDialog.showModal();
 }
 
-document.addEventListener('keydown', (event) => {
-  if (event.metaKey || event.ctrlKey || event.altKey || ui.editDialog.open || isTypingTarget(event.target)) return;
-  if (event.code === 'Space' && !(event.target instanceof HTMLButtonElement)) {
-    event.preventDefault();
-    togglePlayback();
-  } else if (event.key === 'ArrowLeft') {
-    event.preventDefault();
-    stepPlayhead(-1);
-  } else if (event.key === 'ArrowRight') {
-    event.preventDefault();
-    stepPlayhead(1);
-  } else if (event.key === 'l' || event.key === 'L') setPref('loopBar', !prefs.loopBar);
-  else if (event.key === 'm' || event.key === 'M') setPref('metronome', !prefs.metronome);
-  else if (event.key === 'o' || event.key === 'O') setPref('overlay', !prefs.overlay);
-});
-
-for (const tabEl of [ui.tabGen, ui.tabEval]) {
-  tabEl.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    event.preventDefault();
-    const next = tabEl === ui.tabGen ? ui.tabEval : ui.tabGen;
-    setTab(next === ui.tabEval ? 'eval' : 'gen');
-    next.focus();
-  });
-  tabEl.addEventListener('click', (event) => {
-    event.preventDefault();
-    setTab(tabEl === ui.tabEval ? 'eval' : 'gen');
-  });
+function syncSettingsOutputs(): void {
+  ui.setMembersOut.value = `${ui.setMembers.value}명`;
+  ui.setBpmOut.value = `${ui.setBpm.value} BPM`;
+  ui.setBarsOut.value = `${ui.setBars.value}마디`;
+  pressed(ui.setLevelEasy, settingsLevel === 'beginner');
+  pressed(ui.setLevelHard, settingsLevel === 'advanced');
 }
-window.addEventListener('hashchange', () => setTab(tabFromHash(), false));
 
-/* ───────────────────────────── Event wiring ───────────────────────────── */
+function applySettings(): void {
+  const count = Number(ui.setMembers.value);
+  const names: string[] = [];
+  for (const raw of ui.setNames.value.split(/[,，\n]/)) {
+    const name = raw.trim();
+    if (name && !names.includes(name) && names.length < count) names.push(name);
+  }
+  for (let i = 1; names.length < count; i++) if (!names.includes(`단원${i}`)) names.push(`단원${i}`);
+  if (!confirmDropPractice()) return;
+  pause();
+  difficulty = settingsLevel;
+  const bars = Number(ui.setBars.value);
+  const next = audio
+    ? generateRoutineFromAudio(audio, { seed, members: names, difficulty, maxBars: Math.min(bars, audio.bars.length) })
+    : generateRoutine({ seed: `${seed}:${++seedCounter}`, bpm: Number(ui.setBpm.value), members: names, barCount: bars, difficulty, title: routine.title });
+  if (!audio) template = null;
+  setRoutine(next, true);
+  barIndex = 0;
+  countIndex = 0;
+  playhead = 0;
+  ui.settingsDialog.close();
+  renderAll();
+  toast(`${names.length}명 · ${next.bars.length}마디 안무를 새로 만들었어요.`);
+}
 
-ui.playToggle.addEventListener('click', togglePlayback);
-el<HTMLButtonElement>('#step-prev').addEventListener('click', () => stepPlayhead(-1));
-el<HTMLButtonElement>('#step-next').addEventListener('click', () => stepPlayhead(1));
+/* ───────────────────────────── Events ───────────────────────────── */
 
-document.querySelectorAll<HTMLButtonElement>('.preset-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const presetId = btn.dataset.preset as RoutinePresetId;
-    if (!confirmReplacement()) return;
-    const preset = ROUTINE_PRESETS[presetId];
-    ui.seedInput.value = `${presetId}-2026`;
-    try {
-      const next = audioAnalysis
-        ? routineFromAudio(audioAnalysis, preset.members, ui.seedInput.value, preset.title)
-        : generateRoutine({ seed: ui.seedInput.value, preset: presetId, difficulty: ui.difficultyInput.value as Difficulty });
-      activePreset = presetId;
-      applyNewRoutine(
-        next,
-        audioAnalysis ? `${preset.label} 인원으로 음원 기반 안무를 생성했습니다.` : `${preset.label} 프리셋을 불러왔습니다.`,
-        'wave-delay',
-      );
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '프리셋을 불러올 수 없습니다.', true);
-    }
-  });
+function setMenu(open: boolean): void {
+  ui.moreMenu.hidden = !open;
+  ui.moreBtn.setAttribute('aria-expanded', String(open));
+}
+
+ui.moreBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setMenu(ui.moreMenu.hidden);
+});
+document.addEventListener('click', (e) => {
+  if (!ui.moreMenu.hidden && !ui.moreMenu.contains(e.target as Node)) setMenu(false);
+});
+ui.menuSave.addEventListener(
+  'click',
+  guard(() => {
+    setMenu(false);
+    const text = serializeRoutineSession({ routine, observations, formationObservations, overrides });
+    saveText(text, 'application/json', `${safeFileName(routine.title)}-세션.json`);
+    toast('세션 파일을 저장했어요.');
+  }),
+);
+ui.menuOpen.addEventListener('click', () => {
+  setMenu(false);
+  ui.fileSession.click();
+});
+ui.menuSettings.addEventListener('click', () => {
+  setMenu(false);
+  openSettings();
+});
+ui.exportSheet.addEventListener(
+  'click',
+  guard(() => {
+    saveText(exportRoutineSheet(routine), 'text/markdown;charset=utf-8', `${safeFileName(routine.title)}-동작표.md`);
+    toast('동작표를 받았어요. 단톡방에 바로 공유해 보세요!');
+  }),
+);
+
+// Song strip
+ui.songCards.addEventListener(
+  'click',
+  guard((e: MouseEvent) => {
+    const card = (e.target as HTMLElement).closest<HTMLElement>('[data-template]');
+    const id = card?.dataset.template as TemplateId | undefined;
+    if (id && ([...PRESET_IDS, ...SONG_IDS] as string[]).includes(id)) applyTemplate(id);
+  }),
+);
+ui.uploadSongCard.addEventListener('click', () => ui.fileAudio.click());
+ui.analysisJsonBtn.addEventListener('click', () => ui.fileAnalysis.click());
+ui.songClear.addEventListener('click', () => {
+  clearSong();
+  toast('노래를 뺐어요. 안무는 그대로 남아 있어요.');
 });
 
-ui.settingsForm.addEventListener('submit', (event) => {
-  event.preventDefault();
+// Stage & transport
+ui.viewFront.addEventListener('click', () => {
+  stageView = 'front';
+  renderStageView();
+  renderPlayhead();
+});
+ui.viewTop.addEventListener('click', () => {
+  stageView = 'top';
+  renderStageView();
+  renderPlayhead();
+});
+ui.playBtn.addEventListener('click', togglePlay);
+ui.vPlay.addEventListener('click', togglePlay);
+ui.prevBtn.addEventListener('click', () => stepCount(-1));
+ui.nextBtn.addEventListener('click', () => stepCount(1));
+ui.beatSlider.addEventListener('input', () => {
+  pause();
+  selectCount(Number(ui.beatSlider.value));
+});
+ui.slowBtn.addEventListener('click', () => {
+  slowGen = !slowGen;
+  ui.songAudio.playbackRate = slowGen ? 0.5 : 1;
+  pressed(ui.slowBtn, slowGen);
+});
+ui.clickBtn.addEventListener('click', () => {
+  clickOn = !clickOn;
+  pressed(ui.clickBtn, clickOn);
+});
+
+// Bar settings
+ui.formationChips.addEventListener('click', (e) => {
+  const f = (e.target as HTMLElement).closest<HTMLElement>('[data-formation]')?.dataset.formation as FormationTemplate | undefined;
+  if (!f || f === routine.bars[barIndex].formation) return;
+  mutateBars((bars) => {
+    bars[barIndex].formation = f;
+    if (barIndex > 0) bars[barIndex].transitionCounts = safeMoveCounts(bars[barIndex - 1].formation, f, bars[barIndex].transitionCounts);
+    const next = bars[barIndex + 1];
+    if (next) next.transitionCounts = safeMoveCounts(f, next.formation, next.transitionCounts);
+  });
+});
+ui.patternChips.addEventListener('click', (e) => {
+  const p = (e.target as HTMLElement).closest<HTMLElement>('[data-pattern]')?.dataset.pattern as RoutinePattern | undefined;
+  if (!p) return;
+  mutateBars((bars) => {
+    bars[barIndex].pattern = p;
+    if (p === 'canon') bars[barIndex].waveDirection = bars[barIndex].waveDirection ?? 'left-to-right';
+    else delete bars[barIndex].waveDirection;
+  });
+});
+ui.waveChips.addEventListener('click', (e) => {
+  const w = (e.target as HTMLElement).closest<HTMLElement>('[data-wave]')?.dataset.wave as WaveDirection | undefined;
+  if (w) mutateBars((bars) => (bars[barIndex].waveDirection = w));
+});
+ui.moveChips.addEventListener('click', (e) => {
+  const v = (e.target as HTMLElement).closest<HTMLElement>('[data-move]')?.dataset.move;
+  if (v !== undefined && barIndex > 0) mutateBars((bars) => (bars[barIndex].transitionCounts = Number(v)));
+});
+ui.regenBar.addEventListener('click', () => {
+  const locked = Array.from({ length: BAR_COUNTS }, (_, c) => c).filter((c) => locks.has(`${barIndex}:${c}`)).map((c) => c + 1);
   try {
-    const vals = formValues();
-    if (!confirmReplacement()) return;
-    const next = audioAnalysis
-      ? routineFromAudio(audioAnalysis, vals.members, vals.seed, vals.title, vals.barCount)
-      : generateRoutine({ title: vals.title, bpm: vals.bpm, members: vals.members, seed: vals.seed, barCount: vals.barCount, difficulty: vals.difficulty });
-    activePreset = null;
-    ui.settingsPop.hidePopover();
-    applyNewRoutine(next, audioAnalysis ? '음원 구조에 맞춰 새 안무를 생성했습니다.' : '새 다중 마디 안무를 생성했습니다.', null);
-  } catch (error) {
-    toast(error instanceof Error ? error.message : '안무를 생성할 수 없습니다.', true);
+    const next = regenerateRoutineBar(routine, barIndex, {
+      seed: `${seed}:regen:${++seedCounter}`,
+      difficulty,
+      motifSync,
+      locks: { upper: locked, lower: locked, pattern: true, formation: true },
+      transitionCounts: routine.bars[barIndex].transitionCounts,
+    });
+    setRoutine(next);
+    renderGen();
+    renderEval();
+    toast(locked.length ? `잠근 ${locked.length}개는 그대로 두고 새로 짰어요.` : `${barIndex + 1}마디를 새로 짰어요.`);
+  } catch (e) {
+    console.error(e);
+    toast('잠근 카운트가 많아서 새로 짤 수 없어요. 잠금을 몇 개 풀어 주세요.', true);
   }
 });
 
-function updateActiveBarField(mutator: (draft: RoutineBar) => void): void {
-  const nextBars = routine.bars.map((bar, idx) => {
-    if (idx !== activeBarIndex) return { ...bar };
-    const clone = structuredClone(bar);
-    mutator(clone);
-    if (clone.pattern === 'canon' && !clone.waveDirection) clone.waveDirection = 'left-to-right';
-    if (clone.pattern !== 'canon') delete clone.waveDirection;
-    return clone;
+// Picture editor
+ui.barChips.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-bar]')?.dataset.bar;
+  if (b === undefined) return;
+  pause();
+  selectCount(Number(b) * BAR_COUNTS);
+});
+ui.countCards.addEventListener('click', (e) => {
+  const target = e.target as HTMLElement;
+  const lock = target.closest<HTMLElement>('[data-lock]')?.dataset.lock;
+  if (lock !== undefined) {
+    const key = `${barIndex}:${lock}`;
+    if (locks.has(key)) locks.delete(key);
+    else locks.add(key);
+    renderCountCards();
+    renderPicker();
+    return;
+  }
+  const c = target.closest<HTMLElement>('[data-count]')?.dataset.count;
+  if (c === undefined) return;
+  pause();
+  selectCount(barIndex * BAR_COUNTS + Number(c));
+});
+ui.countCards.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const c = (e.target as HTMLElement).dataset.count;
+  if (c === undefined) return;
+  e.preventDefault();
+  selectCount(barIndex * BAR_COUNTS + Number(c));
+});
+ui.posePicker.addEventListener('click', (e) => {
+  const pose = (e.target as HTMLElement).closest<HTMLElement>('[data-pose]')?.dataset.pose as RoutinePose | undefined;
+  if (!pose) return;
+  const motif = routine.bars[barIndex].motifId;
+  mutateBars((bars) => {
+    bars.forEach((bar, i) => {
+      if (i === barIndex || (motifSync && motif !== null && bar.motifId === motif)) {
+        bar.upper[countIndex] = pose;
+        if (bar.alternateUpper) delete bar.alternateUpper;
+      }
+    });
   });
-  try {
-    setRoutine(parseRoutine({ ...routine, bars: nextBars }));
-  } catch (error) {
-    toast(error instanceof Error ? error.message : '마디를 수정할 수 없습니다.', true);
-  }
-  refresh();
-}
-
-ui.barSection.addEventListener('change', () => updateActiveBarField((b) => (b.section = ui.barSection.value as SectionType)));
-ui.barMotif.addEventListener('change', () => updateActiveBarField((b) => (b.motifId = ui.barMotif.value || null)));
-ui.barPattern.addEventListener('change', () => updateActiveBarField((b) => (b.pattern = ui.barPattern.value as RoutinePattern)));
-ui.barWave.addEventListener('change', () => updateActiveBarField((b) => (b.waveDirection = ui.barWave.value as WaveDirection)));
-ui.barFormation.addEventListener('change', () => updateActiveBarField((b) => (b.formation = ui.barFormation.value as FormationTemplate)));
-ui.barTransition.addEventListener('change', () => updateActiveBarField((b) => (b.transitionCounts = Number(ui.barTransition.value))));
-
-el<HTMLButtonElement>('#regenerate').addEventListener('click', () => {
-  try {
-    const seed = ui.seedInput.value.trim() || 'kc';
-    setRoutine(
-      regenerateRoutineBar(routine, activeBarIndex, {
-        seed: `${seed}-${Date.now()}`,
-        difficulty: ui.difficultyInput.value as Difficulty,
-        locks: { upper: [...locks.upper], lower: [...locks.lower], pattern: prefs.patternLock, formation: prefs.formationLock },
-        motifSync: prefs.motifSync,
-      }),
-    );
-    refresh();
-    toast(`${activeBarIndex + 1}마디를 잠금 조건에 맞춰 다시 생성했습니다.`);
-  } catch (error) {
-    toast(error instanceof Error ? error.message : '마디를 다시 생성할 수 없습니다.', true);
-  }
+  seekTo(barIndex * BAR_COUNTS + countIndex);
+});
+ui.stepChips.addEventListener('click', (e) => {
+  const step = (e.target as HTMLElement).closest<HTMLElement>('[data-step]')?.dataset.step as RoutineStep | undefined;
+  if (step) mutateBars((bars) => (bars[barIndex].lower[countIndex] = step));
+});
+ui.lockCount.addEventListener('click', () => {
+  const key = `${barIndex}:${countIndex}`;
+  if (locks.has(key)) locks.delete(key);
+  else locks.add(key);
+  renderCountCards();
+  renderPicker();
+});
+ui.motifSync.addEventListener('click', () => {
+  motifSync = !motifSync;
+  pressed(ui.motifSync, motifSync);
 });
 
-ui.arrivalOffset.addEventListener('change', () => {
-  const offset = ui.arrivalOffset.value !== '' && Number.isFinite(ui.arrivalOffset.valueAsNumber) ? ui.arrivalOffset.valueAsNumber : null;
-  const existing = formationObservations.find((f) => f.barIndex === activeBarIndex);
-  if (existing) existing.arrivalOffsetMs = offset;
-  else if (offset !== null) formationObservations.push({ barIndex: activeBarIndex, arrivalOffsetMs: offset });
-  refresh();
-});
-
-el<HTMLButtonElement>('#download').addEventListener('click', () => {
-  saveText(exportRoutineSheet(routine), 'text/markdown;charset=utf-8', 'kc-studio-routine-sheet.md');
-  toast('동아리 8카운트 동작표(.md)를 내보냈습니다.');
-});
-
-el<HTMLButtonElement>('#save-session').addEventListener('click', () => {
-  try {
-    const json = serializeRoutineSession({ routine, observations: realObservations(), formationObservations, overrides });
-    saveText(json, 'application/json;charset=utf-8', 'kc-studio-routine-session.json');
-    toast('세션 v2 JSON을 저장했습니다.');
-  } catch (error) {
-    toast(error instanceof Error ? error.message : '세션을 저장할 수 없습니다.', true);
+// Eval controls
+ui.addVideoBtn.addEventListener('click', () => ui.fileVideo.click());
+ui.addJsonBtn.addEventListener('click', () => ui.fileTrack.click());
+ui.emptyVideoBtn.addEventListener('click', () => ui.fileVideo.click());
+ui.emptyJsonBtn.addEventListener('click', () => ui.fileTrack.click());
+ui.emptyDemoBtn.addEventListener('click', guard(() => loadDemo()));
+ui.vSlider.addEventListener('input', () => {
+  pause();
+  if (overlay.hasVideo) {
+    const dur = ui.practiceVideo.duration;
+    if (Number.isFinite(dur)) ui.practiceVideo.currentTime = (Number(ui.vSlider.value) / 1000) * dur;
+    playhead = videoBeat();
+    renderPlayhead();
+  } else {
+    seekTo(Number(ui.vSlider.value));
   }
 });
-
-function bindFileInput(input: HTMLInputElement, handler: (file: File) => Promise<void> | void): void {
-  input.addEventListener('change', async () => {
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
-    try {
-      await handler(file);
-    } catch (error) {
-      toast(error instanceof Error ? error.message : '파일을 열 수 없습니다.', true);
-    }
-  });
-}
-
-ui.openSession.addEventListener('click', () => ui.sessionFile.click());
-bindFileInput(ui.sessionFile, async (file) => loadSessionText(await file.text()));
-el<HTMLButtonElement>('#audio-file-btn').addEventListener('click', () => {
-  ui.musicPop.hidePopover();
-  ui.audioFile.click();
+ui.optSkeleton.addEventListener('click', () => {
+  overlay.showSkeleton = !overlay.showSkeleton;
+  pressed(ui.optSkeleton, overlay.showSkeleton);
+  renderPlayhead();
 });
-el<HTMLButtonElement>('#analysis-file-btn').addEventListener('click', () => {
-  ui.musicPop.hidePopover();
-  ui.analysisFile.click();
+ui.optTarget.addEventListener('click', () => {
+  overlay.showTarget = !overlay.showTarget;
+  pressed(ui.optTarget, overlay.showTarget);
+  renderPlayhead();
 });
-ui.musicClear.addEventListener('click', clearMusic);
-ui.musicPop.addEventListener('beforetoggle', () => {
-  const rect = ui.musicPill.getBoundingClientRect();
-  ui.musicPop.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 336))}px`;
-  ui.musicPop.style.top = `${rect.bottom + 6}px`;
+ui.optSlow.addEventListener('click', () => {
+  slowEval = !slowEval;
+  ui.practiceVideo.playbackRate = slowEval ? 0.5 : 1;
+  pressed(ui.optSlow, slowEval);
 });
-bindFileInput(ui.audioFile, loadAudioFile);
-bindFileInput(ui.analysisFile, async (file) => loadAnalysisJson((await readJsonFile(file)).json));
-el<HTMLButtonElement>('#cv-import-btn').addEventListener('click', () => ui.cvFile.click());
-bindFileInput(ui.cvFile, async (file) => importCvText(await file.text()));
+ui.syncCount.addEventListener('click', () => {
+  if (!overlay.hasVideo) {
+    toast('먼저 연습 영상을 올려 주세요.');
+    return;
+  }
+  pause();
+  videoStart = ui.practiceVideo.currentTime;
+  playhead = 0;
+  renderPlayhead();
+  toast('지금 화면을 1마디 1카운트로 맞췄어요.');
+});
+ui.practiceVideo.addEventListener('loadedmetadata', () => {
+  playhead = videoBeat();
+  renderEval();
+});
+ui.practiceVideo.addEventListener('seeked', () => {
+  if (!playing) {
+    playhead = videoBeat();
+    renderPlayhead();
+  }
+});
+ui.practiceVideo.addEventListener('ended', pause);
+ui.practiceVideo.addEventListener('error', () => {
+  if (!videoUrl) return;
+  removeVideo();
+  toast('이 영상은 브라우저에서 열 수 없어요. MP4(H.264)로 바꿔서 올려 주세요.', true);
+});
 
-ui.audioEl.addEventListener('error', () => {
-  if (transport.loaded) toast('이 브라우저에서 재생할 수 없는 음원 형식입니다. 분석 결과는 유지됩니다.', true);
+ui.drillList.addEventListener('click', (e) => {
+  const g = (e.target as HTMLElement).closest<HTMLElement>('[data-jump]')?.dataset.jump;
+  if (g === undefined) return;
+  pause();
+  seekTo(Number(g));
+  ui.videoBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+});
+ui.snapshotBtn.addEventListener('click', () => {
+  if (!report || !hasEvalData()) {
+    toast('먼저 연습 결과를 불러와 주세요.');
+    return;
+  }
+  if (!attempt1) {
+    attempt1 = report;
+    toast('1차 연습을 기록했어요.');
+  } else if (attempt1 === report) {
+    toast('다시 연습한 결과를 불러온 뒤 눌러 주세요.');
+  }
+  renderCompare();
+});
+ui.compareBox.addEventListener('click', (e) => {
+  const action = (e.target as HTMLElement).closest<HTMLElement>('[data-action]')?.dataset.action;
+  if (action === 'demo-retry') loadDemo(true);
+  if (action === 'reset-attempt') {
+    attempt1 = null;
+    renderCompare();
+  }
+});
+ui.modeConsensus.addEventListener('click', () => {
+  evalMode = 'consensus';
+  recomputeReport();
+  renderEval();
+});
+ui.modeReference.addEventListener('click', () => {
+  evalMode = 'reference';
+  recomputeReport();
+  renderEval();
+});
+ui.timeline.addEventListener('click', (e) => {
+  const target = e.target as HTMLElement;
+  const jump = target.closest<HTMLElement>('[data-jump]')?.dataset.jump;
+  if (jump !== undefined) {
+    pause();
+    seekTo(Number(jump));
+    return;
+  }
+  const cell = target.closest<HTMLElement>('.cell');
+  if (!cell?.dataset.m || !cell.dataset.g) return;
+  pause();
+  seekTo(Number(cell.dataset.g));
+  openCellEditor(Number(cell.dataset.m), Number(cell.dataset.g));
 });
 
-// Drag & drop anywhere
+// Dialogs
+ui.cellIntent.addEventListener('change', () => (ui.cellIntentReason.hidden = !ui.cellIntent.checked));
+ui.cellSave.addEventListener('click', () => commitCell(false));
+ui.cellClear.addEventListener('click', () => commitCell(true));
+ui.cellCancel.addEventListener('click', () => ui.cellDialog.close());
+ui.cellDialog.addEventListener('close', () => (editing = null));
+for (const input of [ui.setMembers, ui.setBpm, ui.setBars]) input.addEventListener('input', syncSettingsOutputs);
+ui.setLevelEasy.addEventListener('click', () => ((settingsLevel = 'beginner'), syncSettingsOutputs()));
+ui.setLevelHard.addEventListener('click', () => ((settingsLevel = 'advanced'), syncSettingsOutputs()));
+ui.settingsApply.addEventListener('click', guard(applySettings));
+ui.settingsCancel.addEventListener('click', () => ui.settingsDialog.close());
+
+// Files
+bindFile(ui.fileAudio, loadAudioFile);
+bindFile(ui.fileAnalysis, async (file) => loadAnalysisJson((await readJson(file)).json));
+bindFile(ui.fileSession, async (file) => loadSessionText(await file.text()));
+bindFile(ui.fileVideo, loadVideo);
+bindFile(ui.fileTrack, async (file) => importTrackText(await file.text()));
+
+// Global drag & drop
 let dragDepth = 0;
-const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
-document.addEventListener('dragenter', (e) => {
-  if (!hasFiles(e)) return;
+window.addEventListener('dragenter', (e) => {
+  if (!e.dataTransfer?.types.includes('Files')) return;
   e.preventDefault();
   dragDepth++;
-  document.body.dataset.dragging = 'true';
+  ui.dropZone.hidden = false;
 });
-document.addEventListener('dragover', (e) => {
-  if (hasFiles(e)) e.preventDefault();
+window.addEventListener('dragover', (e) => {
+  if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
 });
-document.addEventListener('dragleave', (e) => {
-  if (!hasFiles(e)) return;
+window.addEventListener('dragleave', () => {
   dragDepth = Math.max(0, dragDepth - 1);
-  if (dragDepth === 0) document.body.dataset.dragging = 'false';
+  if (dragDepth === 0) ui.dropZone.hidden = true;
 });
-document.addEventListener('drop', (e) => {
-  if (!hasFiles(e)) return;
-  e.preventDefault();
-  dragDepth = 0;
-  document.body.dataset.dragging = 'false';
-  const file = e.dataTransfer?.files[0];
-  if (!file) return;
-  routeDroppedFile(file).catch((error: unknown) => toast(error instanceof Error ? error.message : '파일을 열 수 없습니다.', true));
-});
-
-function setMode(next: 'reference' | 'consensus'): void {
-  if (mode === next) return;
-  mode = next;
-  refresh();
-}
-ui.modeReference.addEventListener('click', () => setMode('reference'));
-ui.modeConsensus.addEventListener('click', () => setMode('consensus'));
-for (const seg of [ui.modeReference, ui.modeConsensus]) {
-  seg.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+window.addEventListener(
+  'drop',
+  guard(async (e: DragEvent) => {
     e.preventDefault();
-    const target = seg === ui.modeReference ? ui.modeConsensus : ui.modeReference;
-    setMode(target === ui.modeReference ? 'reference' : 'consensus');
-    target.focus();
-  });
+    dragDepth = 0;
+    ui.dropZone.hidden = true;
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    // Videos before track JSON so the overlay lands on the right clip
+    files.sort((a, b) => Number(!/^video\//.test(a.type)) - Number(!/^video\//.test(b.type)));
+    for (const file of files) await routeFile(file);
+  }),
+);
+
+// Keyboard
+function isTyping(target: EventTarget | null): boolean {
+  const node = target as HTMLElement | null;
+  return !!node && (node.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName));
 }
-
-function loadScenario(scenario: Scenario): void {
-  if (!confirmReplacement()) return;
-  syntheticScenario = scenario;
-  manualCells.clear();
-  observations = buildScenarioObservations(routine, scenario);
-  formationObservations = buildScenarioFormations(routine, scenario);
-  refresh();
-}
-el<HTMLButtonElement>('#load-demo').addEventListener('click', () => loadScenario('wave-delay'));
-el<HTMLButtonElement>('#load-retry-demo').addEventListener('click', () => loadScenario('retry-improved'));
-el<HTMLButtonElement>('#reset-observations').addEventListener('click', () => {
-  if (!confirmReplacement()) return;
-  syntheticScenario = null;
-  manualCells.clear();
-  overrides = [];
-  formationObservations = [];
-  observations = blankObservations(routine);
-  attempt1Snapshot = null;
-  refresh();
-});
-el<HTMLButtonElement>('#snapshot-attempt1').addEventListener('click', () => {
-  attempt1Snapshot = report;
-  refresh();
-  toast('현재 평가를 1차 시도로 저장했습니다. 이후 변경과 비교합니다.');
-});
-
-// Cell editor
-ui.editOverride.addEventListener('change', () => {
-  ui.editOverrideReasonWrap.hidden = !ui.editOverride.checked;
-});
-
-function commitEdit(clear: boolean): void {
-  if (!editing) return;
-  const { memberIndex, globalIndex } = editing;
-  const barIndex = Math.floor(globalIndex / BAR_COUNTS);
-  const countInBar = (globalIndex % BAR_COUNTS) + 1;
-  overrides = overrides.filter((o) => !(o.barIndex === barIndex && o.memberIndex === memberIndex && o.countInBar === countInBar));
-
-  if (clear) {
-    observations[memberIndex][globalIndex] = null;
-  } else {
-    const pose = (ui.editPose.value as RoutinePose | '') || null;
-    const timingOffsetMs = ui.editTiming.value !== '' && Number.isFinite(ui.editTiming.valueAsNumber) ? ui.editTiming.valueAsNumber : null;
-    const confidence =
-      ui.editConfidence.value !== '' && Number.isFinite(ui.editConfidence.valueAsNumber)
-        ? Math.max(0, Math.min(1, ui.editConfidence.valueAsNumber))
-        : null;
-    const occluded = ui.editOccluded.checked;
-    const idSwitchRisk = ui.editIdSwitch.checked;
-    observations[memberIndex][globalIndex] =
-      pose !== null || timingOffsetMs !== null || confidence !== null || occluded || idSwitchRisk
-        ? { pose, timingOffsetMs, confidence, occluded, idSwitchRisk }
-        : null;
-    if (ui.editOverride.checked) {
-      overrides.push({ barIndex, memberIndex, countInBar, reason: ui.editOverrideReason.value.trim() || '리더 의도 변형' });
-    }
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') setMenu(false);
+  if (isTyping(e.target) || ui.cellDialog.open || ui.settingsDialog.open || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) {
+    e.preventDefault();
+    togglePlay();
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    stepCount(-1);
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    stepCount(1);
   }
-  manualCells.add(`${memberIndex}-${globalIndex}`);
-  ui.editDialog.close();
-  refresh();
-  document.querySelector<HTMLButtonElement>(`button[data-position="${memberIndex}-${countInBar - 1}"]`)?.focus({ preventScroll: true });
-}
-
-el<HTMLFormElement>('#edit-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  commitEdit(false);
-});
-el<HTMLButtonElement>('#edit-clear').addEventListener('click', () => commitEdit(true));
-el<HTMLButtonElement>('#cancel-edit').addEventListener('click', () => ui.editDialog.close());
-el<HTMLButtonElement>('#cancel-edit-x').addEventListener('click', () => ui.editDialog.close());
-ui.editDialog.addEventListener('close', () => {
-  editing = null;
-});
-ui.editDialog.addEventListener('click', (e) => {
-  if (e.target === ui.editDialog) ui.editDialog.close();
 });
 
-// Video drawer
-ui.videoInput.addEventListener('change', () => {
-  const file = ui.videoInput.files?.[0];
-  if (file) loadVideo(file);
-});
-ui.video.addEventListener('error', () => {
-  if (videoUrl) ui.videoMessage.textContent = '이 브라우저에서 재생할 수 없는 영상입니다.';
-});
-ui.videoSyncStart.addEventListener('click', () => {
-  videoStartSeconds = Number.isFinite(ui.video.currentTime) ? ui.video.currentTime : 0;
-  ui.videoSyncClear.hidden = false;
-  ui.videoSyncStatus.textContent = `1카운트 = ${videoStartSeconds.toFixed(2)}s · 스텝·히트맵 이동 시 영상이 따라갑니다`;
-  syncVideoToPlayhead();
-});
-ui.videoSyncClear.addEventListener('click', () => {
-  videoStartSeconds = null;
-  ui.videoSyncClear.hidden = true;
-  ui.videoSyncStatus.textContent = '';
-});
-ui.videoClear.addEventListener('click', () => {
-  removeVideo();
-  ui.videoInput.value = '';
+window.addEventListener('hashchange', () => setTab(tabFromHash()));
+new ResizeObserver(() => {
+  if (tab === 'eval' && !playing) renderPlayhead();
+}).observe(ui.videoBox);
+window.addEventListener('beforeunload', () => {
+  transport.unload();
+  if (videoUrl) URL.revokeObjectURL(videoUrl);
 });
 
 /* ───────────────────────────── Boot ───────────────────────────── */
 
-ROUTINE_POSES.forEach((pose) => ui.editPose.add(new Option(poseLabels[pose], pose)));
-ui.lcdDots.replaceChildren(...Array.from({ length: BAR_COUNTS }, () => h('i')));
-ui.seedInput.value = 'elka-5-front-2026';
-(Object.keys(prefButtons) as PrefKey[]).forEach((key) => prefButtons[key].setAttribute('aria-pressed', String(prefs[key])));
-syncFormFromRoutine(routine);
-setTab(tabFromHash(), false);
-setPlayingUi(false);
-refresh();
+buildPicker();
+recomputeReport();
+renderAll();
+setTab(tabFromHash());
+renderPlayhead();
