@@ -90,7 +90,32 @@ class PoseDetector:
         self.score_thr = score_thr
         self.nms_thr = nms_thr
 
-    def detect(self, frame_bgr: np.ndarray) -> list[Detection]:
+    def detect(self, frame_bgr: np.ndarray, tiles: int = 1) -> list[Detection]:
+        """Detect people; `tiles` > 1 also runs overlapping square crops along the long side
+        (helps small, far dancers in wide shots) and merges with box NMS."""
+        dets = self._detect_full(frame_bgr)
+        if tiles <= 1:
+            return dets
+        h, w = frame_bgr.shape[:2]
+        side = min(h, w)
+        long_side = max(h, w)
+        if long_side <= side * 1.05:
+            return dets
+        offsets = np.linspace(0, long_side - side, tiles)
+        for off in offsets:
+            o = int(off)
+            crop = frame_bgr[:, o : o + side] if w >= h else frame_bgr[o : o + side]
+            for d in self._detect_full(crop):
+                if w >= h:
+                    d.kp[:, 0] += o
+                    d.box[[0, 2]] += o
+                else:
+                    d.kp[:, 1] += o
+                    d.box[[1, 3]] += o
+                dets.append(d)
+        return _merge_dets(dets, iou_thr=0.5)
+
+    def _detect_full(self, frame_bgr: np.ndarray) -> list[Detection]:
         from rtmlib.tools.object_detection.post_processings import multiclass_nms
 
         r = self._rtmo
@@ -111,6 +136,26 @@ class PoseDetector:
         return out
 
 
+def _merge_dets(dets: list[Detection], iou_thr: float) -> list[Detection]:
+    """Greedy box NMS across tiles (higher person score wins; clipped-by-crop boxes lose ties)."""
+    order = sorted(dets, key=lambda d: -d.score)
+    keep: list[Detection] = []
+    for d in order:
+        dup = False
+        for k in keep:
+            x0, y0 = max(d.box[0], k.box[0]), max(d.box[1], k.box[1])
+            x1, y1 = min(d.box[2], k.box[2]), min(d.box[3], k.box[3])
+            inter = max(x1 - x0, 0.0) * max(y1 - y0, 0.0)
+            a = (d.box[2] - d.box[0]) * (d.box[3] - d.box[1])
+            b = (k.box[2] - k.box[0]) * (k.box[3] - k.box[1])
+            if inter / max(a + b - inter, 1e-6) >= iou_thr or inter / max(min(a, b), 1e-6) >= 0.8:
+                dup = True
+                break
+        if not dup:
+            keep.append(d)
+    return keep
+
+
 def run_pose(
     video: Path,
     start: float,
@@ -121,6 +166,7 @@ def run_pose(
     device: str = "auto",
     score_thr: float = 0.25,
     enhance: bool = True,
+    tiles: int = 1,
     log=print,
 ) -> dict:
     """Detect people on every sampled frame. Returns the `poses.raw.json` payload (no tracklets yet)."""
@@ -135,7 +181,7 @@ def run_pose(
         proc, was_enh = enhance_dark_stage(frame) if enhance else (frame, False)
         enhanced_frames += int(was_enh)
         t0 = time.time()
-        dets = det.detect(proc)
+        dets = det.detect(proc, tiles=tiles)
         t_infer += time.time() - t0
         people = []
         for d in dets:
@@ -165,6 +211,7 @@ def run_pose(
             "provider": det.provider,
             "enhancedFrames": enhanced_frames,
             "scoreThr": score_thr,
+            "tiles": tiles,
         },
         "timing": {
             "frames": len(frames),
