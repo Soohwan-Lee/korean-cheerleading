@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  FORMATION_TEMPLATES,
+  analyzeFormationTransition,
+  expandRoutine,
+  formationPositions,
+  parseRoutine,
+  parseRoutineSession,
+  routineRoleForMember,
+  serializeRoutineSession,
+  type Routine,
+  type RoutineSession,
+  type RoutineSessionCellObservation,
+} from '../src/index.ts';
+
+const sampleRoutine: Routine = {
+  title: 'ELKA 테스트 루틴',
+  bpm: 120,
+  members: ['지민', '서연', '하은', '민지', '수빈'],
+  bars: [
+    {
+      section: 'verse',
+      motifId: null,
+      pattern: 'canon',
+      waveDirection: 'left-to-right',
+      formation: 'line',
+      transitionCounts: 0,
+      upper: ['high-v', 'high-v', 't', 't', 'diagonal-left', 'diagonal-left', 'clasp', 'clasp'],
+      lower: ['bounce', 'bounce', 'bounce', 'bounce', 'march', 'march', 'march', 'march'],
+    },
+    {
+      section: 'chorus',
+      motifId: 'M1',
+      pattern: 'mirror',
+      formation: 'v-shape',
+      transitionCounts: 4,
+      upper: ['touchdown', 'high-v', 't', 'clasp', 'diagonal-left', 't', 'high-v', 'clasp'],
+      lower: ['step-left', 'hold', 'step-right', 'hold', 'v-step', 'v-step', 'jump', 'hold'],
+    },
+    {
+      section: 'chorus',
+      motifId: 'M1',
+      pattern: 'alternating',
+      formation: 'two-rows',
+      transitionCounts: 2,
+      upper: ['touchdown', 'high-v', 't', 'clasp', 'diagonal-left', 't', 'high-v', 'clasp'],
+      lower: ['bounce', 'bounce', 'bounce', 'bounce', 'bounce', 'bounce', 'bounce', 'bounce'],
+    },
+    {
+      section: 'outro',
+      motifId: null,
+      pattern: 'level',
+      formation: 'two-rows',
+      transitionCounts: 2,
+      upper: ['high-v', 'touchdown', 'punch-left', 'punch-right', 't', 'low-v', 'clasp', 'high-v'],
+      lower: ['hold', 'hold', 'hold', 'hold', 'hold', 'hold', 'hold', 'hold'],
+    },
+  ],
+};
+
+test('computes role transforms for unison, mirror, alternating, level, and wave directions', () => {
+  const bar = sampleRoutine.bars[0];
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map((m) => routineRoleForMember({ ...bar, pattern: 'canon', waveDirection: 'left-to-right' }, m, 5).delay),
+    [0, 1, 2, 3, 4],
+  );
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map((m) => routineRoleForMember({ ...bar, pattern: 'canon', waveDirection: 'right-to-left' }, m, 5).delay),
+    [4, 3, 2, 1, 0],
+  );
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map((m) => routineRoleForMember({ ...bar, pattern: 'canon', waveDirection: 'center-out' }, m, 5).delay),
+    [2, 1, 0, 1, 2],
+  );
+
+  assert.equal(routineRoleForMember(sampleRoutine.bars[1], 0, 5).mirror, false);
+  assert.equal(routineRoleForMember(sampleRoutine.bars[1], 2, 5).mirror, false);
+  assert.equal(routineRoleForMember(sampleRoutine.bars[1], 3, 5).mirror, true);
+
+  assert.equal(routineRoleForMember(sampleRoutine.bars[2], 0, 5).alternate, false);
+  assert.equal(routineRoleForMember(sampleRoutine.bars[2], 1, 5).alternate, true);
+
+  assert.equal(routineRoleForMember(sampleRoutine.bars[3], 0, 5).level, 'low');
+  assert.equal(routineRoleForMember(sampleRoutine.bars[3], 4, 5).level, 'high');
+});
+
+test('expands multi-bar routine with cross-bar canon tail continuity and role transforms', () => {
+  const expanded = expandRoutine(sampleRoutine);
+  assert.equal(expanded.totalCounts, 32);
+  assert.ok(expanded.tailCarryCount > 0);
+
+  // Member 4 (index 4) has delay 4 in bar 0 canon -> counts 5..8 of bar 0 carry into counts 1..4 of bar 1
+  const member4Bar1Start = expanded.cells[4][8];
+  assert.equal(member4Bar1Start?.tailCarry, true);
+  assert.equal(member4Bar1Start?.sourceBarIndex, 0);
+  assert.equal(member4Bar1Start?.sourceCountInBar, 5);
+  assert.equal(member4Bar1Start?.pose, 'diagonal-left');
+
+  // Member 4 joins bar 1 mirror by count 5 of bar 1 (global index 12)
+  const member4Bar1Join = expanded.cells[4][12];
+  assert.equal(member4Bar1Join?.tailCarry, false);
+  assert.equal(member4Bar1Join?.pose, 'diagonal-right'); // mirrored diagonal-left from bar 1 count 5
+
+  // Bar 2 alternating: even index 0 keeps upper[0] = touchdown, odd index 1 alternates to clasp
+  assert.equal(expanded.cells[0][16]?.pose, 'touchdown');
+  assert.equal(expanded.cells[1][16]?.pose, 'clasp');
+
+  // Bar 3 level on two-rows: front row (0) lowers high-v -> low-v, back row (4) keeps high-v
+  assert.equal(expanded.cells[0][24]?.pose, 'low-v');
+  assert.equal(expanded.cells[4][24]?.pose, 'high-v');
+});
+
+test('generates well-spaced formation positions and detects unsafe transitions', () => {
+  for (const template of FORMATION_TEMPLATES) {
+    for (const count of [3, 4, 5, 6, 8]) {
+      const pts = formationPositions(template, count);
+      assert.equal(pts.length, count);
+      for (const pt of pts) {
+        assert.ok(pt.x >= -1 && pt.x <= 1);
+        assert.ok(pt.y >= 0 && pt.y <= 1);
+      }
+      const selfCheck = analyzeFormationTransition(pts, pts, 2, 120);
+      assert.ok(selfCheck.minSeparationM >= 0.55, `${template} N=${count} minSep=${selfCheck.minSeparationM}`);
+      assert.equal(selfCheck.hasCollisionRisk, false);
+    }
+  }
+
+  const from = formationPositions('line', 5);
+  const to = formationPositions('diamond', 5);
+  const unsafe = analyzeFormationTransition(from, to, 0, 140);
+  assert.equal(unsafe.isTooFast, true);
+
+  const safe = analyzeFormationTransition(from, to, 4, 120);
+  assert.equal(safe.isTooFast, false);
+
+  // Explicit crossing collision check: swapping outer members directly through center
+  const swapA = [{ x: -0.8, y: 0.5 }, { x: 0.8, y: 0.5 }];
+  const swapB = [{ x: 0.8, y: 0.5 }, { x: -0.8, y: 0.5 }];
+  const crossing = analyzeFormationTransition(swapA, swapB, 4, 120);
+  assert.equal(crossing.hasCollisionRisk, true);
+  assert.deepEqual(crossing.collisionPairs, [[0, 1]]);
+});
+
+test('validates routine boundaries and round-trips v2 routine sessions', () => {
+  assert.throws(() => parseRoutine({ ...sampleRoutine, title: '  ' }), TypeError);
+  assert.throws(() => parseRoutine({ ...sampleRoutine, bars: [] }), TypeError);
+  assert.throws(
+    () => parseRoutine({ ...sampleRoutine, bars: [{ ...sampleRoutine.bars[0], transitionCounts: 5 }] }),
+    TypeError,
+  );
+
+  const observations: (RoutineSessionCellObservation | null)[][] = sampleRoutine.members.map(() =>
+    Array.from({ length: 32 }, (_, idx): RoutineSessionCellObservation | null =>
+      idx === 0 ? { pose: 'high-v', timingOffsetMs: 40, confidence: 0.92 } : null,
+    ),
+  );
+  observations[1][1] = { pose: 'high-v', occluded: true, confidence: 0.3 };
+
+  const session: RoutineSession = {
+    routine: sampleRoutine,
+    observations,
+    formationObservations: [{ barIndex: 1, arrivalOffsetMs: 85 }],
+    overrides: [{ barIndex: 0, memberIndex: 0, countInBar: 3, reason: '리더 시범 의도 변형' }],
+  };
+
+  const json = serializeRoutineSession(session);
+  const loaded = parseRoutineSession(json);
+  assert.deepEqual(loaded, session);
+
+  assert.throws(() => parseRoutineSession('{'), SyntaxError);
+  assert.throws(() => parseRoutineSession(JSON.stringify({ version: 1, ...session })), TypeError);
+  assert.throws(
+    () =>
+      parseRoutineSession(
+        JSON.stringify({
+          version: 2,
+          routine: sampleRoutine,
+          observations: [[]],
+        }),
+      ),
+    TypeError,
+  );
+});

@@ -1,0 +1,907 @@
+import { BAR_COUNTS } from './index.ts';
+
+export const ROUTINE_POSES = [
+  'neutral',
+  'high-v',
+  'low-v',
+  't',
+  'diagonal-left',
+  'diagonal-right',
+  'touchdown',
+  'clasp',
+  'punch-left',
+  'punch-right',
+] as const;
+
+export const ROUTINE_STEPS = [
+  'hold',
+  'step-left',
+  'step-right',
+  'jump',
+  'bounce',
+  'march',
+  'v-step',
+] as const;
+
+export const ROUTINE_PATTERNS = ['unison', 'mirror', 'alternating', 'level', 'canon'] as const;
+export const WAVE_DIRECTIONS = ['left-to-right', 'right-to-left', 'center-out'] as const;
+export const SECTION_TYPES = ['intro', 'verse', 'pre-chorus', 'chorus', 'outro'] as const;
+export const FORMATION_TEMPLATES = ['line', 'v-shape', 'two-rows', 'diagonal', 'diamond'] as const;
+
+export type RoutinePose = (typeof ROUTINE_POSES)[number];
+export type RoutineStep = (typeof ROUTINE_STEPS)[number];
+export type RoutinePattern = (typeof ROUTINE_PATTERNS)[number];
+export type WaveDirection = (typeof WAVE_DIRECTIONS)[number];
+export type SectionType = (typeof SECTION_TYPES)[number];
+export type FormationTemplate = (typeof FORMATION_TEMPLATES)[number];
+
+export interface ArmPoseAngles {
+  leftUpper: number;
+  leftForearm: number;
+  rightUpper: number;
+  rightForearm: number;
+}
+
+/**
+ * Audience-front view angles in degrees (0 = viewer right, 90 = up, 180 = viewer left, -90 = down).
+ * `left*` renders the viewer-left arm; `right*` renders the viewer-right arm.
+ */
+export const POSE_ARM_ANGLES: Record<RoutinePose, ArmPoseAngles> = {
+  neutral: { leftUpper: -102, leftForearm: -94, rightUpper: -78, rightForearm: -86 },
+  'high-v': { leftUpper: 135, leftForearm: 135, rightUpper: 45, rightForearm: 45 },
+  'low-v': { leftUpper: -135, leftForearm: -135, rightUpper: -45, rightForearm: -45 },
+  t: { leftUpper: 180, leftForearm: 180, rightUpper: 0, rightForearm: 0 },
+  'diagonal-left': { leftUpper: 135, leftForearm: 135, rightUpper: -45, rightForearm: -45 },
+  'diagonal-right': { leftUpper: -135, leftForearm: -135, rightUpper: 45, rightForearm: 45 },
+  touchdown: { leftUpper: 92, leftForearm: 90, rightUpper: 88, rightForearm: 90 },
+  clasp: { leftUpper: -115, leftForearm: 25, rightUpper: -65, rightForearm: 155 },
+  'punch-left': { leftUpper: 92, leftForearm: 90, rightUpper: -45, rightForearm: -140 },
+  'punch-right': { leftUpper: -135, leftForearm: -40, rightUpper: 88, rightForearm: 90 },
+};
+
+export interface StagePoint {
+  x: number;
+  y: number;
+}
+
+export const STAGE_DIMENSIONS_M = {
+  width: 8,
+  depth: 4,
+} as const;
+
+export const MAX_SAFE_TRANSITION_SPEED_MPS = 2.6;
+export const MIN_SAFE_SEPARATION_M = 0.55;
+
+export interface RoutineBar {
+  section: SectionType;
+  motifId: string | null;
+  pattern: RoutinePattern;
+  waveDirection?: WaveDirection;
+  formation: FormationTemplate;
+  transitionCounts: number;
+  upper: RoutinePose[];
+  lower: RoutineStep[];
+  alternateUpper?: RoutinePose[];
+}
+
+export interface Routine {
+  title: string;
+  bpm: number;
+  members: string[];
+  bars: RoutineBar[];
+}
+
+export interface RoutineRole {
+  roleLabel: string;
+  mirror: boolean;
+  alternate: boolean;
+  level: 'high' | 'low';
+  delay: number;
+}
+
+export interface TransitionAnalysis {
+  maxDistanceM: number;
+  maxSpeedMps: number;
+  minSeparationM: number;
+  hasCollisionRisk: boolean;
+  isTooFast: boolean;
+  memberDistancesM: number[];
+  collisionPairs: [number, number][];
+}
+
+export interface ExpandedRoutineCell {
+  barIndex: number;
+  countInBar: number;
+  globalCount: number;
+  sourceBarIndex: number;
+  sourceCountInBar: number;
+  tailCarry: boolean;
+  pose: RoutinePose;
+  step: RoutineStep;
+  beatMs: number;
+  position: StagePoint;
+  roleLabel: string;
+  moving: boolean;
+}
+
+export interface ExpandedRoutine {
+  totalCounts: number;
+  cells: (ExpandedRoutineCell | null)[][];
+  transitions: TransitionAnalysis[];
+  tailCarryCount: number;
+  truncatedTailCues: number;
+}
+
+export interface RoutineSessionCellObservation {
+  pose?: RoutinePose | null;
+  timingOffsetMs?: number | null;
+  confidence?: number | null;
+  occluded?: boolean;
+  idSwitchRisk?: boolean;
+}
+
+export interface RoutineFormationObservation {
+  barIndex: number;
+  observedPositions?: readonly (StagePoint | null)[];
+  arrivalOffsetMs?: number | null;
+}
+
+export interface RoutineSessionOverride {
+  barIndex: number;
+  memberIndex: number;
+  countInBar: number;
+  reason: string;
+}
+
+export interface RoutineSession {
+  routine: Routine;
+  observations: (RoutineSessionCellObservation | null)[][];
+  formationObservations?: RoutineFormationObservation[];
+  overrides?: RoutineSessionOverride[];
+}
+
+const ROUTINE_SESSION_VERSION = 2;
+const MAX_ROUTINE_BARS = 16;
+const MAX_CANON_TAIL_CARRY = 4;
+
+function isToken<T extends string>(value: unknown, tokens: readonly T[]): value is T {
+  return tokens.some((token) => token === value);
+}
+
+function readPlainObject(input: unknown, keys: readonly string[], label: string): Record<string, unknown> {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError(`${label} must be an object`);
+  }
+  const proto = Object.getPrototypeOf(input);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError(`${label} must be a plain object`);
+  }
+  const unknownKey = Object.keys(input).find((key) => !keys.includes(key));
+  if (unknownKey !== undefined) {
+    throw new TypeError(`${label} contains an unknown field (${unknownKey})`);
+  }
+  return input as Record<string, unknown>;
+}
+
+function parseRoutineTrack<T extends string>(value: unknown, tokens: readonly T[], name: string): T[] {
+  if (!Array.isArray(value) || value.length !== BAR_COUNTS) {
+    throw new TypeError(`${name} must have ${BAR_COUNTS} counts`);
+  }
+  return Array.from(value, (token: unknown, index) => {
+    if (!isToken(token, tokens)) {
+      throw new TypeError(`${name} count ${index + 1} has an unknown token`);
+    }
+    return token;
+  });
+}
+
+function roundCoord(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+function spreadX(index: number, count: number, span = 0.85): number {
+  if (count <= 1) return 0;
+  return roundCoord(-span + (2 * span * index) / (count - 1));
+}
+
+function stageDistanceM(a: StagePoint, b: StagePoint): number {
+  const dx = ((b.x - a.x) / 2) * STAGE_DIMENSIONS_M.width;
+  const dy = (b.y - a.y) * STAGE_DIMENSIONS_M.depth;
+  return Math.hypot(dx, dy);
+}
+
+export function mirrorRoutinePose(pose: RoutinePose): RoutinePose {
+  if (pose === 'diagonal-left') return 'diagonal-right';
+  if (pose === 'diagonal-right') return 'diagonal-left';
+  if (pose === 'punch-left') return 'punch-right';
+  if (pose === 'punch-right') return 'punch-left';
+  return pose;
+}
+
+export function mirrorRoutineStep(step: RoutineStep): RoutineStep {
+  if (step === 'step-left') return 'step-right';
+  if (step === 'step-right') return 'step-left';
+  return step;
+}
+
+export function lowerLevelPose(pose: RoutinePose): RoutinePose {
+  if (pose === 'high-v') return 'low-v';
+  if (pose === 'touchdown') return 'clasp';
+  if (pose === 'punch-left') return 'diagonal-left';
+  if (pose === 'punch-right') return 'diagonal-right';
+  return pose;
+}
+
+const ALTERNATE_POSE_MAP: Record<RoutinePose, RoutinePose> = {
+  neutral: 'clasp',
+  'high-v': 't',
+  'low-v': 'clasp',
+  t: 'touchdown',
+  'diagonal-left': 'diagonal-right',
+  'diagonal-right': 'diagonal-left',
+  touchdown: 'clasp',
+  clasp: 'high-v',
+  'punch-left': 'punch-right',
+  'punch-right': 'punch-left',
+};
+
+export function alternatePoseFor(pose: RoutinePose): RoutinePose {
+  return ALTERNATE_POSE_MAP[pose];
+}
+
+export function formationPositions(template: FormationTemplate, memberCount: number): StagePoint[] {
+  if (!Number.isInteger(memberCount) || memberCount < 1) {
+    throw new RangeError('memberCount must be a positive integer');
+  }
+  if (memberCount === 1) {
+    return [{ x: 0, y: 0.4 }];
+  }
+
+  if (template === 'line') {
+    return Array.from({ length: memberCount }, (_, i) => ({
+      x: spreadX(i, memberCount, 0.85),
+      y: 0.45,
+    }));
+  }
+
+  if (template === 'v-shape') {
+    return Array.from({ length: memberCount }, (_, i) => {
+      const x = spreadX(i, memberCount, 0.85);
+      const norm = Math.abs(x) / 0.85;
+      return { x, y: roundCoord(0.2 + norm * 0.65) };
+    });
+  }
+
+  if (template === 'two-rows') {
+    const frontCount = Math.ceil(memberCount / 2);
+    const backCount = memberCount - frontCount;
+    const sameCount = frontCount === backCount && frontCount > 1;
+    return Array.from({ length: memberCount }, (_, i) => {
+      if (i < frontCount) {
+        const base = spreadX(i, frontCount, frontCount <= 1 ? 0 : 0.72);
+        return { x: roundCoord(sameCount ? base - 0.08 : base), y: 0.25 };
+      }
+      const backIdx = i - frontCount;
+      const base = spreadX(backIdx, backCount, backCount <= 1 ? 0 : 0.72);
+      return { x: roundCoord(sameCount ? base + 0.08 : base), y: 0.75 };
+    });
+  }
+
+  if (template === 'diagonal') {
+    return Array.from({ length: memberCount }, (_, i) => ({
+      x: spreadX(i, memberCount, 0.8),
+      y: roundCoord(0.18 + (0.64 * i) / (memberCount - 1)),
+    }));
+  }
+
+  // diamond
+  if (memberCount === 2) {
+    return [
+      { x: 0, y: 0.22 },
+      { x: 0, y: 0.76 },
+    ];
+  }
+  if (memberCount === 3) {
+    return [
+      { x: 0, y: 0.18 },
+      { x: -0.62, y: 0.62 },
+      { x: 0.62, y: 0.62 },
+    ];
+  }
+  if (memberCount === 5) {
+    return [
+      { x: 0, y: 0.16 },
+      { x: -0.72, y: 0.5 },
+      { x: 0, y: 0.5 },
+      { x: 0.72, y: 0.5 },
+      { x: 0, y: 0.84 },
+    ];
+  }
+
+  const points: StagePoint[] = [{ x: 0, y: 0.15 }];
+  const middleCount = memberCount - 2;
+  const leftCount = Math.ceil(middleCount / 2);
+  const rightCount = middleCount - leftCount;
+  for (let i = 0; i < leftCount; i++) {
+    const y = leftCount === 1 ? 0.5 : roundCoord(0.35 + (0.3 * i) / (leftCount - 1));
+    points.push({ x: leftCount > 2 && i === 1 ? -0.82 : -0.65, y });
+  }
+  for (let i = 0; i < rightCount; i++) {
+    const y = rightCount === 1 ? 0.5 : roundCoord(0.35 + (0.3 * i) / (rightCount - 1));
+    points.push({ x: rightCount > 2 && i === 1 ? 0.82 : 0.65, y });
+  }
+  points.push({ x: 0, y: 0.85 });
+  return points;
+}
+
+export function analyzeFormationTransition(
+  from: readonly StagePoint[],
+  to: readonly StagePoint[],
+  transitionCounts: number,
+  bpm: number,
+): TransitionAnalysis {
+  if (from.length !== to.length) {
+    throw new RangeError('from and to formations must have equal member counts');
+  }
+  if (!Number.isFinite(bpm) || bpm <= 0) {
+    throw new RangeError('bpm must be positive and finite');
+  }
+  if (!Number.isInteger(transitionCounts) || transitionCounts < 0) {
+    throw new RangeError('transitionCounts must be a non-negative integer');
+  }
+
+  const memberDistancesM = from.map((point, index) => roundCoord(stageDistanceM(point, to[index])));
+  const maxDistanceM = memberDistancesM.length ? Math.max(...memberDistancesM) : 0;
+  const durationSeconds = (transitionCounts * 60) / bpm;
+
+  let minSeparationM = Infinity;
+  const collisionPairs = new Set<string>();
+  const steps = 16;
+
+  for (let step = 0; step <= steps; step++) {
+    const t = step / steps;
+    const interpolated = from.map((start, idx) => ({
+      x: start.x + (to[idx].x - start.x) * t,
+      y: start.y + (to[idx].y - start.y) * t,
+    }));
+
+    for (let i = 0; i < interpolated.length; i++) {
+      for (let j = i + 1; j < interpolated.length; j++) {
+        const sep = stageDistanceM(interpolated[i], interpolated[j]);
+        if (sep < minSeparationM) minSeparationM = sep;
+        if (sep < MIN_SAFE_SEPARATION_M) {
+          collisionPairs.add(`${i}:${j}`);
+        }
+      }
+    }
+  }
+
+  if (!Number.isFinite(minSeparationM)) minSeparationM = 0;
+  const maxSpeedMps =
+    maxDistanceM <= 0.05
+      ? 0
+      : durationSeconds <= 0
+        ? Infinity
+        : roundCoord(maxDistanceM / durationSeconds);
+
+  const pairs = Array.from(collisionPairs, (key) => {
+    const [a, b] = key.split(':').map(Number);
+    return [a, b] as [number, number];
+  });
+
+  return {
+    maxDistanceM: roundCoord(maxDistanceM),
+    maxSpeedMps: Number.isFinite(maxSpeedMps) ? maxSpeedMps : 99.9,
+    minSeparationM: roundCoord(minSeparationM),
+    hasCollisionRisk: pairs.length > 0,
+    isTooFast:
+      transitionCounts === 0
+        ? maxDistanceM > 0.25
+        : maxSpeedMps > MAX_SAFE_TRANSITION_SPEED_MPS,
+    memberDistancesM,
+    collisionPairs: pairs,
+  };
+}
+
+export function parseRoutine(input: unknown): Routine {
+  const { title, bpm, members, bars } = readPlainObject(
+    input,
+    ['title', 'bpm', 'members', 'bars'],
+    'Routine',
+  );
+  if (typeof title !== 'string' || title.trim().length === 0) {
+    throw new TypeError('Routine title must be a nonblank string');
+  }
+  if (typeof bpm !== 'number' || !Number.isFinite(bpm) || bpm <= 0) {
+    throw new TypeError('bpm must be positive and finite');
+  }
+  if (!Array.isArray(members) || members.length === 0) {
+    throw new TypeError('members must list at least one person');
+  }
+  const cleanMembers = Array.from(members, (name: unknown) => {
+    if (typeof name !== 'string' || name.length === 0 || name !== name.trim()) {
+      throw new TypeError('member names must be nonblank and trimmed');
+    }
+    return name;
+  });
+  if (new Set(cleanMembers).size !== cleanMembers.length) {
+    throw new TypeError('member names must be unique');
+  }
+  if (!Array.isArray(bars) || bars.length === 0 || bars.length > MAX_ROUTINE_BARS) {
+    throw new TypeError(`bars must have between 1 and ${MAX_ROUTINE_BARS} bars`);
+  }
+
+  const parsedBars = bars.map((rawBar, index) => {
+    const obj = readPlainObject(
+      rawBar,
+      [
+        'section',
+        'motifId',
+        'pattern',
+        'waveDirection',
+        'formation',
+        'transitionCounts',
+        'upper',
+        'lower',
+        'alternateUpper',
+      ],
+      `Bar ${index + 1}`,
+    );
+    if (!isToken(obj.section, SECTION_TYPES)) {
+      throw new TypeError(`Bar ${index + 1} has invalid section`);
+    }
+    if (obj.motifId !== null && (typeof obj.motifId !== 'string' || obj.motifId.trim().length === 0)) {
+      throw new TypeError(`Bar ${index + 1} motifId must be null or a nonblank string`);
+    }
+    if (!isToken(obj.pattern, ROUTINE_PATTERNS)) {
+      throw new TypeError(`Bar ${index + 1} has invalid pattern`);
+    }
+    if (obj.waveDirection !== undefined && !isToken(obj.waveDirection, WAVE_DIRECTIONS)) {
+      throw new TypeError(`Bar ${index + 1} has invalid waveDirection`);
+    }
+    if (!isToken(obj.formation, FORMATION_TEMPLATES)) {
+      throw new TypeError(`Bar ${index + 1} has invalid formation`);
+    }
+    if (
+      typeof obj.transitionCounts !== 'number' ||
+      !Number.isInteger(obj.transitionCounts) ||
+      obj.transitionCounts < 0 ||
+      obj.transitionCounts > 4
+    ) {
+      throw new TypeError(`Bar ${index + 1} transitionCounts must be an integer between 0 and 4`);
+    }
+
+    const parsedBar: RoutineBar = {
+      section: obj.section,
+      motifId: obj.motifId === null ? null : (obj.motifId as string).trim(),
+      pattern: obj.pattern,
+      formation: obj.formation,
+      transitionCounts: obj.transitionCounts,
+      upper: parseRoutineTrack(obj.upper, ROUTINE_POSES, `Bar ${index + 1} upper`),
+      lower: parseRoutineTrack(obj.lower, ROUTINE_STEPS, `Bar ${index + 1} lower`),
+    };
+    if (obj.waveDirection !== undefined) {
+      parsedBar.waveDirection = obj.waveDirection;
+    }
+    if (obj.alternateUpper !== undefined) {
+      parsedBar.alternateUpper = parseRoutineTrack(
+        obj.alternateUpper,
+        ROUTINE_POSES,
+        `Bar ${index + 1} alternateUpper`,
+      );
+    }
+    return parsedBar;
+  });
+
+  return {
+    title: title.trim(),
+    bpm,
+    members: cleanMembers,
+    bars: parsedBars,
+  };
+}
+
+export function routineRoleForMember(
+  bar: Pick<RoutineBar, 'pattern' | 'waveDirection' | 'formation'>,
+  memberIndex: number,
+  memberCount: number,
+): RoutineRole {
+  if (bar.pattern === 'mirror') {
+    const mirror = memberIndex >= Math.ceil(memberCount / 2);
+    return {
+      roleLabel: mirror ? '거울' : memberCount % 2 === 1 && memberIndex === Math.floor(memberCount / 2) ? '센터' : '기준',
+      mirror,
+      alternate: false,
+      level: 'high',
+      delay: 0,
+    };
+  }
+
+  if (bar.pattern === 'alternating') {
+    const alternate = memberIndex % 2 === 1;
+    return {
+      roleLabel: alternate ? '교차(짝수)' : '기준(홀수)',
+      mirror: false,
+      alternate,
+      level: 'high',
+      delay: 0,
+    };
+  }
+
+  if (bar.pattern === 'level') {
+    const positions = formationPositions(bar.formation, memberCount);
+    const ys = positions.map((p) => p.y);
+    const allSameRow = Math.max(...ys) - Math.min(...ys) < 0.08;
+    const isLow = allSameRow ? memberIndex < Math.ceil(memberCount / 2) : (positions[memberIndex]?.y ?? 0.5) <= 0.45;
+    return {
+      roleLabel: isLow ? '앞줄(낮음)' : '뒷줄(높음)',
+      mirror: false,
+      alternate: false,
+      level: isLow ? 'low' : 'high',
+      delay: 0,
+    };
+  }
+
+  if (bar.pattern === 'canon') {
+    const direction = bar.waveDirection ?? 'left-to-right';
+    let delay = memberIndex;
+    if (direction === 'right-to-left') {
+      delay = memberCount - 1 - memberIndex;
+    } else if (direction === 'center-out') {
+      const center = Math.floor((memberCount - 1) / 2);
+      delay = Math.abs(memberIndex - center);
+    }
+    return {
+      roleLabel: delay === 0 ? '파도 선두' : `+${delay}박 파도`,
+      mirror: false,
+      alternate: false,
+      level: 'high',
+      delay,
+    };
+  }
+
+  return {
+    roleLabel: '유니슨',
+    mirror: false,
+    alternate: false,
+    level: 'high',
+    delay: 0,
+  };
+}
+
+function resolveCueForRole(
+  bar: RoutineBar,
+  sourceIndex: number,
+  role: RoutineRole,
+): { pose: RoutinePose; step: RoutineStep } {
+  let pose = bar.upper[sourceIndex];
+  let step = bar.lower[sourceIndex];
+
+  if (role.mirror) {
+    pose = mirrorRoutinePose(pose);
+    step = mirrorRoutineStep(step);
+  }
+  if (role.alternate) {
+    pose = bar.alternateUpper ? bar.alternateUpper[sourceIndex] : alternatePoseFor(pose);
+  }
+  if (role.level === 'low') {
+    pose = lowerLevelPose(pose);
+  }
+  return { pose, step };
+}
+
+export function expandRoutine(input: Routine): ExpandedRoutine {
+  const routine = parseRoutine(input);
+  const memberCount = routine.members.length;
+  const totalCounts = routine.bars.length * BAR_COUNTS;
+  const cells: (ExpandedRoutineCell | null)[][] = Array.from({ length: memberCount }, () =>
+    Array<ExpandedRoutineCell | null>(totalCounts).fill(null),
+  );
+
+  const barPositions = routine.bars.map((bar) => formationPositions(bar.formation, memberCount));
+  const transitions: TransitionAnalysis[] = routine.bars.map((bar, barIndex) => {
+    const prev = barIndex === 0 ? barPositions[0] : barPositions[barIndex - 1];
+    return analyzeFormationTransition(prev, barPositions[barIndex], bar.transitionCounts, routine.bpm);
+  });
+
+  function stagePositionAt(memberIndex: number, barIndex: number, countInBar: number): { point: StagePoint; moving: boolean } {
+    const target = barPositions[barIndex][memberIndex];
+    const bar = routine.bars[barIndex];
+    if (barIndex === 0 || bar.transitionCounts === 0 || countInBar - 1 >= bar.transitionCounts) {
+      return { point: target, moving: false };
+    }
+    const prev = barPositions[barIndex - 1][memberIndex];
+    const distance = stageDistanceM(prev, target);
+    const t = countInBar / bar.transitionCounts;
+    return {
+      point: {
+        x: roundCoord(prev.x + (target.x - prev.x) * t),
+        y: roundCoord(prev.y + (target.y - prev.y) * t),
+      },
+      moving: distance > 0.05,
+    };
+  }
+
+  let tailCarryCount = 0;
+  let truncatedTailCues = 0;
+
+  routine.bars.forEach((bar, barIndex) => {
+    const barStart = barIndex * BAR_COUNTS;
+    const barEnd = barStart + BAR_COUNTS;
+
+    for (let memberIndex = 0; memberIndex < memberCount; memberIndex++) {
+      const role = routineRoleForMember(bar, memberIndex, memberCount);
+
+      if (bar.pattern !== 'canon') {
+        for (let c = 0; c < BAR_COUNTS; c++) {
+          const globalIndex = barStart + c;
+          const existing = cells[memberIndex][globalIndex];
+          if (existing?.tailCarry) continue;
+
+          const { pose, step } = resolveCueForRole(bar, c, role);
+          const { point, moving } = stagePositionAt(memberIndex, barIndex, c + 1);
+          cells[memberIndex][globalIndex] = {
+            barIndex,
+            countInBar: c + 1,
+            globalCount: globalIndex + 1,
+            sourceBarIndex: barIndex,
+            sourceCountInBar: c + 1,
+            tailCarry: false,
+            pose,
+            step,
+            beatMs: Math.round((globalIndex * 60_000) / routine.bpm),
+            position: point,
+            roleLabel: role.roleLabel,
+            moving,
+          };
+        }
+        continue;
+      }
+
+      const carryAllowance = Math.min(role.delay, MAX_CANON_TAIL_CARRY);
+      for (let sourceIndex = 0; sourceIndex < BAR_COUNTS; sourceIndex++) {
+        const targetGlobal = barStart + sourceIndex + role.delay;
+        const { pose, step } = resolveCueForRole(bar, sourceIndex, role);
+
+        if (targetGlobal < barEnd) {
+          if (cells[memberIndex][targetGlobal]?.tailCarry) continue;
+          const countInBar = targetGlobal - barStart + 1;
+          const { point, moving } = stagePositionAt(memberIndex, barIndex, countInBar);
+          cells[memberIndex][targetGlobal] = {
+            barIndex,
+            countInBar,
+            globalCount: targetGlobal + 1,
+            sourceBarIndex: barIndex,
+            sourceCountInBar: sourceIndex + 1,
+            tailCarry: false,
+            pose,
+            step,
+            beatMs: Math.round((targetGlobal * 60_000) / routine.bpm),
+            position: point,
+            roleLabel: role.roleLabel,
+            moving,
+          };
+          continue;
+        }
+
+        const carryOffset = targetGlobal - barEnd;
+        if (targetGlobal < totalCounts && carryOffset < carryAllowance) {
+          const nextBarIndex = barIndex + 1;
+          const countInNextBar = carryOffset + 1;
+          const { point, moving } = stagePositionAt(memberIndex, nextBarIndex, countInNextBar);
+          cells[memberIndex][targetGlobal] = {
+            barIndex: nextBarIndex,
+            countInBar: countInNextBar,
+            globalCount: targetGlobal + 1,
+            sourceBarIndex: barIndex,
+            sourceCountInBar: sourceIndex + 1,
+            tailCarry: true,
+            pose,
+            step,
+            beatMs: Math.round((targetGlobal * 60_000) / routine.bpm),
+            position: point,
+            roleLabel: `${role.roleLabel} 꼬리`,
+            moving,
+          };
+          tailCarryCount++;
+        } else {
+          truncatedTailCues++;
+        }
+      }
+    }
+  });
+
+  return { totalCounts, cells, transitions, tailCarryCount, truncatedTailCues };
+}
+
+function readCellObservation(
+  input: unknown,
+  memberIndex: number,
+  globalCount: number,
+): RoutineSessionCellObservation | null {
+  if (input === null) return null;
+  const label = `Member ${memberIndex + 1} count ${globalCount}`;
+  const obj = readPlainObject(
+    input,
+    ['pose', 'timingOffsetMs', 'confidence', 'occluded', 'idSwitchRisk'],
+    label,
+  );
+  const cell: RoutineSessionCellObservation = {};
+  if (obj.pose !== undefined && obj.pose !== null) {
+    if (!isToken(obj.pose, ROUTINE_POSES)) throw new TypeError(`${label} has invalid pose`);
+    cell.pose = obj.pose;
+  } else if (obj.pose === null) {
+    cell.pose = null;
+  }
+
+  if (obj.timingOffsetMs !== undefined && obj.timingOffsetMs !== null) {
+    if (typeof obj.timingOffsetMs !== 'number' || !Number.isFinite(obj.timingOffsetMs)) {
+      throw new TypeError(`${label} timingOffsetMs must be a finite number`);
+    }
+    cell.timingOffsetMs = obj.timingOffsetMs;
+  } else if (obj.timingOffsetMs === null) {
+    cell.timingOffsetMs = null;
+  }
+
+  if (obj.confidence !== undefined && obj.confidence !== null) {
+    if (typeof obj.confidence !== 'number' || !Number.isFinite(obj.confidence) || obj.confidence < 0 || obj.confidence > 1) {
+      throw new TypeError(`${label} confidence must be between 0 and 1`);
+    }
+    cell.confidence = obj.confidence;
+  } else if (obj.confidence === null) {
+    cell.confidence = null;
+  }
+
+  if (obj.occluded !== undefined) {
+    if (typeof obj.occluded !== 'boolean') throw new TypeError(`${label} occluded must be boolean`);
+    cell.occluded = obj.occluded;
+  }
+  if (obj.idSwitchRisk !== undefined) {
+    if (typeof obj.idSwitchRisk !== 'boolean') throw new TypeError(`${label} idSwitchRisk must be boolean`);
+    cell.idSwitchRisk = obj.idSwitchRisk;
+  }
+  return cell;
+}
+
+function readStagePoint(input: unknown, label: string): StagePoint | null {
+  if (input === null) return null;
+  const obj = readPlainObject(input, ['x', 'y'], label);
+  if (
+    typeof obj.x !== 'number' ||
+    !Number.isFinite(obj.x) ||
+    typeof obj.y !== 'number' ||
+    !Number.isFinite(obj.y)
+  ) {
+    throw new TypeError(`${label} coordinates must be finite numbers`);
+  }
+  return { x: obj.x, y: obj.y };
+}
+
+function validateRoutineSessionData(input: Record<string, unknown>): RoutineSession {
+  const routine = parseRoutine(input.routine);
+  const expectedCounts = routine.bars.length * BAR_COUNTS;
+
+  if (!Array.isArray(input.observations) || input.observations.length !== routine.members.length) {
+    throw new TypeError('observations row count must match routine members');
+  }
+  const observations = input.observations.map((row: unknown, memberIndex) => {
+    if (!Array.isArray(row) || row.length !== expectedCounts) {
+      throw new TypeError(`Member ${memberIndex + 1} observation row must have ${expectedCounts} counts`);
+    }
+    return Array.from(row, (cell: unknown, col) => readCellObservation(cell, memberIndex, col + 1));
+  });
+
+  const session: RoutineSession = { routine, observations };
+
+  if (input.formationObservations !== undefined) {
+    if (!Array.isArray(input.formationObservations)) {
+      throw new TypeError('formationObservations must be an array');
+    }
+    session.formationObservations = input.formationObservations.map((raw, idx) => {
+      const obj = readPlainObject(
+        raw,
+        ['barIndex', 'observedPositions', 'arrivalOffsetMs'],
+        `formationObservations[${idx}]`,
+      );
+      if (
+        typeof obj.barIndex !== 'number' ||
+        !Number.isInteger(obj.barIndex) ||
+        obj.barIndex < 0 ||
+        obj.barIndex >= routine.bars.length
+      ) {
+        throw new TypeError(`formationObservations[${idx}].barIndex is out of range`);
+      }
+      const result: RoutineFormationObservation = { barIndex: obj.barIndex };
+      if (obj.observedPositions !== undefined) {
+        if (!Array.isArray(obj.observedPositions) || obj.observedPositions.length !== routine.members.length) {
+          throw new TypeError(`formationObservations[${idx}].observedPositions length mismatch`);
+        }
+        result.observedPositions = obj.observedPositions.map((pt, m) =>
+          readStagePoint(pt, `formationObservations[${idx}].observedPositions[${m}]`),
+        );
+      }
+      if (obj.arrivalOffsetMs !== undefined && obj.arrivalOffsetMs !== null) {
+        if (typeof obj.arrivalOffsetMs !== 'number' || !Number.isFinite(obj.arrivalOffsetMs)) {
+          throw new TypeError(`formationObservations[${idx}].arrivalOffsetMs must be finite`);
+        }
+        result.arrivalOffsetMs = obj.arrivalOffsetMs;
+      } else if (obj.arrivalOffsetMs === null) {
+        result.arrivalOffsetMs = null;
+      }
+      return result;
+    });
+  }
+
+  if (input.overrides !== undefined) {
+    if (!Array.isArray(input.overrides)) {
+      throw new TypeError('overrides must be an array');
+    }
+    session.overrides = input.overrides.map((raw, idx) => {
+      const obj = readPlainObject(raw, ['barIndex', 'memberIndex', 'countInBar', 'reason'], `overrides[${idx}]`);
+      if (
+        typeof obj.barIndex !== 'number' ||
+        !Number.isInteger(obj.barIndex) ||
+        obj.barIndex < 0 ||
+        obj.barIndex >= routine.bars.length
+      ) {
+        throw new TypeError(`overrides[${idx}].barIndex is out of range`);
+      }
+      if (
+        typeof obj.memberIndex !== 'number' ||
+        !Number.isInteger(obj.memberIndex) ||
+        obj.memberIndex < 0 ||
+        obj.memberIndex >= routine.members.length
+      ) {
+        throw new TypeError(`overrides[${idx}].memberIndex is out of range`);
+      }
+      if (
+        typeof obj.countInBar !== 'number' ||
+        !Number.isInteger(obj.countInBar) ||
+        obj.countInBar < 1 ||
+        obj.countInBar > BAR_COUNTS
+      ) {
+        throw new TypeError(`overrides[${idx}].countInBar must be between 1 and ${BAR_COUNTS}`);
+      }
+      if (typeof obj.reason !== 'string' || obj.reason.trim().length === 0) {
+        throw new TypeError(`overrides[${idx}].reason must be a nonblank string`);
+      }
+      return {
+        barIndex: obj.barIndex,
+        memberIndex: obj.memberIndex,
+        countInBar: obj.countInBar,
+        reason: obj.reason.trim(),
+      };
+    });
+  }
+
+  return session;
+}
+
+export function serializeRoutineSession(session: RoutineSession): string {
+  const obj = readPlainObject(
+    session,
+    ['routine', 'observations', 'formationObservations', 'overrides'],
+    'RoutineSession',
+  );
+  const validated = validateRoutineSessionData(obj);
+  return JSON.stringify({ version: ROUTINE_SESSION_VERSION, ...validated }, null, 2);
+}
+
+export function parseRoutineSession(text: string): RoutineSession {
+  if (typeof text !== 'string') throw new TypeError('Routine session file must be text');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new SyntaxError('Routine session file is not valid JSON');
+  }
+  const obj = readPlainObject(
+    raw,
+    ['version', 'routine', 'observations', 'formationObservations', 'overrides'],
+    'RoutineSession',
+  );
+  if (obj.version !== ROUTINE_SESSION_VERSION) {
+    throw new TypeError(`Supported routine session version is ${ROUTINE_SESSION_VERSION}`);
+  }
+  return validateRoutineSessionData(obj);
+}

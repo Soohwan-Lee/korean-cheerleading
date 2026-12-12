@@ -106,3 +106,5 @@ export function expandBar(bar: Bar): (BarCell | null)[][] {
     });
   });
 }
+
+export * from './routine.ts';
