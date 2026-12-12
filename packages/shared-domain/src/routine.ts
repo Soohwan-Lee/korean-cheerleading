@@ -11,6 +11,12 @@ export const ROUTINE_POSES = [
   'clasp',
   'punch-left',
   'punch-right',
+  'broken-t',
+  'dagger',
+  'bow-arrow-left',
+  'bow-arrow-right',
+  'k-left',
+  'k-right',
 ] as const;
 
 export const ROUTINE_STEPS = [
@@ -57,6 +63,40 @@ export const POSE_ARM_ANGLES: Record<RoutinePose, ArmPoseAngles> = {
   clasp: { leftUpper: -115, leftForearm: 25, rightUpper: -65, rightForearm: 155 },
   'punch-left': { leftUpper: 92, leftForearm: 90, rightUpper: -45, rightForearm: -140 },
   'punch-right': { leftUpper: -135, leftForearm: -40, rightUpper: 88, rightForearm: 90 },
+  'broken-t': { leftUpper: 180, leftForearm: 10, rightUpper: 0, rightForearm: 170 },
+  dagger: { leftUpper: -110, leftForearm: 86, rightUpper: -70, rightForearm: 94 },
+  'bow-arrow-left': { leftUpper: 180, leftForearm: 180, rightUpper: 0, rightForearm: 170 },
+  'bow-arrow-right': { leftUpper: 180, leftForearm: 10, rightUpper: 0, rightForearm: 0 },
+  'k-left': { leftUpper: 135, leftForearm: 135, rightUpper: -135, rightForearm: -135 },
+  'k-right': { leftUpper: -45, leftForearm: -45, rightUpper: 45, rightForearm: 45 },
+};
+
+export interface PoseKinematicsInfo {
+  label: string;
+  hint: string;
+  bentElbow: boolean;
+  energy: 'low' | 'medium' | 'high';
+  /** Measured fast-snap ratio in mined 4-clip university cheerleading footage (~0.308 overall). */
+  snapWindowFraction: number;
+}
+
+export const POSE_KINEMATICS: Record<RoutinePose, PoseKinematicsInfo> = {
+  neutral: { label: '기본 자세', hint: '양손을 허리 옆에 차렷 자세로 두기', bentElbow: false, energy: 'low', snapWindowFraction: 0.31 },
+  'high-v': { label: '하이 V', hint: '두 팔을 45° 위로 쭉 뻗기', bentElbow: false, energy: 'high', snapWindowFraction: 0.35 },
+  'low-v': { label: '로우 V', hint: '두 팔을 45° 아래로 단단히 내리기', bentElbow: false, energy: 'medium', snapWindowFraction: 0.31 },
+  t: { label: 'T 자세', hint: '양팔을 어깨 높이 수평으로 펴기', bentElbow: false, energy: 'high', snapWindowFraction: 0.34 },
+  'diagonal-left': { label: '왼쪽 대각', hint: '왼팔 위(하이), 오른팔 아래(로우) 대각선', bentElbow: false, energy: 'medium', snapWindowFraction: 0.32 },
+  'diagonal-right': { label: '오른쪽 대각', hint: '오른팔 위(하이), 왼팔 아래(로우) 대각선', bentElbow: false, energy: 'medium', snapWindowFraction: 0.32 },
+  touchdown: { label: '터치다운', hint: '두 팔을 귀 옆 수직으로 나란히 올리기', bentElbow: false, energy: 'high', snapWindowFraction: 0.36 },
+  clasp: { label: '클라스프', hint: '가슴 앞에서 두 손(폼폼)을 힘차게 모으기', bentElbow: true, energy: 'low', snapWindowFraction: 0.31 },
+  'punch-left': { label: '왼팔 펀치', hint: '왼팔은 하늘 찌르고 오른팔은 허리', bentElbow: true, energy: 'high', snapWindowFraction: 0.36 },
+  'punch-right': { label: '오른팔 펀치', hint: '오른팔은 하늘 찌르고 왼팔은 허리', bentElbow: true, energy: 'high', snapWindowFraction: 0.36 },
+  'broken-t': { label: '브로큰 T', hint: 'T 자세에서 팔꿈치를 꺾어 가슴 앞으로 당기기', bentElbow: true, energy: 'high', snapWindowFraction: 0.35 },
+  dagger: { label: '대거', hint: '팔꿈치를 몸통에 붙이고 주먹을 어깨 앞으로 세우기', bentElbow: true, energy: 'medium', snapWindowFraction: 0.31 },
+  'bow-arrow-left': { label: '왼 활시위', hint: '왼팔은 옆으로 뻗고 오른팔은 브로큰 T로 접기', bentElbow: true, energy: 'medium', snapWindowFraction: 0.33 },
+  'bow-arrow-right': { label: '오른 활시위', hint: '오른팔은 옆으로 뻗고 왼팔은 브로큰 T로 접기', bentElbow: true, energy: 'medium', snapWindowFraction: 0.33 },
+  'k-left': { label: 'K 왼하이', hint: '왼팔은 하이 V, 오른팔은 몸 앞으로 대각 크로스', bentElbow: false, energy: 'high', snapWindowFraction: 0.34 },
+  'k-right': { label: 'K 오른하이', hint: '오른팔은 하이 V, 왼팔은 몸 앞으로 대각 크로스', bentElbow: false, energy: 'high', snapWindowFraction: 0.34 },
 };
 
 export interface StagePoint {
@@ -215,6 +255,10 @@ export function mirrorRoutinePose(pose: RoutinePose): RoutinePose {
   if (pose === 'diagonal-right') return 'diagonal-left';
   if (pose === 'punch-left') return 'punch-right';
   if (pose === 'punch-right') return 'punch-left';
+  if (pose === 'bow-arrow-left') return 'bow-arrow-right';
+  if (pose === 'bow-arrow-right') return 'bow-arrow-left';
+  if (pose === 'k-left') return 'k-right';
+  if (pose === 'k-right') return 'k-left';
   return pose;
 }
 
@@ -229,6 +273,9 @@ export function lowerLevelPose(pose: RoutinePose): RoutinePose {
   if (pose === 'touchdown') return 'clasp';
   if (pose === 'punch-left') return 'diagonal-left';
   if (pose === 'punch-right') return 'diagonal-right';
+  if (pose === 'k-left') return 'diagonal-left';
+  if (pose === 'k-right') return 'diagonal-right';
+  if (pose === 'broken-t' || pose === 't') return 'clasp';
   return pose;
 }
 
@@ -243,6 +290,12 @@ const ALTERNATE_POSE_MAP: Record<RoutinePose, RoutinePose> = {
   clasp: 'high-v',
   'punch-left': 'punch-right',
   'punch-right': 'punch-left',
+  'broken-t': 't',
+  dagger: 'clasp',
+  'bow-arrow-left': 'bow-arrow-right',
+  'bow-arrow-right': 'bow-arrow-left',
+  'k-left': 'k-right',
+  'k-right': 'k-left',
 };
 
 export function alternatePoseFor(pose: RoutinePose): RoutinePose {
@@ -1186,6 +1239,26 @@ export function parseAudioAnalysis(input: unknown): AudioAnalysisResult {
   };
 }
 
+export interface CvOverlayDancer {
+  memberIndex: number;
+  trackId: number;
+  label: string;
+  bbox: [number, number, number, number] | null;
+  keypoints: [number, number, number][];
+  pose: RoutinePose | null;
+  occluded: boolean;
+  idSwitchRisk: boolean;
+  confidence: number;
+  leftUpperDeg: number | null;
+  rightUpperDeg: number | null;
+}
+
+export interface CvOverlayFrame {
+  frameIndex: number;
+  t: number;
+  dancers: CvOverlayDancer[];
+}
+
 export interface CvTrackImportResult {
   observations: (RoutineSessionCellObservation | null)[][];
   memberLabels: string[];
@@ -1195,6 +1268,69 @@ export interface CvTrackImportResult {
     abstainedCells: number;
     idSwitchRiskCells: number;
   };
+  overlayFrames?: CvOverlayFrame[];
+}
+
+function parseOverlayFrames(rawFrames: unknown, targetMembers: number): CvOverlayFrame[] | undefined {
+  if (!Array.isArray(rawFrames)) return undefined;
+  const parsed: CvOverlayFrame[] = [];
+  for (const item of rawFrames) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
+    const fObj = item as Record<string, unknown>;
+    const frameIndex = typeof fObj.frameIndex === 'number' && Number.isInteger(fObj.frameIndex) ? fObj.frameIndex : null;
+    const t = typeof fObj.t === 'number' && Number.isFinite(fObj.t) ? fObj.t : null;
+    if (frameIndex === null || t === null || !Array.isArray(fObj.dancers)) continue;
+
+    const dancers: CvOverlayDancer[] = [];
+    for (const rawD of fObj.dancers) {
+      if (rawD === null || typeof rawD !== 'object' || Array.isArray(rawD)) continue;
+      const d = rawD as Record<string, unknown>;
+      const memberIndex =
+        typeof d.memberIndex === 'number' && Number.isInteger(d.memberIndex) ? d.memberIndex : 0;
+      if (memberIndex < 0 || memberIndex >= targetMembers) continue;
+      const trackId = typeof d.trackId === 'number' && Number.isInteger(d.trackId) ? d.trackId : memberIndex + 1;
+      const label = typeof d.label === 'string' && d.label.trim() ? d.label.trim() : `단원${memberIndex + 1}`;
+      const bbox =
+        Array.isArray(d.bbox) &&
+        d.bbox.length === 4 &&
+        d.bbox.every((n) => typeof n === 'number' && Number.isFinite(n))
+          ? (d.bbox as [number, number, number, number])
+          : null;
+      const keypoints: [number, number, number][] = Array.isArray(d.keypoints)
+        ? d.keypoints
+            .filter(
+              (kp): kp is [number, number, number] =>
+                Array.isArray(kp) &&
+                kp.length >= 3 &&
+                typeof kp[0] === 'number' &&
+                typeof kp[1] === 'number' &&
+                typeof kp[2] === 'number',
+            )
+            .map((kp) => [kp[0], kp[1], kp[2]])
+        : [];
+      const pose = isToken(d.pose, ROUTINE_POSES) ? d.pose : null;
+      dancers.push({
+        memberIndex,
+        trackId,
+        label,
+        bbox,
+        keypoints,
+        pose,
+        occluded: typeof d.occluded === 'boolean' ? d.occluded : pose === null,
+        idSwitchRisk: typeof d.idSwitchRisk === 'boolean' ? d.idSwitchRisk : false,
+        confidence:
+          typeof d.confidence === 'number' && Number.isFinite(d.confidence)
+            ? Math.max(0, Math.min(1, d.confidence))
+            : 0,
+        leftUpperDeg:
+          typeof d.leftUpperDeg === 'number' && Number.isFinite(d.leftUpperDeg) ? d.leftUpperDeg : null,
+        rightUpperDeg:
+          typeof d.rightUpperDeg === 'number' && Number.isFinite(d.rightUpperDeg) ? d.rightUpperDeg : null,
+      });
+    }
+    parsed.push({ frameIndex, t, dancers });
+  }
+  return parsed.length > 0 ? parsed : undefined;
 }
 
 export function parseCvTrackImport(
@@ -1264,6 +1400,8 @@ export function parseCvTrackImport(
     });
   });
 
+  const overlayFrames = parseOverlayFrames(obj.overlayFrames, targetMembers);
+
   return {
     observations,
     memberLabels,
@@ -1282,5 +1420,6 @@ export function parseCvTrackImport(
           ? diagnostics.idSwitchRiskCells
           : 0,
     },
+    ...(overlayFrames ? { overlayFrames } : {}),
   };
 }

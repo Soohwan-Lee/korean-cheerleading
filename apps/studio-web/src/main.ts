@@ -58,6 +58,12 @@ const poseLabels: Record<RoutinePose, string> = {
   clasp: '클라스프',
   'punch-left': '왼팔 펀치',
   'punch-right': '오른팔 펀치',
+  'broken-t': '브로큰 T',
+  dagger: '대거',
+  'bow-arrow-left': '왼 활시위',
+  'bow-arrow-right': '오른 활시위',
+  'k-left': 'K 왼하이',
+  'k-right': 'K 오른하이',
 };
 
 const stepLabels: Record<RoutineStep, string> = {

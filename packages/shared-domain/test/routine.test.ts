@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   FORMATION_TEMPLATES,
+  POSE_ARM_ANGLES,
+  POSE_KINEMATICS,
+  ROUTINE_POSES,
   analyzeFormationTransition,
   assignFormationSlots,
   expandRoutine,
   formationPositions,
   interpolateArmAngles,
+  mirrorRoutinePose,
   parseAudioAnalysis,
   parseCvTrackImport,
   parseRoutine,
@@ -285,4 +289,56 @@ test('imports kc-pose-track-v2 JSON with abstention and ID-switch flags preserve
   assert.equal(parsed.observations[0][1]?.idSwitchRisk, true);
   assert.equal(parsed.observations[2][0], null);
   assert.throws(() => parseCvTrackImport('{}', 3, 16), TypeError);
+});
+
+test('supports all 16 articulated poses, mirror symmetry, kinematics metadata, and overlayFrames import', () => {
+  assert.equal(ROUTINE_POSES.length, 16);
+  for (const pose of ROUTINE_POSES) {
+    assert.ok(POSE_ARM_ANGLES[pose]);
+    assert.ok(POSE_KINEMATICS[pose].label.length > 0);
+  }
+  assert.equal(mirrorRoutinePose('bow-arrow-left'), 'bow-arrow-right');
+  assert.equal(mirrorRoutinePose('bow-arrow-right'), 'bow-arrow-left');
+  assert.equal(mirrorRoutinePose('k-left'), 'k-right');
+  assert.equal(mirrorRoutinePose('broken-t'), 'broken-t');
+  assert.equal(mirrorRoutinePose('dagger'), 'dagger');
+
+  const overlayJson = JSON.stringify({
+    schema: 'kc-pose-track-v2',
+    detector: 'yolo11s-pose',
+    diagnostics: { glitchesRepaired: 1, abstainedCells: 0, idSwitchRiskCells: 0 },
+    members: [
+      {
+        trackId: 1,
+        label: '단원1',
+        counts: [{ count: 1, pose: 'dagger', confidence: 0.9, occluded: false, idSwitchRisk: false }],
+      },
+    ],
+    overlayFrames: [
+      {
+        frameIndex: 90,
+        t: 3.0,
+        dancers: [
+          {
+            memberIndex: 0,
+            trackId: 1,
+            label: '단원1',
+            bbox: [0.1, 0.2, 0.3, 0.8],
+            keypoints: Array.from({ length: 17 }, () => [0.2, 0.4, 0.9]),
+            pose: 'dagger',
+            occluded: false,
+            idSwitchRisk: false,
+            confidence: 0.9,
+            leftUpperDeg: -110,
+            rightUpperDeg: -70,
+          },
+        ],
+      },
+    ],
+  });
+  const imported = parseCvTrackImport(overlayJson, 2, 8);
+  assert.equal(imported.observations[0][0]?.pose, 'dagger');
+  assert.equal(imported.overlayFrames?.length, 1);
+  assert.equal(imported.overlayFrames?.[0].dancers[0].pose, 'dagger');
+  assert.equal(imported.overlayFrames?.[0].dancers[0].keypoints.length, 17);
 });

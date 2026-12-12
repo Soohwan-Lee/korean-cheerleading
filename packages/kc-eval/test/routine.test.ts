@@ -176,3 +176,42 @@ test('compares two practice attempts to surface resolved, persisting, and newly 
   assert.ok(diff.poseMatchedDelta >= 1)
   assert.ok(diff.summaryLines[0].includes('교정 완료 3건'))
 })
+
+test('evaluates 16-pose mirrored pairs (bow-arrow & k-line) and drill labels cleanly', () => {
+  const bentRoutine: Routine = {
+    title: '16포즈 미러 점검',
+    bpm: 120,
+    members: ['좌', '우'],
+    bars: [
+      {
+        section: 'chorus',
+        motifId: null,
+        pattern: 'mirror',
+        formation: 'line',
+        transitionCounts: 0,
+        upper: ['dagger', 'broken-t', 'bow-arrow-left', 'k-left', 'dagger', 'broken-t', 'bow-arrow-left', 'k-left'],
+        lower: Array(8).fill('bounce'),
+      },
+    ],
+  }
+  const obs: (RoutineCellObservation | null)[][] = [
+    [
+      { pose: 'dagger', timingOffsetMs: 0, confidence: 0.95 },
+      { pose: 'broken-t', timingOffsetMs: 0, confidence: 0.95 },
+      { pose: 'bow-arrow-left', timingOffsetMs: 0, confidence: 0.95 },
+      { pose: 'k-left', timingOffsetMs: 0, confidence: 0.95 },
+      null, null, null, null,
+    ],
+    [
+      { pose: 'dagger', timingOffsetMs: 0, confidence: 0.95 },
+      { pose: 'broken-t', timingOffsetMs: 0, confidence: 0.95 },
+      { pose: 'bow-arrow-right', timingOffsetMs: 0, confidence: 0.95 },
+      { pose: 't', timingOffsetMs: 0, confidence: 0.95 }, // deliberate mismatch vs k-right
+      null, null, null, null,
+    ],
+  ]
+  const report = evaluateRoutine(bentRoutine, obs)
+  assert.equal(report.summary.poseCompared, 8)
+  assert.equal(report.summary.poseMatched, 7)
+  assert.match(report.drillCards[0].detail, /T 자세 → K 오른하이/)
+})

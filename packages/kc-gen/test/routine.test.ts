@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CHEER_SET_PHRASES,
   ROUTINE_PRESETS,
   auditRoutine,
   exportRoutineSheet,
@@ -126,4 +127,28 @@ test("generateRoutineFromAudio adapts sections, energy, and locks matching choru
   const audit = auditRoutine(routine);
   assert.equal(audit.motifConsistent, true);
   assert.equal(audit.ok, true);
+});
+
+test("includes empirical bent-elbow set phrases and exports all 16 pose labels", () => {
+  assert.ok(CHEER_SET_PHRASES.some((p) => p.poses.includes("dagger")));
+  assert.ok(CHEER_SET_PHRASES.some((p) => p.poses.includes("broken-t")));
+  assert.ok(CHEER_SET_PHRASES.some((p) => p.poses.includes("bow-arrow-left")));
+  assert.ok(CHEER_SET_PHRASES.some((p) => p.poses.includes("k-left")));
+
+  const routine = generateRoutine({ seed: "sixteen-test", preset: "elka-5-front" });
+  routine.bars[0].upper = [
+    "dagger",
+    "broken-t",
+    "bow-arrow-left",
+    "bow-arrow-right",
+    "k-left",
+    "k-right",
+    "clasp",
+    "high-v",
+  ];
+  const sheet = exportRoutineSheet(routine);
+  assert.match(sheet, /대거/);
+  assert.match(sheet, /브로큰 T/);
+  assert.match(sheet, /왼 활시위/);
+  assert.match(sheet, /K 오른하이/);
 });

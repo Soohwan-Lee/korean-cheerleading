@@ -123,6 +123,30 @@ export const CHEER_SET_PHRASES: readonly SetPhrase[] = [
     energy: "high",
     poses: ["touchdown", "high-v", "t", "high-v"],
   },
+  {
+    id: "dagger-clasp",
+    name: "대거 클라스프 (실측 1위 전이)",
+    energy: "medium",
+    poses: ["dagger", "clasp", "dagger", "t"],
+  },
+  {
+    id: "bow-arrow-drive",
+    name: "활시위 콤비 (실측 전이)",
+    energy: "medium",
+    poses: ["bow-arrow-left", "t", "bow-arrow-right", "dagger"],
+  },
+  {
+    id: "k-flare",
+    name: "K-라인 플레어",
+    energy: "high",
+    poses: ["k-left", "high-v", "k-right", "clasp"],
+  },
+  {
+    id: "broken-t-hit",
+    name: "브로큰 T 스냅",
+    energy: "high",
+    poses: ["t", "broken-t", "high-v", "dagger"],
+  },
 ];
 
 export const CHEER_LOWER_LOOPS: readonly LowerLoop[] = [
@@ -851,6 +875,12 @@ const ROUTINE_POSE_LABELS: Record<RoutinePose, string> = {
   clasp: "클라스프",
   "punch-left": "왼팔 펀치",
   "punch-right": "오른팔 펀치",
+  "broken-t": "브로큰 T",
+  dagger: "대거",
+  "bow-arrow-left": "왼 활시위",
+  "bow-arrow-right": "오른 활시위",
+  "k-left": "K 왼하이",
+  "k-right": "K 오른하이",
 };
 
 const ROUTINE_STEP_LABELS: Record<RoutineStep, string> = {
