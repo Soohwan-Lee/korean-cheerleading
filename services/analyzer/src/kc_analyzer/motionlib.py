@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from .config import media_root
+from . import legs as legs_mod
 from .poses import POSE_ARM_ANGLES, POSE_LABEL_KO, ROUTINE_POSES, mirror_pose
 
 SCHEMA = "kc-motion-lib-v1"
@@ -44,7 +45,19 @@ class Options:
     min_quality: float = 0.55
     max_loo_deg: float = 40.0
     lone_quality: float = 0.85
-    phrases: tuple[int, ...] = (2, 4)
+    phrases: tuple[int, ...] = (2,)  # exact-pose-sequence phrases (A8); 4-beat ones are superseded by `mined`
+    mined: tuple[int, ...] = (4, 8)  # beat-aligned windows cut from count 1 (8) / counts 1,5 (4) whatever they contain (A8b)
+    bad_beats: dict = field(default_factory=lambda: {8: 2, 4: 1})  # beats of a mined window allowed to fail the frontal-geometry gates
+    phrase_gap: float = 0.2  # max gap (s) between pose samples inside a mined window
+    change_deg: float = 25.0  # adjacent beats whose arms differ by at least this count as a pose change
+    agree_deg: float = 30.0  # two members "did the same thing" when their per-beat arm angles differ by less (mirror allowed)
+    dedupe_deg: float = 18.0  # near-identical phrases (per-beat arm distance) are variants of one move
+    min_changes: int = 1  # mined phrases with fewer pose changes are static holds (already covered by the hold moves)
+    phrase_variants: int = 3  # snippets kept per mined move
+    max_phrase_moves: int = 60  # mined moves kept per length (file size)
+    gate_legs: bool = True  # move kneel / crouch / lift snippets out of the pose moves (False = web builder behaviour, used for parity checks)
+    unknown_legs: str = "keep"  # one-beat holds whose legs are too uncertain to classify: "keep" in the pose move or "drop"
+    literal_phrase_kinds: bool = False  # kind "phrase8"/"phrase4" instead of "phrase" (needs the shared-domain parser to know them)
     min_phrase_snippets: int = 3
     strict_id_windows: bool = True  # drop snippets overlapping events.idUncertain spans or a window tagged "id-uncertain"
     min_id_conf: float = MIN_ID_CONF  # person-frames below this idConfidence are treated as missing
@@ -292,6 +305,7 @@ def discover_clips(root: Path | None = None) -> list[str]:
 # ------------------------------------------------------------------ build
 @dataclass
 class Cand:
+    """One candidate snippet: a one-beat hold, or a 2-beat exact-pose-sequence phrase (legacy A8)."""
     kind: str  # "hold" | "phrase"
     key: str  # pose or "a>b"
     beats: int
@@ -299,12 +313,48 @@ class Cand:
     holds: list[np.ndarray]  # mean hold frame of each beat
     group: str
     approved: bool
+    legs: str | None = None
+
+
+@dataclass
+class PhraseCand:
+    """A beat-aligned 4- or 8-count window cut regardless of labels (A8b)."""
+    n: int
+    snippet: dict
+    holds: list[np.ndarray]
+    labels: list[str | None]
+    legs: list[str | None]
+    changes: int
+    group: str
+    agree: int = 0
+    score: float = 0.0
 
 
 def _round_frames(frames: np.ndarray) -> list:
     r = np.round(frames, 3)
     r[..., 2] = np.round(frames[..., 2], 2)
     return r.tolist()
+
+
+def beat_hold(norm: np.ndarray, k: int, S: int) -> np.ndarray:
+    """Frames of the held part (last 55 %) of beat `k` of a window."""
+    return norm[k * S + int(math.ceil(S * 0.45)): (k + 1) * S + 1]
+
+
+def phrase_distance(a: list[np.ndarray], b: list[np.ndarray], mirror: bool = False) -> float:
+    """Mean per-beat arm-angle distance (deg) between two phrases' hold frames."""
+    return float(np.mean([arm_distance_deg(x, mirror_frame(y) if mirror else y) for x, y in zip(a, b)]))
+
+
+def _runs(labels: list[str | None]) -> str:
+    out: list[tuple[str, int]] = []
+    for lab in labels:
+        name = POSE_LABEL_KO.get(lab, "기타") if lab else "기타"
+        if out and out[-1][0] == name:
+            out[-1] = (name, out[-1][1] + 1)
+        else:
+            out.append((name, 1))
+    return " → ".join(f"{n}×{c}" if c > 1 else n for n, c in out)
 
 
 def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: Curation | None = None) -> tuple[dict, dict]:
@@ -316,6 +366,8 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
                      "curated": 0, "idUncertain": 0, "phraseUnlabeled": 0, "phraseCurated": 0},
         "excludedMembers": {}, "framesDroppedIdConf": 0,
         "approvedVerdicts": 0, "approvedLost": {},
+        "legs": {"all": {}, "movedFromPose": {}, "approvedMoved": 0, "unknownDropped": 0},
+        "mined": {},
     }
     approved_ids = {k for k, v in (curation.snippets if curation else {}).items() if v["status"] == "approved"}
     seen_approved: set[str] = set()
@@ -327,6 +379,7 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
             rep["approvedLost"][reason] = rep["approvedLost"].get(reason, 0) + 1
 
     cands: list[Cand] = []
+    pcands: list[PhraseCand] = []
     sources, sequences = [], {}
     for clip_id, an in clips:
         beats = np.asarray(an["audio"]["beats"], float)
@@ -337,6 +390,8 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
             rep["excludedMembers"][clip_id] = sorted(exempt)
         tracks, low = member_tracks(an, exempt if opt.skip_exempt else set(), opt.min_id_conf)
         rep["framesDroppedIdConf"] += low
+        refs = [r for r in (legs_mod.leg_reference(tr.kp, W, H, opt.min_torso_px) for tr in tracks.values()) if r is not None]
+        leg_ref = float(np.median(refs)) if refs else legs_mod.DEFAULT_LEG_REF
         sources.append({"clipId": clip_id, "title": an["source"].get("title") or clip_id, "bpm": an["audio"]["bpm"]})
         tagged = [(w["t0"], w["t1"]) for w in an["judgements"]["windows"] if "id-uncertain" in w.get("tags", [])] if opt.strict_id_windows else []
         spans: dict[str, list[tuple[float, float]]] = {}
@@ -347,9 +402,9 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
             return any(s0 < b and s1 > a for s0, s1 in spans.get(member, [])) or any(w0 < b and w1 > a for w0, w1 in tagged)
 
         n_before = len(cands)
-        per_clip = {"holds": 0, "phrases": 0}
+        per_clip = {"holds": 0, "phrases": 0, "mined8": 0, "mined4": 0}
         # ---- 1-beat holds
-        hold_info: dict[tuple[str, int], dict] = {}  # (member, beat index) -> accepted-label info for phrases
+        hold_info: dict[tuple[str, int], dict] = {}  # (member, beat index) -> accepted-label info for 2-beat phrases
         for member, tr in tracks.items():
             seq: list[str | None] = []
             for i in range(len(beats) - 1):
@@ -393,7 +448,8 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
                 hold = norm[int(math.ceil(S * 0.45)):].mean(axis=0)
                 human = curation.label(sid) if curation else None
                 pose, deg = (human, 0.0) if human else nearest_pose(hold)
-                hold_info[(member, i)] = {"pose": pose, "deg": deg, "hold": hold, "approved": approved, "quality": quality}
+                leg = legs_mod.classify(norm[int(math.ceil(S * 0.45)):], leg_ref)
+                hold_info[(member, i)] = {"pose": pose, "deg": deg, "hold": hold, "approved": approved, "quality": quality, "legs": leg}
                 if deg > opt.max_label_deg and not approved:
                     rep["rejected"]["unlabeled"] += 1
                     seq.append(None)
@@ -404,11 +460,12 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
                     **({"approved": True} if approved else {}),
                     "id": sid, "clipId": clip_id, "member": member, "t0": round(start, 3), "t1": round(start + p, 3),
                     "quality": round(quality, 3), "snapAt": detect_snap_at(norm), "kp": _round_frames(norm),
-                }, [hold], f"{clip_id}@{i}", approved))
+                    "labels": [pose], "legs": leg,
+                }, [hold], f"{clip_id}@{i}", approved, leg))
             sequences[f"{clip_id}:{member}"] = seq
 
-        # ---- 2- / 4-beat phrases on count boundaries
-        if opt.phrases and len(counts) == len(beats):
+        # ---- 2-beat phrases (exact pose sequences, as in A8)
+        if counts and len(counts) == len(beats):
             for member, tr in tracks.items():
                 for n in opt.phrases:
                     for i in range(len(beats) - n):
@@ -446,14 +503,70 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
                             rep["rejected"]["phraseCurated"] += 1
                             continue
                         per_clip["phrases"] += 1
+                        lseq = [x["legs"] for x in infos]
                         cands.append(Cand("phrase", ">".join(x["pose"] for x in infos), n, {
                             "id": sid, "clipId": clip_id, "member": member, "t0": round(start, 3), "t1": round(start + n * p, 3),
                             "quality": round(quality, 3), "snapAt": detect_snap_at(norm[:S + 1]), "kp": _round_frames(norm),
-                        }, [x["hold"] for x in infos], f"{clip_id}@{i}+{n}", False))
+                            "labels": [x["pose"] for x in infos], "legs": legs_mod.dominant(lseq), "legsByBeat": lseq,
+                        }, [x["hold"] for x in infos], f"{clip_id}@{i}+{n}", False, legs_mod.dominant(lseq)))
+
+        # ---- mined 8-/4-count windows from the count grid, whatever they contain (A8b)
+        if counts and len(counts) == len(beats):
+            for member, tr in tracks.items():
+                for n in opt.mined:
+                    starts = (1,) if n == 8 else (1, 5)
+                    for i in range(len(beats) - n):
+                        if counts[i]["count"] not in starts:
+                            continue
+                        b = float(beats[i])
+                        ps = np.diff(beats[i:i + n + 1])
+                        if ps.min() < 0.25 or ps.max() > 0.7 or ps.max() / ps.min() > 1.25:
+                            continue
+                        p = float(ps.mean())
+                        start = b - LEAD * p
+                        px = sample_track(tr, start + np.arange(n * S + 1) * p / S, max_gap=opt.phrase_gap)
+                        if px is None:
+                            rep["mined"].setdefault(f"phrase{n}", {}).setdefault("incomplete", 0)
+                            rep["mined"][f"phrase{n}"]["incomplete"] += 1
+                            continue
+                        rej = rep["mined"].setdefault(f"phrase{n}", {})
+                        if uncertain(member, start, start + n * p):
+                            rej["idUncertain"] = rej.get("idUncertain", 0) + 1
+                            continue
+                        norm = normalise_frames(px * np.array([W, H, 1.0]), opt.min_torso_px)
+                        if norm is None:
+                            rej["torso"] = rej.get("torso", 0) + 1
+                            continue
+                        qs = [snippet_quality(norm[k * S:(k + 1) * S + 1]) for k in range(n)]
+                        bad = [k for k, q in enumerate(qs) if q < opt.min_quality]
+                        if len(bad) > opt.bad_beats.get(n, 0):
+                            rej["quality"] = rej.get("quality", 0) + 1
+                            continue
+                        qs = [q for k, q in enumerate(qs) if k not in bad]
+                        sid = f"{clip_id}:{member}:{b:.2f}+{n}b"
+                        if curation and curation.verdict(sid, clip_id, member) == "rejected":
+                            rej["curated"] = rej.get("curated", 0) + 1
+                            continue
+                        holds, labels, lseq = [], [], []
+                        for k in range(n):
+                            hf = beat_hold(norm, k, S)
+                            h = hf.mean(axis=0)
+                            pose, deg = nearest_pose(h)
+                            holds.append(h)
+                            labels.append(pose if deg <= opt.max_label_deg else None)
+                            lseq.append(legs_mod.classify(hf, leg_ref))
+                        changes = sum(1 for k in range(1, n) if arm_distance_deg(holds[k - 1], holds[k]) >= opt.change_deg)
+                        per_clip[f"mined{n}"] += 1
+                        pcands.append(PhraseCand(n, {
+                            "id": sid, "clipId": clip_id, "member": member, "t0": round(start, 3), "t1": round(start + n * p, 3),
+                            "quality": round(float(np.mean(qs)), 3), "snapAt": detect_snap_at(norm[:S + 1]), "kp": _round_frames(norm),
+                            "labels": labels, "changes": changes, "legs": legs_mod.dominant(lseq), "legsByBeat": lseq,
+                            "weakBeats": bad,
+                        }, holds, labels, lseq, changes, f"{clip_id}@{i}+{n}"))
         rep["clips"][clip_id] = {**per_clip, "candidates": len(cands) - n_before}
 
     rep["approvedVerdicts"] = len(approved_ids)
-    rep["approvedNotInCorpus"] = len(approved_ids - {base_id(c.snippet["id"]) for c in cands} - seen_approved)
+    rep["approvedNotInCorpus"] = len(approved_ids - {base_id(c.snippet["id"]) for c in cands} - {base_id(c.snippet["id"]) for c in pcands} - seen_approved)
 
     # ---- leave-one-out consensus (same clip, same count: members danced the same thing, also mirrored)
     groups: dict[str, list[Cand]] = {}
@@ -465,9 +578,7 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
         for o in others:
             if len(o.holds) != len(c.holds):
                 continue
-            best = min(best,
-                       float(np.mean([arm_distance_deg(a, b) for a, b in zip(c.holds, o.holds)])),
-                       float(np.mean([arm_distance_deg(a, mirror_frame(b)) for a, b in zip(c.holds, o.holds)])))
+            best = min(best, phrase_distance(c.holds, o.holds), phrase_distance(c.holds, o.holds, mirror=True))
         return best
 
     accepted: list[Cand] = []
@@ -504,10 +615,21 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
 
     moves: list[dict] = []
     by_pose: dict[str, list[Cand]] = {}
+    by_gated: dict[str, list[Cand]] = {}
     by_phrase: dict[tuple[int, str], list[Cand]] = {}
+    lg = rep["legs"]
     for c in accepted:
         if c.kind == "hold":
-            by_pose.setdefault(c.key, []).append(c)
+            lg["all"][str(c.legs)] = lg["all"].get(str(c.legs), 0) + 1
+            if opt.gate_legs and c.legs in legs_mod.GATED:
+                by_gated.setdefault(c.legs, []).append(c)
+                lg["movedFromPose"].setdefault(c.key, {})
+                lg["movedFromPose"][c.key][c.legs] = lg["movedFromPose"][c.key].get(c.legs, 0) + 1
+                lg["approvedMoved"] += int(c.approved)
+            elif c.legs is None and opt.unknown_legs == "drop":
+                lg["unknownDropped"] += 1
+            else:
+                by_pose.setdefault(c.key, []).append(c)
         else:
             by_phrase.setdefault((c.beats, c.key), []).append(c)
     for pose in ROUTINE_POSES:
@@ -516,6 +638,11 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
         picked = pick(by_pose[pose])
         moves.append({"id": f"{pose}-hold", "label": POSE_LABEL_KO[pose], "pose": pose, "kind": "hold", "beats": 1,
                       "mirrorOf": f"{mirror_pose(pose)}-hold" if mirror_pose(pose) != pose else None, "snippets": picked})
+    for leg, (mid, label) in LEG_MOVES.items():
+        if leg in by_gated:
+            moves.append({"id": mid, "label": label, "pose": None, "kind": "hold", "beats": 1,
+                          "mirrorOf": LEG_MOVES[legs_mod.mirror_leg(leg)][0] if legs_mod.mirror_leg(leg) != leg else None,
+                          "snippets": pick(by_gated[leg])})
     for (n, key), items in sorted(by_phrase.items(), key=lambda kv: (kv[0][0], -len(kv[1]), kv[0][1])):
         if len(items) < opt.min_phrase_snippets or len({(c.snippet["clipId"], c.snippet["member"]) for c in items}) < 2:
             continue
@@ -524,6 +651,10 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
         moves.append({"id": f"phrase{n}-{'_'.join(seq)}", "label": " → ".join(POSE_LABEL_KO[p] for p in seq), "pose": None,
                       "kind": "phrase", "beats": n,
                       "mirrorOf": f"phrase{n}-{'_'.join(mirror_key.split('>'))}" if mirror_key != key else None, "snippets": pick(items)})
+
+    # ---- mined phrases: consensus, dedupe, cluster into moves
+    moves += _mined_moves(pcands, opt, rep)
+
     have = {m["id"] for m in moves}
     for m in moves:
         if m["mirrorOf"] and m["mirrorOf"] not in have:
@@ -544,8 +675,101 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
     qs = np.array([s["quality"] for m in moves for s in m["snippets"]])
     rep["quality"] = ({"n": int(len(qs)), "min": float(qs.min()), "p25": float(np.percentile(qs, 25)), "median": float(np.median(qs)),
                        "p75": float(np.percentile(qs, 75)), "max": float(qs.max())} if len(qs) else {"n": 0})
-    rep["phrases"] = {str(n): sum(len(m["snippets"]) for m in moves if m["kind"] == "phrase" and m["beats"] == n) for n in (2, 4)}
+    rep["phrases"] = {str(n): sum(len(m["snippets"]) for m in moves if m["kind"].startswith("phrase") and m["beats"] == n) for n in (2, 4, 8)}
+    rep["legsInLibrary"] = {}
+    for m in moves:
+        for s in m["snippets"]:
+            if m["beats"] == 1:
+                rep["legsInLibrary"][str(s.get("legs"))] = rep["legsInLibrary"].get(str(s.get("legs")), 0) + 1
     return lib, rep
+
+
+LEG_MOVES = {
+    "kneel": ("kneel-hold", "무릎 꿇기"),
+    "crouch": ("crouch-hold", "웅크리기"),
+    "lift-L": ("leg-lift-L-hold", "발 들기 (화면 왼쪽)"),
+    "lift-R": ("leg-lift-R-hold", "발 들기 (화면 오른쪽)"),
+}
+
+
+def _mined_moves(pcands: list[PhraseCand], opt: Options, rep: dict) -> list[dict]:
+    """Consensus (>= 2 members doing the same thing on the same counts), static filter, near-duplicate clustering."""
+    out: list[dict] = []
+    groups: dict[str, list[PhraseCand]] = {}
+    for c in pcands:
+        groups.setdefault(c.group, []).append(c)
+    for members in groups.values():
+        for c in members:
+            c.agree = sum(
+                1 for o in members
+                if o is not c and min(phrase_distance(c.holds, o.holds), phrase_distance(c.holds, o.holds, mirror=True)) <= opt.agree_deg
+            )
+    for n in sorted({c.n for c in pcands}):
+        kind = f"phrase{n}" if opt.literal_phrase_kinds else "phrase"
+        r = rep["mined"].setdefault(f"phrase{n}", {})
+        cand = [c for c in pcands if c.n == n]
+        r["candidates"] = len(cand)
+        r["changesAll"] = _hist([c.changes for c in cand])
+        r["agree"] = {"unison": sum(1 for c in cand if c.agree >= 1), "lone": sum(1 for c in cand if c.agree == 0)}
+        keep = []
+        for c in cand:
+            if c.changes < opt.min_changes:
+                r["static"] = r.get("static", 0) + 1
+            elif c.agree == 0 and c.snippet["quality"] < opt.lone_quality:
+                r["loneLowQuality"] = r.get("loneLowQuality", 0) + 1
+            else:
+                c.score = min(c.agree, 4) + 0.25 * min(c.changes, 6) + c.snippet["quality"] - 0.3 * len(c.snippet["weakBeats"])
+                keep.append(c)
+        keep.sort(key=lambda c: -c.score)
+        clusters: list[list[PhraseCand]] = []
+        for c in keep:
+            home = None
+            for cl in clusters:
+                centre = cl[0]
+                if phrase_distance(c.holds, centre.holds) <= opt.dedupe_deg and sum(
+                        1 for a, b in zip(c.legs, centre.legs) if a != b and a is not None and b is not None) <= n // 4:
+                    home = cl
+                    break
+            if home is None:
+                clusters.append([c])
+            elif len(home) < opt.phrase_variants:
+                home.append(c)
+            else:
+                r["duplicates"] = r.get("duplicates", 0) + 1
+        r["clusters"] = len(clusters)
+        clusters = clusters[: opt.max_phrase_moves]
+        mv = []
+        for cl in clusters:
+            for x in cl:
+                x.snippet["agree"] = x.agree  # other members that did the same thing on the same counts (mirror allowed)
+            c0 = cl[0]
+            mv.append({
+                "id": f"phrase{n}-{c0.snippet['clipId']}-{c0.snippet['member']}-{c0.snippet['id'].split(':')[-1].split('+')[0]}",
+                "label": _runs(c0.labels), "pose": None, "kind": kind, "beats": n, "mirrorOf": None,
+                "snippets": [x.snippet for x in cl],
+                "_centre": c0,
+            })
+        # left/right-swapped twins link to each other
+        for a in range(len(mv)):
+            for b in range(a + 1, len(mv)):
+                if mv[a]["mirrorOf"] or mv[b]["mirrorOf"]:
+                    continue
+                if phrase_distance(mv[a]["_centre"].holds, mv[b]["_centre"].holds, mirror=True) <= opt.dedupe_deg:
+                    mv[a]["mirrorOf"], mv[b]["mirrorOf"] = mv[b]["id"], mv[a]["id"]
+        for m in mv:
+            del m["_centre"]
+        r["moves"] = len(mv)
+        r["changesInLibrary"] = _hist([s["changes"] for m in mv for s in m["snippets"]])
+        r["snippets"] = sum(len(m["snippets"]) for m in mv)
+        out += mv
+    return out
+
+
+def _hist(xs: list[int]) -> dict[str, int]:
+    h: dict[str, int] = {}
+    for x in xs:
+        h[str(x)] = h.get(str(x), 0) + 1
+    return dict(sorted(h.items(), key=lambda kv: int(kv[0])))
 
 
 def format_report(rep: dict, skipped: dict[str, str]) -> str:
@@ -557,11 +781,16 @@ def format_report(rep: dict, skipped: dict[str, str]) -> str:
         L.append(f"role-exempt (confirmed) members left out: {rep['excludedMembers']}")
     L.append(f"person-frames dropped for idConfidence < {MIN_ID_CONF}: {rep['framesDroppedIdConf']}")
     L += ["", f"1-beat windows examined: {rep['windows']}; rejected: {rep['rejected']}", "",
-          "| clip | holds | phrases (candidates) |", "|---|---|---|"]
-    L += [f"| {cid} | {v['holds']} | {v['phrases']} |" for cid, v in rep["clips"].items()]
+          "| clip | holds | 2-beat | mined 8-count | mined 4-count |", "|---|---|---|---|---|"]
+    L += [f"| {cid} | {v['holds']} | {v['phrases']} | {v['mined8']} | {v['mined4']} |" for cid, v in rep["clips"].items()]
     L += ["", "| move | kind | beats | snippets | clips | approved |", "|---|---|---|---|---|---|"]
     L += [f"| {m['id']} | {m['kind']} | {m['beats']} | {m['snippets']} | {m['clips']} | {m['approved']} |" for m in rep["moves"]]
     L += ["", f"approved verdicts: {rep['approvedVerdicts']}; dropped by the objective filters: {rep['approvedLost']}; "
               f"not in any analysed clip (stale id / skipped clip): {rep['approvedNotInCorpus']}"]
+    lg = rep["legs"]
+    L += ["", f"legs of accepted one-beat holds: {lg['all']}", f"moved out of pose moves into leg moves: {lg['movedFromPose']} (approved among them: {lg['approvedMoved']})",
+          f"legs of one-beat snippets in the library: {rep['legsInLibrary']}"]
+    for k, v in rep["mined"].items():
+        L.append(f"mined {k}: {v}")
     L += ["", f"phrase snippets in library: {rep['phrases']}", f"quality of library snippets: {rep['quality']}"]
     return "\n".join(L)

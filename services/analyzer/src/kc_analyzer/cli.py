@@ -143,9 +143,13 @@ def main(argv: list[str] | None = None) -> int:
     ml.add_argument("clip_id", nargs="*", help="clips to mine (default: every analysed clip in the library)")
     ml.add_argument("--out", type=Path, help="output file (default $KC_MEDIA_ROOT/motion-library.json)")
     ml.add_argument("--curation", type=Path, help="motion-curation.json (default $KC_MEDIA_ROOT/motion-curation.json when present)")
-    ml.add_argument("--no-phrases", action="store_true", help="1-beat holds only")
+    ml.add_argument("--no-phrases", action="store_true", help="1-beat holds only (no 2-/4-/8-beat phrases)")
     ml.add_argument("--per-move", type=int, default=40)
-    ml.add_argument("--sheet", type=Path, help="write a synthetic stick-figure contact sheet (png)")
+    ml.add_argument("--sheet", type=Path, help="write a synthetic stick-figure contact sheet of the hold moves and lower-body classes (png)")
+    ml.add_argument("--phrase-sheet", type=Path, help="write a synthetic beat-by-beat strip sheet of the mined 8-/4-count phrases (png)")
+    ml.add_argument("--phrase-moves", type=int, default=60, help="mined moves kept per phrase length (file size; default 60)")
+    ml.add_argument("--literal-phrase-kinds", action="store_true", help='write kind "phrase8"/"phrase4" instead of "phrase" (the shared-domain parser must know them)')
+    ml.add_argument("--unknown-legs", choices=["keep", "drop"], default="keep", help="one-beat holds whose legs are too uncertain to classify")
     ml.add_argument("--report", type=Path, help="write the markdown report here")
     cb = sub.add_parser("calibrate", help="arm-angle noise floor: leave-one-out error with each noise-reduction option (skilled-unison clips)")
     cb.add_argument("clip_id", nargs="+")
@@ -229,7 +233,8 @@ def _motionlib(args) -> int:
         return 2
     cur_path = args.curation or (root / "motion-curation.json")
     curation = motionlib.load_curation(cur_path)  # ValueError (-> [error], exit 2) when present but invalid
-    opt = motionlib.Options(per_move=args.per_move, phrases=() if args.no_phrases else (2, 4))
+    opt = motionlib.Options(per_move=args.per_move, phrases=() if args.no_phrases else (2,), mined=() if args.no_phrases else (4, 8),
+                            max_phrase_moves=args.phrase_moves, literal_phrase_kinds=args.literal_phrase_kinds, unknown_legs=args.unknown_legs)
     lib, rep = motionlib.build(clips, opt, curation)
     out = args.out or root / "motion-library.json"
     out.write_text(json.dumps(lib, ensure_ascii=False, separators=(",", ":")))
@@ -238,6 +243,8 @@ def _motionlib(args) -> int:
         args.report.write_text(text + "\n")
     if args.sheet:
         motionsheet.write(lib, args.sheet)
+    if args.phrase_sheet:
+        motionsheet.write_phrases(lib, args.phrase_sheet)
     print(text)
     n = sum(len(m["snippets"]) for m in lib["moves"])
     print(f"[done] motion library: {len(lib['moves'])} moves, {n} snippets, curation={'yes' if curation else 'none'} -> {out} ({out.stat().st_size / 1e6:.1f} MB)")
