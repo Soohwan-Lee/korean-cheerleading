@@ -1,6 +1,7 @@
 import {
   BAR_COUNTS,
   type AnalysisAudio,
+  type AudioSection,
   type AudioAnalysisResult,
   type AudioBarFeature,
   type Routine,
@@ -148,6 +149,31 @@ export function blockEnergy(
   const hi = Math.max(...rms);
   if (!(hi > lo)) return rms.map(() => 0.5);
   return rms.map((v) => (v - lo) / (hi - lo));
+}
+
+/**
+ * Stand-in loudness per 8-count for songs whose audio is not available (or could not be decoded): the analyzer's
+ * structural sections (`audio.sections`, anonymous labels) are read so that the label that fills most of the song
+ * is the "main" part (loud), labels of comparable length are mid, short ones quiet. Without sections the song
+ * alternates two quiet and two loud 8-counts. A proposal, not a measurement: it is only used when no audio energy exists.
+ */
+export function fallbackBlockEnergy(blocks: readonly SongBlock[], sections?: readonly AudioSection[]): number[] {
+  const usable = (sections ?? []).filter((s) => s.end > s.start);
+  const total = new Map<string, number>();
+  for (const s of usable) total.set(s.label, (total.get(s.label) ?? 0) + (s.end - s.start));
+  if (total.size >= 2) {
+    const longest = Math.max(...total.values());
+    const level = (label: string) => {
+      const d = total.get(label) ?? 0;
+      return d >= 0.95 * longest ? 0.9 : d >= 0.5 * longest ? 0.7 : 0.3;
+    };
+    return blocks.map((b) => {
+      const mid = (b.start + b.end) / 2;
+      const hit = usable.find((s) => mid >= s.start && mid < s.end) ?? usable[usable.length - 1];
+      return level(hit.label);
+    });
+  }
+  return blocks.map((_, i) => (Math.floor(i / 2) % 2 === 0 ? 0.3 : 0.85));
 }
 
 export interface SongAnalysisOptions {

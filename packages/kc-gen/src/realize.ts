@@ -11,9 +11,14 @@ import {
   type MotionSnippet,
   type RoutinePose,
   type RoutineStep,
+  routineRoleForMember,
 } from "../../shared-domain/src/index.ts";
+import { blendFrames, snippetFrameAt } from "./frames.ts";
+import { phraseLibOf, slotAt, type PhrasePlan } from "./phrase-plan.ts";
 import { countCoord, memberStagePosition, type PlaybackModel } from "./motion.ts";
 import { poseDistanceDeg } from "./motionlib-build.ts";
+
+export { blendFrames, snippetFrameAt };
 
 /**
  * Turns a routine into motion made of REAL human keypoint snippets (`kc-motion-lib-v1`): for every member and every
@@ -33,6 +38,19 @@ export interface Choice {
   mirrored: boolean;
   /** no snippet of the wanted pose or its mirror exists in the library, the nearest pose was used */
   substituted: boolean;
+  /** set when this count is one beat of a real mined phrase (the snippet is the whole 4-/8-count phrase) */
+  phrase?: PhraseRef;
+}
+
+export interface PhraseRef {
+  bar: number;
+  /** 0-based count in the bar where the phrase starts */
+  offset: number;
+  /** beat of the phrase this count shows (0-based) */
+  beat: number;
+  beats: number;
+  /** `bar:offset` of the planned slot */
+  slot: string;
 }
 
 export interface Realization {
@@ -48,7 +66,9 @@ export interface Realization {
   /** 0 = 칼군무 (members with the same pose share one snippet, +-2.5 deg noise) .. 1 = loose (own snippet each, +-8 deg) */
   spread: number;
   seed: string;
-  stats: { counts: number; substituted: number; mirrored: number; snippetsUsed: number };
+  /** the phrase plan that was cast (counts outside it use hold snippets of the routine's poses) */
+  plan: PhrasePlan | null;
+  stats: { counts: number; substituted: number; mirrored: number; snippetsUsed: number; phraseCounts: number };
 }
 
 export interface RealizedFrame {
@@ -201,6 +221,8 @@ export interface RealizeOptions {
    * relabelled ones count as their new pose. Omit when the library was already curated (idempotent either way).
    */
   curation?: MotionCuration;
+  /** real mined 4-/8-count phrases to dance instead of hold-by-hold casting (see `planPhrases`) */
+  phrases?: PhrasePlan | null;
 }
 
 function cellStep(model: PlaybackModel, member: number, k: number): RoutineStep {
@@ -311,61 +333,69 @@ export function realizeRoutine(model: PlaybackModel, rawLibrary: MotionLibrary, 
       used.add(c.snippet.id);
     }
   }
+  // real phrases replace the hold-by-hold casting wherever the plan covers a count
+  const plan = options.phrases ?? null;
+  let phraseCounts = 0;
+  if (plan) {
+    const plib = phraseLibOf(library);
+    const roleCache = new Map<string, { mirror: boolean; alternate: boolean }>();
+    const roleOf = (bar: number, m: number) => {
+      const key = `${bar}|${m}`;
+      let r = roleCache.get(key);
+      if (!r) {
+        const role = routineRoleForMember(model.routine.bars[bar], m, members);
+        r = { mirror: role.mirror, alternate: role.alternate };
+        roleCache.set(key, r);
+      }
+      return r;
+    };
+    for (let m = 0; m < members; m++) {
+      for (let k = 0; k < n; k++) {
+        const cell = model.expanded.cells[m][k];
+        if (!cell) continue;
+        const at = slotAt(plan, cell.sourceBarIndex, cell.sourceCountInBar - 1);
+        if (!at) continue;
+        const base = plib.get(at.slot.pick.snippetId);
+        if (!base) continue;
+        // 느슨: every member may dance another recorded variant of the same phrase; otherwise one shared real snippet
+        const variants = plib.variants(base.move.id).filter((v) => v.beats === base.beats && (plan.allowLevel || !v.level));
+        const cand = !shared && variants.length > 1 ? variants[Math.floor(hash(`${seed}|v|${m}|${at.slot.key}`) * variants.length) % variants.length] : base;
+        const role = roleOf(cell.sourceBarIndex, m);
+        // mirror / alternating roles dance the mirror image of the phrase
+        const flipped = at.slot.pick.flipped !== (role.mirror || role.alternate);
+        const resolved = plib.resolve(cand, flipped);
+        choices[m][k] = {
+          snippet: resolved.snippet,
+          moveId: cand.move.id,
+          wanted: cell.pose,
+          shown: resolved.labels[at.beat] ?? cell.pose,
+          mirrored: flipped,
+          substituted: false,
+          phrase: { bar: at.slot.bar, offset: at.slot.offset, beat: at.beat, beats: at.slot.beats, slot: at.slot.key },
+        };
+        phraseCounts++;
+      }
+    }
+    substituted = 0;
+    mirrored = 0;
+    used.clear();
+    for (let m = 0; m < members; m++) {
+      for (let k = 0; k < n; k++) {
+        const c = choices[m][k];
+        if (c.substituted) substituted++;
+        if (c.mirrored) mirrored++;
+        used.add(c.snippet.id);
+      }
+    }
+  }
   const starts = choices.map((row) => row.map((_, k) => times[k] - approachOf(periodAt(k))));
   const scales = Array.from({ length: members }, (_, m) => TORSO_M * (0.94 + 0.12 * hash(`${seed}|scale|${m}`)));
-  return { model, library, choices, scales, starts, neutral, spread, seed, stats: { counts: members * n, substituted, mirrored, snippetsUsed: used.size } };
+  return { model, library, choices, scales, starts, neutral, spread, seed, plan, stats: { counts: members * n, substituted, mirrored, snippetsUsed: used.size, phraseCounts } };
 }
 
 // ---------------------------------------------------------------------------------------------
 // Sampling
 // ---------------------------------------------------------------------------------------------
-
-/** Linear interpolation inside a snippet; `f` is in steps (0..beats*stepsPerBeat), clamped. */
-export function snippetFrameAt(snippet: MotionSnippet, f: number): MotionFrame {
-  const last = snippet.kp.length - 1;
-  const c = Math.min(last, Math.max(0, f));
-  const i = Math.min(last - 1, Math.floor(c));
-  const s = c - i;
-  const a = snippet.kp[i];
-  const b = snippet.kp[Math.min(last, i + 1)];
-  return a.map((p, j) => [p[0] + (b[j][0] - p[0]) * s, p[1] + (b[j][1] - p[1]) * s, p[2] + (b[j][2] - p[2]) * s]) as MotionFrame;
-}
-
-const CHAINS: readonly [number, number, number][] = [
-  [5, 7, 9],
-  [6, 8, 10],
-  [11, 13, 15],
-  [12, 14, 16],
-];
-
-function lerpAngle(a: number, b: number, s: number): number {
-  let d = b - a;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return a + d * s;
-}
-
-/** Cross-fade two frames keeping every limb segment rigid (angles and lengths are blended, not positions). */
-export function blendFrames(a: MotionFrame, b: MotionFrame, s: number): MotionFrame {
-  if (s <= 0) return a;
-  if (s >= 1) return b;
-  const out = a.map((p, j) => [p[0] + (b[j][0] - p[0]) * s, p[1] + (b[j][1] - p[1]) * s, p[2] + (b[j][2] - p[2]) * s]) as MotionFrame;
-  for (const [r, m, e] of CHAINS) {
-    for (const [from, to] of [
-      [r, m],
-      [m, e],
-    ] as const) {
-      const ax = a[to][0] - a[from][0];
-      const ay = a[to][1] - a[from][1];
-      const bx = b[to][0] - b[from][0];
-      const by = b[to][1] - b[from][1];
-      const ang = lerpAngle(Math.atan2(ay, ax), Math.atan2(by, bx), s);
-      const l = Math.hypot(ax, ay) + (Math.hypot(bx, by) - Math.hypot(ax, ay)) * s;
-      out[to] = [out[from][0] + Math.cos(ang) * l, out[from][1] + Math.sin(ang) * l, out[to][2]];
-    }
-  }
-  return out;
-}
 
 const hipMidOf = (f: MotionFrame): [number, number] => [(f[11][0] + f[12][0]) / 2, (f[11][1] + f[12][1]) / 2];
 
@@ -409,6 +439,28 @@ function stanceOf(snippet: MotionSnippet, steps: number): MotionFrame {
   return st;
 }
 
+/**
+ * Planted legs of one beat of a phrase: the mean leg configuration over the half beat after the beat's arrival.
+ * Phrases carry their own lower body (stand / wide / step / kneel), so the legs are held per beat, not per phrase.
+ */
+const beatStanceCache = new WeakMap<MotionSnippet, Map<number, MotionFrame>>();
+function beatStanceOf(snippet: MotionSnippet, beat: number, steps: number): MotionFrame {
+  let perBeat = beatStanceCache.get(snippet);
+  if (!perBeat) beatStanceCache.set(snippet, (perBeat = new Map()));
+  let st = perBeat.get(beat);
+  if (st) return st;
+  const arrival = Math.min(snippet.kp.length - 1, Math.round(((snippet.snapAt ?? 0.25) + beat) * steps));
+  const upto = Math.min(snippet.kp.length - 1, arrival + Math.max(1, Math.round(steps * 0.5)));
+  const used = snippet.kp.slice(arrival, upto + 1);
+  st = snippet.kp[arrival].map((_, j) => [
+    used.reduce((a, f) => a + f[j][0], 0) / used.length,
+    used.reduce((a, f) => a + f[j][1], 0) / used.length,
+    used.reduce((a, f) => a + f[j][2], 0) / used.length,
+  ]) as MotionFrame;
+  perBeat.set(beat, st);
+  return st;
+}
+
 /** How strongly the feet are held at the mean stance (1 = nailed down) for each step; moving steps keep the real feet. */
 const PLANT: Record<RoutineStep, number> = {
   hold: 0.9,
@@ -420,6 +472,9 @@ const PLANT: Record<RoutineStep, number> = {
   jump: 0.3,
 };
 
+/** planting of the legs of a real phrase (its own steps are kept, the shuffling between beats is damped) */
+const PHRASE_PLANT = 0.8;
+
 const BOUNCE_DIP = 0.17; // torso units (~8 cm)
 const JUMP_HEIGHT = 0.5;
 const MARCH_LIFT = 0.3;
@@ -430,6 +485,10 @@ function legLerp(a: MotionFrame, b: MotionFrame, t: number): MotionFrame {
   return out;
 }
 const p2 = (a: number, b: number, t: number) => a + (b - a) * t;
+const smoothStep = (x: number) => {
+  const u = Math.min(1, Math.max(0, x));
+  return u * u * (3 - 2 * u);
+};
 
 function sampleCore(r: Realization, member: number, t: number): RealizedFrame {
   const { model, choices, starts } = r;
@@ -449,13 +508,46 @@ function sampleCore(r: Realization, member: number, t: number): RealizedFrame {
   }
   const k = lo;
 
-  const stepsF = (c: Choice, local: number, period: number) => arrivalStep(c.snippet, steps) + (Math.max(0, local) / period) * steps;
-  const upper = (c: Choice, f: number, kk: number) => jitterFrame(snippetFrameAt(c.snippet, f), amp, r.seed, member, kk);
+  const arrivalOf = (c: Choice) => (c.phrase ? (c.phrase.beat + (c.snippet.snapAt ?? 0.25)) * steps : arrivalStep(c.snippet, steps));
+  const stepsF = (c: Choice, local: number, period: number) => arrivalOf(c) + (Math.max(0, local) / period) * steps;
+  // a phrase keeps one tiny arm variation for its whole length (a per-count jitter would pop at every beat)
+  const jitterKey = (c: Choice, kk: number) => (c.phrase ? 100000 + c.phrase.bar * 16 + c.phrase.offset : kk);
+  const upper = (c: Choice, f: number, kk: number) => jitterFrame(snippetFrameAt(c.snippet, f), amp, r.seed, member, jitterKey(c, kk));
+  const stanceFor = (c: Choice) => (c.phrase ? beatStanceOf(c.snippet, c.phrase.beat, steps) : stanceOf(c.snippet, steps));
+  const continues = (a: Choice | undefined, b: Choice | undefined) =>
+    !!a && !!b && !!a.phrase && !!b.phrase && a.snippet === b.snippet && b.phrase.beat === a.phrase.beat + 1;
+
+  // inside a run of consecutive beats of one real phrase the real motion plays straight through, time-warped so that
+  // every beat's arrival frame lands exactly on its count (no cross-fade between beats of the same phrase)
+  let seg = -1;
+  {
+    let a = -1;
+    let b = times.length - 1;
+    while (a < b) {
+      const mid = (a + b + 1) >> 1;
+      if (times[mid] <= t) a = mid;
+      else b = mid - 1;
+    }
+    if (a >= 0 && a + 1 < row.length && continues(row[a], row[a + 1])) seg = a;
+  }
+
   let frame: MotionFrame;
   let shown: Choice;
   let step: RoutineStep = "hold";
   let phase = 0;
-  if (k < 0) {
+  let kEff = k;
+  if (seg >= 0) {
+    const c = row[seg];
+    const nxt = row[seg + 1];
+    kEff = seg;
+    const period = times[seg + 1] - times[seg];
+    phase = (t - times[seg]) / period;
+    step = cellStep(model, member, seg);
+    frame = upper(c, arrivalOf(c) + phase * steps, seg);
+    const stance = legLerp(stanceFor(c), stanceFor(nxt), smoothStep(phase));
+    frame = legLerp(frame, stance, step === "hold" ? PHRASE_PLANT : PLANT[step]);
+    shown = phase >= 1 - approachOf(period) / period ? nxt : c;
+  } else if (k < 0) {
     shown = row[0];
     frame = snippetFrameAt(r.neutral.snippet, steps);
   } else {
@@ -473,7 +565,7 @@ function sampleCore(r: Realization, member: number, t: number): RealizedFrame {
       const pc = row[k - 1];
       const pp = times[k] - times[k - 1];
       prev = upper(pc, stepsF(pc, st[k] - times[k - 1], pp), k - 1); // where the previous pose is when the snap starts
-      prevStance = stanceOf(pc.snippet, steps);
+      prevStance = stanceFor(pc);
     } else {
       prev = snippetFrameAt(r.neutral.snippet, steps);
       prevStance = stanceOf(r.neutral.snippet, steps);
@@ -483,9 +575,9 @@ function sampleCore(r: Realization, member: number, t: number): RealizedFrame {
     const w = Math.sin((u * Math.PI) / 2);
     frame = blendFrames(prev, cur, w);
     // planted feet: pull the legs towards the mean stance of the snippets (real stance, without the shuffling)
-    const plant = PLANT[step];
+    const plant = c.phrase && step === "hold" ? PHRASE_PLANT : PLANT[step];
     if (plant > 0) {
-      const stance = legLerp(prevStance, stanceOf(c.snippet, steps), w);
+      const stance = legLerp(prevStance, stanceFor(c), w);
       frame = legLerp(frame, stance, plant);
     }
   }
@@ -496,7 +588,7 @@ function sampleCore(r: Realization, member: number, t: number): RealizedFrame {
   if (!Number.isFinite(ground)) ground = hy - 1.8;
   const j = frame.map((p) => [p[0] - hx, p[1] - ground]) as [number, number][];
 
-  if (k >= 0) {
+  if (kEff >= 0) {
     if (step === "bounce") {
       // knee bounce: pelvis (and everything above) dips on the beat, feet stay, knees open outwards
       const d = BOUNCE_DIP * (0.5 + 0.5 * Math.cos(2 * Math.PI * phase));
@@ -512,7 +604,7 @@ function sampleCore(r: Realization, member: number, t: number): RealizedFrame {
       const h = JUMP_HEIGHT * Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, phase))));
       for (let i = 0; i < 17; i++) j[i][1] += h;
     } else if (step === "march") {
-      const left = k % 2 === 0;
+      const left = kEff % 2 === 0;
       const lift = MARCH_LIFT * Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, phase))));
       const [knee, ankle] = left ? [13, 15] : [14, 16];
       j[ankle][1] += lift;

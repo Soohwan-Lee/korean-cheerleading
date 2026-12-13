@@ -7,3 +7,5 @@ export * from "./motion.ts";
 export * from "./reference.ts";
 export * from "./realize.ts";
 export * from "./motionlib-build.ts";
+export * from "./phrase-plan.ts";
+export * from "./phrase-metrics.ts";
