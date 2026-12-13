@@ -51,6 +51,17 @@ const quantile = (sorted: number[], q: number) => {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
 };
 
+function countIndexAt(times: readonly number[], t: number): number {
+  let lo = 0;
+  let hi = times.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (times[mid] <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
 const ARM_JOINTS = [7, 8, 9, 10] as const;
 
 /**
@@ -58,14 +69,16 @@ const ARM_JOINTS = [7, 8, 9, 10] as const;
  * move (peak above `minPeak` m/s) the landing is the first time after the peak at which the speed has dropped under
  * 15 % of the peak. The error is that time minus the count time.
  */
-export function measureSnapError(r: Realization, members: number[], options: { hz?: number; minPeak?: number; landFrac?: number } = {}): SnapError {
+export function measureSnapError(r: Realization, members: number[], options: { hz?: number; minPeak?: number; landFrac?: number; bars?: readonly number[] } = {}): SnapError {
   const hz = options.hz ?? 200;
   const landFrac = options.landFrac ?? 0.15;
   const minPeak = options.minPeak ?? 1.5;
   const times = r.model.countTimes;
   const errors: number[] = [];
+  const barSet = options.bars ? new Set(options.bars) : null;
   for (const m of members) {
     for (let k = 1; k < times.length - 1; k++) {
+      if (barSet && !barSet.has(Math.floor(k / 8))) continue;
       const period = times[k + 1] - times[k];
       const from = times[k] - 0.9 * period;
       const to = times[k] + 0.45 * period;
@@ -108,18 +121,20 @@ export function measureSnapError(r: Realization, members: number[], options: { h
 }
 
 /** World speed of the ankles while they are on the floor (height < 4 cm), outside formation walking. */
-export function measureFootSlide(r: Realization, members: number[], options: { hz?: number } = {}): FootSlide {
+export function measureFootSlide(r: Realization, members: number[], options: { hz?: number; bars?: readonly number[] } = {}): FootSlide {
   const hz = options.hz ?? 60;
   const dt = 1 / hz;
   const times = r.model.countTimes;
   const t0 = times[0];
   const t1 = times[times.length - 1];
   const speeds: number[] = [];
+  const barSet = options.bars ? new Set(options.bars) : null;
   for (const m of members) {
     let prev = sampleMember(r, m, t0);
     for (let t = t0 + dt; t <= t1; t += dt) {
       const cur = sampleMember(r, m, t);
-      if (!cur.moving && !prev.moving) {
+      const inBars = !barSet || barSet.has(Math.max(0, Math.min(r.model.routine.bars.length - 1, countIndexAt(times, t) >> 3)));
+      if (inBars && !cur.moving && !prev.moving) {
         for (const a of [15, 16]) {
           if (cur.joints[a][1] < 0.04 && prev.joints[a][1] < 0.04) {
             const dx = cur.x + cur.joints[a][0] - (prev.x + prev.joints[a][0]);
@@ -136,16 +151,26 @@ export function measureFootSlide(r: Realization, members: number[], options: { h
   return { samples: sorted.length, meanMps: mean, p95Mps: quantile(sorted, 0.95), slidingShare: sorted.filter((v) => v > 0.25).length / Math.max(1, sorted.length) };
 }
 
-export function measureRealization(r: Realization, options: { members?: number[]; snapHz?: number; slideHz?: number } = {}): RealizationMetrics {
-  const total = r.stats.counts;
+/** `bars` restricts snap/slide/coverage to those 8-counts (e.g. the chorus). */
+export function measureRealization(r: Realization, options: { members?: number[]; snapHz?: number; slideHz?: number; bars?: readonly number[] } = {}): RealizationMetrics {
   const memberCount = r.choices.length;
+  const inBars = (k: number) => !options.bars || options.bars.includes(Math.floor(k / 8));
+  let total = 0;
+  let phraseCells = 0;
+  for (const row of r.choices) {
+    row.forEach((c, k) => {
+      if (!inBars(k)) return;
+      total++;
+      if (c.phrase) phraseCells++;
+    });
+  }
   const members = options.members ?? [0, Math.floor(memberCount / 2), memberCount - 1].filter((m, i, a) => a.indexOf(m) === i);
   const s = r.plan?.stats;
   return {
     counts: total,
-    phraseCounts: r.stats.phraseCounts,
-    phraseShare: total ? r.stats.phraseCounts / total : 0,
-    holdShare: total ? 1 - r.stats.phraseCounts / total : 0,
+    phraseCounts: phraseCells,
+    phraseShare: total ? phraseCells / total : 0,
+    holdShare: total ? 1 - phraseCells / total : 0,
     bars: s?.bars ?? r.model.routine.bars.length,
     phrase8Bars: s?.phrase8Bars ?? 0,
     phrase4Bars: s?.phrase4Bars ?? 0,
@@ -154,7 +179,7 @@ export function measureRealization(r: Realization, options: { members?: number[]
     distinctSnippets: s?.distinctSnippets ?? 0,
     backToBackRepeats: s?.backToBackRepeats ?? 0,
     motifReuse: s?.motifReuse ?? 0,
-    snap: measureSnapError(r, members, { hz: options.snapHz }),
-    footSlide: measureFootSlide(r, members, { hz: options.slideHz }),
+    snap: measureSnapError(r, members, { hz: options.snapHz, bars: options.bars }),
+    footSlide: measureFootSlide(r, members, { hz: options.slideHz, bars: options.bars }),
   };
 }

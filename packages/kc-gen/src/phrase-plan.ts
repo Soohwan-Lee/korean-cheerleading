@@ -28,6 +28,23 @@ import { poseDistanceDeg } from "./motionlib-build.ts";
 /** lower-body classes the club may not want by default (kneeling / crouching / leg lifts) */
 export const LEVEL_LEGS: ReadonlySet<string> = new Set(["kneel", "crouch", "lift-L", "lift-R"]);
 
+/**
+ * Geometric guard behind the label: a phrase whose hips sit this low above the ankles (median over its beats, in
+ * torso lengths) looks crouched on the stage even when the analyzer's leg class says "stand" (library hold snippets:
+ * crouch median 1.15, p95 1.29; stand median 1.57, p05 1.31). Such phrases count as level phrases.
+ */
+export const LOW_STANCE_HIP_ANKLE = 1.33;
+
+function medianHipAnkle(s: MotionSnippet, beats: number, steps: number): number {
+  const v: number[] = [];
+  for (let b = 0; b < beats; b++) {
+    const f = snippetFrameAt(s, (b + (s.snapAt ?? 0.25)) * steps);
+    v.push((f[11][1] + f[12][1]) / 2 - (f[15][1] + f[16][1]) / 2);
+  }
+  v.sort((a, b) => a - b);
+  return v[v.length >> 1];
+}
+
 const POSE_SET: ReadonlySet<string> = new Set(ROUTINE_POSES);
 const isPose = (v: unknown): v is RoutinePose => typeof v === "string" && POSE_SET.has(v);
 
@@ -164,7 +181,10 @@ export class PhraseLib {
         if (weak.length > beats / 4) continue;
         const weakSet = new Set(weak);
         const labels = baseLabels(source, beats, this.steps, weakSet);
-        const level = (source.legs !== undefined && source.legs !== null && LEVEL_LEGS.has(source.legs)) || (source.legsByBeat ?? []).some((l) => l !== null && LEVEL_LEGS.has(l));
+        const level =
+          (source.legs !== undefined && source.legs !== null && LEVEL_LEGS.has(source.legs)) ||
+          (source.legsByBeat ?? []).some((l) => l !== null && LEVEL_LEGS.has(l)) ||
+          medianHipAnkle(source, beats, this.steps) < LOW_STANCE_HIP_ANKLE;
         const cand: PhraseCand = { move, source, beats, level, changes: source.changes ?? countChanges(labels), weak, labels };
         this.byBeats.set(beats, [...(this.byBeats.get(beats) ?? []), cand]);
         this.byId.set(source.id, cand);
@@ -318,6 +338,9 @@ export function flipBarPick(p: BarPick): BarPick {
   return p.span === 8 ? { span: 8, a: f(p.a) } : { span: 4, a: f(p.a), b: f(p.b) };
 }
 
+/** a level phrase gets this bonus when "레벨 동작 허용" is on, so allowing them actually changes the dance */
+const LEVEL_BONUS = 0.05;
+
 function slotScore(ctx: PlanContext, bar: number, cand: PhraseCand, flipped: boolean, sibling: PhraseCand | null): number {
   const info = ctx.bars[bar];
   const e = info.energy;
@@ -328,7 +351,7 @@ function slotScore(ctx: PlanContext, bar: number, cand: PhraseCand, flipped: boo
   s -= 0.07 * Math.abs(cand.changes - want);
   if (cand.source.approved) s += 0.45;
   if (flipped) s -= 0.03;
-  if (cand.level) s += 0.04; // when levels are allowed they should actually show up
+  if (cand.level) s += LEVEL_BONUS; // when levels are allowed they should actually show up
   // repeat avoidance: previous bar, last three bars, anywhere earlier
   const lastMoves = ctx.history.slice(-3).map((p) => (p ? slotMoveIds(p) : []));
   const prev = lastMoves[lastMoves.length - 1] ?? [];

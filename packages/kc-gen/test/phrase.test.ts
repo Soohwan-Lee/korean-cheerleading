@@ -139,6 +139,22 @@ test("repairWeakBeats: the weak beat holds its neighbour's pose, good beats keep
   assert.deepEqual(lib.get(original.id)!.labels, ["high-v", "t", "t", "neutral"]);
 });
 
+test("a phrase that is labelled standing but looks crouched (hips close to the ankles) counts as a level phrase", () => {
+  const move = synthMove("lowlook", P("high-v", "high-v", "t", "t", "neutral", "neutral", "high-v", "high-v"), { quality: 0.99 });
+  // pull the ankles up towards the hips (legs labelled "stand" in the data, but the geometry is a deep knee bend)
+  for (const f of move.snippets[0].kp) for (const j of [13, 14, 15, 16]) f[j] = [f[j][0], f[j][1] * 0.45 + ((f[11][1] + f[12][1]) / 2) * 0.55, f[j][2]];
+  const lib: MotionLibrary = { ...fixture, moves: [...fixture.moves, move] };
+  const cand = phraseLibOf(lib).get(move.snippets[0].id)!;
+  assert.equal(move.snippets[0].legs, "mixed");
+  assert.ok(cand.level, "geometry marks it level");
+  assert.equal(planPhrases(lib, bars(2), { seed: "q" }).stats.holdBars, 2, "not cast while levels are not allowed");
+  assert.equal(planPhrases(lib, bars(1), { seed: "q", allowLevel: true }).bars[0]!.slots[0].level, true);
+  // the ordinary synthetic phrases are not caught by the guard
+  const plain = phraseLibrary();
+  const plib = phraseLibOf(plain);
+  for (const m of plain.moves.filter((x) => x.kind === "phrase" && !x.id.startsWith("lv"))) assert.equal(plib.get(m.snippets[0].id)!.level, false, m.id);
+});
+
 test("planPhrases casts whole 8-count phrases first, never twice in a row, deterministic per seed", () => {
   const library = phraseLibrary();
   const a = planPhrases(library, bars(8), { seed: "s1" });
@@ -321,6 +337,9 @@ test("measureRealization: phrase share, repeats, snap error and foot slide are r
   assert.equal(m.phrase8Bars, 4);
   assert.equal(m.backToBackRepeats, 0);
   assert.ok(Number.isFinite(m.snap.medianAbsMs) && m.snap.n >= 1);
+  const first = measureRealization(real, { members: [0], bars: [0], snapHz: 50, slideHz: 20 });
+  assert.equal(first.phraseShare, 1);
+  assert.ok(first.footSlide.samples > 0 && first.footSlide.samples < m.footSlide.samples, "the bar filter narrows the foot-slide window");
   assert.ok(m.footSlide.samples > 100 && m.footSlide.meanMps >= 0 && m.footSlide.meanMps < 1.5);
   // a realization without phrases reports zero share
   const plain = realizeRoutine(buildPlayback(setup({ barCount: 2, members: 4 }).sr.routine, setup({ barCount: 2, members: 4 }).sr.countTimes), phraseLibrary(), { seed: "p" });
