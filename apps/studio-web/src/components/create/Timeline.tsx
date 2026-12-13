@@ -12,8 +12,10 @@ import {
 } from '@kc/gen';
 import type { RefObject } from 'react';
 import { PoseGlyph } from './PoseGlyph';
+import { FrameGlyph } from './FrameGlyph';
 import { FORMATION_SHORT, PATTERN_SHORT, SECTION_COLORS, STEP_SHORT, clock } from './labels';
 import { locksOf, type LockMap } from '@/lib/create/edit';
+import { legsText, type CountView } from '@/lib/create/phrases';
 
 const CELL_W = 27;
 const BAR_W = CELL_W * BAR_COUNTS;
@@ -37,6 +39,10 @@ interface Props {
   playing: boolean;
   onSelect: (sel: Selection) => void;
   onSeekBar: (bar: number) => void;
+  /** `[bar][count]`: the recorded person's frame for bars cast from real phrases (null entries / rows = pose-table bars) */
+  views?: ((CountView | null)[] | null)[] | null;
+  /** 8-counts converted to "직접 편집" */
+  direct?: ReadonlySet<number>;
 }
 
 const LANES: { key: string; label: string; h: number }[] = [
@@ -59,7 +65,7 @@ const FormationDots = memo(function FormationDots({ template, members }: { templ
   );
 });
 
-export function Timeline({ routine, model, peaks, locks, selection, currentBar, currentCount, timeRef, playing, onSelect, onSeekBar }: Props) {
+export function Timeline({ routine, model, peaks, locks, selection, currentBar, currentCount, timeRef, playing, onSelect, onSeekBar, views, direct }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const width = routine.bars.length * BAR_W;
@@ -158,6 +164,11 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
               >
                 <span className={i === currentBar ? 'text-accent' : ''}>{i + 1}</span>
                 <span className="font-medium opacity-70">{clock(model.countTimes[i * BAR_COUNTS])}</span>
+                {views?.[i] ? (
+                  <span className="ml-auto rounded bg-good/15 px-1 text-[9.5px] font-bold text-good" title="영상 속 사람의 실제 구절">실제</span>
+                ) : direct?.has(i) ? (
+                  <span className="ml-auto rounded bg-great/15 px-1 text-[9.5px] font-bold text-great" title="직접 편집한 8카운트">직접 편집</span>
+                ) : null}
               </button>
             ))}
 
@@ -236,12 +247,13 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                 const locked = locksOf(locks, i).upper.includes(c + 1);
                 const sel = selection?.bar === i && selection.count === c + 1 && selection.track === 'upper';
                 const playingNow = currentBar === i && currentCount === c + 1;
+                const view = views?.[i]?.[c] ?? null;
                 return (
                   <button
                     key={`${i}-${c}`}
                     type="button"
                     onClick={() => onSelect({ bar: i, count: c + 1, track: 'upper' })}
-                    title={`${i + 1}번째 8카운트 ${c + 1}카운트 · ${ROUTINE_POSE_LABELS[pose]}${locked ? ' (잠김)' : ''}`}
+                    title={`${i + 1}번째 8카운트 ${c + 1}카운트 · ${ROUTINE_POSE_LABELS[pose]}${view ? ` · ${legsText(view.legs)} (실제 구절)` : ''}${locked ? ' (잠김)' : ''}`}
                     className="absolute grid place-items-center rounded-md transition-colors hover:bg-white/8"
                     style={{
                       left: i * BAR_W + c * CELL_W + 1,
@@ -252,7 +264,11 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                       boxShadow: sel ? 'inset 0 0 0 1.5px #7c83ff' : undefined,
                     }}
                   >
-                    <PoseGlyph pose={pose} size={32} color={playingNow ? '#ffffff' : '#aab0c0'} pomColor={sel ? '#c9ccff' : undefined} />
+                    {view ? (
+                      <FrameGlyph frame={view.frame} size={32} color={playingNow ? '#ffffff' : '#aab0c0'} pomColor={sel ? '#c9ccff' : undefined} />
+                    ) : (
+                      <PoseGlyph pose={pose} size={32} color={playingNow ? '#ffffff' : '#aab0c0'} pomColor={sel ? '#c9ccff' : undefined} />
+                    )}
                     {locked && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-great" />}
                     <span className="absolute bottom-0 left-1 text-[8px] font-bold text-faint/80">{c + 1}</span>
                   </button>
@@ -265,24 +281,26 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
               bar.lower.map((step, c) => {
                 const locked = locksOf(locks, i).lower.includes(c + 1);
                 const sel = selection?.bar === i && selection.count === c + 1 && selection.track === 'lower';
+                const view = views?.[i]?.[c] ?? null;
+                const legStep = view ? (view.legs === 'stand' || view.legs === null ? 'hold' : 'real') : step;
                 return (
                   <button
                     key={`${i}-${c}`}
                     type="button"
                     onClick={() => onSelect({ bar: i, count: c + 1, track: 'lower' })}
-                    title={`${c + 1}카운트 · ${STEP_SHORT[step]}${locked ? ' (잠김)' : ''}`}
+                    title={`${c + 1}카운트 · ${view ? `${legsText(view.legs)} (실제 구절)` : STEP_SHORT[step]}${locked ? ' (잠김)' : ''}`}
                     className="absolute grid place-items-center rounded text-[9px] font-semibold transition-colors hover:bg-white/10"
                     style={{
                       left: i * BAR_W + c * CELL_W + 1,
                       top: laneTop('lower') + 3,
                       width: CELL_W - 2,
                       height: 20,
-                      background: sel ? 'rgba(124,131,255,0.28)' : step === 'hold' ? 'rgba(255,255,255,0.03)' : step === 'jump' ? 'rgba(255,154,61,0.22)' : 'rgba(255,255,255,0.07)',
+                      background: sel ? 'rgba(124,131,255,0.28)' : legStep === 'hold' ? 'rgba(255,255,255,0.03)' : step === 'jump' && !view ? 'rgba(255,154,61,0.22)' : 'rgba(255,255,255,0.07)',
                       color: step === 'jump' ? '#ffb877' : '#9aa1b2',
                       boxShadow: sel ? 'inset 0 0 0 1.5px #7c83ff' : undefined,
                     }}
                   >
-                    {STEP_SHORT[step].slice(0, 2)}
+                    {view ? legsText(view.legs).slice(0, 2) : STEP_SHORT[step].slice(0, 2)}
                     {locked && <span className="absolute right-0 top-0 size-1.5 rounded-full bg-great" />}
                   </button>
                 );

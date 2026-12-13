@@ -1,11 +1,13 @@
-import type { MotionLibrary, Routine, RoutinePose, SectionType } from '@kc/shared-domain';
+import { BAR_COUNTS, type MotionFrame, type MotionLibrary, type Routine, type RoutinePose, type SectionType } from '@kc/shared-domain';
 import {
   ROUTINE_POSE_LABELS,
   alternativesForBar,
   barEnergy,
   barPickKey,
   flipBarPick,
+  phraseLibOf,
   planPhrases,
+  snippetFrameAt,
   type BarPick,
   type PhraseBarInfo,
   type PhrasePlan,
@@ -26,14 +28,73 @@ export interface PhraseOverride {
 }
 export type PhraseOverrides = Record<number, PhraseOverride>;
 
-export function barInfos(routine: Routine, energy: readonly number[] | null | undefined, locks: LockMap): PhraseBarInfo[] {
+/** `direct`: 8-counts converted to "직접 편집" (a count was edited in a real-phrase bar). */
+export function barInfos(routine: Routine, energy: readonly number[] | null | undefined, locks: LockMap, direct: ReadonlySet<number> = new Set()): PhraseBarInfo[] {
   return routine.bars.map((bar, i): PhraseBarInfo => ({
     section: bar.section as SectionType,
     energy: barEnergy(bar.section, energy?.[i]),
     motifId: bar.motifId,
     // a hand-edited pose would be overwritten by the phrase: those 8-counts stay with the routine
-    blocked: locksOf(locks, i).upper.length > 0,
+    blocked: direct.has(i) || locksOf(locks, i).upper.length > 0,
   }));
+}
+
+/**
+ * One count of a real-phrase bar as the editor shows it: the silhouette frame the person was in when the beat landed
+ * (weak-beat repaired, mirrored when the card is flipped), the pose label and the lower-body class of that beat.
+ */
+export interface CountView {
+  frame: MotionFrame;
+  pose: RoutinePose;
+  /** lower-body class of the beat as mined (`stand`, `wide`, `step-L/R`, ...), swapped left/right when mirrored */
+  legs: string | null;
+  /** the beat's pose was unreadable and is filled from the neighbouring beat */
+  weak: boolean;
+  slotKey: string;
+}
+
+const SWAP_LR: Record<string, string> = { 'step-L': 'step-R', 'step-R': 'step-L', 'lift-L': 'lift-R', 'lift-R': 'lift-L' };
+
+export const LEGS_TEXT: Record<string, string> = {
+  stand: '서기',
+  wide: '넓게',
+  'step-L': '좌스텝',
+  'step-R': '우스텝',
+  kneel: '무릎',
+  crouch: '웅크림',
+  'lift-L': '좌들기',
+  'lift-R': '우들기',
+  mixed: '혼합',
+};
+export const legsText = (legs: string | null | undefined) => (legs ? (LEGS_TEXT[legs] ?? legs) : '—');
+
+/** `[bar][count 0..7]`, null where the bar has no real phrase (hold casting or hand-edited). */
+export function countViews(plan: PhrasePlan | null, library: MotionLibrary | null): ((CountView | null)[] | null)[] | null {
+  if (!plan || !library) return null;
+  const lib = phraseLibOf(library);
+  const steps = library.stepsPerBeat;
+  return plan.bars.map((bp) => {
+    if (!bp) return null;
+    const row: (CountView | null)[] = Array.from({ length: BAR_COUNTS }, () => null);
+    for (const slot of bp.slots) {
+      const cand = lib.get(slot.pick.snippetId);
+      if (!cand) continue;
+      const resolved = lib.resolve(cand, slot.pick.flipped);
+      const snap = resolved.snippet.snapAt ?? 0.25;
+      for (let beat = 0; beat < slot.beats; beat++) {
+        const raw = cand.source.legsByBeat?.[beat] ?? cand.source.legs ?? null;
+        const legs = raw && slot.pick.flipped ? (SWAP_LR[raw] ?? raw) : raw;
+        row[slot.offset + beat] = {
+          frame: snippetFrameAt(resolved.snippet, (beat + snap) * steps),
+          pose: slot.labels[beat],
+          legs,
+          weak: slot.weak.includes(beat),
+          slotKey: slot.key,
+        };
+      }
+    }
+    return row;
+  });
 }
 
 export const pinnedOf = (overrides: PhraseOverrides): Record<number, BarPick> =>

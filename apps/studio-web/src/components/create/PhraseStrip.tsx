@@ -24,6 +24,8 @@ interface Props {
   onNext: (bar: number) => void;
   onFlip: (bar: number) => void;
   onToggleFix: (bar: number) => void;
+  /** drop a bar's hand edits and use the real phrase again */
+  onRevert: (bar: number) => void;
 }
 
 const ORIGIN_TEXT = { auto: '', pinned: '직접 고름', motif: '앞 후렴 반복' } as const;
@@ -120,13 +122,19 @@ export function PhraseStrip(p: Props) {
                     </span>
                   ))
                 ) : (
-                  <span>{p.blocked.has(i) ? '이 8카운트는 직접 바꾼 자세를 써요' : '이 8카운트에 쓸 실제 구절이 없어 자세별 동작을 이어 붙였어요'}</span>
+                  <span>{p.blocked.has(i) ? '직접 편집한 8카운트예요 · 실제 구절 대신 고른 자세를 써요' : '이 8카운트에 쓸 실제 구절이 없어 자세별 동작을 이어 붙였어요'}</span>
                 )}
               </div>
               <div className="mt-auto flex gap-1.5">
-                <button type="button" className="btn h-7 flex-1 px-2 text-[12px]" disabled={!bp && p.blocked.has(i)} onClick={() => p.onNext(i)} title="다음으로 어울리는 실제 동작으로 바꿔요">
-                  다른 후보
-                </button>
+                {!bp && p.blocked.has(i) ? (
+                  <button type="button" className="btn h-7 flex-1 px-2 text-[12px]" onClick={() => p.onRevert(i)} title="직접 고친 칸을 지우고 실제 구절로 되돌려요" data-testid="revert-direct">
+                    실제 구절로
+                  </button>
+                ) : (
+                  <button type="button" className="btn h-7 flex-1 px-2 text-[12px]" onClick={() => p.onNext(i)} title="다음으로 어울리는 실제 동작으로 바꿔요">
+                    다른 후보
+                  </button>
+                )}
                 <button type="button" aria-pressed={fixed} className="btn h-7 px-2.5 text-[12px]" style={fixed ? { color: '#ffd24a', borderColor: 'rgba(255,210,74,0.5)' } : undefined} disabled={!bp} onClick={() => p.onToggleFix(i)} title="고정하면 ‘전체 다시 만들기’ 후에도 이 동작이 그대로 남아요">
                   {fixed ? '고정됨' : '고정'}
                 </button>

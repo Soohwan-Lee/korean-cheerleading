@@ -33,12 +33,16 @@ import {
   fallbackBlockEnergy,
   planPhrases,
   type Difficulty,
+  type PhrasePlan,
 } from '@kc/gen';
 import { useMetronome } from '@/components/player/useMetronome';
 import { decodeSong, peaksPerSlice, type DecodedSong } from '@/lib/create/decode';
 import {
   regenerateBar,
   restoreLocked,
+  bakeBar,
+  clearBarLocks,
+  withDirectLocks,
   setBarField,
   setPose,
   setStep,
@@ -49,7 +53,7 @@ import {
   type LockMap,
 } from '@/lib/create/edit';
 import { estimateBeats } from '@/lib/create/estimate';
-import { barInfos, flipOverride, keepFixed, nextCandidate, pinnedOf, toggleFixed, type PhraseOverrides } from '@/lib/create/phrases';
+import { barInfos, countViews, flipOverride, keepFixed, nextCandidate, pinnedOf, sourceText, toggleFixed, type PhraseOverrides } from '@/lib/create/phrases';
 import { barLabel } from '@/lib/create/grid';
 import { useAudioClock } from '@/lib/create/useAudioClock';
 import { BeatsJob } from './BeatsJob';
@@ -138,6 +142,11 @@ export function CreateClient() {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [allowLevel, setAllowLevel] = useState(false);
   const [phraseOverrides, setPhraseOverrides] = useState<PhraseOverrides>({});
+  // 8-counts of real phrases in which a count was edited: they keep the poses they showed, not the phrase
+  const [directBars, setDirectBars] = useState<number[]>([]);
+  const directRef = useRef<number[]>([]);
+  const shownRef = useRef<Routine | null>(null);
+  const planRef = useRef<PhrasePlan | null>(null);
   const [compare, setCompare] = useState(false);
 
   const [looseness, setLooseness] = useState<'tight' | 'mid' | 'loose'>('tight');
@@ -152,6 +161,7 @@ export function CreateClient() {
 
   routineRef.current = routine;
   locksRef.current = locks;
+  directRef.current = directBars;
 
   const flash = useCallback((message: string) => {
     setToast(message);
@@ -215,6 +225,7 @@ export function CreateClient() {
     clockApi.setRate(1);
     setRoutine(null);
     setLocks({});
+    setDirectBars([]);
     setPhraseOverrides({});
     setSelection(null);
     setDecoded(null);
@@ -272,14 +283,15 @@ export function CreateClient() {
       title: `${song?.title ?? '노래'} 응원단 안무`,
       energy: songEnergy ?? undefined,
     });
-    setRoutine(restoreLocked(result.routine, routineRef.current, locksRef.current));
+    setRoutine(restoreLocked(result.routine, routineRef.current, withDirectLocks(locksRef.current, directRef.current)));
     // generation inputs only; edits live in `routine`
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, audioGrid, songEnergy, memberCount, seed, difficulty]);
 
   const countTimes = useMemo(() => songCountTimes(blocks), [blocks]);
   // real mined 8-/4-count phrases chosen per 8-count; the routine as danced takes their pose labels
-  const phraseInfos = useMemo(() => (routine ? barInfos(routine, songEnergy, locks) : null), [routine, songEnergy, locks]);
+  const directSet = useMemo(() => new Set(directBars), [directBars]);
+  const phraseInfos = useMemo(() => (routine ? barInfos(routine, songEnergy, locks, directSet) : null), [routine, songEnergy, locks, directSet]);
   const plan = useMemo(() => {
     if (!routine || !phraseInfos || motion.status !== 'ready') return null;
     try {
@@ -293,6 +305,9 @@ export function CreateClient() {
     () => (routine && plan ? applyPhraseLabels(routine, plan, (bar, count) => locksOf(locks, bar).lower.includes(count)) : routine),
     [routine, plan, locks],
   );
+  planRef.current = plan;
+  shownRef.current = shownRoutine;
+  const views = useMemo(() => countViews(plan, motion.status === 'ready' ? motion.library : null), [plan, motion]);
   const model = useMemo(() => (shownRoutine && countTimes.length >= shownRoutine.bars.length * BAR_COUNTS ? buildPlayback(shownRoutine, countTimes) : null), [shownRoutine, countTimes]);
   const realization = useMemo(() => {
     if (!model || motion.status !== 'ready') return null;
@@ -337,20 +352,42 @@ export function CreateClient() {
   });
 
   // ---- edits ---------------------------------------------------------------------------------
+  /**
+   * Editing a count of a real-phrase 8-count turns that 8-count into "직접 편집": the poses it showed are copied into
+   * the routine first, so only the edited count changes. Returns the routine to edit.
+   */
+  const toDirect = useCallback((r: Routine, bars: number[]): Routine => {
+    const fresh = bars.filter((b) => planRef.current?.bars[b] && !directRef.current.includes(b));
+    if (!fresh.length || !shownRef.current) return r;
+    const shown = shownRef.current;
+    const baked = fresh.reduce((acc, b) => bakeBar(acc, shown, b), r);
+    setDirectBars((d) => [...new Set([...d, ...fresh])].sort((a, b) => a - b));
+    flash(`${fresh.map((b) => b + 1).join(', ')}번째 8카운트를 직접 편집으로 바꿨어요. ‘실제 구절로’를 누르면 되돌려요.`);
+    return baked;
+  }, [flash]);
   const applyPose = useCallback((bar: number, count: number, pose: RoutinePose) => {
     const r = routineRef.current;
     if (!r) return;
-    const next = setPose(r, locksRef.current, bar, count, pose);
+    const phraseBar = !!planRef.current?.bars[bar] || directRef.current.includes(bar);
+    // motif repeats change together only for ordinary bars; a real phrase is its own 8-count
+    const motif = r.bars[bar].motifId;
+    const synced = !phraseBar && motif ? r.bars.flatMap((b, i) => (b.motifId === motif ? [i] : [])) : [bar];
+    const next = setPose(toDirect(r, [bar, ...synced]), locksRef.current, bar, count, pose, !phraseBar);
     setRoutine(next.routine);
     setLocks(next.locks);
-  }, []);
+  }, [toDirect]);
   const applyStep = useCallback((bar: number, count: number, step: RoutineStep) => {
     const r = routineRef.current;
     if (!r) return;
-    const next = setStep(r, locksRef.current, bar, count, step);
+    const next = setStep(toDirect(r, [bar]), locksRef.current, bar, count, step);
     setRoutine(next.routine);
     setLocks(next.locks);
-  }, []);
+  }, [toDirect]);
+  const revertDirect = useCallback((bar: number) => {
+    setDirectBars((d) => d.filter((b) => b !== bar));
+    setLocks((l) => clearBarLocks(l, bar));
+    flash(`${bar + 1}번째 8카운트를 실제 구절로 되돌렸어요.`);
+  }, [flash]);
   const applyPattern = useCallback((bar: number, pattern: RoutinePattern) => {
     setRoutine((r) => (r ? setBarField(r, bar, 'pattern', pattern) : r));
   }, []);
@@ -724,10 +761,18 @@ export function CreateClient() {
                 onStep={applyStep}
                 onPattern={applyPattern}
                 onFormation={applyFormation}
-                onToggleCountLock={(bar, track, count) => setLocks((l) => toggleCountLock(l, bar, track, count))}
+                onToggleCountLock={(bar, track, count) => {
+                  // a locked pose would block the phrase: convert first so the other counts keep their look
+                  if (track === 'upper' && !locksRef.current[bar]?.upper.includes(count) && routineRef.current) setRoutine(toDirect(routineRef.current, [bar]));
+                  setLocks((l) => toggleCountLock(l, bar, track, count));
+                }}
                 onToggleFlag={(bar, flag) => setLocks((l) => toggleFlag(l, bar, flag))}
                 onRegenerate={regenerateOne}
                 onSeekCount={seekCount}
+                views={views?.[activeBar] ?? null}
+                kind={views?.[activeBar] ? 'real' : directSet.has(activeBar) ? 'direct' : 'holds'}
+                source={plan?.bars[activeBar] ? plan.bars[activeBar]!.slots.map((sl) => sourceText(sl)).join(' + ') : null}
+                onRevert={revertDirect}
               />
             ) : (
               <div className="panel hidden xl:block" />
@@ -808,6 +853,7 @@ export function CreateClient() {
               onNext={nextPhrase}
               onFlip={flipPhrase}
               onToggleFix={fixPhrase}
+              onRevert={revertDirect}
             />
           )}
 
@@ -822,6 +868,8 @@ export function CreateClient() {
               currentCount={current.k >= 0 ? current.count : 0}
               timeRef={timeRef}
               playing={playing}
+              views={views}
+              direct={directSet}
               onSelect={(s) => {
                 setSelection(s);
                 seekCount(s.bar, s.count);

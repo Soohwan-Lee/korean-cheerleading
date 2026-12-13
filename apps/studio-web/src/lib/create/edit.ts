@@ -86,6 +86,29 @@ export function setBarField<K extends 'pattern' | 'formation'>(routine: Routine,
   return { ...routine, bars: routine.bars.map((b, i) => (i === bar ? { ...b, [key]: value } : b)) };
 }
 
+/**
+ * "직접 편집": copies the poses and steps an 8-count is currently danced with (real-phrase labels included) into the
+ * routine, so that editing one count of a phrase bar leaves the other seven exactly as they looked.
+ */
+export function bakeBar(routine: Routine, shown: Routine, bar: number): Routine {
+  const from = shown.bars[bar];
+  if (!from) return routine;
+  return { ...routine, bars: routine.bars.map((b, i) => (i === bar ? { ...b, upper: [...from.upper], lower: [...from.lower] } : b)) };
+}
+
+/** 8-counts converted to "직접 편집" are kept like a whole-bar lock when the routine is regenerated. */
+export function withDirectLocks(locks: LockMap, direct: Iterable<number>): LockMap {
+  const next = { ...locks };
+  for (const bar of direct) next[bar] = { ...locksOf(next, bar), bar: true };
+  return next;
+}
+
+/** Back to the real phrase: the bar's per-count hand locks are dropped (pattern / formation / whole-bar locks stay). */
+export function clearBarLocks(locks: LockMap, bar: number): LockMap {
+  const current = locksOf(locks, bar);
+  return { ...locks, [bar]: { ...current, upper: [], lower: [] } };
+}
+
 /** Regenerates one 8-count honouring its locks; a bar locked as a whole is returned untouched. */
 export function regenerateBar(
   routine: Routine,

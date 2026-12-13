@@ -14,8 +14,10 @@ import {
 } from '@kc/shared-domain';
 import { FORMATION_LABELS, ROUTINE_PATTERN_LABELS, ROUTINE_POSE_LABELS, ROUTINE_STEP_LABELS, SECTION_LABELS, POSE_KINEMATICS_HINT } from './kcgen';
 import { PoseGlyph } from './PoseGlyph';
+import { FrameGlyph } from './FrameGlyph';
 import { PATTERN_SHORT, SECTION_COLORS, STEP_SHORT, clock } from './labels';
 import { locksOf, type LockMap } from '@/lib/create/edit';
+import { legsText, type CountView } from '@/lib/create/phrases';
 
 interface Selection {
   bar: number;
@@ -43,6 +45,13 @@ interface Props {
   following: boolean;
   currentBar: number;
   onFollow: () => void;
+  /** per count of this 8-count: the recorded person's frame when the bar is a real phrase, else null */
+  views: (CountView | null)[] | null;
+  /** real phrase, hand-edited ("직접 편집") or pose-table holds */
+  kind: 'real' | 'direct' | 'holds';
+  /** "클립 · 멤버 · 초" of the phrase(s) in this 8-count */
+  source: string | null;
+  onRevert: (bar: number) => void;
 }
 
 function Lock({ on }: { on: boolean }) {
@@ -96,6 +105,22 @@ export function Inspector(p: Props) {
             <span>8카운트 동작</span>
             <span className="font-medium normal-case tracking-normal text-faint">칸을 눌러 편집 · 노란 점 = 잠김</span>
           </div>
+          {p.kind === 'real' && (
+            <div className="mb-2 rounded-lg bg-good/10 px-2.5 py-1.5 text-[11.5px] leading-snug text-good" data-testid="bar-kind" data-kind="real">
+              <span className="font-bold">실제 구절</span> {p.source ? <span className="text-good/80">· {p.source}</span> : null}
+              <div className="mt-0.5 text-[11px] text-muted">칸을 고치면 이 8카운트가 <b className="text-fg">직접 편집</b>으로 바뀌어요. 지금 모양을 그대로 복사한 뒤 고친 칸만 달라져요.</div>
+            </div>
+          )}
+          {p.kind === 'direct' && (
+            <div className="mb-2 flex items-center gap-2 rounded-lg bg-great/10 px-2.5 py-1.5 text-[11.5px] leading-snug text-great" data-testid="bar-kind" data-kind="direct">
+              <span className="min-w-0 flex-1">
+                <span className="font-bold">직접 편집</span> <span className="text-muted">· 실제 구절 대신 고른 자세를 써요</span>
+              </span>
+              <button type="button" className="chip h-6 shrink-0 px-2 text-[11px]" onClick={() => p.onRevert(p.bar)} title="이 8카운트의 직접 편집을 지우고 실제 구절로 되돌려요">
+                실제 구절로
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-8 gap-1">
             {spec.upper.map((pose, c) => {
               const count = c + 1;
@@ -103,6 +128,7 @@ export function Inspector(p: Props) {
               const live = p.currentCount === count;
               const upperLocked = locks.upper.includes(count);
               const lowerLocked = locks.lower.includes(count);
+              const view = p.views?.[c] ?? null;
               return (
                 <button
                   key={c}
@@ -118,8 +144,11 @@ export function Inspector(p: Props) {
                   }}
                 >
                   <span className={`text-[10px] font-bold ${live ? 'text-fg' : 'text-faint'}`}>{count}</span>
-                  <PoseGlyph pose={pose} size={40} color={on || live ? '#ffffff' : '#aab0c0'} />
-                  <span className="mt-0.5 text-[9.5px] font-semibold leading-none text-muted">{STEP_SHORT[spec.lower[c]].slice(0, 3)}</span>
+                  {view ? <FrameGlyph frame={view.frame} size={40} color={on || live ? '#ffffff' : '#aab0c0'} /> : <PoseGlyph pose={pose} size={40} color={on || live ? '#ffffff' : '#aab0c0'} />}
+                  <span className="mt-0.5 text-[9.5px] font-semibold leading-none text-muted" title={view ? `${ROUTINE_POSE_LABELS[pose]}${view.weak ? ' (불확실한 박: 이웃 박 동작으로 채움)' : ''}` : undefined}>
+                    {view ? legsText(view.legs) : STEP_SHORT[spec.lower[c]].slice(0, 3)}
+                  </span>
+                  {view?.weak && <span className="absolute left-1 top-1 size-1.5 rounded-full bg-white/35" title="불확실한 박 · 이웃 박 동작" />}
                   {(upperLocked || lowerLocked) && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-great" />}
                 </button>
               );
@@ -177,7 +206,7 @@ export function Inspector(p: Props) {
                     );
                   })}
                 </div>
-                {spec.motifId && <div className="mt-2 text-[11.5px] text-faint">같은 모티프({spec.motifId})의 다른 후렴 마디에도 함께 적용돼요.</div>}
+                {spec.motifId && p.kind === 'holds' && <div className="mt-2 text-[11.5px] text-faint">같은 모티프({spec.motifId})의 다른 후렴 마디에도 함께 적용돼요.</div>}
               </>
             ) : (
               <div className="grid grid-cols-4 gap-1.5">

@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { parseMotionLib, type MotionFrame, type MotionLibrary, type MotionMove, type RoutinePose } from '@kc/shared-domain';
-import { barPickKey, defaultMemberNames, generateSongRoutine, planPhrases } from '@kc/gen';
-import { barInfos, flipOverride, keepFixed, nextCandidate, pinnedOf, runLengthLabel, sourceText, toggleFixed } from '../src/lib/create/phrases.ts';
-import { toggleCountLock, type LockMap } from '../src/lib/create/edit.ts';
+import { barPickKey, flipBarPick, defaultMemberNames, generateSongRoutine, planPhrases } from '@kc/gen';
+import { applyPhraseLabels } from '@kc/gen';
+import { barInfos, countViews, legsText, flipOverride, keepFixed, nextCandidate, pinnedOf, runLengthLabel, sourceText, toggleFixed } from '../src/lib/create/phrases.ts';
+import { bakeBar, clearBarLocks, locksOf, setPose, toggleCountLock, withDirectLocks, type LockMap } from '../src/lib/create/edit.ts';
 
 const fixture = parseMotionLib(JSON.parse(readFileSync(new URL('../../../packages/shared-domain/test/fixtures/motion-lib.min.json', import.meta.url), 'utf8')));
 const hold = (pose: string): MotionFrame => fixture.moves.find((m) => m.pose === pose)!.snippets[0].kp[12];
@@ -83,4 +84,63 @@ test('flipOverride mirrors the card and toggles back', () => {
   assert.notEqual(barPickKey(once[1].pick), barPickKey(cur));
   assert.equal(barPickKey(flipOverride(once, 1, cur)[1].pick), barPickKey(cur));
   assert.equal(once[1].locked, false);
+});
+
+test('countViews gives each count of a real-phrase bar its recorded frame, pose and leg class (mirrored when flipped)', () => {
+  const { infos } = setup(4);
+  const plan = planPhrases(library, infos, { seed: 'u' });
+  const views = countViews(plan, library)!;
+  assert.equal(views.length, 4);
+  const bp = plan.bars[1]!;
+  const row = views[1]!;
+  assert.equal(row.length, 8);
+  row.forEach((v, c) => {
+    assert.ok(v, `count ${c + 1}`);
+    assert.equal(v!.frame.length, 17);
+    assert.equal(v!.pose, bp.slots.find((sl) => c >= sl.offset && c < sl.offset + sl.beats)!.labels[c - bp.slots.find((sl) => c >= sl.offset && c < sl.offset + sl.beats)!.offset]);
+  });
+  assert.equal(countViews(null, library), null);
+  // a flipped pick mirrors the frame
+  const flipped = planPhrases(library, infos, { seed: 'u', pinned: { 1: flipBarPick(bp.pick) } });
+  const fv = countViews(flipped, library)![1]!;
+  assert.notDeepEqual(fv[0]!.frame, row[0]!.frame);
+});
+
+test('legsText names the lower-body class, unknown stays a dash', () => {
+  assert.equal(legsText('stand'), '서기');
+  assert.equal(legsText('step-L'), '좌스텝');
+  assert.equal(legsText(null), '—');
+});
+
+test('barInfos blocks directly edited 8-counts too', () => {
+  const { sr } = setup(4);
+  const infos = barInfos(sr.routine, null, {}, new Set([1]));
+  assert.deepEqual(infos.map((i) => i.blocked), [false, true, false, false]);
+});
+
+const toggleFlagLock = (l: LockMap): LockMap => ({ ...l, 1: { ...locksOf(l, 1), pattern: true } });
+
+test('editing a phrase bar: bakeBar keeps what was shown, only the edited count changes, and reverting clears the locks', () => {
+  const { sr, infos } = setup(4);
+  const plan = planPhrases(library, infos, { seed: 'u' });
+  const shown = applyPhraseLabels(sr.routine, plan);
+  assert.notDeepEqual(shown.bars[1].upper, sr.routine.bars[1].upper, 'phrase labels differ from the generated poses');
+  const baked = bakeBar(sr.routine, shown, 1);
+  assert.deepEqual(baked.bars[1].upper, shown.bars[1].upper);
+  assert.deepEqual(baked.bars[1].lower, shown.bars[1].lower);
+  assert.deepEqual(baked.bars[0], sr.routine.bars[0], 'other bars untouched');
+  const edited = setPose(baked, {}, 1, 3, 'dagger', false);
+  assert.equal(edited.routine.bars[1].upper[2], 'dagger');
+  assert.deepEqual(edited.routine.bars[1].upper.filter((_, i) => i !== 2), shown.bars[1].upper.filter((_, i) => i !== 2));
+  assert.deepEqual(locksOf(edited.locks, 1).upper, [3]);
+  // blocked -> the plan leaves that bar alone and the baked poses stay
+  const blocked = barInfos(edited.routine, null, edited.locks, new Set([1]));
+  const plan2 = planPhrases(library, blocked, { seed: 'u' });
+  assert.equal(plan2.bars[1], null);
+  assert.deepEqual(applyPhraseLabels(edited.routine, plan2).bars[1].upper, edited.routine.bars[1].upper);
+  // regenerate keeps it like a whole-bar lock; revert drops the count locks
+  assert.equal(locksOf(withDirectLocks({}, [1]), 1).bar, true);
+  const back = clearBarLocks(toggleFlagLock(edited.locks), 1);
+  assert.deepEqual(locksOf(back, 1).upper, []);
+  assert.equal(locksOf(back, 1).pattern, true, 'pattern / formation / whole-bar locks are not touched by the revert');
 });
