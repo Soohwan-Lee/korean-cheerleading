@@ -42,3 +42,4 @@ Order after A3: A4 → A5 → A8 → A6 → A7.
 
 - [x] W8b (2a55582) Reference mode self-noise: self-reference windows differing 23.1 % -> 2.0 % (legs graded beyond the reference group's own spread); injected-edit detection unchanged. See LOG.md.
 - [x] D1 (752547b, 500591c) README KO main + EN section with three mermaid diagrams, v3 screenshots, verified numbers + sources, limits, licenses; AGENTS.md layout fixed; README.ko.md folded in.
+- [x] D2 (ab656fb, 5982048, 2f2fecc) legacy cleanup: v2 services and pre-v3 docs assets removed, package / analyzer READMEs refreshed; last commit containing the removed files is 4bee883.
