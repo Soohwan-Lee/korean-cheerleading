@@ -195,3 +195,17 @@ test('deterministic, the limit is honoured, and the chat text is plain and compl
   const exempt = practiceText(card(a, 'm1', { exempt: true }), { title: null });
   assert.ok(exempt.includes('역할이 달라') && !exempt.includes('이번에 연습할 것'));
 });
+
+test('direction mixed over the clip but one-sided in the worst 8-count is said locally', () => {
+  const a = make((m, bar, count, half) => {
+    if (m !== 'm1' || half !== 0) return null;
+    if (bar === 3 && count >= 2 && count <= 6) return { timingErr: -0.09 };
+    if (bar === 1 && count >= 2 && count <= 5) return { timingErr: 0.09 };
+    return null;
+  });
+  const t = card(a).issues.find((i) => i.kind === 'timing')!;
+  assert.equal(t.bar, 3);
+  assert.equal(t.title, '이 구간에서는 동작이 박자보다 빨리 멈춰요');
+  assert.equal(t.direction, -1);
+  assert.match(t.detail, /빠름/);
+});

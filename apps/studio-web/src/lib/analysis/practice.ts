@@ -274,7 +274,11 @@ function buildIssue(model: AnalysisModel, c: Cat, options: PracticeOptions, team
   const severity = mean(c.events.map((e) => e.lost)) / 100;
   const sizes = top.evs.map((e) => e.size).filter((x): x is number => x !== null);
   const signs = c.events.map((e) => e.signed).filter((x): x is number => x !== null);
-  const dir = sameSign(signs);
+  // direction over the whole clip; when that is mixed, the worst 8-count alone may still be one-sided ("이 구간에서는 ...")
+  const globalDir = sameSign(signs);
+  const barDir = sameSign(top.evs.map((e) => e.signed).filter((x): x is number => x !== null));
+  const dir = globalDir !== 0 ? globalDir : barDir;
+  const local = globalDir === 0 && barDir !== 0 ? '이 구간에서는 ' : '';
   const size = sizes.length ? median(sizes) : null;
   const name = limbName(c.limbs);
   const where = `${bar + 1}마디 ${countsText(from, to)}`;
@@ -289,7 +293,7 @@ function buildIssue(model: AnalysisModel, c: Cat, options: PracticeOptions, team
   if (c.kind === 'arm') {
     if (dir !== 0) {
       direction = dir;
-      title = `${withJosa(name, '이/가')} ${basisName}보다 ${dir < 0 ? '낮아요' : '높아요'}`;
+      title = `${local}${withJosa(name, '이/가')} ${basisName}보다 ${dir < 0 ? '낮아요' : '높아요'}`;
       tip = dir < 0 ? `${withJosa(name, '을/를')} 끝까지 올려서 한 번 멈춰 보세요. 멈추는 순간 팔 높이를 ${basisName} 쪽에 맞추는 게 목표예요.` : `${withJosa(name, '을/를')} 조금 덜 올려서 ${withJosa(basisName, '과/와')} 같은 높이에서 멈춰 보세요.`;
     } else {
       title = `${withJosa(name, '이/가')} ${withJosa(basisName, '과/와')} 모양이 달라요`;
@@ -307,7 +311,7 @@ function buildIssue(model: AnalysisModel, c: Cat, options: PracticeOptions, team
     const target = ref ? '기준 안무' : '박자';
     if (dir !== 0) {
       direction = dir;
-      title = dir > 0 ? `동작이 ${target}보다 늦게 멈춰요` : `동작이 ${target}보다 빨리 멈춰요`;
+      title = `${local}동작이 ${target}보다 ${dir > 0 ? '늦게' : '빨리'} 멈춰요`;
       tip = dir > 0 ? '박에 도착해서 멈추도록, 반 박 먼저 움직이기 시작해 보세요.' : '박을 한 번 더 듣고, 박에 딱 맞춰 멈춰 보세요.';
     } else {
       title = `멈추는 타이밍이 ${target}에 일정하게 맞지 않아요`;
