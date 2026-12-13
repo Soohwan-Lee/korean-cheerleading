@@ -192,6 +192,15 @@ def main(argv: list[str] | None = None) -> int:
     cv.add_argument("--left-label", default="Baseline (RTMO-m)")
     cv.add_argument("--right-label", default="Improved (RTMPose-l+TTA+Viterbi)")
     cv.add_argument("--panel-width", type=int, default=960)
+    rc = sub.add_parser("reconstruct", help="render standalone 2D silhouette 8-count reconstruction + side-by-side MP4")
+    rc.add_argument("video", type=Path)
+    rc.add_argument("analysis", type=Path)
+    rc.add_argument("--bar", type=int, required=True, help="0-based 8-count bar index")
+    rc.add_argument("--out", type=Path, required=True)
+    rc.add_argument("--audio-json", type=Path, help="optional audio.json to supply real beat counts when analysis used manual bpm")
+    rc.add_argument("--strip-side", type=Path)
+    rc.add_argument("--strip-pure", type=Path)
+    rc.add_argument("--panel-width", type=int, default=960)
     args = ap.parse_args(argv)
     try:
         return _dispatch(args)
@@ -274,6 +283,25 @@ def _dispatch(args) -> int:
             strip_path=args.strip,
         )
         print(f"[compare-video] {res}")
+    elif args.cmd == "reconstruct":
+        from .reconstruct import reconstruct_bar
+
+        an = json.loads(args.analysis.read_text())
+        counts_ov = None
+        if args.audio_json:
+            au = json.loads(args.audio_json.read_text())
+            counts_ov = au.get("block", au).get("counts")
+        res = reconstruct_bar(
+            args.video,
+            an,
+            bar=args.bar,
+            out_mp4=args.out,
+            counts_override=counts_ov,
+            strip_side_by_side=args.strip_side,
+            strip_pure=args.strip_pure,
+            panel_width=args.panel_width,
+        )
+        print(f"[reconstruct] {res}")
     return 0
 
 
