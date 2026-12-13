@@ -160,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     nt.add_argument("clip_id", nargs="+")
     ml = sub.add_parser("motionlib", help="mine kc-motion-lib-v1 (real-motion snippets) from analysed clips -> $KC_MEDIA_ROOT/motion-library.json")
     ml.add_argument("clip_id", nargs="*", help="clips to mine (default: every analysed clip in the library)")
+    ml.add_argument("--manifest", type=Path, help="corpus manifest.json whose `kind` marks tutorial clips (default $KC_MEDIA_ROOT/corpus/manifest.json when present)")
     ml.add_argument("--out", type=Path, help="output file (default $KC_MEDIA_ROOT/motion-library.json)")
     ml.add_argument("--curation", type=Path, help="motion-curation.json (default $KC_MEDIA_ROOT/motion-curation.json when present)")
     ml.add_argument("--no-phrases", action="store_true", help="1-beat holds only (no 2-/4-/8-beat phrases)")
@@ -252,7 +253,12 @@ def _motionlib(args) -> int:
         return 2
     cur_path = args.curation or (root / "motion-curation.json")
     curation = motionlib.load_curation(cur_path)  # ValueError (-> [error], exit 2) when present but invalid
-    opt = motionlib.Options(per_move=args.per_move, phrases=() if args.no_phrases else (2,), mined=() if args.no_phrases else (4, 8),
+    kinds = {}
+    for mp in (args.manifest, root / "corpus" / "manifest.json"):  # manifest kinds mark tutorial clips (source:"tutorial")
+        if mp and mp.exists():
+            kinds = {e["id"]: e["kind"] for e in json.loads(mp.read_text()) if e.get("kind")}
+            break
+    opt = motionlib.Options(clip_kinds=kinds, per_move=args.per_move, phrases=() if args.no_phrases else (2,), mined=() if args.no_phrases else (4, 8),
                             max_phrase_moves=args.phrase_moves, literal_phrase_kinds=args.literal_phrase_kinds, unknown_legs=args.unknown_legs)
     lib, rep = motionlib.build(clips, opt, curation)
     out = args.out or root / "motion-library.json"

@@ -62,6 +62,9 @@ class Options:
     strict_id_windows: bool = True  # drop snippets overlapping events.idUncertain spans or a window tagged "id-uncertain"
     min_id_conf: float = MIN_ID_CONF  # person-frames below this idConfidence are treated as missing
     skip_exempt: bool = True  # leave out role-exempt-confirmed members
+    clip_kinds: dict = field(default_factory=dict)  # clipId -> manifest kind ("performance" / "tutorial"); tutorials are marked source:"tutorial"
+    tutorial_min_quality: float = 0.75  # a tutorial instructor is authoritative (no unison needed) but the window must still be clean
+    max_tutorial_moves: int = 20  # mined moves kept per length from tutorials, a budget of their own so they are not outranked by unison performance phrases
 
 
 # ------------------------------------------------------------------ geometry (port of kc-gen motionlib-build.ts)
@@ -392,7 +395,9 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
         rep["framesDroppedIdConf"] += low
         refs = [r for r in (legs_mod.leg_reference(tr.kp, W, H, opt.min_torso_px) for tr in tracks.values()) if r is not None]
         leg_ref = float(np.median(refs)) if refs else legs_mod.DEFAULT_LEG_REF
-        sources.append({"clipId": clip_id, "title": an["source"].get("title") or clip_id, "bpm": an["audio"]["bpm"]})
+        tutorial = opt.clip_kinds.get(clip_id) == "tutorial"
+        sources.append({"clipId": clip_id, "title": an["source"].get("title") or clip_id, "bpm": an["audio"]["bpm"],
+                        **({"kind": opt.clip_kinds[clip_id]} if clip_id in opt.clip_kinds else {})})
         tagged = [(w["t0"], w["t1"]) for w in an["judgements"]["windows"] if "id-uncertain" in w.get("tags", [])] if opt.strict_id_windows else []
         spans: dict[str, list[tuple[float, float]]] = {}
         for u in (an["events"].get("idUncertain", []) if opt.strict_id_windows else []):
@@ -460,7 +465,7 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
                     **({"approved": True} if approved else {}),
                     "id": sid, "clipId": clip_id, "member": member, "t0": round(start, 3), "t1": round(start + p, 3),
                     "quality": round(quality, 3), "snapAt": detect_snap_at(norm), "kp": _round_frames(norm),
-                    "labels": [pose], "legs": leg,
+                    "labels": [pose], "legs": leg, **({"source": "tutorial"} if tutorial else {}),
                 }, [hold], f"{clip_id}@{i}", approved, leg))
             sequences[f"{clip_id}:{member}"] = seq
 
@@ -508,6 +513,7 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
                             "id": sid, "clipId": clip_id, "member": member, "t0": round(start, 3), "t1": round(start + n * p, 3),
                             "quality": round(quality, 3), "snapAt": detect_snap_at(norm[:S + 1]), "kp": _round_frames(norm),
                             "labels": [x["pose"] for x in infos], "legs": legs_mod.dominant(lseq), "legsByBeat": lseq,
+                            **({"source": "tutorial"} if tutorial else {}),
                         }, [x["hold"] for x in infos], f"{clip_id}@{i}+{n}", False, legs_mod.dominant(lseq)))
 
         # ---- mined 8-/4-count windows from the count grid, whatever they contain (A8b)
@@ -561,7 +567,7 @@ def build(clips: list[tuple[str, dict]], opt: Options | None = None, curation: C
                             "id": sid, "clipId": clip_id, "member": member, "t0": round(start, 3), "t1": round(start + n * p, 3),
                             "quality": round(float(np.mean(qs)), 3), "snapAt": detect_snap_at(norm[:S + 1]), "kp": _round_frames(norm),
                             "labels": labels, "changes": changes, "legs": legs_mod.dominant(lseq), "legsByBeat": lseq,
-                            "weakBeats": bad,
+                            "weakBeats": bad, **({"source": "tutorial"} if tutorial else {}),
                         }, holds, labels, lseq, changes, f"{clip_id}@{i}+{n}"))
         rep["clips"][clip_id] = {**per_clip, "candidates": len(cands) - n_before}
 
@@ -713,31 +719,36 @@ def _mined_moves(pcands: list[PhraseCand], opt: Options, rep: dict) -> list[dict
         r["agree"] = {"unison": sum(1 for c in cand if c.agree >= 1), "lone": sum(1 for c in cand if c.agree == 0)}
         keep = []
         for c in cand:
+            tut = c.snippet.get("source") == "tutorial"
             if c.changes < opt.min_changes:
                 r["static"] = r.get("static", 0) + 1
-            elif c.agree == 0 and c.snippet["quality"] < opt.lone_quality:
+            elif tut and c.snippet["quality"] < opt.tutorial_min_quality:
+                r["tutorialLowQuality"] = r.get("tutorialLowQuality", 0) + 1
+            elif not tut and c.agree == 0 and c.snippet["quality"] < opt.lone_quality:
                 r["loneLowQuality"] = r.get("loneLowQuality", 0) + 1
             else:
                 c.score = min(c.agree, 4) + 0.25 * min(c.changes, 6) + c.snippet["quality"] - 0.3 * len(c.snippet["weakBeats"])
                 keep.append(c)
         keep.sort(key=lambda c: -c.score)
-        clusters: list[list[PhraseCand]] = []
-        for c in keep:
-            home = None
-            for cl in clusters:
-                centre = cl[0]
-                if phrase_distance(c.holds, centre.holds) <= opt.dedupe_deg and sum(
-                        1 for a, b in zip(c.legs, centre.legs) if a != b and a is not None and b is not None) <= n // 4:
-                    home = cl
-                    break
-            if home is None:
-                clusters.append([c])
-            elif len(home) < opt.phrase_variants:
-                home.append(c)
-            else:
-                r["duplicates"] = r.get("duplicates", 0) + 1
-        r["clusters"] = len(clusters)
-        clusters = clusters[: opt.max_phrase_moves]
+        clusters = []
+        for tutorial_pool, budget in ((False, opt.max_phrase_moves), (True, opt.max_tutorial_moves)):
+            pool: list[list[PhraseCand]] = []
+            for c in (c for c in keep if (c.snippet.get("source") == "tutorial") == tutorial_pool):
+                home = None
+                for cl in pool:
+                    centre = cl[0]
+                    if phrase_distance(c.holds, centre.holds) <= opt.dedupe_deg and sum(
+                            1 for a, b in zip(c.legs, centre.legs) if a != b and a is not None and b is not None) <= n // 4:
+                        home = cl
+                        break
+                if home is None:
+                    pool.append([c])
+                elif len(home) < opt.phrase_variants:
+                    home.append(c)
+                else:
+                    r["duplicates"] = r.get("duplicates", 0) + 1
+            r["tutorialClusters" if tutorial_pool else "clusters"] = len(pool)
+            clusters += pool[:budget]
         mv = []
         for cl in clusters:
             for x in cl:

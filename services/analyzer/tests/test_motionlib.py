@@ -498,3 +498,35 @@ def test_phrase_sheet_renders():
     assert img.shape[0] >= 150 and img.min() < 100
     img = motionsheet.render(lib, per_move=2, legs_per_class=3)
     assert img.min() < 100
+
+
+# ---------------------------------------------------------------- A7b: tutorials (single authoritative instructor)
+def test_tutorial_instructor_needs_no_unison_and_is_marked():
+    an = synth_analysis(members=1)
+    perf, rep_p = ml.build([("syn", an)], ml.Options(lone_quality=1.01))  # lone performer below the lone gate: nothing mined
+    assert not mined(perf, 4) and not mined(perf, 8) and rep_p["mined"]["phrase4"]["loneLowQuality"] > 0
+    tut, rep_t = ml.build([("syn", an)], ml.Options(lone_quality=1.01, clip_kinds={"syn": "tutorial"}))
+    for n in (4, 8):
+        assert mined(tut, n), n
+        for m in mined(tut, n):
+            assert all(s["source"] == "tutorial" and s["agree"] == 0 for s in m["snippets"])
+    assert all(s["source"] == "tutorial" for m in tut["moves"] for s in m["snippets"])
+    assert tut["sources"][0]["kind"] == "tutorial"
+    assert rep_t["mined"]["phrase8"].get("loneLowQuality", 0) == 0
+
+
+def test_tutorial_keeps_a_quality_gate():
+    an = synth_analysis(members=1)
+    lib, rep = ml.build([("syn", an)], ml.Options(clip_kinds={"syn": "tutorial"}, tutorial_min_quality=1.01))
+    assert not mined(lib, 4) and rep["mined"]["phrase4"]["tutorialLowQuality"] > 0
+
+
+def test_tutorial_phrases_have_their_own_move_budget():
+    perf = synth_analysis(members=4)
+    tut = synth_analysis(members=1)  # same choreography as the performance: still clustered in a pool of its own
+    # performance cap of 0 moves would have squeezed the tutorial out before; the budgets are separate
+    lib, _ = ml.build([("perf", perf), ("tut", tut)], ml.Options(max_phrase_moves=0, clip_kinds={"tut": "tutorial"}))
+    srcs = {s.get("source") for n in (4, 8) for m in mined(lib, n) for s in m["snippets"]}
+    assert srcs == {"tutorial"}
+    lib2, _ = ml.build([("perf", perf), ("tut", tut)], ml.Options(max_tutorial_moves=0, clip_kinds={"tut": "tutorial"}))
+    assert "tutorial" not in {s.get("source") for n in (4, 8) for m in mined(lib2, n) for s in m["snippets"]}
