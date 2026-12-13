@@ -165,6 +165,34 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 - Tests: 229 -> 244 (kc-eval 13: angle maths, stops, count map, alignment found / not confident for another choreography, near-perfect self score, injected arm error only on that arm and bars, signed error both ways, one-count-late, wrong manual shift, 0.125 s delayed bars, role-exempt, flag agreement; studio-web 2 for the same-song hint). `tsc`, `npm run typecheck`, `npm run build` pass. Screenshots (video hidden, silhouettes + UI only): `w8-reference-injected-arm.png`, `w8-reference-card-other-choreography.png`, `w8-reference-card-count-shift.png`.
 - Not done / honest: (1) no real same-choreography reference exists yet, so the real-data evidence is the injection check plus the different-choreography rows; a real 정모션 clip of the same routine is what would give a true agreement number. (2) 15 fps limits timing precision (one frame = 67 ms vs the 30 ms PERFECT band); a constant offset is absorbed as latency by design. (3) Alignment is whole counts only and assumes the same tempo grid per count (linear time map between beats); a different arrangement or a cut song needs the manual offset. (4) The comparison uses the clip's group-mode windows (formation score and route-only transition windows are kept from group mode); id-uncertain members are not re-weighted. (5) Mirror-image reference (filmed from the other side) is a checkbox, not tested on real data. (6) Leg grading against a reference is noisy at the analyzer's 7/12/20 deg thresholds (14 % MISS floor); arm and timing are the trustworthy columns. (7) Runs on the main thread (~0.4 s per shift); a worker would be nicer for long clips.
 
+## 2026-12-14 · A9 · analyzer agent — corpus v2 (frontal action songs): 14 clips added, library rebuilt
+
+- **Added (14 clips, all `kind: performance`, 1080p cap, audio kept, 0 analysis failures):** the user's QU1iMEgDoXc and CVdP0_X7ME4 plus 12 picked from 46 screened candidates (6-frame contact sheets at 360p, hand-judged, local only). Kept: 5RtVUbUMy-Q, q5xkXxy_qKc, hPv1lDoGPK8, i7PDonueZDI (DGIST stage, fixed frontal), aIHLQQclvJw, N0oeBgAXliI (상명대), kiAzf-eGufo (숭실대), Pq9l6VlNv9I (가톨릭대 street), a-n30KhgeDQ (서울시립대), GTIhu4Flc6k (UNIST sports field), SdV_dHx8T78 (성균관대 outdoor, 5 dancers), ChBOTvhjcCE (숙명여대, weak: overlapping dancers, audience heads, 720p).
+- **Rejected (reason):** _jFSvkxezQ8, I0KjfaJpOeE (경희: edited / multicam zoom), ahuto4XtINg (DGIST plaza: far, high angle), CjtEaaekwsI (이화: audience heads + lyric overlays), HjVbXpLyRhM (KAIST: edited, smoke, dark, logo), Nz1bN00Rono and opWHsXrE-Mw (서울대/UNIST festival: zoom or handheld, dark, backlit), wPSsggx3dhA (DGIST: handheld zoom), 8z_QnAp7YPA, LmdUUPEPR8I, UnPpo500ROI (UNIST OT: figures tiny/dark behind beams, or strong moving beams), lNu48wdrpdY, Zn3qTcHUtBM, XA2YRBg2kIA (인하대: crowd in front, dark, far), 2_UisctpOcM (킹고: mall fancam, audience), 6_RhdUQNjbM (구미대: screen cut-ins and close zooms), WKg8qu6dn8U (가천대 Raon: edited, intro, mixed locations), 5tpbJlM_mPs (KAIST: dark, high wide angle). Rejections are by contact sheet only; none was analysed.
+- **Per clip (standard quality, 6-9 fps pose; id-unc = share of windows with identity uncertainty; total is as the pipeline reports it, accuracy not validated):**
+
+| clip | school / song | members (est / per frame) | BPM | coverage % | id-unc % | total (arm/leg/timing) |
+|---|---|---|---|---|---|---|
+| QU1iMEgDoXc | 충북대 질풍가도 | 15 / 10.2 | 165.0 | 67.8 | 25 | 68.67 (72.2/71.3/56.4) |
+| CVdP0_X7ME4 | UNIST Oh My Friend | 8 / 4.9 | 149.9 | 61.5 | 31 | 59.94 (55.3/62.8/48.1) |
+| aIHLQQclvJw | 상명대 질풍가도 | 13 / 8.7 | 157.0 | 67.0 | 29 | 76.67 (74.1/81.6/58.3) |
+| SdV_dHx8T78 | 성균관대 오리 날다 | 5 / 4.1 | 158.5 | 82.8 | 1 | 63.99 (72.5/62.3/61.5) |
+| a-n30KhgeDQ | 서울시립대 질풍가도 | 8 / 6.6 | 157.0 | 82.2 | 16 | 74.80 (75.3/79.6/57.3) |
+| GTIhu4Flc6k | UNIST 질풍가도 | 8 / 6.2 | 157.0 | 78.1 | 26 | 66.85 (66.4/65.3/none) |
+| N0oeBgAXliI | 상명대 Butter-Fly | 7 / 5.8 | 163.0 | 82.4 | 12 | 68.85 (65.6/71.6/56.2) |
+| Pq9l6VlNv9I | 가톨릭대 질풍가도 | 11 / 8.4 | 157.1 | 76.5 | 37 | 71.94 (74.6/75.7/57.9) |
+| 5RtVUbUMy-Q | DGIST Butter-Fly | 9 / 7.7 | 153.8 | 85.8 | 15 | 73.39 (77.8/77.2/56.6) |
+| q5xkXxy_qKc | DGIST 질풍가도 | 9 / 7.3 | 157.0 | 80.8 | 6 | 71.04 (76.9/71.0/57.0) |
+| kiAzf-eGufo | 숭실대 그대에게 | 12 / 7.9 | 159.8 | 65.9 | 23 | 69.39 (66.1/73.1/54.1) |
+| hPv1lDoGPK8 | DGIST 있잖아 | 13 / 9.8 | 150.0 | 75.0 | 10 | 72.80 (75.2/76.4/53.5) |
+| ChBOTvhjcCE | 숙명여대 Dreams come true | 10 / 7.0 | 165.0 | 70.0 | 65 | 72.29 (66.5/75.2/none) |
+| i7PDonueZDI | DGIST 우리의 꿈 | 8 / 6.1 | 150.0 | 76.3 | 40 | 75.48 (76.4/81.8/51.0) |
+
+  Formation (A6, approximate, lateral-only) is non-null on all 14. Timing is `none` on two clips (GTIhu4Flc6k, ChBOTvhjcCE: the pipeline's gradable-metric guard). BPMs near 150-165 are consistent with action songs; not cross-checked against the audio by ear.
+- **Library delta (`kc-analyze motionlib`, `parseMotionLib` OK, 14.5 MB):** 198 moves / 1348 snippets / 150 transitions -> **206 / 1598 / 165**. By kind (moves/snippets): hold 21/625 -> 21/688; phrase2 30/504 -> 38/663; phrase4 78/121 -> 78/133; phrase8 69/98 -> 69/114. Mined phrase4/phrase8 moves did not grow because the per-length cap (60 non-tutorial moves) is already full; the new clips add snippets to existing clusters (or displace weaker ones), so the library gained examples per move rather than new 4-/8-count moves.
+- **Phrase4/8 snippets contributed by new clips (of 133 / 114):** q5xkXxy_qKc 27/6, 5RtVUbUMy-Q 10/12, a-n30KhgeDQ 8/15, SdV_dHx8T78 3/8, Pq9l6VlNv9I 7/1, QU1iMEgDoXc 4/0, N0oeBgAXliI 3/2, hPv1lDoGPK8 1/8, i7PDonueZDI 1/0 (sum 64 / 52). No phrase4/8 snippets: CVdP0_X7ME4, aIHLQQclvJw, GTIhu4Flc6k, kiAzf-eGufo, ChBOTvhjcCE. CVdP0_X7ME4 and ChBOTvhjcCE contribute no snippets at all; aIHLQQclvJw (13 dancers, 76.67) only 9 hold/phrase2 snippets. Why was not investigated (likely the identity-uncertain and incomplete-window filters).
+- **Not verified:** the contact-sheet screening is hand judgment from 6 frames per clip; skeleton quality was checked on stills only for QU1iMEgDoXc, CVdP0_X7ME4, ChBOTvhjcCE and aIHLQQclvJw. Wall times were 7-10 min per clip except i7PDonueZDI (4010 s, machine heavily loaded and the first batch process died mid-clip and was resumed). Nothing downloaded or derived is committed; `corpus-candidates.tsv` gained public metadata rows only.
+
 ## 2026-12-13 · A9 · analyzer agent — corpus v2 (frontal action songs): progress, user's two clips done
 
 - Tooling: `uvx yt-dlp --js-runtimes node` (1080p cap, mp4 + m4a merge, audio kept), files in `~/Desktop/KC-local/corpus/` with `manifest.json` entries (`kind: performance`, plus optional `school`/`song`). Nothing downloaded is committed.
