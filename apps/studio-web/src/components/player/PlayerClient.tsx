@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { emptyIds, parseAnalysisV3, parseIdsV1, type IdsV1 } from '@kc/shared-domain';
+import type { IdsV1 } from '@kc/shared-domain';
+import { fetchBundle } from '@/lib/analysis/load-client';
 import { describeIssue, worstMoments } from '@/lib/analysis/drill';
 import { computeHud, teamPracticePoints } from '@/lib/analysis/hud';
 import { memberName, nextMemberId, withExclude, withMerge, withRename, withSplit } from '@/lib/analysis/ids';
@@ -44,18 +45,7 @@ type Mode = 'coach' | 'detail';
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 async function fetchLoaded(clipId: string): Promise<Loaded> {
-  const base = `/api/library/${encodeURIComponent(clipId)}`;
-  const res = await fetch(`${base}/analysis`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(res.status === 404 ? '분석 결과를 찾을 수 없습니다.' : `불러오기 실패 (${res.status})`);
-  const analysis = parseAnalysisV3(await res.json());
-  const hasVideo = res.headers.get('x-kc-has-video') === '1';
-  const idsRes: unknown = await fetch(`${base}/ids`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : emptyIds())).catch(() => emptyIds());
-  let ids: IdsV1;
-  try {
-    ids = parseIdsV1(idsRes);
-  } catch {
-    ids = emptyIds();
-  }
+  const { analysis, ids, hasVideo } = await fetchBundle(clipId);
   return { model: buildModel(analysis), ids, hasVideo };
 }
 
@@ -103,6 +93,15 @@ export function PlayerClient({ clipId }: { clipId: string }) {
     );
   }
   return <Player key={clipId} clipId={clipId} initial={loaded} onReload={reload} />;
+}
+
+/** `/analyze/<clip>/member/<id>`; while a reference clip is on, its id, shift and mirror travel along so the card uses it too */
+function practiceHrefOf(clipId: string, memberId: string, ref: { source: { id: string } | null; manual: number; mirror: boolean } | null): string {
+  const base = `/analyze/${encodeURIComponent(clipId)}/member/${encodeURIComponent(memberId)}`;
+  if (!ref?.source) return base;
+  const q = new URLSearchParams({ ref: ref.source.id, refShift: String(ref.manual) });
+  if (ref.mirror) q.set('refMirror', '1');
+  return `${base}?${q.toString()}`;
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -619,6 +618,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
             onFocus={setFocusId}
             onSeek={seekAndRelock}
             onClose={() => setDrawerId(null)}
+            practiceHref={practiceHrefOf(clipId, drawerId, reference.active && reference.source?.kind === 'clip' ? reference : null)}
           />
       )}
     </div>

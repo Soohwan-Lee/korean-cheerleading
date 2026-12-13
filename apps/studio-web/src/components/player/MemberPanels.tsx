@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo } from 'react';
 import type { IdsV1, Member } from '@kc/shared-domain';
 import { memberName } from '@/lib/analysis/ids';
@@ -132,9 +133,11 @@ interface DrawerProps {
   onFocus: (id: string | null) => void;
   onSeek: (t: number) => void;
   onClose: () => void;
+  /** page of this member's practice card (`/analyze/<clip>/member/<id>`, with the reference when one is active) */
+  practiceHref?: string;
 }
 
-export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFocus, onSeek, onClose }: DrawerProps) {
+export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFocus, onSeek, onClose, practiceHref }: DrawerProps) {
   const member = model.memberById.get(memberId);
   const stats = useMemo(() => memberStats(model, memberId), [model, memberId]);
   const cards = useMemo(() => worstMoments(model, memberId, 3), [model, memberId]);
@@ -186,6 +189,11 @@ export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFo
             ))}
           </div>
         </div>
+        {practiceHref && !exempt.has(memberId) && (
+          <Link href={practiceHref} className="btn btn-primary w-full" data-testid="open-practice-card">
+            연습 카드 열기 · 반복 영상과 인쇄용 카드
+          </Link>
+        )}
         <div>
           <div className="eyebrow mb-2">연습 포인트 · 가장 아쉬웠던 순간</div>
           <div className="space-y-2">

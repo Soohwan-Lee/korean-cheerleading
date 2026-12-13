@@ -12,7 +12,7 @@ const ITEMS = [
 export function TopNav() {
   const pathname = usePathname();
   return (
-    <header className="sticky top-0 z-40 h-[52px] border-b border-line bg-bg/80 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 h-[52px] border-b border-line bg-bg/80 backdrop-blur-xl print:hidden">
       <div className="mx-auto flex h-full max-w-[1680px] items-center gap-8 px-5">
         <Link href="/" className="flex items-center gap-2.5">
           <span className="grid size-6 place-items-center rounded-[7px] bg-accent text-[13px] font-black text-[#0b0c14]">K</span>
