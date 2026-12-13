@@ -129,7 +129,7 @@ export function ReferenceCard({
               <button type="button" className="btn !h-8 !px-3 !text-[12px]" onClick={() => fileRef.current?.click()} disabled={r.loading}>
                 만든 안무 파일 열기
               </button>
-              <span className="text-[11px] leading-snug text-faint">/create 의 “기준 안무 JSON”</span>
+              <span className="text-[11px] leading-snug text-faint">안무 만들기 화면의 “기준 안무 파일 받기”로 저장한 파일</span>
               {r.source && (
                 <button type="button" className="ml-auto text-[11.5px] text-muted underline" onClick={r.clear} data-testid="ref-clear">
                   기준 없애기

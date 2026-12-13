@@ -404,7 +404,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
               </div>
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 lg:shrink-0">
             <ComparePill hud={hud} />
             <button type="button" className="chip" onClick={() => document.getElementById('member-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} data-testid="to-member-list" title="멤버별 연습 카드로 이동해요">
               연습 카드

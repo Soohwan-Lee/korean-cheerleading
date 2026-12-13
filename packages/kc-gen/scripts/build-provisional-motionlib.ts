@@ -22,7 +22,8 @@ const root = process.env.KC_MEDIA_ROOT || path.join(os.homedir(), 'Desktop', 'KC
 const libraryDir = path.join(root, 'library');
 const only = opt('only')?.split(',');
 const clips: { clipId: string; analysis: ReturnType<typeof parseAnalysisV3> }[] = [];
-for (const clipId of readdirSync(libraryDir).sort()) {
+// a fresh install has no library folder yet: that is an empty library, not a crash
+for (const clipId of (existsSync(libraryDir) ? readdirSync(libraryDir) : []).sort()) {
   const file = path.join(libraryDir, clipId, 'analysis.json');
   if (!existsSync(file) || (only && !only.includes(clipId))) continue;
   const raw = JSON.parse(readFileSync(file, 'utf8'));

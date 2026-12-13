@@ -521,13 +521,15 @@ export function CreateClient() {
   const stageMessage =
     motion.status === 'loading' || (audioGrid && !ready)
       ? '박자와 동작 데이터를 불러오는 중…'
-      : grid.status === 'loading'
-        ? '박자를 불러오는 중…'
-        : audioGrid && !realization
-          ? motion.status === 'ready'
-            ? '안무를 만드는 중…'
-            : null
-          : null;
+      : !song
+        ? '위에서 노래를 올리면 8카운트 안무가 만들어져요'
+        : grid.status === 'loading'
+          ? '박자를 불러오는 중…'
+          : audioGrid && !realization
+            ? motion.status === 'ready'
+              ? '안무를 만드는 중…'
+              : null
+            : null;
 
   return (
     <div className="mx-auto flex w-full max-w-[1680px] flex-col gap-3 px-5 pb-6 pt-4">
@@ -881,7 +883,7 @@ export function CreateClient() {
               }}
             />
           ) : (
-            <div className="panel grid h-[200px] place-items-center text-[13px] text-faint">타임라인 준비 중…</div>
+            <div className="panel grid h-[200px] place-items-center px-4 text-center text-[13px] text-faint">{song ? '타임라인 준비 중…' : '노래를 올리면 8카운트별 타임라인이 여기에 나와요'}</div>
           )}
         </>
       )}
