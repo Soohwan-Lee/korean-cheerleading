@@ -8,6 +8,30 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 - User decisions (2026-12-13): generation must use **real human coordinates** shown at least as readable 2D silhouettes (3D dropped); small tickets, thorough even if slow; docs kept easy in Obsidian (vault restructured to `00 시작하기 / 10 응원단 기초 / 20 영상 평가 (Eval) / 30 안무 생성 (Gen) / 90 지난 버전 보관`, backup `KC-local/backups/kc-vault-261213-0241.zip`).
 - Open asks to user: review snippets in `/create/library` (18% curated); try F1 once W6 lands. Nothing pushed yet (~60 local commits) — do a full diff review + tests before pushing.
 
+## 2026-12-13 · G1 · web-rebuild agent — generation metrics re-measured on the 24-clip library
+- **What:** `packages/kc-gen/scripts/measure-generation.ts` (committed, re-runnable; reads `$KC_MEDIA_ROOT` default `~/Desktop/KC-local`; prints numbers only, no clip data). Same protocol as W4/W5: 질풍가도 + Returns, 8 dancers, 칼군무 (spread 0.1), no audio decode (analyzer sections -> `fallbackBlockEnergy`), raw library, level moves off, snap/foot slide on dancers 0/4/7 (W4/W5 used 0/3/7), seeds kc-2026 + kc-a/kc-b/kc-c. New pure metric `measureVariety` (distinct poses per 8-count, monotonous 8-count = one pose on >= 6 of 8 counts, distinct sequences, adjacent identical sequences), unit-tested. Reproduce: `node --experimental-strip-types packages/kc-gen/scripts/measure-generation.ts [--clips a,b,..] [--monotony-weight 0] [--json out.json]`.
+- **Libraries measured:** `9 clips` = the current library filtered to the nine W4/W5 clips (661 snippets, same classifier as today: reproduces the LOG's old snap numbers exactly, 질풍가도 14.5/29.5 ms n=39, Returns 14.5/78 ms n=55); `24 clips` = A7b rebuild with tutorial phrases (198 moves, 1348 snippets, phrase8 98, phrase4 121). The A7 library before tutorials gave the same picture (monotonous 66%/67%, variety 2.3-2.4).
+- **Finding 1 (no generator change):** a bigger library did not fix monotony. Real-phrase cells, distinct phrases per song (11-12, capped by the 17-18 8-counts), back-to-back repeats (0) are unchanged. 56-67% (mean of 4 seeds) of the 8-counts were >= 6 beats of one pose ("T 자세×7 -> 기본 자세"), variety 2.4 poses per 8-count. Cause: the planner scored phrases only by quality / arm changes / repeats; 26 of the 54 usable 8-count phrases are held poses.
+- **Change (separate commit 6c2bd7a):** `monotonyPenalty` in `slotScore` (0 at <= half the beats on one pose, up to 0.3 at all, scaled 0.5-1 by section energy). `PlanOptions.monotonyPenalty` (0 = old casting). Weight picked by sweeping 0 / 0.3 / 0.6 / 1.0: 0.6 removes chorus monotony but snap p90 ~150 ms and foot sliding 17-19%, so 0.3 was kept.
+- **Result, mean of 4 seeds (kc-2026 first / mean); before = weight 0, after = default 0.3, both on the 24-clip library; 9-clip column = old library, weight 0:**
+
+| metric | 질풍가도 9c | 질풍가도 24c before | 질풍가도 24c after | Returns 9c | Returns 24c before | Returns 24c after |
+|---|---|---|---|---|---|---|
+| real-phrase cells chorus / whole | 100 / 95.6% | 100 / 95.6% | 100 / 95.6% | 100 / 97.0% | 100 / 97.0% | 100 / 97.0% |
+| distinct phrases (snippets) | 12.0 | 12.0 | 12.0 | 11.2 | 11.2 | 11.0 |
+| distinct moves | 9.0 | 9.2 | 8.8 | 8.8 | 8.0 | 9.2 |
+| monotonous 8-counts, whole | 55.9% | 64.7% | 29.4% | 62.5% | 63.9% | 34.7% |
+| monotonous 8-counts, chorus | 58.3% | 60.4% | 25.0% | 62.5% | 58.9% | 32.1% |
+| variety, poses / 8-count (whole) | 2.41 | 2.41 | 2.87 | 2.40 | 2.50 | 2.81 |
+| variety, chorus | 2.42 | 2.48 | 3.04 | 2.52 | 2.55 | 2.96 |
+| back-to-back repeats | 0 | 0 | 0 | 0 | 0 | 0 |
+| snap \|err\| median / p90 ms (chorus) | 14.5 / 35.5 | 14.5 / 69.0 | 14.5 / 61.2 | 14.5 / 67.5 | 15.5 / 70.5 | 17.0 / 95.9 |
+| foot slide mean m/s / sliding share | 0.106 / 9.3% | 0.11 / 11.0% | 0.11 / 10.9% | 0.113 / 10.5% | 0.11 / 11.6% | 0.13 / 14.5% |
+
+- **Honest limits:** snap p90 rests on ~45-70 snaps per run, so 질풍가도 69 -> 61 and Returns 70 -> 96 ms are inside the seed noise; the 질풍가도 rise of p90 (35 -> 69 ms) and of the sliding share from 9 to 24 clips comes with the new snippets, not the penalty (weight 0 already shows it). Foot slide for Returns rose 0.11 -> 0.13 m/s with the penalty (varied phrases move more). Monotony drops to ~30% but not to 0: intro/outro/verse bars still take held poses by design, and the 8-count pool is small (54 non-level phrases). The strip still shows "허리 손×7 -> 오른팔 펀치" in the intro. Variety is counted on the base pose line (no mirror/canon variants) and says nothing about how good a pose sequence looks. Distinct phrases per song is bounded by bar count, not library size, so it cannot show library growth. Nothing here is a user study. The tutorial library arrives with the A7b rebuild: re-run the script after each rebuild.
+- **Screenshots (UI + silhouettes only, video hidden):** `docs/screenshots/g1-strip-intro.png`, `g1-strip-chorus.png` (bars 6-10 all varied), `g1-create-page.png`.
+- **Verified:** `npm test` 261/261 (259 + measureVariety + monotony tests), `npm run typecheck`, `npm run build` OK, `uv run pytest` 135 passed.
+
 ## 2026-12-13 · W11b · web-rebuild agent — W11 open items
 - **Scope:** the open/partial frictions of W11 (#8, #10, #23-#29). Same method as W11 (one developer, Chromium 1440 and 390 px; not a usability test). Screenshots `docs/screenshots/w11b-NN-*-{before,after}.png` (video and thumbnails hidden). "Before" files exist only where W11 had already captured the old state (create phone, practice phone, reference card); the others are described, not pictured.
 - **Status of the W11 list:**
