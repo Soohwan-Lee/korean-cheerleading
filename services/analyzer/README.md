@@ -11,10 +11,10 @@ Requires `ffmpeg`/`ffprobe` on `PATH` and [uv](https://docs.astral.sh/uv/). Pyth
 ```sh
 cd services/analyzer
 uv sync                      # installs rtmlib, onnxruntime, trackers, beat-this, torch ...
-uv run pytest -q             # 40 math/logic tests, no weights needed
+uv run pytest -q             # 126 tests (math/logic and pipeline units on synthetic data)
 ```
 
-Model weights (RTMO ~80 MB, beat-this `final0`) download on first use into the user cache.
+Model weights download on first use into the user cache: RTMO `m` (~89 MB; `l` ~176 MB) into `~/.cache/rtmlib/hub/checkpoints`, beat-this `final0` via the `beat-this` package. Their licenses are not stated by the packages (see the root README).
 
 ## Run / 실행
 
@@ -57,7 +57,7 @@ flowchart LR
   I --> A[2 audio<br/>beat-this final0<br/>robust BPM, 8-count grid, sections]
   I --> P[3 pose<br/>RTMO COCO-17<br/>onnxruntime CoreML/CPU<br/>dark-stage CLAHE]
   P --> T[4a ByteTrack<br/>tracklets]
-  T --> S[4b stitching<br/>Hungarian slots<br/>ids.json overrides]
+  T --> S[4b stitching<br/>Hungarian slots<br/>idConfidence<br/>ids.json overrides]
   S --> F[5 floor<br/>4-pt or auto-feet]
   S --> N[6 analyze<br/>stops, wave/canon, mirror,<br/>transition, LOO grades]
   A --> N

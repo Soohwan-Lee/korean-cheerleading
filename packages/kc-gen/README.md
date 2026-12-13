@@ -1,48 +1,31 @@
-# `packages/kc-gen` (Track B — Neuro-Symbolic Compositional Choreography Generation)
+# `packages/kc-gen`
 
-Music-driven 3-stage neuro-symbolic generator and club-constraint solver producing human-readable, teachable Korean cheerleading choreographies for arbitrary squad sizes $N$.
+Rule-based choreography generator for Korean university cheerleading routines. Deterministic per seed, no learned model, no network. Everything below is implemented and covered by `test/`; whether the output is good choreography has not been judged by users (see "Not implemented / not validated").
 
-The runnable prototype now provides both:
-1. One-bar `Bar` generation (`generateBar`, `regenerateBar`, `exportClubSheet`).
-2. Multi-bar cheerleading `Routine` generation (`src/routine.ts`):
-   - `generateRoutine(options)` — builds 1–16 bar routines from Korean university cheerleading set-phrases (`CHEER_SET_PHRASES`), cyclic footwork loops (`CHEER_LOWER_LOOPS`), presets (`elka-5-front`, `wave-showcase`, `standard-32`), Chorus motif locking (`M1`), and safe formation transition counts.
-   - `regenerateRoutineBar(routine, barIndex, options)` — orthogonal locks per bar (`upper`, `lower`, `pattern`, `formation`) with optional Chorus `motifSync`.
-   - `auditRoutine(routine)` — checks motif consistency, canon tail continuity, formation movement speed/collisions, front-back sightlines, stamina jump limits, and cross-bar transitions.
-   - `exportRoutineSheet(routine)` — exports multi-bar Korean Markdown 8-count club sheets including `[파도 이어짐]` tail annotations.
+Pipeline (see the root README for the diagram): song grid -> routine (poses, steps, formations per 8-count) -> phrase casting from a real-motion library -> realized real keypoints -> 8-count sheet / reference JSON.
 
-## Real-keypoint realization (W3, provisional)
+## What it does
 
-`realizeRoutine(model, library, {seed})` (`src/realize.ts`) turns a routine into motion made of real human keypoint snippets from a `kc-motion-lib-v1` library (`@kc/shared-domain` `parseMotionLib`): per member and count it picks a snippet of the wanted pose (or the left/right mirror of the mirror pose), lands its arrival frame on the beat, blends the previous pose in over 0.17 s with rigid limbs, and `sampleMember(t)` returns 17 joints in metres. Deterministic per seed. `scripts/build-provisional-motionlib.ts` builds a local, **provisional** library from `$KC_MEDIA_ROOT/library/*/analysis.json` until the analyzer's `kc-analyze motionlib` exists; its output is derived from club videos and must not be committed. Not implemented: multi-beat phrases, step-driven legs (legs come from the snippet), real-keypoint reference/sheet export.
+| Layer | Entry points (`src/`) | Behaviour |
+| --- | --- | --- |
+| One bar | `generateBar`, `regenerateBar`, `exportClubSheet`, `toEvaluationReference` (`generate.ts`, `club-sheet.ts`) | Eight counts of upper pose + step; beginner/advanced rules; per-track locks (`upper`, `lower`, `pattern`) |
+| Routine DSL | `generateRoutine`, `regenerateRoutineBar`, `auditRoutine`, `exportRoutineSheet`, `CHEER_SET_PHRASES`, `CHEER_LOWER_LOOPS`, presets (`routine.ts`) | 1-16 bar routines from set phrases (song routines up to 64 bars, `generateRoutineFromAudio`) and cyclic footwork, chorus motif locking, safe formation transitions, feasibility audit (motif consistency, canon tail, formation speed/collision, sightlines, jump limits) |
+| Song grid | `songBlocks`, `classifyBlocks`, `generateSongRoutine`, `songToAudioAnalysis` (`song.ts`) | Puts the routine's 8-counts on a measured `kc-analysis-v3` beat grid and a per-block energy curve; without a measured energy curve it uses section labels, or alternates quiet/loud blocks when there are none |
+| Motion library | `buildProvisionalLibrary` (`motionlib-build.ts`), `scripts/build-provisional-motionlib.ts` | Local fallback that mines holds and short snippets from analysed clips (honours `motion-curation.json`). The analyzer's `kc-analyze motionlib` is the primary builder (holds + 8/4-count phrases); the studio reads `motion-library.json` first, then `motion-library.provisional.json` |
+| Phrase-first casting | `planPhrases`, `alternativesForBar`, `applyPhraseLabels` (`phrase-plan.ts`) | Per 8-count of the song picks a real 8-count phrase (or two 4-count phrases, then holds when phrases run out) by rule scores: quality, agreement of other members, arm change vs section energy, repeat avoidance, weak-beat repair (`repairWeakBeats`: a weak beat holds its neighbour's pose); no back-to-back repeats; a repeated chorus repeats the earlier choice on purpose; ranked alternatives, mirror flip, pinned and blocked bars; writes the phrase's pose labels back into the routine |
+| Realization | `realizeRoutine`, `sampleMember`, `sampleRealization` (`realize.ts`) | Plays the cast snippets as 17 real COCO keypoints per member in metres, arrival frames on the song's own count times (irregular counts followed), approach blend 0.17 s, mirror pattern members dance the mirrored snippet |
+| Metrics | `measureRealization` (`phrase-metrics.ts`) | Phrase share, repeats, snap arrival error and foot slide measured on the realized output (internal consistency only) |
+| Export | `exportSongSheet`, `routineToReferenceAnalysis` (`reference.ts`) | Korean 8-count Markdown sheet for the whole song; a valid `kc-analysis-v3` with `null` judgements (optionally carrying the realized real keypoints) that `@kc/eval/reference` and the analyze page accept as a reference |
 
-Human review (W3c): a local `motion-curation.json` (`kc-motion-curation-v1`, see `docs/rebuild/CONTRACT.md`) lists approved / rejected / relabelled snippets and bulk exclusions made on `/create/library`. `buildProvisionalLibrary(clips, { curation })` and `realizeRoutine(model, library, { curation })` honour it: rejected snippets are never used, approved ones are preferred.
+Human review lives in the studio (`/create/library`): a local `motion-curation.json` (`kc-motion-curation-v1`, see `docs/rebuild/CONTRACT.md`) lists approved / rejected / relabelled snippets and rules; `realizeRoutine` and the library builders honour it. Library files and curation derive from club videos and are never committed.
 
-## Prototype API
+Numbers measured on the realized output (chorus coverage, snap error, foot slide) are in `docs/rebuild/LOG.md` (W4/W5).
 
-| Function | Behavior |
-| --- | --- |
-| `generateBar(options)` | Generates eight counts and uses a seeded pattern when the caller omits `pattern`. |
-| `regenerateBar(bar, options)` | Keeps tempo and members and changes as many unlocked counts as the constraints allow. Set `locks.upper` or `locks.lower` to `true` or to an array of one-based count numbers. Set `locks.pattern` to `true` to keep the pattern. |
-| `exportClubSheet(bar)` | Exports a Korean Markdown cue sheet with role-specific poses, steps and wait counts. |
-| `toEvaluationReference(bar)` | Returns a validated copy for `KC-Eval`. |
+## Not implemented / not validated
 
-Beginner is the default difficulty. Both levels prevent direct high-V to low-V transitions in either direction. Beginner also excludes jumps and direct switches between opposite diagonals. Advanced allows up to two nonconsecutive jumps in each phrase. Contradictory locks produce an error identifying the affected track.
+- No learned generator, no LLM/beam scoring, no collision-free formation path search (formations come from templates with transition checks) and no stamina budget beyond the audit's jump limits.
+- Legs come from the cast snippet; there is no step-driven leg synthesis.
+- Output quality was checked with metrics and by looking, not by dancers or choreographers. The library is small, so a song reuses few distinct phrases.
+- Phrase labels come from automatic arm-angle classification and may be wrong.
 
-## Planned 3-Stage Pipeline
-
-1. **Stage 0 · Video-Bootstrapped Primitive Library (Offline Calibration):**
-   - Uses 3D pose clips extracted from ~20 reference videos (`services/cv-extractor`) to populate lower-body loops, canonical upper-body poses, authentic ease-out snap curves, and an empirical pose-transition motion graph — requiring zero mocap studio hardware.
-2. **Stage 1 · Music-Structure Macro Planner (`macro-planner`):**
-   - Consumes `AudioAnalysisResult` (BPM, 8-count bars, functional sections, RMS/onset curves, self-similarity matrix) to plan section energy, formation templates, symmetry operators, and **locked Chorus motif IDs** for long-horizon coherence.
-3. **Stage 2 · Factorized Micro-Sequencer & Club Constraint Solver (`micro-sequencer`):**
-   - Generates decoupled `LowerLoop`, `UpperPhrase` (transition-constrained graph search + LLM/beam scoring), and collision-free `FormationPath` (Hungarian assignment + min clearance $\ge 0.8\text{m}$).
-   - Enforces anatomical joint-velocity limits, **stamina budgets**, **freshman vs. varsity difficulty scaling**, and **audience sightline rules** (front low / back high).
-   - Supports **orthogonal track-locking** (keep lower loop & formation locked; regenerate upper phrase only) and exports teachable **8-count club sheets** plus direct reference handoff to `packages/kc-eval`.
-
-## Planned Structure
-
-```text
-packages/kc-gen/
-├── README.md
-├── src/              # Macro planner, graph sequencer, constraint solver, sheet exporter
-└── test/             # Generation, club sheet and evaluation handoff tests
-```
+Run tests from the repository root: `npm test` (or `node --experimental-strip-types --test packages/kc-gen/test/*.test.ts`).

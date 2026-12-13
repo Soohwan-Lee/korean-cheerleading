@@ -1,26 +1,19 @@
 # `packages/kc-eval`
 
-Track A evaluates one eight-count phrase from a member-major grid of observations. Each cell accepts a canonical upper-pose token and a signed timing offset in milliseconds relative to that member's beat. Rows may contain fewer than eight cells. Use `null` for missing interior cells or an entirely unobserved member.
+Two independent parts. The reference comparison is what the studio uses; the label-level evaluators are older, synthetic-tested code.
 
-`evaluateObservations(grid, { reference, pattern, timingToleranceMs })` supports two sources of pose targets.
+## `@kc/eval/reference` — compare an analysed clip with a reference choreography (used by `/analyze`)
 
-- **Reference** expands a shared-domain `Bar` and compares each observation with the corresponding member's cue. The rows follow `reference.members` order and the reference supplies the pattern.
-- **Consensus** uses the declared Unison, Mirror-LR or Canon pattern. It aligns the observations to the source count, normalizes mirrored roles, and requires at least two observations that agree and a strict majority. The resulting score describes agreement with the observed group. Canon counts before a member enters have no target.
+`compareToReference(clip, ref, options)` (`src/reference/`) takes two `kc-analysis-v3` objects (the reference can be another analysed clip or a generated routine exported by `@kc/gen`) and returns:
 
-Timing compares the supplied offset with zero. Negative offsets are early and positive offsets are late. The default tolerance is ±100 ms, inclusive. Each cell reports pose and timing evidence independently, and the summary counts the assessed cells for each measure. Korean feedback points to the member and performed count. Reference mismatches and timing deviations produce practice cues. Consensus mismatches show vote counts and prompt the member to confirm their intended role and pose with the leader.
+- **Alignment** (`alignByCounts`): clip count k <-> reference count k + delta on the integer count grid. `auto` picks the shift where most 8-count blocks have at least 6 of 8 settled poses within 25 degrees and reports the block hits against chance; a manual +/- counts shift is supported (`withManual`). If the alignment is not clearly above chance the result says so instead of comparing.
+- **Per half-beat window grading** of each member's arm and leg segment angles (image plane, optional left/right `mirror`) against the reference: consensus of the reference members when they dance in unison, otherwise the member in the same slot (`target`, `partner`). Legs may deviate by the reference group's own spread (`allowance: 'legs' | 'all' | 'none'`, default `'legs'`; see LOG W8b), arms stay strict. Signed elevation errors, stop-point timing (a TS port of the analyzer's stop detection), count shift ("N counts early/late") and a per-8-count summary (`BarDiff`).
+- `flagAgreement(group, cmp)`: how often the reference comparison flags the same windows as the group (leave-one-out) judgement.
 
-`src/routine.ts` adds multi-bar Beyond-SyncUp evaluation (`evaluateRoutine` and `compareRoutineReports`):
-- Evaluates `unison`, `mirror`, `alternating`, `level`, and cross-bar `canon` tail continuity in both `reference` and `consensus` modes.
-- **Wave 3-Factor Decomposition (`waveAnalysis`):** separates entry order inversions, inter-member interval spread, and global music offset.
-- **Formation Evaluation:** separates path speed/collision risks from arrival spatial error and arrival timing.
-- **Uncertainty Abstention & Leader Override:** abstains (never falsely penalizes) on `occluded`, `idSwitchRisk`, or low `confidence < minConfidence`, and lets leaders mark intentional variations to prevent false alarms.
-- **Retry Diff (`compareRoutineReports`):** tracks resolved, persisting, and newly introduced issues across rehearsal attempts.
+It runs in the browser on already-computed data and does not modify `analysis.json`. Known limits and measured behaviour: `docs/rebuild/LOG.md` (W8, W8b): no same-choreography reference clip exists in the corpus, so agreement with a true same-choreography reference is not measured; legs are the least reliable column; a single or unison generated reference has no spread, so legs are graded strictly.
 
-Run the synthetic tests from the repository root with `node --experimental-strip-types --test packages/kc-eval/test/evaluate.test.ts`.
+## Label-level evaluators (`src/index.ts`, `src/routine.ts`)
 
-## Planned video evaluation
+`evaluateObservations(grid, { reference | pattern, timingToleranceMs })` scores one eight-count grid of canonical pose labels and timing offsets against a `Bar` reference or against group consensus (unison / mirror / canon). `evaluateRoutine` and `compareRoutineReports` extend this to multi-bar `Routine`s (patterns, wave entry-order / interval / global-offset decomposition, formation path and arrival checks, abstention on occluded / id-risk / low-confidence cells, leader overrides, retry diffs). Tested on synthetic inputs only (`test/evaluate.test.ts`, `test/routine.test.ts`); the web app does not call them. Measurement from real video is done by `services/analyzer`, which writes the judgements into `kc-analysis-v3`.
 
-- Extract pose tracks and align snap timing with audio beat estimates.
-- Measure hold angles and transition speed from joint trajectories.
-- Assess formation spacing, line straightness, and transition clearance on a calibrated ground plane.
-- Combine verified measurements across bars into coaching drills.
+Run tests from the repository root: `npm test` (reference tests: `packages/kc-eval/test/reference-compare.test.ts`).
