@@ -1,3 +1,4 @@
+import type { Routine } from "../../shared-domain/src/index.ts";
 import { sampleMember, type Realization } from "./realize.ts";
 
 /**
@@ -181,5 +182,61 @@ export function measureRealization(r: Realization, options: { members?: number[]
     motifReuse: s?.motifReuse ?? 0,
     snap: measureSnapError(r, members, { hz: options.snapHz, bars: options.bars }),
     footSlide: measureFootSlide(r, members, { hz: options.slideHz, bars: options.bars }),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Variety of the 8-count sheet (what the dancers are told to show, per 8-count)
+// ---------------------------------------------------------------------------------------------
+
+export interface VarietyMetrics {
+  bars: number;
+  /** mean number of distinct arm poses within one 8-count (1 = one pose held all eight counts, 8 = a new pose every count) */
+  meanDistinctPoses: number;
+  /** 8-counts in which one pose is shown on at least `monotonousBeats` of the 8 counts */
+  monotonousBars: number;
+  monotonousShare: number;
+  /** distinct 8-count pose sequences in the song */
+  distinctSequences: number;
+  /** an 8-count whose pose sequence equals the previous 8-count's */
+  adjacentSameSequence: number;
+}
+
+/** Default threshold of "monotonous": one pose on 6 or more of the 8 counts (e.g. "T 자세×7 -> 기본 자세"). */
+export const MONOTONOUS_BEATS = 6;
+
+/**
+ * Variety measured on the routine AS SHOWN (the plan's phrase labels already written into `upper`, see
+ * `applyPhraseLabels`), i.e. what the 8-count sheet prints. Role variants (mirror / canon) are not looked at: this is the base pose line.
+ * `bars` restricts to those 8-counts (e.g. the chorus).
+ */
+export function measureVariety(routine: Routine, options: { bars?: readonly number[]; monotonousBeats?: number } = {}): VarietyMetrics {
+  const limit = options.monotonousBeats ?? MONOTONOUS_BEATS;
+  const picked = options.bars ?? routine.bars.map((_, i) => i);
+  let distinctSum = 0;
+  let monotonous = 0;
+  let adjacent = 0;
+  const sequences = new Set<string>();
+  let prev: string | null = null;
+  for (const b of picked) {
+    const upper = routine.bars[b]?.upper ?? [];
+    if (upper.length === 0) continue;
+    const counts = new Map<string, number>();
+    for (const pose of upper) counts.set(pose, (counts.get(pose) ?? 0) + 1);
+    distinctSum += counts.size;
+    if (Math.max(...counts.values()) >= limit) monotonous++;
+    const seq = upper.join(">");
+    sequences.add(seq);
+    if (prev !== null && seq === prev) adjacent++;
+    prev = seq;
+  }
+  const bars = picked.filter((b) => (routine.bars[b]?.upper.length ?? 0) > 0).length;
+  return {
+    bars,
+    meanDistinctPoses: bars ? distinctSum / bars : 0,
+    monotonousBars: monotonous,
+    monotonousShare: bars ? monotonous / bars : 0,
+    distinctSequences: sequences.size,
+    adjacentSameSequence: adjacent,
   };
 }

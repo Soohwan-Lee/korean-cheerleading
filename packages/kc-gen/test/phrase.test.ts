@@ -8,6 +8,7 @@ import {
   type MotionFrame,
   type MotionLibrary,
   type MotionMove,
+  type Routine,
   type RoutinePose,
 } from "../../shared-domain/src/index.ts";
 import {
@@ -22,6 +23,7 @@ import {
   generateSongRoutine,
   measureFootSlide,
   measureRealization,
+  measureVariety,
   phraseLibOf,
   planPhrases,
   realizeRoutine,
@@ -392,4 +394,34 @@ test("the reference export can carry the realized real keypoints (still a valid 
   // the real frames are not the synthetic rig: the arm pose of a recorded person differs in the elbows
   assert.notDeepEqual(doc.frames[20].people[1].kp.map((p) => p[0]), synthetic.frames[20].people[1].kp.map((p) => p[0]));
   assert.ok(parsed.frames.length > synthetic.frames.length * 0.9, "sampled at 15 fps");
+});
+
+test("measureVariety: distinct poses per 8-count, monotonous 8-counts (>= 6 of 8 on one pose), repeats, chorus-only", () => {
+  const bar = (upper: RoutinePose[]) => ({ section: "chorus" as const, motifId: null, pattern: "unison" as const, formation: "line" as never, transitionCounts: 0, upper, lower: [] });
+  const T: RoutinePose = "t";
+  const H: RoutinePose = "high-v";
+  const L: RoutinePose = "low-v";
+  const routine = {
+    title: "t",
+    bpm: 150,
+    members: ["a"],
+    bars: [
+      bar([T, T, T, T, T, T, T, H]), // 2 distinct, monotonous (7 x T)
+      bar([T, H, L, T, H, L, T, H]), // 3 distinct, not monotonous
+      bar([T, H, L, T, H, L, T, H]), // same sequence as the previous bar
+      bar([T, T, T, T, T, T, H, H]), // 2 distinct, monotonous (6 x T)
+      bar([T, T, T, T, T, H, H, H]), // 2 distinct, 5 x T is not monotonous
+    ],
+  } as unknown as Routine;
+  const all = measureVariety(routine);
+  assert.equal(all.bars, 5);
+  assert.ok(Math.abs(all.meanDistinctPoses - (2 + 3 + 3 + 2 + 2) / 5) < 1e-9);
+  assert.equal(all.monotonousBars, 2);
+  assert.equal(all.adjacentSameSequence, 1);
+  assert.equal(all.distinctSequences, 4);
+  const part = measureVariety(routine, { bars: [1, 2] });
+  assert.equal(part.bars, 2);
+  assert.equal(part.monotonousBars, 0);
+  assert.equal(part.distinctSequences, 1);
+  assert.equal(measureVariety(routine, { monotonousBeats: 5 }).monotonousBars, 3);
 });
