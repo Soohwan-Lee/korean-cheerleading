@@ -39,8 +39,8 @@ export function TeamCard({ hud, coach }: { hud: Hud; coach: boolean }) {
       </div>
       <div className="relative mt-2 flex items-end gap-4">
         <div className={`font-black leading-[0.9] tracking-tighter ${coach ? 'text-[84px]' : 'text-[64px]'}`} style={{ color }}>
-          {shown === null ? '–' : shown.toFixed(1)}
-          <span className={`ml-1 font-extrabold opacity-60 ${coach ? 'text-[32px]' : 'text-[24px]'}`}>%</span>
+          {shown === null ? <span className={`font-bold tracking-tight text-faint ${coach ? 'text-[30px]' : 'text-[24px]'}`}>아직 없음</span> : shown.toFixed(1)}
+          {shown !== null && <span className={`ml-1 font-extrabold opacity-60 ${coach ? 'text-[32px]' : 'text-[24px]'}`}>%</span>}
         </div>
         <div className="mb-1.5 flex flex-col items-start gap-1.5">
           <div className="text-[10.5px] font-semibold tracking-wide text-faint">이번 박 판정</div>

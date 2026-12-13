@@ -5,6 +5,10 @@ import type { LimbKey, MotionFrame } from '@kc/shared-domain';
 import { LIMB_JOINTS } from '@/lib/analysis/figure';
 import { paletteFor, silhouetteShapes } from '@/lib/create/silhouette';
 
+/** canvas width / height: a standing figure with arms out needs ~3.6 torso units across and ~4.6 up */
+export const FIGURE_ASPECT = 0.85;
+const ASPECT = FIGURE_ASPECT;
+
 /**
  * One silhouette (from keypoints only, never video pixels) with the limbs under discussion marked.
  * Torso units, hip-mid at the origin, y up; the canvas is sized so raised arms and both feet fit.
@@ -30,12 +34,13 @@ export const PracticeFigure = memo(function PracticeFigure({
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(size * dpr);
+    const W = Math.round(size * ASPECT);
+    canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(size * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, size, size);
+    ctx.clearRect(0, 0, W, size);
     const px = size / 4.9;
-    const ox = size / 2;
+    const ox = W / 2;
     const oy = size * 0.5;
     const X = (x: number) => ox + x * px;
     const Y = (y: number) => oy - y * px;
@@ -73,5 +78,5 @@ export const PracticeFigure = memo(function PracticeFigure({
       }
     }
   }, [frame, color, highlight, mark, size]);
-  return <canvas ref={ref} width={size} height={size} style={{ width: '100%', maxWidth: size, aspectRatio: '1' }} role="img" aria-label={label} />;
+  return <canvas ref={ref} width={Math.round(size * ASPECT)} height={size} style={{ width: '100%', maxWidth: size * ASPECT, aspectRatio: `${ASPECT}` }} role="img" aria-label={label} />;
 });

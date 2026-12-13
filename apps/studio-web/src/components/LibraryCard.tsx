@@ -2,6 +2,7 @@ import Link from 'next/link';
 import type { LibraryEntry } from '@/lib/server/media';
 import { formatTime } from '@/lib/analysis/format';
 import { scoreColor } from '@/lib/overlay/grades';
+import { cardSubtitle } from '@/lib/library-subtitle';
 import { DemoPoster } from './DemoPoster';
 
 export function LibraryCard({ entry }: { entry: LibraryEntry }) {
@@ -22,7 +23,7 @@ export function LibraryCard({ entry }: { entry: LibraryEntry }) {
         <div className="min-w-0">
           <div className="truncate text-[15px] font-bold tracking-tight">{entry.song ?? entry.title}</div>
           <div className="mt-1 truncate text-[12.5px] text-muted">
-            {[entry.school, entry.members !== null ? `${entry.members}명` : null].filter(Boolean).join(' · ') || (entry.song ? entry.title : '')}
+            {cardSubtitle(entry)}
           </div>
         </div>
         <div className="shrink-0 text-right">

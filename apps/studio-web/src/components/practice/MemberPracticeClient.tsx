@@ -11,7 +11,7 @@ import { buildModel, type AnalysisModel } from '@/lib/analysis/model';
 import { buildPracticeCard, practiceText, type PracticeBasis, type PracticeCard, type PracticeIssue } from '@/lib/analysis/practice';
 import { roleExemptMembers } from '@/lib/analysis/role-exempt';
 import { scoreColor } from '@/lib/overlay/grades';
-import { PracticeFigure } from './PracticeFigure';
+import { FIGURE_ASPECT, PracticeFigure } from './PracticeFigure';
 import { SegmentLoop } from './SegmentLoop';
 
 interface RefState {
@@ -186,7 +186,7 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
   };
   const total = card.scores.total;
   return (
-    <div className="mx-auto max-w-[1120px] px-5 py-6 print:max-w-none print:px-0 print:py-0" data-testid="practice-card" data-member={memberId} data-basis={basis}>
+    <div className="mx-auto max-w-[1120px] px-3 py-4 sm:px-5 sm:py-6 print:max-w-none print:px-0 print:py-0" data-testid="practice-card" data-member={memberId} data-basis={basis}>
       <div className="mb-4 flex flex-wrap items-center gap-2 print:hidden">
         <Link href={`/analyze/${encodeURIComponent(clipId)}?open=${encodeURIComponent(memberId)}`} className="btn !h-11 !px-3 !text-[13px] sm:!h-8 sm:!text-[12.5px]">← 분석 화면</Link>
         {ref_ && (
@@ -334,7 +334,7 @@ function IssueBlock({
   const tone = issue.kind === 'arm' ? 'text-accent' : issue.kind === 'leg' ? 'text-good' : 'text-great';
   const kindLabel = issue.kind === 'arm' ? '팔' : issue.kind === 'leg' ? '다리' : '박자';
   return (
-    <section className="panel overflow-hidden p-5 print:break-inside-avoid print:border-line2" data-testid="issue" data-rank={issue.rank} data-kind={issue.kind} data-where={issue.where}>
+    <section className="panel overflow-hidden p-4 sm:p-5 print:break-inside-avoid print:border-line2" data-testid="issue" data-rank={issue.rank} data-kind={issue.kind} data-where={issue.where}>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <div>
           <div className="flex items-center gap-2">
@@ -352,7 +352,7 @@ function IssueBlock({
         </div>
         <div className="min-w-0 space-y-3">
           {hasVideo && <SegmentLoop src={`/api/library/${encodeURIComponent(clipId)}/video`} analysis={analysis} frameTimes={baseModel.frameTimes} ids={ids} memberId={memberId} name={name} color={color} t0={Math.max(0, issue.loop.t0 - 0.15)} t1={issue.loop.t1} />}
-          <div className="rounded-xl bg-[#10121a] p-3 print:bg-[#e9ebf2]" data-testid="figures">
+          <div className="rounded-xl bg-[#10121a] p-2 sm:p-3 print:bg-[#e9ebf2]" data-testid="figures">
             <div className="mb-1 flex items-center justify-between text-[11.5px] font-semibold text-muted">
               <span>{isTiming ? '멈추는 순간 앞뒤로 보기' : '문제가 가장 컸던 순간'}</span>
               <span className="font-normal text-faint">{issue.figure.t.toFixed(1)}초 근처</span>
@@ -389,7 +389,7 @@ function Fig({ source, color, highlight, mark, caption, size }: { source: Figure
       {source ? (
         <PracticeFigure frame={source.frame} color={color} highlight={highlight} mark={mark} size={size} label={caption} />
       ) : (
-        <div className="grid place-items-center rounded-lg border border-dashed border-line2 px-2 text-center text-[11.5px] leading-snug text-faint" style={{ width: '100%', maxWidth: size, aspectRatio: '1' }}>
+        <div className="grid place-items-center rounded-lg border border-dashed border-line2 px-2 text-center text-[11.5px] leading-snug text-faint" style={{ width: '100%', maxWidth: size * FIGURE_ASPECT, aspectRatio: `${FIGURE_ASPECT}` }}>
           이 순간은 몸이 가려져서<br />그릴 수 없어요
         </div>
       )}
