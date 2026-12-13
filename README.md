@@ -170,7 +170,6 @@ packages/shared-domain/ TS 타입·파서 (kc-analysis-v3, ids, motion-lib, cura
 packages/kc-eval/     pose-label 평가, routine 평가, reference/ 기준 비교
 packages/kc-gen/      루틴 생성, 구절 배정·실현, 8카운트표, 기준 안무 내보내기
 services/analyzer/    Python 3.12 + uv: RTMO · ByteTrack · 식별 · 바닥 · Beat This! · 판정 · 모션 라이브러리 (kc-analyze)
-services/cv-extractor/, services/audio-analyzer/   v2 시절 프로토타입 (분석기로 대체됨, 참고용)
 docs/rebuild/         CONTRACT, PLAN, BACKLOG, LOG, 코퍼스 목록, 스택 조사
 docs/screenshots/     v3 화면 (합성 데모 / 실루엣 / 영상 숨김 캡처만)
 ```
@@ -191,8 +190,6 @@ docs/screenshots/     v3 화면 (합성 데모 / 실루엣 / 영상 숨김 캡�
 | `onnxruntime` 1.32.0, `torch` 2.15.0, `numpy` 2.5.5 | 추론·수치 | MIT / 복합(Apache-2.0·BSD 등) / BSD-3-Clause 등 |
 | Next.js 16.5.1, React 19.3.1, Tailwind 4.3.5 | 웹 | MIT |
 | Pretendard 1.3.9 | 글꼴 | OFL-1.1 |
-| (legacy) `services/cv-extractor`: `ultralytics` 8.4.123 | v2 프로토타입의 YOLO-Pose | **AGPL-3.0** — v3 분석기는 쓰지 않습니다. 이 서비스를 배포·결합할 때는 AGPL 조건을 따라야 합니다 |
-| (legacy) `mediapipe` 0.10.32 | v2 프로토타입 | Apache-2.0 |
 
 ---
 
@@ -222,4 +219,4 @@ cd services/analyzer && uv run kc-analyze video clip.mp4 --clip-id my-clip --tit
 
 **Limits.** No human-judge validation; 15 fps analysis (67 ms per frame, per-stop timing noisy); identity stitching has no ground-truth labels and can swap or adopt non-members; image-plane angles depend on camera view; formation distances are metric only after a 4-point floor calibration; no clip in the library shares a choreography with another, so reference comparison has no true same-choreography agreement number yet; generation is rule-based, the library is small, and phrase labels are automatic; no user study exists, so UIST/CHI-level claims are a goal, not a result.
 
-**Licenses.** Repository code: MIT. Dependencies (from installed package metadata): rtmlib Apache-2.0, beat-this MIT, trackers Apache-2.0, supervision MIT, onnxruntime MIT, Next.js / React / Tailwind MIT, Pretendard OFL-1.1. **Not stated in the packages and to be checked before commercial use:** the license of the RTMO weights (OpenMMLab mmpose release trained on body7) and of the Beat This! `final0` checkpoint. The legacy `services/cv-extractor` depends on `ultralytics` (**AGPL-3.0**); the v3 analyzer does not.
+**Licenses.** Repository code: MIT. Dependencies (from installed package metadata): rtmlib Apache-2.0, beat-this MIT, trackers Apache-2.0, supervision MIT, onnxruntime MIT, Next.js / React / Tailwind MIT, Pretendard OFL-1.1. **Not stated in the packages and to be checked before commercial use:** the license of the RTMO weights (OpenMMLab mmpose release trained on body7) and of the Beat This! `final0` checkpoint.

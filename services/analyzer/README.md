@@ -4,8 +4,6 @@
 
 **EN** — Offline pipeline that turns one cheerleading video into a `kc-analysis-v3` JSON (persistent member IDs, half-beat judgements, events, summary) consumed by `apps/studio-web`. Media, weights and outputs stay outside git (`$KC_MEDIA_ROOT`, default `~/Desktop/KC-local`).
 
-> Legacy `services/audio-analyzer` and `services/cv-extractor` are superseded by this service.
-
 ## Install / 설치
 
 Requires `ffmpeg`/`ffprobe` on `PATH` and [uv](https://docs.astral.sh/uv/). Python 3.12 only.
