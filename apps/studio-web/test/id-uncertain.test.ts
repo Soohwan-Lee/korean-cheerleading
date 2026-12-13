@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { emptyIds, makeDemoAnalysis, type IdUncertainSpan } from '@kc/shared-domain';
-import { activeIdSpans, idReasonText, idSpanMembers, idSpanRows, isIdUncertain } from '../src/lib/analysis/id-uncertain.ts';
+import { activeIdSpans, groupIdSpansByMember, idReasonText, idSpanMembers, idSpanPriority, idSpanRows, isIdUncertain, prioritizeIdSpans } from '../src/lib/analysis/id-uncertain.ts';
 import { buildModel } from '../src/lib/analysis/model.ts';
 import { buildScene } from '../src/lib/analysis/scene.ts';
 import { interpolatePeople } from '../src/lib/overlay/interpolate.ts';
@@ -124,4 +124,35 @@ test('a second split of an already re-labelled id now chains (m2 -> m6 at 10, m6
   let ids = withSplit(emptyIds(), 'm2', 10, 'm6');
   ids = withSplit(ids, 'm6', 30, 'm7');
   assert.deepEqual([5, 20, 35].map((t) => resolveId('m2', t, ids).id), ['m2', 'm6', 'm7']);
+});
+
+test('top spans: (1 - minConfidence) x duration decides, decided spans give up their slot, groups follow the best span', () => {
+  const analysis = makeDemoAnalysis();
+  const [a, b, c] = analysis.members;
+  const rows = idSpanRows(
+    [
+      span(a.id, 1, 1.5, 'crossing', 0.4), // 0.3
+      span(a.id, 5, 7, 'long-gap', 0.1), // 1.8  (long and unsure)
+      span(b.id, 2, 2.2, 'ambiguous-stitch', 0.05), // 0.19
+      span(b.id, 9, 11, 'crossing', 0.3), // 1.4
+      span(c.id, 3, 3.4, 'crossing', 0.45), // 0.22
+      span(c.id, 12, 12.3, 'crossing', 0.2), // 0.24
+      span(c.id, 14, 14.5, 'crossing', 0.35), // 0.325
+    ],
+    analysis.members,
+    emptyIds(),
+  );
+  assert.ok(idSpanPriority(rows.find((r) => r.t0 === 5)!) > idSpanPriority(rows.find((r) => r.t0 === 9)!));
+  const { top, rest } = prioritizeIdSpans(rows, 3);
+  assert.deepEqual(top.map((r) => r.t0), [5, 9, 14], 'three most important, in time order');
+  assert.equal(top.length + rest.length, rows.length);
+  assert.deepEqual(rest.map((r) => r.t0), [1, 2, 3, 12]);
+  // a decided span stops competing for a slot
+  const decided = new Set([rows.find((r) => r.t0 === 5)!.key]);
+  assert.ok(!prioritizeIdSpans(rows, 3, decided).top.some((r) => r.t0 === 5));
+  assert.ok(prioritizeIdSpans(rows, 3, decided).rest.some((r) => r.t0 === 5), 'but it is still listed under "more"');
+  // groups: member with the single most important span first, rows by time inside
+  const groups = groupIdSpansByMember(top);
+  assert.deepEqual(groups.map((g) => g.memberId), [a.id, b.id, c.id]);
+  assert.deepEqual(groups[0].rows.map((r) => r.t0), [5]);
 });

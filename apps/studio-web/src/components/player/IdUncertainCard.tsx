@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { IdsV1 } from '@kc/shared-domain';
 import { excludedSpans, isSpanExcluded } from '@/lib/analysis/id-exclude';
-import { activeIdSpans, ID_UNGRADED_TEXT, idSpanMembers, idSpanRows, type IdSpanRow } from '@/lib/analysis/id-uncertain';
+import { ID_SPAN_TOP, activeIdSpans, groupIdSpansByMember, ID_UNGRADED_TEXT, idSpanMembers, idSpanRows, prioritizeIdSpans, type IdSpanRow } from '@/lib/analysis/id-uncertain';
 import { memberName } from '@/lib/analysis/ids';
 import type { AnalysisModel } from '@/lib/analysis/model';
 
@@ -29,7 +29,8 @@ export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onR
   const spans = model.analysis.events.idUncertain;
   const rows = useMemo(() => idSpanRows(spans, model.members, ids), [spans, model.members, ids]);
   const [help, setHelp] = useState(false);
-  const listRef = useRef<HTMLUListElement>(null);
+  const [showAll, setShowAll] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
   const active = useMemo(() => new Set(activeIdSpans(rows, time).map((r) => r.key)), [rows, time]);
   // the row to keep in view: the one playing now, else the next one coming up (else the last)
   const anchor = useMemo(() => {
@@ -53,6 +54,10 @@ export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onR
     return m ? memberName(m, ids) : id;
   };
   const members = idSpanMembers(rows);
+  const decided = new Set(rows.filter((r) => isSpanExcluded(ids, r.memberId, r.t0, r.t1)).map((r) => r.key));
+  const { top, rest } = prioritizeIdSpans(rows, ID_SPAN_TOP, decided);
+  const shownRows = showAll ? rows : top;
+  const groups = groupIdSpansByMember(shownRows);
 
   return (
     <section className="panel border-l-2 border-l-[#F5C84B] p-3.5" data-testid="id-uncertain">
@@ -81,44 +86,61 @@ export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onR
         </p>
       )}
       {rows.length > 0 && (
-        <ul ref={listRef} className="relative mt-2.5 max-h-[236px] space-y-1.5 overflow-y-auto pr-1" data-testid="id-uncertain-list">
-          {rows.map((r) => {
-            const done = isSpanExcluded(ids, r.memberId, r.t0, r.t1);
-            return (
-              <li key={r.key} data-key={r.key} className={`panel-raised flex items-stretch transition-colors ${active.has(r.key) ? '!border-[#F5C84B]' : ''}`}>
-                <button
-                  type="button"
-                  onClick={() => onSeek(Math.max(0, r.t0 - 0.3))}
-                  className="flex min-w-0 flex-1 items-start gap-2.5 rounded-l-[inherit] px-3 py-2 text-left text-[12.5px] hover:bg-hover"
-                  data-testid="id-uncertain-row"
-                  data-member={r.memberId}
-                  data-t0={r.t0}
-                  data-reason={r.reason}
-                >
-                  <span className="mt-1 size-2 shrink-0 rounded-full" style={{ background: r.color ?? '#8A90A2' }} />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-baseline gap-x-2">
-                      <span className="font-semibold">{r.name}</span>
-                      <span className="tabular-nums text-muted">{span(r.t0, r.t1)}</span>
-                      <span className="text-[11.5px] font-semibold text-[#F5C84B]">{r.reasonLabel}</span>
-                    </span>
-                    <span className="block text-faint">{r.reasonText}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || done}
-                  onClick={() => onExclude(r)}
-                  title={`이 구간에서 ${r.name}(으)로 잡힌 사람은 ${r.name}이(가) 아니에요. 그 구간의 이 사람을 분석에서 빼요`}
-                  className="w-[84px] shrink-0 whitespace-nowrap border-l border-line px-2 text-[11.5px] font-semibold text-muted transition-colors hover:bg-hover hover:text-ink disabled:opacity-45"
-                  data-testid="id-exclude"
-                >
-                  {done ? '제외함' : '이 사람 아님'}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="mt-2.5">
+          {!showAll && <div className="mb-1.5 text-[11.5px] font-semibold text-faint">가장 헷갈리는 {top.length}곳부터 보여드려요</div>}
+          <div ref={listRef} className={`relative space-y-2.5 ${showAll ? 'max-h-[320px] overflow-y-auto pr-1' : ''}`} data-testid="id-uncertain-list">
+            {groups.map((g) => (
+              <div key={g.memberId} data-group={g.memberId}>
+                <div className="mb-1 flex items-center gap-1.5 text-[12px] font-bold">
+                  <span className="size-2 rounded-full" style={{ background: g.color ?? '#8A90A2' }} />
+                  {g.name}
+                  <span className="font-medium text-faint">{g.rows.length}곳</span>
+                </div>
+                <ul className="space-y-1.5">
+                  {g.rows.map((r) => {
+                    const done = isSpanExcluded(ids, r.memberId, r.t0, r.t1);
+                    return (
+                      <li key={r.key} data-key={r.key} className={`panel-raised flex items-stretch transition-colors ${active.has(r.key) ? '!border-[#F5C84B]' : ''}`}>
+                        <button
+                          type="button"
+                          onClick={() => onSeek(Math.max(0, r.t0 - 0.3))}
+                          className="flex min-w-0 flex-1 items-start gap-2.5 rounded-l-[inherit] px-3 py-2 text-left text-[12.5px] hover:bg-hover"
+                          data-testid="id-uncertain-row"
+                          data-member={r.memberId}
+                          data-t0={r.t0}
+                          data-reason={r.reason}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-baseline gap-x-2">
+                              <span className="tabular-nums font-semibold">{span(r.t0, r.t1)}</span>
+                              <span className="text-[11.5px] font-semibold text-[#F5C84B]">{r.reasonLabel}</span>
+                            </span>
+                            <span className="block text-faint">{r.reasonText}</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy || done}
+                          onClick={() => onExclude(r)}
+                          title={`이 구간에서 ${r.name}(으)로 잡힌 사람은 ${r.name}이(가) 아니에요. 그 구간의 이 사람을 분석에서 빼요`}
+                          className="w-[84px] shrink-0 whitespace-nowrap border-l border-line px-2 text-[11.5px] font-semibold text-muted transition-colors hover:bg-hover hover:text-ink disabled:opacity-45"
+                          data-testid="id-exclude"
+                        >
+                          {done ? '제외함' : '이 사람 아님'}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+          {rest.length > 0 && (
+            <button type="button" className="mt-2 text-[12px] font-semibold text-accent hover:underline" onClick={() => setShowAll((v) => !v)} data-testid="id-uncertain-more" aria-expanded={showAll}>
+              {showAll ? '중요한 곳만 보기' : `나머지 ${rest.length}곳 더 보기`}
+            </button>
+          )}
+        </div>
       )}
       {parked.length > 0 && (
         <div className="mt-3 border-t border-line pt-2.5" data-testid="id-excluded">

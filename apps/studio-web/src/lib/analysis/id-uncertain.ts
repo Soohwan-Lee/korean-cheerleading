@@ -73,3 +73,47 @@ export function idSpanMembers(rows: readonly IdSpanRow[]): number {
 export function activeIdSpans(rows: readonly IdSpanRow[], t: number): IdSpanRow[] {
   return rows.filter((r) => t >= r.t0 && t <= r.t1);
 }
+
+/** Spans shown first on the card. */
+export const ID_SPAN_TOP = 5;
+
+/** How much a doubt matters: lower identity confidence and a longer span both raise it. */
+export function idSpanPriority(r: Pick<IdSpanRow, 't0' | 't1' | 'minConfidence'>): number {
+  return Math.max(0, 1 - r.minConfidence) * Math.max(0.1, r.t1 - r.t0);
+}
+
+/**
+ * The `limit` most important spans (priority = (1 - minConfidence) x duration, ties by time) and the rest, both in time order.
+ * Spans already decided (`decided` keys) never take a top slot, so the card keeps showing what is still open.
+ */
+export function prioritizeIdSpans(rows: readonly IdSpanRow[], limit = ID_SPAN_TOP, decided: ReadonlySet<string> = new Set()): { top: IdSpanRow[]; rest: IdSpanRow[] } {
+  const open = rows.filter((r) => !decided.has(r.key));
+  const ranked = [...open].sort((a, b) => idSpanPriority(b) - idSpanPriority(a) || a.t0 - b.t0);
+  const topKeys = new Set(ranked.slice(0, limit).map((r) => r.key));
+  const byTime = (a: IdSpanRow, b: IdSpanRow) => a.t0 - b.t0 || a.memberId.localeCompare(b.memberId);
+  return {
+    top: rows.filter((r) => topKeys.has(r.key)).sort(byTime),
+    rest: rows.filter((r) => !topKeys.has(r.key)).sort(byTime),
+  };
+}
+
+export interface IdSpanGroup {
+  memberId: string;
+  name: string;
+  color: string | null;
+  rows: IdSpanRow[];
+}
+
+/** Rows grouped by member; groups ordered by their most important span, rows inside by time. */
+export function groupIdSpansByMember(rows: readonly IdSpanRow[]): IdSpanGroup[] {
+  const groups = new Map<string, IdSpanGroup & { best: number }>();
+  for (const r of rows) {
+    const g = groups.get(r.memberId) ?? { memberId: r.memberId, name: r.name, color: r.color, rows: [], best: 0 };
+    g.rows.push(r);
+    g.best = Math.max(g.best, idSpanPriority(r));
+    groups.set(r.memberId, g);
+  }
+  return [...groups.values()]
+    .sort((a, b) => b.best - a.best || a.name.localeCompare(b.name))
+    .map(({ best: _best, ...g }) => ({ ...g, rows: g.rows.sort((x, y) => x.t0 - y.t0) }));
+}
