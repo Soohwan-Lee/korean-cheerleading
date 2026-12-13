@@ -30,7 +30,7 @@ export async function PUT(req: Request) {
     const ext = path.extname(fileName).toLowerCase();
     const taken = (id: string) => clipTaken(id) || [...VIDEO_EXT].some((e) => existsSync(path.join(corpusDir(), `${id}${e}`)));
     const clipId = wanted ? wanted : uniqueId(clipIdFromFileName(fileName), taken);
-    if (wanted && taken(wanted)) throw new UploadError(409, `"${wanted}"는 이미 있는 영상 ID예요. 다른 ID를 쓰세요.`);
+    if (wanted && taken(wanted)) throw new UploadError(409, `"${wanted}"는 이미 있는 저장 이름이에요. 다른 이름을 쓰세요.`);
     const members = parseMembers(url.searchParams.get('members'));
     const length = Number(req.headers.get('content-length'));
     await assertDiskSpace(corpusDir(), Number.isFinite(length) && length > 0 ? length : null);

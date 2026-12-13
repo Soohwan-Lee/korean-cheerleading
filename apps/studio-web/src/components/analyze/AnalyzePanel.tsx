@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { STAGES, STAGE_LABEL, type StageId, type StageState } from '@/lib/analysis/job-progress';
+import { visibleJobs } from '@/lib/analysis/job-list';
 import type { AnalysisJobView, CorpusFile } from '@/lib/analysis/job-types';
 
 const ACCEPT = '.mp4,.m4v,.mov,.webm,.mkv,video/*';
@@ -127,7 +128,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
     }
     const id = clipId.trim();
     if (id && !/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(id)) {
-      setError('영상 ID에는 영문, 숫자, - _ . 만 쓸 수 있어요.');
+      setError('저장 이름에는 영문, 숫자, - _ . 만 쓸 수 있어요.');
       return;
     }
     if (pick) {
@@ -188,7 +189,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
     void refresh();
   };
 
-  const shown = useMemo(() => jobs.filter((j) => !dismissed.has(j.id)), [jobs, dismissed]);
+  const shown = visibleJobs(jobs.filter((j) => !dismissed.has(j.id)), Date.now());
   const pickedFile = corpus?.find((c) => c.file === pick) ?? null;
 
   return (
@@ -241,31 +242,33 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
               )}
             </div>
 
-            <label className="flex flex-col gap-1.5 text-[12.5px] text-muted">
-              이미 컴퓨터에 있는 영상 (KC-local/corpus)
-              <select
-                className="h-9 rounded-lg border border-line2 bg-bg px-2 text-[13px] text-fg"
-                value={pick}
-                data-testid="analyze-corpus"
-                onChange={(e) => {
-                  setPick(e.target.value);
-                  if (e.target.value) {
-                    setFile(null);
-                    if (input.current) input.current.value = '';
-                    const c = corpus?.find((x) => x.file === e.target.value);
-                    if (c && !title) setTitle(c.title ?? '');
-                  }
-                }}
-              >
-                <option value="">{corpus === null ? '불러오는 중…' : corpus.length ? '선택 안 함' : '폴더에 영상이 없어요'}</option>
-                {corpus?.map((c) => (
-                  <option key={c.file} value={c.file}>
-                    {c.file} ({fmtBytes(c.bytes)}){c.analysed ? ' · 분석됨' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {pickedFile?.analysed && <p className="-mt-2 text-[12px] text-good">이 영상은 이미 분석돼 있어요. 다른 영상 ID로 다시 분석하려면 아래에 새 ID를 적어 주세요.</p>}
+            {corpus !== null && corpus.length > 0 && (
+              <label className="flex flex-col gap-1.5 text-[12.5px] text-muted">
+                이 컴퓨터에 이미 있는 영상에서 고르기
+                <select
+                  className="h-9 rounded-lg border border-line2 bg-bg px-2 text-[13px] text-fg"
+                  value={pick}
+                  data-testid="analyze-corpus"
+                  onChange={(e) => {
+                    setPick(e.target.value);
+                    if (e.target.value) {
+                      setFile(null);
+                      if (input.current) input.current.value = '';
+                      const c = corpus?.find((x) => x.file === e.target.value);
+                      if (c && !title) setTitle(c.title ?? '');
+                    }
+                  }}
+                >
+                  <option value="">선택 안 함</option>
+                  {corpus.map((c) => (
+                    <option key={c.file} value={c.file}>
+                      {c.file} ({fmtBytes(c.bytes)}){c.analysed ? ' · 분석됨' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {pickedFile?.analysed && <p className="-mt-2 text-[12px] text-good">이 영상은 이미 분석돼 있어요. 다시 분석하려면 아래 "고급"에서 저장 이름을 새로 적어 주세요.</p>}
 
             <div className="grid grid-cols-[1fr_96px] gap-3">
               <label className="flex flex-col gap-1.5 text-[12.5px] text-muted">
@@ -277,10 +280,13 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
                 <input className="h-9 rounded-lg border border-line2 bg-bg px-3 text-[13px] text-fg placeholder:text-faint" inputMode="numeric" placeholder="자동" value={members} onChange={(e) => setMembers(e.target.value)} data-testid="analyze-members" />
               </label>
             </div>
-            <label className="flex flex-col gap-1.5 text-[12.5px] text-muted">
-              영상 ID (선택, 비우면 파일 이름에서 만들어요)
-              <input className="h-9 rounded-lg border border-line2 bg-bg px-3 font-mono text-[12.5px] text-fg placeholder:text-faint" placeholder="예: rehearsal-1213" value={clipId} onChange={(e) => setClipId(e.target.value)} data-testid="analyze-clipid" />
-            </label>
+            <details className="text-[12.5px] text-muted" open={clipId !== ''}>
+              <summary className="cursor-pointer font-semibold">고급 (저장 이름 정하기)</summary>
+              <label className="mt-2 flex flex-col gap-1.5">
+                저장 이름 (영문·숫자·-만, 비우면 파일 이름으로 만들어요)
+                <input className="h-9 rounded-lg border border-line2 bg-bg px-3 font-mono text-[12.5px] text-fg placeholder:text-faint" placeholder="예: rehearsal-1213" value={clipId} onChange={(e) => setClipId(e.target.value)} data-testid="analyze-clipid" />
+              </label>
+            </details>
 
             {error && (
               <div className="rounded-lg border border-miss/40 bg-miss/10 px-3 py-2 text-[13px] text-miss" role="alert" data-testid="analyze-error">
@@ -301,10 +307,10 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
               </div>
             )}
             <div className="flex items-center gap-3">
-              <button type="button" className="btn btn-primary disabled:opacity-40" disabled={!canStart} onClick={() => void start()} data-testid="analyze-start">
+              <button type="button" className="btn btn-primary disabled:cursor-not-allowed disabled:border-line2 disabled:bg-white/6 disabled:text-faint disabled:shadow-none" disabled={!canStart} onClick={() => void start()} data-testid="analyze-start">
                 분석 시작
               </button>
-              <span className="text-[12px] text-faint">분석은 한 번에 하나씩, 순서대로 진행돼요.</span>
+              <span className="text-[12px] text-faint">{canStart ? '분석은 한 번에 하나씩, 순서대로 진행돼요.' : upload ? '' : '먼저 위에서 영상을 고르세요.'}</span>
             </div>
           </div>
 
@@ -351,7 +357,6 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
   const [copied, setCopied] = useState(false);
   // the analyzer's own status lines start with `[stage]`; library warnings (onnxruntime, numpy) are noise here
   const reapply = job.kind === 'reapply';
-  const lastStatus = [...job.tail].reverse().find((line) => line.startsWith('[')) ?? null;
   const errorLines = job.tail.filter((line) => !/^[\^~\s]*$/.test(line)).slice(-6);
   const headline =
     job.state === 'done'
@@ -371,8 +376,8 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
         <div className="min-w-0">
           <div className="eyebrow mb-1">{headline}</div>
           <div className="truncate text-[16px] font-bold tracking-tight">{reapply ? `판정 다시 계산 · ${job.clipId}` : job.title}</div>
-          <div className="mt-0.5 truncate font-mono text-[11.5px] text-faint">
-            {reapply ? 'kc-analyze reapply' : `${job.clipId} · ${job.fileName}${job.durationSec ? ` · ${fmtDur(job.durationSec)}` : ''}`}
+          <div className="mt-0.5 truncate text-[12px] text-faint">
+            {reapply ? '이미 분석된 영상의 점수만 다시 계산해요' : `${job.fileName}${job.durationSec ? ` · ${fmtDur(job.durationSec)}` : ''}`}
           </div>
         </div>
         {(running || queued) && (
@@ -425,6 +430,12 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
         </>
       )}
 
+      {job.state === 'done' && !reapply && (
+        <p className="text-[12.5px] leading-relaxed text-muted" data-testid="analyze-next">
+          다음 순서: 열어서 재생해 보고, 번호가 바뀐 사람이 있으면 고쳐 주세요. 그다음 멤버 이름을 눌러 <b className="text-fg">연습 카드</b>를 열어요.
+        </p>
+      )}
+
       {queued && est && <div className="text-[12.5px] text-faint">시작하면 약 {fmtDur(est.totalSec)} 걸릴 것으로 예상해요 (이전 분석 속도 기준 추정).</div>}
 
       {(job.state === 'failed' || job.state === 'interrupted') && (
@@ -434,9 +445,10 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
             <div className="mt-1 text-muted">{job.error}</div>
             {errorLines.length > 0 && <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[11.5px] text-faint">{errorLines.join('\n')}</pre>}
           </div>
-          <div className="rounded-xl border border-line2 bg-black/40 p-4">
+          <details className="rounded-xl border border-line2 bg-black/40 p-4">
+            <summary className="mb-2 cursor-pointer text-[12px] font-semibold text-muted">개발자용: 터미널에서 직접 실행하기</summary>
             <div className="mb-2 flex items-center justify-between text-[11.5px] font-semibold text-faint">
-              <span>터미널에서 직접 실행하려면 (저장소 폴더에서)</span>
+              <span>저장소 폴더에서 실행해요</span>
               <button
                 type="button"
                 className="rounded-md px-2 py-0.5 text-muted hover:bg-white/8 hover:text-fg"
@@ -451,11 +463,10 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
               </button>
             </div>
             <code className="block whitespace-pre-wrap break-all font-mono text-[12.5px] leading-relaxed text-[#cfd3ff]">{job.command}</code>
-          </div>
+          </details>
         </div>
       )}
 
-      {running && lastStatus && <code className="truncate font-mono text-[11.5px] text-faint">{lastStatus}</code>}
     </div>
   );
 }

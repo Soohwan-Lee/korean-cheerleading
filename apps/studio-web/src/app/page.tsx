@@ -1,4 +1,5 @@
 import { AnalyzeLauncher } from '@/components/analyze/AnalyzePanel';
+import { FirstRunGuide } from '@/components/FirstRunGuide';
 import { LibraryCard } from '@/components/LibraryCard';
 import { readLibrary } from '@/lib/server/media';
 
@@ -20,6 +21,7 @@ export default async function LibraryPage() {
         <div className="hidden text-right text-[12px] text-faint md:block">{onlyDemo ? '내 영상 없음 · 데모만 표시' : `${entries.length}개 영상`}</div>
       </div>
 
+      <FirstRunGuide />
       <AnalyzeLauncher />
 
       <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-5">
@@ -30,8 +32,8 @@ export default async function LibraryPage() {
       </div>
       {!onlyDemo && (
         <p className="mt-10 text-[12.5px] text-faint">
-          위의 <b className="text-muted">영상 분석하기</b> 대신 터미널에서 <code className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[12px] text-muted">uv run kc-analyze video &lt;video.mp4&gt;</code> (분석 CLI)로 분석해도 이 목록에 자동으로 추가됩니다.{' '}
-          <a href={DOCS} target="_blank" rel="noreferrer" className="text-accent hover:underline">문서</a>
+          터미널에서 <code className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[12px] text-muted">uv run kc-analyze video &lt;video.mp4&gt;</code>로 분석해도 이 목록에 자동으로 추가돼요.{' '}
+          <a href={DOCS} target="_blank" rel="noreferrer" className="text-accent hover:underline">자세한 설명</a>
         </p>
       )}
     </div>
@@ -43,21 +45,22 @@ function HowTo() {
     <section className="panel flex flex-col justify-between p-6">
       <div>
         <div className="eyebrow mb-3">내 영상 분석하기</div>
-        <h2 className="text-[18px] font-bold tracking-tight">아직 분석된 영상이 없습니다</h2>
+        <h2 className="text-[18px] font-bold tracking-tight">아직 분석된 영상이 없어요</h2>
         <ol className="mt-5 space-y-4 text-[13.5px] leading-relaxed text-muted">
-          <Step n={1}>연습 영상(mp4)을 준비합니다. 삼각대 연습 영상, 무대 촬영본, 유튜브 클립 모두 가능합니다.</Step>
+          <Step n={1}>연습 영상(mp4)을 준비해요. 삼각대 연습 영상, 무대 촬영본, 유튜브에서 받은 클립 모두 괜찮아요.</Step>
           <Step n={2}>
-            위의 <b className="text-fg">영상 분석하기</b> 버튼으로 영상을 올립니다. 터미널을 쓰려면 <b className="text-fg">분석 CLI</b>로도 됩니다.
-            <code className="mt-2 block rounded-lg border border-line bg-bg px-3 py-2 font-mono text-[12.5px] text-[#c9ccff]">uv run kc-analyze video &lt;video.mp4&gt;</code>
+            위의 <b className="text-fg">영상 분석하기</b> 버튼을 눌러 영상을 올려요.
           </Step>
-          <Step n={3}>
-            결과는 <code className="font-mono text-[12.5px] text-fg">~/Desktop/KC-local/library/</code> 에 저장되고 이 화면에 자동으로 나타납니다.
-          </Step>
+          <Step n={3}>분석이 끝나면 이 화면에 영상이 나타나요. 눌러서 열어 보세요.</Step>
         </ol>
       </div>
-      <a href={DOCS} target="_blank" rel="noreferrer" className="mt-6 inline-flex w-fit items-center gap-1.5 text-[13px] font-semibold text-accent hover:underline">
-        분석 CLI 문서 보기 <span aria-hidden>↗</span>
-      </a>
+      <details className="mt-6 text-[12.5px] text-faint">
+        <summary className="cursor-pointer font-semibold text-muted">터미널로 분석하고 싶어요 (선택)</summary>
+        <p className="mt-2 leading-relaxed">
+          저장소 폴더에서 아래 명령을 실행하면 같은 결과가 이 목록에 자동으로 추가돼요.
+          <code className="mt-2 block rounded-lg border border-line bg-bg px-3 py-2 font-mono text-[12px] text-[#c9ccff]">uv run kc-analyze video &lt;video.mp4&gt;</code>
+        </p>
+      </details>
     </section>
   );
 }
