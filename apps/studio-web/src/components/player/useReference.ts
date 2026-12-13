@@ -82,6 +82,9 @@ export function useReference(base: AnalysisV3, clipId: string): ReferenceApi {
 
   const chooseClip = useCallback(
     (id: string) => {
+      // read the deep-link hints now: a second call (React StrictMode runs effects twice in dev) must see the same values
+      const shift = loadShift.current;
+      const startMode = loadMode.current;
       setError(null);
       setLoading(true);
       fetch(`/api/library/${encodeURIComponent(id)}/analysis`, { cache: 'no-store' })
@@ -95,9 +98,9 @@ export function useReference(base: AnalysisV3, clipId: string): ReferenceApi {
           setAuto(null);
           setRefAnalysis(a);
           setSource({ kind: 'clip', id, title: a.source.title ?? id });
-          setManual(loadShift.current);
+          setManual(shift);
           loadShift.current = 0;
-          setMode(loadMode.current);
+          setMode(startMode);
           loadMode.current = 'ref';
         })
         .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
@@ -180,6 +183,25 @@ export function useReference(base: AnalysisV3, clipId: string): ReferenceApi {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // keep the comparison in the address bar: a reload, a bookmark or a link to a friend opens the same comparison
+  const hadClip = useRef(false);
+  useEffect(() => {
+    const clip = source?.kind === 'clip' ? source.id : null;
+    if (!clip && !hadClip.current) return; // nothing chosen yet: leave a deep link alone until it has been read
+    if (clip) hadClip.current = true;
+    const url = new URL(window.location.href);
+    for (const k of ['ref', 'refShift', 'refMirror', 'refMode']) url.searchParams.delete(k);
+    if (clip) {
+      url.searchParams.set('ref', clip);
+      if (manual !== 0) url.searchParams.set('refShift', String(manual));
+      if (mirror) url.searchParams.set('refMirror', '1');
+      if (mode === 'group') url.searchParams.set('refMode', 'group');
+    } else {
+      hadClip.current = false;
+    }
+    window.history.replaceState(window.history.state, '', url);
+  }, [source, manual, mirror, mode]);
 
   return {
     source,

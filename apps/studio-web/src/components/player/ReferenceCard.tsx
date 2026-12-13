@@ -10,7 +10,12 @@ const num = (v: number | null, nd = 1) => (v === null ? '–' : v.toFixed(nd));
 
 function offsetText(delta: number): string {
   if (delta === 0) return '같은 위치';
-  return `기준에서는 ${Math.abs(delta)}카운트 ${delta > 0 ? '뒤' : '앞'}에 나와요`;
+  const n = Math.abs(delta);
+  const bars = Math.floor(n / 8);
+  const rest = n % 8;
+  // 106 counts is hard to picture; "8카운트 13개 + 2카운트" is how a club counts it
+  const human = bars > 0 ? `8카운트 ${bars}개${rest ? ` + ${rest}카운트` : ''}` : `${n}카운트`;
+  return `기준에서는 ${human} ${delta > 0 ? '뒤' : '앞'}에 나와요`;
 }
 
 const SHIFT_BUTTONS: { label: string; d: number }[] = [
@@ -113,7 +118,7 @@ export function ReferenceCard({
                 </optgroup>
               )}
             </select>
-            <div className="flex items-center gap-2">
+            <div className="grid gap-1.5">
               <input
                 ref={fileRef}
                 data-testid="ref-file"
@@ -126,15 +131,17 @@ export function ReferenceCard({
                   e.target.value = '';
                 }}
               />
-              <button type="button" className="btn !h-8 !px-3 !text-[12px]" onClick={() => fileRef.current?.click()} disabled={r.loading}>
-                만든 안무 파일 열기
-              </button>
-              <span className="text-[11px] leading-snug text-faint">안무 만들기 화면의 “기준 안무 파일 받기”로 저장한 파일</span>
-              {r.source && (
-                <button type="button" className="ml-auto text-[11.5px] text-muted underline" onClick={r.clear} data-testid="ref-clear">
-                  기준 없애기
+              <div className="flex items-center gap-2">
+                <button type="button" className="btn !h-8 shrink-0 whitespace-nowrap !px-3 !text-[12px]" onClick={() => fileRef.current?.click()} disabled={r.loading}>
+                  만든 안무 파일 열기
                 </button>
-              )}
+                {r.source && (
+                  <button type="button" className="ml-auto shrink-0 whitespace-nowrap text-[11.5px] text-muted underline" onClick={r.clear} data-testid="ref-clear">
+                    기준 없애기
+                  </button>
+                )}
+              </div>
+              <span className="text-[11px] leading-snug text-faint">안무 만들기 화면의 “기준 안무 파일 받기”로 저장한 파일을 열 수 있어요</span>
             </div>
           </div>
 
@@ -157,7 +164,7 @@ export function ReferenceCard({
                     <span className="text-muted">박자 맞춤</span>
                     <span className="font-semibold tabular-nums">
                       {al ? offsetText(al.delta) : '…'}
-                      {r.manual !== 0 && <span className="ml-1 text-faint">(자동 {r.auto.auto >= 0 ? '+' : ''}{r.auto.auto} {r.manual > 0 ? '+' : ''}{r.manual})</span>}
+                      {r.manual !== 0 && <span className="ml-1 text-faint">(자동 {r.auto.auto >= 0 ? '+' : ''}{r.auto.auto} · 직접 {r.manual > 0 ? '+' : ''}{r.manual}카운트)</span>}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -189,19 +196,20 @@ export function ReferenceCard({
                       <div key={k} className="rounded-lg bg-white/5 px-1 py-1.5">
                         <div className="text-[10.5px] text-faint">{k}</div>
                         <div className="text-[15px] font-extrabold tabular-nums">{num(v)}</div>
-                        <div className="text-[10.5px] tabular-nums text-faint">그룹 {num(gv)}</div>
+                        <div className="text-[10.5px] tabular-nums text-faint" title="같은 영상 속 다른 단원과 비교했을 때의 점수">그룹 기준 {num(gv)}</div>
                       </div>
                     ))}
                   </div>
                   <div className="text-[12px] leading-relaxed text-muted">
-                    기준과 다른 반박자 <b className="text-fg tabular-nums">{st.differs}</b> / {st.compared}
+                    기준과 다르게 움직인 순간 <b className="text-fg tabular-nums">{st.differs}</b> / {st.compared}
                     {st.compared > 0 && <span> ({pct(st.differs / st.compared)})</span>}
+                    <span className="text-faint"> · 반박자 단위</span>
                     {st.skippedNoReference > 0 && <span> · 기준에 없는 구간 {st.skippedNoReference}칸 제외</span>}
                   </div>
                   {r.agreement && r.agreement.memberWindows > 0 && (
-                    <div className="text-[12px] leading-relaxed text-muted" data-testid="ref-agreement">
+                    <div className="text-[12px] leading-relaxed text-muted" data-testid="ref-agreement" title={r.agreement.kappa !== null ? `우연히 같을 확률을 뺀 일치도(Cohen κ) ${r.agreement.kappa.toFixed(2)}. 1에 가까울수록 두 기준의 판정이 같아요.` : undefined}>
                       그룹 기준과 같은 판정 <b className="text-fg tabular-nums">{pct(r.agreement.agree)}</b>
-                      <span className="text-faint"> (단원×반박자 {r.agreement.memberWindows}칸{r.agreement.kappa !== null ? ` · κ ${r.agreement.kappa.toFixed(2)}` : ''})</span>
+                      <span className="text-faint"> (단원 × 반박자 {r.agreement.memberWindows}칸 중)</span>
                     </div>
                   )}
                 </div>

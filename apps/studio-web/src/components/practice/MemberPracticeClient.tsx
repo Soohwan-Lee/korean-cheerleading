@@ -152,6 +152,14 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
   const model = basis === 'reference' && refModel ? refModel : baseModel;
   const exempt = useMemo(() => roleExemptMembers(analysis.events.roleExempt, ids), [analysis, ids]);
   const refTitle = ref_?.analysis.source.title ?? ref_?.id ?? null;
+  // back to the player with the same reference still on (otherwise the comparison would be lost on the way back)
+  const backQuery = new URLSearchParams({ open: memberId });
+  if (ref_) {
+    backQuery.set('ref', ref_.id);
+    backQuery.set('refShift', String(ref_.shift));
+    if (ref_.mirror) backQuery.set('refMirror', '1');
+  }
+  const backHref = `/analyze/${encodeURIComponent(clipId)}?${backQuery.toString()}`;
   const card = useMemo(
     () =>
       buildPracticeCard(model, memberId, name, {
@@ -188,7 +196,7 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
   return (
     <div className="mx-auto max-w-[1120px] px-3 py-4 sm:px-5 sm:py-6 print:max-w-none print:px-0 print:py-0" data-testid="practice-card" data-member={memberId} data-basis={basis}>
       <div className="mb-4 flex flex-wrap items-center gap-2 print:hidden">
-        <Link href={`/analyze/${encodeURIComponent(clipId)}?open=${encodeURIComponent(memberId)}`} className="btn !h-11 !px-3 !text-[13px] sm:!h-8 sm:!text-[12.5px]">← 분석 화면</Link>
+        <Link href={backHref} className="btn !h-11 !px-3 !text-[13px] sm:!h-8 sm:!text-[12.5px]">← 분석 화면</Link>
         {ref_ && (
           <div className="flex items-center gap-1.5" role="group" aria-label="비교 기준">
             <button type="button" className="chip" data-on={basis === 'group'} onClick={() => onBasis('group')}>다른 멤버들과 비교</button>
