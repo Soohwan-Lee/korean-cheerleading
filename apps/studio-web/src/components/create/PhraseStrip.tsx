@@ -26,6 +26,8 @@ interface Props {
   onToggleFix: (bar: number) => void;
   /** drop a bar's hand edits and use the real phrase again */
   onRevert: (bar: number) => void;
+  /** view-only (phone): the 8-count cards without the edit buttons */
+  readOnly?: boolean;
 }
 
 const ORIGIN_TEXT = { auto: '', pinned: '직접 고름', motif: '앞 후렴 반복' } as const;
@@ -125,6 +127,7 @@ export function PhraseStrip(p: Props) {
                   <span>{p.blocked.has(i) ? '직접 편집한 8카운트예요 · 실제 구절 대신 고른 자세를 써요' : '이 8카운트에 쓸 실제 구절이 없어 자세별 동작을 이어 붙였어요'}</span>
                 )}
               </div>
+              {!p.readOnly && (
               <div className="mt-auto flex gap-1.5">
                 {!bp && p.blocked.has(i) ? (
                   <button type="button" className="btn h-7 flex-1 px-2 text-[12px]" onClick={() => p.onRevert(i)} title="직접 고친 칸을 지우고 실제 구절로 되돌려요" data-testid="revert-direct">
@@ -142,6 +145,7 @@ export function PhraseStrip(p: Props) {
                   좌우 반전
                 </button>
               </div>
+              )}
             </div>
           );
         })}

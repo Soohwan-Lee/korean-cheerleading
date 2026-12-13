@@ -156,6 +156,15 @@ export function CreateClient() {
   const [topView, setTopView] = useState(true);
   const [metronome, setMetronome] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  // phones get a view-only mode: play, the 8-count cards and the exports; editing lives on a big screen
+  const [viewOnly, setViewOnly] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const apply = () => setViewOnly(mq.matches);
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
   const [savingOffset, setSavingOffset] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const pendingSeek = useRef<number | null>(null);
@@ -555,11 +564,20 @@ export function CreateClient() {
               e.target.value = '';
             }}
           />
-          <button type="button" className="chip h-9 px-3.5 text-[13.5px]" onClick={() => fileInput.current?.click()}>
-            + 노래 올리기
-          </button>
+          {!viewOnly && (
+            <button type="button" className="chip h-9 px-3.5 text-[13.5px]" onClick={() => fileInput.current?.click()}>
+              + 노래 올리기
+            </button>
+          )}
         </div>
+        {viewOnly && (
+          <p className="w-full text-[12.5px] leading-relaxed text-faint" data-testid="view-only-note">
+            폰에서는 보기 전용이에요. 재생하고, 8카운트별 동작을 보고, 표를 받을 수 있어요. 안무를 고치거나 새로 만드는 건 큰 화면에서 해 주세요.
+          </p>
+        )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          {!viewOnly && (
+            <>
           <Stepper value={memberCount} min={MIN_MEMBERS} max={MAX_MEMBERS} onChange={setMemberCount} suffix="명" />
           <div className="flex rounded-[10px] border border-line2 bg-white/4 p-0.5 text-[12.5px] font-semibold" title="동작 난이도">
             {(['beginner', 'advanced'] as const).map((d) => (
@@ -622,6 +640,8 @@ export function CreateClient() {
               </svg>
             </button>
           </form>
+            </>
+          )}
           <button type="button" className="btn" onClick={exportSheet} disabled={!routine} title="연습할 때 나눠 줄 8카운트별 동작표를 내려받아요">
             8카운트표 받기
           </button>
@@ -644,8 +664,8 @@ export function CreateClient() {
       {songs !== null && songs.length === 0 && (
         <div className="panel mx-auto w-full max-w-[720px] p-8 text-center">
           <h2 className="text-[20px] font-extrabold">아직 노래가 없어요</h2>
-          <p className="mt-2 text-[14px] text-muted">mp3 파일을 올리면 박자와 8카운트를 찾아 줘요.</p>
-          <button type="button" className="btn btn-primary mt-4" onClick={() => fileInput.current?.click()}>노래 올리기</button>
+          <p className="mt-2 text-[14px] text-muted">{viewOnly ? '노래는 큰 화면에서 올릴 수 있어요. 올려 둔 노래가 생기면 여기서 볼 수 있어요.' : 'mp3 파일을 올리면 박자와 8카운트를 찾아 줘요.'}</p>
+          {!viewOnly && <button type="button" className="btn btn-primary mt-4" onClick={() => fileInput.current?.click()}>노래 올리기</button>}
         </div>
       )}
 
@@ -747,7 +767,7 @@ export function CreateClient() {
               {toast && <div className="animate-pop absolute bottom-14 left-1/2 -translate-x-1/2 rounded-xl border border-line2 bg-raised px-4 py-2 text-[13px] font-medium shadow-[var(--shadow-pop)]">{toast}</div>}
             </div>
 
-            {routine && audioGrid ? (
+            {routine && audioGrid && !viewOnly ? (
               <Inspector
                 routine={shownRoutine ?? routine}
                 countTimes={countTimes}
@@ -778,7 +798,7 @@ export function CreateClient() {
                 onRevert={revertDirect}
               />
             ) : (
-              <div className="panel hidden xl:block" />
+              <div className={`panel hidden ${viewOnly ? '' : 'xl:block'}`} />
             )}
           </div>
 
@@ -815,7 +835,7 @@ export function CreateClient() {
               ))}
             </div>
             {audioGrid && (
-              <div className="flex items-center gap-2 text-[12.5px] text-muted">
+              <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
                 <span className="font-bold text-fg">{bpmText}</span>
                 <span className="hidden 2xl:inline">· {blocks.length}개 8카운트 · {clock(blocks[0]?.start ?? 0)} 시작</span>
                 {estimated ? (
@@ -823,11 +843,11 @@ export function CreateClient() {
                 ) : (
                   <span className="rounded-md bg-perfect/15 px-2 py-0.5 text-[11.5px] font-bold text-perfect" title="beat-this 박자 분석 결과(beats.json)">분석 박자</span>
                 )}
-                <span className="flex items-center overflow-hidden rounded-lg border border-line2 text-[11.5px] font-semibold" title="들리는 “하나”가 화면의 1과 다르면 한 박씩 옮겨요. 저장되고 안무가 새 박자에 맞춰 다시 만들어져요.">
+                {!viewOnly && <span className="flex items-center overflow-hidden rounded-lg border border-line2 text-[11.5px] font-semibold" title="들리는 “하나”가 화면의 1과 다르면 한 박씩 옮겨요. 저장되고 안무가 새 박자에 맞춰 다시 만들어져요.">
                   <button type="button" className="h-7 px-2 hover:bg-white/8 disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(-1)}>◀</button>
                   <span className="px-1 text-faint">1카운트 위치</span>
                   <button type="button" className="h-7 px-2 hover:bg-white/8 disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(1)}>▶</button>
-                </span>
+                </span>}
               </div>
             )}
             <div className="hidden text-[11.5px] text-faint xl:block">
@@ -857,10 +877,11 @@ export function CreateClient() {
               onFlip={flipPhrase}
               onToggleFix={fixPhrase}
               onRevert={revertDirect}
+              readOnly={viewOnly}
             />
           )}
 
-          {routine && model ? (
+          {routine && model && viewOnly ? null : routine && model ? (
             <Timeline
               routine={shownRoutine ?? routine}
               model={model}
