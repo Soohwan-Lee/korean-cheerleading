@@ -14,6 +14,8 @@ export interface LibraryEntry {
   duration: number | null;
   members: number | null;
   total: number | null;
+  /** when the analysis was last written (ms since epoch); null for the demo or when unknown */
+  modified?: number | null;
   demo?: boolean;
 }
 
@@ -131,7 +133,16 @@ export async function readLibrary(): Promise<LibraryEntry[]> {
     entries = [];
   }
   if (entries.length === 0) entries = await scanLibrary(dir);
-  return entries.length > 0 ? entries : [demoEntry()];
+  if (entries.length === 0) return [demoEntry()];
+  return Promise.all(
+    entries.map(async (e) => {
+      try {
+        return { ...e, modified: (await stat(path.join(dir, e.clipId, 'analysis.json'))).mtimeMs };
+      } catch {
+        return { ...e, modified: null };
+      }
+    }),
+  );
 }
 
 /** Raw `analysis.json` text for a clip, or null. The built-in demo is served when no real clip has that id. */
