@@ -49,3 +49,85 @@ test('mirroring swaps left/right joints and negates x (twice = identity)', () =>
   assert.equal(s.id, `${lib.moves[0].snippets[0].id}~m`);
   assert.equal(s.kp.length, 13);
 });
+
+/** A phrase move of `beats` beats made from the fixture's one-beat frames (stands in for a mined 8-/4-count phrase). */
+function phraseMove(lib: any, id: string, beats: number, kind = 'phrase') {
+  const frames: unknown[] = [];
+  const hold = lib.moves[0].snippets[0].kp as unknown[];
+  for (let b = 0; b < beats; b++) frames.push(...(b === 0 ? hold : hold.slice(1)));
+  return {
+    id,
+    label: '기본 자세×2',
+    pose: null,
+    kind,
+    beats,
+    mirrorOf: null,
+    snippets: [
+      {
+        id: `c:m1:1.00+${beats}b`,
+        clipId: 'c',
+        member: 'm1',
+        t0: 1,
+        t1: 1 + beats * 0.4,
+        quality: 0.88,
+        snapAt: 0.25,
+        labels: Array.from({ length: beats }, (_, i) => (i === 3 ? null : 'neutral')),
+        legs: 'mixed',
+        legsByBeat: Array.from({ length: beats }, (_, i) => (i === 2 ? 'wide' : 'stand')),
+        changes: 2,
+        agree: 3,
+        weakBeats: [beats - 1],
+        kp: frames,
+      },
+    ],
+  };
+}
+
+test('keeps the optional A8b snippet fields (labels, legs, legsByBeat, changes, agree, weakBeats) and pose:null phrase moves', () => {
+  const lib: any = clone(fixture);
+  lib.moves.push(phraseMove(lib, 'phrase8-a', 8), phraseMove(lib, 'phrase4-a', 4));
+  lib.moves.push({ id: 'kneel-hold', label: '무릎', pose: null, kind: 'hold', beats: 1, mirrorOf: null, snippets: [{ ...clone(lib.moves[0].snippets[0]), id: 'k1', labels: ['neutral'], legs: 'kneel' }] });
+  const parsed = parseMotionLib(lib);
+  const p8 = parsed.moves.find((m) => m.id === 'phrase8-a')!;
+  assert.equal(p8.kind, 'phrase');
+  assert.equal(p8.pose, null);
+  assert.equal(p8.beats, 8);
+  const s = p8.snippets[0];
+  assert.equal(s.kp.length, 8 * 12 + 1);
+  assert.deepEqual(s.weakBeats, [7]);
+  assert.equal(s.labels?.length, 8);
+  assert.equal(s.labels?.[3], null);
+  assert.equal(s.legsByBeat?.[2], 'wide');
+  assert.equal(s.legs, 'mixed');
+  assert.equal(s.changes, 2);
+  assert.equal(s.agree, 3);
+  assert.equal(parsed.moves.find((m) => m.id === 'kneel-hold')!.snippets[0].legs, 'kneel');
+  assert.equal(parsed.moves.find((m) => m.id === 'kneel-hold')!.pose, null);
+  // snippets of the original fixture carry none of the optional fields
+  assert.equal('labels' in parsed.moves[0].snippets[0], false);
+  assert.deepEqual(parseMotionLib(JSON.parse(JSON.stringify(parsed))), parsed);
+});
+
+test('accepts the literal phrase8 / phrase4 kinds (read as kind "phrase") and checks their beat count', () => {
+  const lib: any = clone(fixture);
+  lib.moves.push(phraseMove(lib, 'p8', 8, 'phrase8'), phraseMove(lib, 'p4', 4, 'phrase4'));
+  const parsed = parseMotionLib(lib);
+  assert.deepEqual(parsed.moves.slice(-2).map((m) => [m.kind, m.beats]), [['phrase', 8], ['phrase', 4]]);
+  const bad: any = clone(fixture);
+  bad.moves.push(phraseMove(bad, 'p8', 4, 'phrase8'));
+  assert.throws(() => parseMotionLib(bad), (e: unknown) => e instanceof MotionLibParseError && /phrase8.*8/.test(e.message));
+});
+
+test('rejects malformed optional snippet fields', () => {
+  const cases: [string, (l: any) => void, RegExp][] = [
+    ['weakBeats out of range', (l) => { l.moves.at(-1).snippets[0].weakBeats = [8]; }, /weakBeats\[0\].*0\.\.7/],
+    ['labels not an array', (l) => { l.moves.at(-1).snippets[0].labels = 'neutral'; }, /labels.*array/],
+    ['changes not a number', (l) => { l.moves.at(-1).snippets[0].changes = 'x'; }, /changes.*finite/],
+  ];
+  for (const [name, mutate, expected] of cases) {
+    const bad: any = clone(fixture);
+    bad.moves.push(phraseMove(bad, 'p8', 8));
+    mutate(bad);
+    assert.throws(() => parseMotionLib(bad), (e: unknown) => e instanceof MotionLibParseError && expected.test(e.message), name);
+  }
+});

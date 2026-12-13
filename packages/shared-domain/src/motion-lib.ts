@@ -26,6 +26,8 @@ export type MotionFrame = MotionKeypoint[];
 
 export type MotionKind = 'hold' | 'phrase' | 'step' | 'transition';
 const KINDS: readonly MotionKind[] = ['hold', 'phrase', 'step', 'transition'];
+/** the analyzer's `--literal-phrase-kinds` spelling; read as `phrase` with `beats` 8 / 4 */
+const LITERAL_PHRASE_KINDS: Readonly<Record<string, number>> = { phrase8: 8, phrase4: 4 };
 
 export interface MotionSnippet {
   id: string;
@@ -39,6 +41,18 @@ export interface MotionSnippet {
   snapAt: number | null;
   /** optional: a human approved this snippet (`kc-motion-curation-v1`); samplers prefer approved snippets */
   approved?: boolean;
+  /** optional metadata from the analyzer (A8b): pose id per beat (null = unlabelled beat); holds have one entry */
+  labels?: (string | null)[];
+  /** dominant lower-body class (`stand`, `wide`, `step-L/R`, `kneel`, `crouch`, `lift-L/R`, `mixed` for phrases) */
+  legs?: string | null;
+  /** phrases: lower-body class per beat (null = not classified) */
+  legsByBeat?: (string | null)[];
+  /** phrases: number of adjacent beats whose arms differ by >= 25 deg */
+  changes?: number;
+  /** phrases: how many other members did the same thing on the same counts */
+  agree?: number;
+  /** phrases: 0-based beats that failed the frontal/confidence gate (the pose there is not trustworthy) */
+  weakBeats?: number[];
   kp: MotionFrame[];
 }
 
@@ -135,10 +149,13 @@ export function parseMotionLib(input: unknown): MotionLibrary {
     ids.add(id);
     const pose = m.pose === null || m.pose === undefined ? null : str(m.pose, `${p}.pose`);
     if (pose !== null && !(ROUTINE_POSES as readonly string[]).includes(pose)) fail(`${p}.pose`, `unknown pose "${pose}"`);
-    const kind = str(m.kind, `${p}.kind`) as MotionKind;
-    if (!KINDS.includes(kind)) fail(`${p}.kind`, `must be one of ${KINDS.join(', ')}`);
+    const rawKind = str(m.kind, `${p}.kind`);
+    const literalBeats = LITERAL_PHRASE_KINDS[rawKind];
+    const kind = (literalBeats !== undefined ? 'phrase' : rawKind) as MotionKind;
+    if (!KINDS.includes(kind)) fail(`${p}.kind`, `must be one of ${KINDS.join(', ')}, phrase8, phrase4`);
     const beats = num(m.beats, `${p}.beats`);
     if (!Number.isInteger(beats) || beats < 1 || beats > 64) fail(`${p}.beats`, 'must be an integer 1..64');
+    if (literalBeats !== undefined && beats !== literalBeats) fail(`${p}.beats`, `kind "${rawKind}" needs beats ${literalBeats}`);
     const frameCount = beats * stepsPerBeat + 1;
     const snippets = arr(m.snippets, `${p}.snippets`).map((sn, j): MotionSnippet => {
       const sp = `${p}.snippets[${j}]`;
@@ -174,6 +191,18 @@ export function parseMotionLib(input: unknown): MotionLibrary {
         kp,
       };
       if (s.approved === true) snippet.approved = true;
+      if (s.labels !== undefined) snippet.labels = arr(s.labels, `${sp}.labels`).map((l, k) => (l === null ? null : str(l, `${sp}.labels[${k}]`)));
+      if (s.legs !== undefined) snippet.legs = s.legs === null ? null : str(s.legs, `${sp}.legs`);
+      if (s.legsByBeat !== undefined) snippet.legsByBeat = arr(s.legsByBeat, `${sp}.legsByBeat`).map((l, k) => (l === null ? null : str(l, `${sp}.legsByBeat[${k}]`)));
+      if (s.changes !== undefined) snippet.changes = num(s.changes, `${sp}.changes`);
+      if (s.agree !== undefined) snippet.agree = num(s.agree, `${sp}.agree`);
+      if (s.weakBeats !== undefined) {
+        snippet.weakBeats = arr(s.weakBeats, `${sp}.weakBeats`).map((w, k) => {
+          const n = num(w, `${sp}.weakBeats[${k}]`);
+          if (!Number.isInteger(n) || n < 0 || n >= beats) fail(`${sp}.weakBeats[${k}]`, `must be a beat index 0..${beats - 1}`);
+          return n;
+        });
+      }
       return snippet;
     });
     return {
