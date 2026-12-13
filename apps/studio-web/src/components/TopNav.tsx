@@ -15,7 +15,17 @@ export function TopNav() {
     <header className="sticky top-0 z-40 h-[52px] border-b border-line bg-bg/80 backdrop-blur-xl print:hidden">
       <div className="mx-auto flex h-full max-w-[1680px] items-center gap-3 px-3 sm:gap-8 sm:px-5">
         <Link href="/" className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-          <span className="grid size-6 place-items-center rounded-[7px] bg-accent text-[13px] font-black text-[#0b0c14]">K</span>
+          <svg viewBox="0 0 64 64" aria-hidden="true" className="size-6 shrink-0">
+            <defs>
+              <linearGradient id="kc-mark-g" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stopColor="#8f95ff" />
+                <stop offset="1" stopColor="#5a60ee" />
+              </linearGradient>
+            </defs>
+            <rect width="64" height="64" rx="16" fill="url(#kc-mark-g)" />
+            <path d="M15 18 L32 44 L49 18" fill="none" stroke="#fff" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="32" cy="20" r="6" fill="#fff" />
+          </svg>
           <span className="whitespace-nowrap text-[14px] font-bold tracking-tight">
             KC Studio <span className="ml-1 hidden font-medium text-faint lg:inline">응원단 안무 분석</span>
           </span>
