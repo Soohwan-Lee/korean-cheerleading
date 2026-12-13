@@ -8,6 +8,42 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 - User decisions (2026-12-13): generation must use **real human coordinates** shown at least as readable 2D silhouettes (3D dropped); small tickets, thorough even if slow; docs kept easy in Obsidian (vault restructured to `00 시작하기 / 10 응원단 기초 / 20 영상 평가 (Eval) / 30 안무 생성 (Gen) / 90 지난 버전 보관`, backup `KC-local/backups/kc-vault-261213-0241.zip`).
 - Open asks to user: review snippets in `/create/library` (18% curated); try F1 once W6 lands. Nothing pushed yet (~60 local commits) — do a full diff review + tests before pushing.
 
+## 2026-12-13 · W11 · web-rebuild agent — first-time junior walk-through + phone
+- **How:** one pass through library -> upload -> wait -> player -> number/role/floor -> practice card -> create -> reference compare with (a) an empty `KC_MEDIA_ROOT`, a 12 s clip uploaded through the page (analysed in 36 s, no console errors), and (b) the real library; phone = Chromium at 390x844 with touch emulation. I did this alone as the developer, not with a real first-time user: the list below is my reading of the screens, not usability-test findings. Screenshots hide `<video>` and thumbnails; before/after files are `docs/screenshots/w11-NN-*-{before,after}.png`.
+- **Friction list (30; status = fixed / partial / open):**
+  1. fixed - Empty library told a junior to run `uv run kc-analyze ...` and pointed at `~/Desktop/KC-local/library/` and a GitHub doc (w11-01). Now three plain steps; the terminal route sits in a closed `<details>`.
+  2. fixed - No orientation for newcomers. Added the dismissible 4-step "처음이에요?" guide (remembered in localStorage, re-openable).
+  3. fixed - Upload form showed "영상 ID" and "이미 컴퓨터에 있는 영상 (KC-local/corpus)" with an empty dropdown. The dropdown only appears when the folder has videos; the id became "저장 이름" under "고급".
+  4. fixed - Disabled "분석 시작" looked like a broken button with no reason. Now greyed, with "먼저 위에서 영상을 고르세요."
+  5. fixed - Running job printed the raw log line `[stage] model-load RTMO-m` and a monospace id (w11-02). Removed; the stage row already says where it is.
+  6. fixed - Finished job gave no next step. Added one line ("열어서 재생 -> 번호 고치기 -> 연습 카드").
+  7. fixed - On a used install 12 old "판정 다시 계산" jobs sat above the videos. `visibleJobs()` hides finished internal jobs, finished video jobs after 30 min (failures 6 h) and caps finished ones at 4 (2 tests).
+  8. partial - Library card repeated the title as its subtitle; fixed when a song name exists, still repeats for clips whose stored school equals the raw title (data, not UI).
+  9. fixed - 20 videos, no search. Search box from 8 videos.
+  10. partial - Player pill said "판정 대기 중" / "판정 제외" and the team card "-%" before playback. Pill now "재생하면 점수가 나와요" / "이 순간은 점수 없음", card says "재생 전"; the "-%" placeholder itself stays.
+  11. fixed - Player jargon: 스켈레톤, 바닥 효과, 사람 지정, 메트로놈, 0.5x, PERFECT/GREAT/GOOD/MISS only in English. Renamed (관절 선, 사람 번호 고치기, 박자 소리, 0.5배속), tooltips on every toggle and on 코치/상세 모드, Korean grade names next to the English ones (w11-07).
+  12. fixed - "ID 확인 필요", "두 사람의 ID가" -> "번호".
+  13. fixed - The practice card was reachable only through the member drawer, and coach mode had no member list at all. Header chip "연습 카드" scrolls to the list; every member row has a "연습 카드" link in both modes (w11-08).
+  14. fixed - "바닥 맞추기" was a 17 px text link with no explanation. Now a chip "바닥 맞추기 (대형 점수용)" with a tooltip.
+  15. fixed - Reference card said to use `/create` 's "기준 안무 JSON". Reworded to the actual button.
+  16. fixed - Create with no motion library showed `node --experimental-strip-types packages/kc-gen/scripts/...` (w11-03). New button "동작 라이브러리 만들기" (`POST /api/motion-library/make`, runs the same script, refuses to overwrite an existing library, says what is missing when no clip is usable); same on the review page. Command kept under "개발자용". Also fixed the script crashing when `library/` does not exist.
+  17. fixed - Create toolbar: "시드", "8카운트표", "기준 안무" unclear -> "안무 번호", "8카운트표 받기", "기준 안무 파일 받기" with tooltips.
+  18. fixed - Create with no song showed "타임라인 준비 중…" / "박자를 불러오는 중…" forever. Now says to upload a song.
+  19. fixed - Phone: top nav wrapped to three lines (w11-06). Compact nav.
+  20. fixed - Phone: the player kept a fixed-height two-column layout; cards were cut off and overlapped (w11-04). Single column below `lg`: video, controls, timeline, cards.
+  21. fixed - Touch targets were 24-32 px. `pointer: coarse` makes buttons/chips >= 40 px; practice-card buttons 44 px.
+  22. fixed - Phone practice card: "다른 멤버들의 대표 동작" captions overlapped in the 3-up timing view and "반복 재생" wrapped (w11-05).
+  23. open - `/create` logs two 404s in the console when the library is missing (the API answers 404 on purpose).
+  24. open - Opening a clip with many id-uncertain spans lists all of them at the top of the side panel before the team score (28 on C9er8zlV03g). Needs a decision on collapsing.
+  25. open - Timeline section names ("구간 A/B/C", "BEST 8카운트") and "BPM" are still unexplained.
+  26. partial - Phone practice card silhouettes are small (~65 px wide each, side by side); readable, not generous.
+  27. open - `/analyze` silently opens the first library entry (the demo on an empty library, whose card shows placeholders).
+  28. open - Phone create page stacks six toolbar rows; usable read-only, not designed for editing on a phone.
+  29. open - Reference compare walk-through only re-read the wording; not exercised end-to-end with a junior.
+  30. unknown - First-run model download on a machine with no cache was not tested (analysis ran because the models were already on this computer).
+- **Phone / LAN:** library, player (stacked) and practice card (loop video + silhouettes, "카톡용 글 복사", print) fit 390 px with no horizontal overflow in Chromium emulation; Safari/iOS and a real phone were not tried. `npm run dev -- --hostname 0.0.0.0` works (the later `--hostname` wins; the LAN address answered 200) and README now says plainly that it exposes all local videos and the upload/edit endpoints to that network with no login. Default stays 127.0.0.1.
+- **Checks:** `npm test` 256/256, typecheck, `next build` pass; analyzer untouched.
+
 ## 2026-12-13 · W10 · web-rebuild agent — per-member practice card
 - **Small cleanup first:** `d115f73` removed dead v2 `parseCvTrackImport` / `CvOverlay*`, `RehearsalSession`, `parseSession` and their tests (npm test 245 -> 240); `939dcb4` deleted unlinked `docs/beyond-syncup-diagram.png` (kept `mark.svg`) and ticked W2 as superseded by the W4/W5 re-base.
 - **What:** `/analyze/<clip>/member/<id>` (link from the member drawer; `?ref=<clip>&refShift&refMirror` carries an active library reference). Pure logic in `lib/analysis/practice.ts`, silhouette sources in `lib/analysis/figure.ts`, UI in `components/practice/`. kc-eval windows now say which reference members were the target (`refMembers`, `partners`; `e933da9`).
