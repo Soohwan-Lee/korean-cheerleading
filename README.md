@@ -174,7 +174,6 @@ docs/rebuild/         CONTRACT, PLAN, BACKLOG, LOG, 코퍼스 목록, 스택 조
 docs/screenshots/     v3 화면 (합성 데모 / 실루엣 / 영상 숨김 캡처만)
 ```
 
-`docs/roadmap.md`, `docs/architecture.svg`, `docs/studio-*.png`, `docs/hero-cheer-studio.png` 는 v3 이전 자료라 현재 화면과 다릅니다.
 
 ## 라이선스와 서드파티
 
