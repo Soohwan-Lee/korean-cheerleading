@@ -10,8 +10,8 @@ export function hasBatchim(word: string): boolean | null {
   return null;
 }
 
-/** Attaches the right particle: `withJosa('지민', '은/는')` is `지민은` (ends in a consonant), `withJosa('다은', '은/는')` is `다은은`, `withJosa('수지', '은/는')` is `수지는`. Unknown endings get `은(는)`. */
-export function withJosa(word: string, pair: '은/는' | '이/가' | '을/를'): string {
+/** Attaches the right particle: `withJosa('지민', '은/는')` is `지민은` (ends in a consonant), `withJosa('다은', '은/는')` is `다은은`, `withJosa('수지', '은/는')` is `수지는`; `withJosa('멤버들', '과/와')` is `멤버들과`. Unknown endings get `은(는)`. */
+export function withJosa(word: string, pair: '은/는' | '이/가' | '을/를' | '과/와'): string {
   const [withB, without] = pair.split('/');
   const b = hasBatchim(word);
   return `${word}${b === null ? `${withB}(${without})` : b ? withB : without}`;
