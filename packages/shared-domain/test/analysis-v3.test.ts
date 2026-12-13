@@ -157,3 +157,16 @@ test('kc-ids-v1 roleExempt / roleInclude survive parsing (they used to be droppe
   assert.throws(() => parseIdsV1({ schema: 'kc-ids-v1', roleExempt: [''] }), /roleExempt\[0\]/);
   assert.throws(() => parseIdsV1({ schema: 'kc-ids-v1', roleInclude: 'm1' }), /roleInclude/);
 });
+
+test('summary.coverage is optional and strictly validated when present', () => {
+  const base = parseAnalysisV3(fixture);
+  assert.equal('coverage' in base.summary, false);
+  const a: any = clone(fixture);
+  a.summary.coverage = { judged: 12, total: 40, arm: 10, ratio: 0.3, sufficient: true };
+  const parsed = parseAnalysisV3(a);
+  assert.deepEqual(parsed.summary.coverage, { judged: 12, total: 40, arm: 10, ratio: 0.3, sufficient: true });
+  assert.deepEqual(parseAnalysisV3(JSON.parse(JSON.stringify(parsed))), parsed);
+
+  a.summary.coverage.sufficient = 1;
+  assert.throws(() => parseAnalysisV3(a), /summary\.coverage\.sufficient/);
+});

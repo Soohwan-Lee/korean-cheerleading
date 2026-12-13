@@ -262,3 +262,90 @@ def test_auto_floor_formation_needs_a_group_and_a_plausible_spread():
     assert _swing_run(3, [-2.0, 0.0, 2.0], "auto-feet")["summary"]["formation"] is None  # 3 people: too few
     assert _swing_run(4, [-60.0, -20.0, 20.0, 60.0], "auto-feet")["summary"]["formation"] is None  # 120 m wide: the floor is wrong
     assert _swing_run(4, [-0.2, -0.1, 0.1, 0.2], "auto-feet")["summary"]["formation"] is None  # 0.4 m wide: same
+
+
+def test_leg_only_windows_guard_total_score_and_preserve_leg():
+    # Continuous fast arm motion under hold_only=True means wrists never settle, so arm stays ungraded
+    # while legs stay measurable; total must remain None instead of reporting a leg-only percentage.
+    def f(m, i):
+        ph = 2.0 * np.pi * (i / 4.0)
+        return {"arm": (80.0 * np.sin(ph), 80.0 * np.cos(ph), 180 + 80.0 * np.sin(ph), 180 + 80.0 * np.cos(ph))}
+
+    ser = make_series(4, 150, 15.0, f)
+    res = run(ser, options=analyze.Options(hold_only=True))
+    non_tr = [w for w in res["windows"] if w["pattern"] != "transition"]
+    assert non_tr
+    assert any(w["team"]["leg"] is not None for w in non_tr)
+    for w in non_tr:
+        assert w["team"]["arm"] is None
+        assert w["team"]["total"] is None
+        assert w["team"]["grade"] is None
+        assert "arm-ungraded" in w["tags"]
+        for mo in w["members"].values():
+            if not mo["abstain"]:
+                assert mo["total"] is None and mo["grade"] is None
+    cov = res["summary"]["coverage"]
+    assert res["summary"]["total"] is None
+    assert cov["arm"] == 0 and cov["sufficient"] is False
+
+
+def _stub_window(bar: int, count: int, team_total: float | None, arm: float | None, per_member: dict[str, float | None], pattern: str = "unison") -> dict:
+    return {
+        "t0": 0.0,
+        "t1": 0.2,
+        "bar": bar,
+        "count": count,
+        "half": 0,
+        "team": {
+            "arm": arm,
+            "leg": 100.0 if team_total is not None else None,
+            "timing": None,
+            "formation": None,
+            "total": team_total,
+            "grade": "PERFECT" if team_total is not None else None,
+        },
+        "members": {
+            m: {
+                "arm": arm if v is not None else None,
+                "leg": v,
+                "timing": None,
+                "total": v,
+                "grade": "PERFECT" if v is not None else None,
+                "limbs": {},
+                "armErrDeg": None,
+                "legErrDeg": None,
+                "timingErrSec": None,
+                "abstain": None if v is not None else "low-conf",
+            }
+            for m, v in per_member.items()
+        },
+        "pattern": pattern,
+        "tags": [],
+    }
+
+
+def test_sparse_judged_coverage_withholds_team_total():
+    wins = [_stub_window(0, i % 8 + 1, 100.0, 100.0, {"m1": 100.0, "m2": 100.0}) for i in range(3)]
+    wins += [_stub_window((i + 3) // 8, (i + 3) % 8 + 1, None, None, {"m1": None, "m2": None}) for i in range(97)]
+    s = analyze.summarize(wins, ["m1", "m2"], [])
+    assert s["total"] is None
+    assert s["coverage"] == {"judged": 3, "total": 100, "arm": 3, "ratio": 0.03, "sufficient": False}
+
+    # Adequate coverage (12/40 = 30% >= 15% and >= min_wins=10) yields a real total.
+    ok_wins = [_stub_window(0, i % 8 + 1, 92.0, 92.0, {"m1": 92.0, "m2": 92.0}) for i in range(12)]
+    ok_wins += [_stub_window(2, i % 8 + 1, None, None, {"m1": None, "m2": None}) for i in range(28)]
+    s_ok = analyze.summarize(ok_wins, ["m1", "m2"], [])
+    assert s_ok["total"] == 92.0
+    assert s_ok["coverage"]["sufficient"] is True
+
+
+def test_brief_appearance_member_is_not_ranked_first():
+    wins = []
+    for i in range(50):
+        m3_val = 100.0 if i < 2 else None
+        wins.append(_stub_window(i // 8, i % 8 + 1, 80.0, 80.0, {"m1": 80.0, "m2": 75.0, "m3": m3_val}))
+    s = analyze.summarize(wins, ["m1", "m2", "m3"], [])
+    assert s["total"] == 80.0
+    assert s["members"]["m1"] == {"total": 80.0, "rank": 1}
+    assert s["members"]["m2"] == {"total": 75.0, "rank": 2}
+    assert s["members"]["m3"] == {"total": None, "rank": 3}

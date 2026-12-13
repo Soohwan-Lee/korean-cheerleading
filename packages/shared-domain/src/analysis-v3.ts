@@ -241,6 +241,14 @@ export interface AnalysisEvents {
   idUncertain?: IdUncertainSpan[];
 }
 
+export interface AnalysisCoverage {
+  judged: number;
+  total: number;
+  arm: number;
+  ratio: number;
+  sufficient: boolean;
+}
+
 export interface AnalysisSummary {
   total: number | null;
   arm: number | null;
@@ -250,6 +258,7 @@ export interface AnalysisSummary {
   gradeCounts: Record<Grade, number>;
   bestBar: number | null;
   members: Record<string, { total: number | null; rank: number }>;
+  coverage?: AnalysisCoverage;
 }
 
 export interface AnalysisV3 {
@@ -659,6 +668,17 @@ function parseSummary(value: unknown): AnalysisSummary {
     const mm = obj(m, `summary.members.${id}`);
     members[id] = { total: nullableNum(mm.total, `summary.members.${id}.total`), rank: num(mm.rank, `summary.members.${id}.rank`) };
   }
+  let coverage: AnalysisCoverage | undefined;
+  if (o.coverage !== undefined && o.coverage !== null) {
+    const c = obj(o.coverage, 'summary.coverage');
+    coverage = {
+      judged: num(c.judged, 'summary.coverage.judged'),
+      total: num(c.total, 'summary.coverage.total'),
+      arm: num(c.arm, 'summary.coverage.arm'),
+      ratio: num(c.ratio, 'summary.coverage.ratio'),
+      sufficient: bool(c.sufficient, 'summary.coverage.sufficient'),
+    };
+  }
   return {
     total: nullableNum(o.total, 'summary.total'),
     arm: nullableNum(o.arm, 'summary.arm'),
@@ -668,6 +688,7 @@ function parseSummary(value: unknown): AnalysisSummary {
     gradeCounts,
     bestBar: nullableNum(o.bestBar, 'summary.bestBar'),
     members,
+    ...(coverage ? { coverage } : {}),
   };
 }
 

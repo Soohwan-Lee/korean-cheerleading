@@ -515,8 +515,12 @@ def _analyze_once(
         for m, mo in members_out.items():
             if mo["abstain"]:
                 continue
-            mo["total"] = _round(mean_or_none([mo["arm"], mo["leg"], mo["timing"]]))
-            mo["grade"] = grade_of_total(mo["total"])
+            if pattern != "transition" and mo["arm"] is None:
+                mo["total"] = None
+                mo["grade"] = None
+            else:
+                mo["total"] = _round(mean_or_none([mo["arm"], mo["leg"], mo["timing"]]))
+                mo["grade"] = grade_of_total(mo["total"])
 
         # ---- team
         live = [mo for mo in members_out.values() if not mo["abstain"]]
@@ -541,7 +545,12 @@ def _analyze_once(
                 if len(xs_) >= APPROX_MIN_MEMBERS and APPROX_SPREAD_M[0] <= max(xs_) - min(xs_) <= APPROX_SPREAD_M[1]:
                     formation, _ = formation_score(pos, lateral_only=True)
                     formation_approx = formation is not None
-        total = mean_or_none([arm, leg, timing] if formation_approx else [arm, leg, timing, formation])
+        if pattern != "transition" and arm is None:
+            total = None
+            if "arm-ungraded" not in tags:
+                tags.append("arm-ungraded")
+        else:
+            total = mean_or_none([arm, leg, timing] if formation_approx else [arm, leg, timing, formation])
         if idc and sum(v < ID_MIN_CONF for v in idc.values()) >= max(1.0, ID_TAG_FRAC * len(idc)):
             tags.append("id-uncertain")  # a quarter of the people on stage may be mislabelled here; see members[*].idConfidence
         win.update(team={"arm": _round(arm), "leg": _round(leg), "timing": _round(timing),
@@ -648,7 +657,10 @@ def _judge_group(group: list[str], flips: dict[str, bool], As_raw, members_out: 
 
 
 def summarize(windows: list[dict], ids: list[str], counts: list[dict]) -> dict:
+    total_w = len(windows)
     judged = [w for w in windows if w["team"]["total"] is not None]
+    judged_w = len(judged)
+    arm_w = sum(1 for w in windows if w["team"]["arm"] is not None)
     gc = {g: 0 for g in GRADES}
     for w in judged:
         gc[w["team"]["grade"]] += 1
@@ -666,19 +678,40 @@ def summarize(windows: list[dict], ids: list[str], counts: list[dict]) -> dict:
     for b, v in bars.items():
         if len(v) >= need and need > 0 and np.mean(v) > best:
             best, best_bar = float(np.mean(v)), b
+
+    min_wins = min(10, max(3, total_w // 4)) if total_w > 0 else 1
+    ratio = judged_w / max(total_w, 1)
+    sufficient = (
+        (total_w > 0)
+        and (judged_w >= min_wins)
+        and (ratio >= 0.15)
+        and (arm_w > 0 or all(w.get("pattern") == "transition" for w in windows))
+    )
+
     # member totals
+    min_member_wins = min(8, max(2, judged_w // 5)) if judged_w > 0 else 1
     mt: dict[str, float | None] = {}
     for m in ids:
         vals = [w["members"][m]["total"] for w in windows if m in w["members"] and w["members"][m]["total"] is not None]
-        mt[m] = _round(float(np.mean(vals))) if vals else None
+        if vals and judged_w > 0 and len(vals) >= min_member_wins and (len(vals) / judged_w) >= 0.15:
+            mt[m] = _round(float(np.mean(vals)))
+        else:
+            mt[m] = None
     ranked = sorted([m for m in ids if mt[m] is not None], key=lambda m: -mt[m])
     members = {}
     rank = {m: i + 1 for i, m in enumerate(ranked)}
     for m in ids:
         members[m] = {"total": mt[m], "rank": rank.get(m, len(ids))}
     return {
-        "total": _round(mean_or_none([w["team"]["total"] for w in windows])),
+        "total": _round(mean_or_none([w["team"]["total"] for w in windows])) if sufficient else None,
         "arm": avg("arm"), "leg": avg("leg"), "timing": avg("timing"), "formation": avg("formation"),
         "gradeCounts": gc, "bestBar": best_bar, "members": members,
+        "coverage": {
+            "judged": judged_w,
+            "total": total_w,
+            "arm": arm_w,
+            "ratio": round(ratio, 3),
+            "sufficient": sufficient,
+        },
         **({"formationApprox": True} if any(w["team"].get("formationApprox") for w in windows) else {}),
     }

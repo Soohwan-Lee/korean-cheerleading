@@ -31,11 +31,24 @@ export function ResultCard({ model, ids, onReplay, onBest, onClose }: { model: A
           <button type="button" onClick={onClose} className="text-faint hover:text-fg" aria-label="닫기">✕</button>
         </div>
         <div className="mt-3 flex items-end gap-3">
-          <div className="text-[76px] font-black leading-[0.85] tracking-tighter" style={{ color: scoreColor(s.total) }}>
-            {s.total === null ? '–' : s.total.toFixed(1)}
-            <span className="ml-1 text-[28px] opacity-60">%</span>
-          </div>
-          <div className="mb-1 text-[13px] leading-snug text-muted">팀 평균 싱크<br />{model.bars.length}개 8카운트</div>
+          {s.total === null && s.coverage && !s.coverage.sufficient ? (
+            <>
+              <div className="text-[36px] font-black leading-[1.05] tracking-tight text-muted">
+                근거 부족
+              </div>
+              <div className="mb-1 text-[13px] leading-snug text-muted">
+                {s.coverage.judged}/{s.coverage.total} 구간만 판정됨<br />{model.bars.length}개 8카운트
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-[76px] font-black leading-[0.85] tracking-tighter" style={{ color: scoreColor(s.total) }}>
+                {s.total === null ? '–' : s.total.toFixed(1)}
+                <span className="ml-1 text-[28px] opacity-60">%</span>
+              </div>
+              <div className="mb-1 text-[13px] leading-snug text-muted">팀 평균 싱크<br />{model.bars.length}개 8카운트</div>
+            </>
+          )}
         </div>
         <div className="mt-6 grid grid-cols-4 gap-2">
           {sub.map(([k, v]) => (

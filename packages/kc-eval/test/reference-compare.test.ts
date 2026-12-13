@@ -393,3 +393,41 @@ test('windows say which reference members were the target: consensus members, or
   }
   assert.ok(slot.windows.some((w) => Object.keys(w.partners).length === 4))
 })
+
+test('sparse reference overlap withholds summary total and marks coverage insufficient', () => {
+  const clip = build(base, 20)
+  const ref = build(base, 20)
+  const full = compareToReference(clip, ref)
+  assert.equal(full.analysis.summary.coverage?.sufficient, true)
+  assert.ok((full.analysis.summary.coverage?.arm ?? 0) > 0)
+  assert.notEqual(full.analysis.summary.total, null)
+
+  // Shifting by 18 counts leaves <= 4 overlapping judged windows out of 40 (< 15% and < minWins=10)
+  const sparse = compareToReference(clip, ref, { manual: 18 })
+  assert.equal(sparse.analysis.summary.total, null)
+  assert.equal(sparse.stats.total, null)
+  assert.equal(sparse.analysis.summary.coverage?.sufficient, false)
+  assert.equal(sparse.analysis.summary.coverage?.total, clip.judgements.windows.length)
+})
+
+test('reference windows without measurable arms guard total and tag arm-ungraded', () => {
+  const clip = build(base, 12)
+  const ref = build(base, 12)
+  for (const frame of clip.frames) {
+    for (const p of frame.people) {
+      for (let j = 5; j <= 10; j++) p.kp[j] = [p.kp[j][0], p.kp[j][1], 0]
+    }
+  }
+  const c = compareToReference(clip, ref)
+  const compared = c.analysis.judgements.windows.filter((w) => !w.tags.includes('no-reference'))
+  assert.ok(compared.length > 0)
+  for (const w of compared) {
+    assert.equal(w.team.arm, null)
+    assert.notEqual(w.team.leg, null)
+    assert.equal(w.team.total, null)
+    assert.ok(w.tags.includes('arm-ungraded'))
+  }
+  assert.equal(c.analysis.summary.total, null)
+  assert.equal(c.analysis.summary.coverage?.arm, 0)
+  assert.equal(c.analysis.summary.coverage?.sufficient, false)
+})

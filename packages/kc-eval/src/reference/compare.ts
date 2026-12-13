@@ -561,7 +561,7 @@ export function compareToReference(clip: AnalysisV3, ref: AnalysisV3, options: C
         members[id] = emptyMember('low-conf');
         continue;
       }
-      const total = mean([arm, leg, timing]);
+      const total = arm === null ? null : mean([arm, leg, timing]);
       members[id] = {
         arm: round(arm),
         leg: round(leg),
@@ -583,7 +583,7 @@ export function compareToReference(clip: AnalysisV3, ref: AnalysisV3, options: C
     const leg = mean(live.map((m) => m.leg));
     const timing = mean(live.map((m) => m.timing));
     const formation = original.team.formation;
-    const total = mean([arm, leg, timing, formation]);
+    const total = arm === null ? null : mean([arm, leg, timing, formation]);
     const graded = live.filter((m) => m.total !== null);
     const missing = graded.filter((m) => Object.values(m.limbs).some((g) => g === 'MISS')).length;
     if (target?.mode === 'consensus') consensus++;
@@ -630,13 +630,17 @@ function applyResults(clip: AnalysisV3, results: RefWindowResult[]): AnalysisV3 
     if (r.skipped === 'transition') return w;
     const tags = ['reference', ...(w.tags.includes('id-uncertain') ? ['id-uncertain'] : [])];
     if (r.skipped === 'no-reference') return { ...w, team: r.team, members: r.members, pattern: null, tags: [...tags, 'no-reference'] };
-    return { ...w, team: r.team, members: r.members, pattern: w.pattern === 'canon' || w.pattern === 'wave' ? w.pattern : null, tags: [...tags, `ref-${r.mode ?? 'none'}`] };
+    const armTag = r.team.arm === null ? ['arm-ungraded'] : [];
+    return { ...w, team: r.team, members: r.members, pattern: w.pattern === 'canon' || w.pattern === 'wave' ? w.pattern : null, tags: [...tags, `ref-${r.mode ?? 'none'}`, ...armTag] };
   });
   return { ...clip, judgements: { ...clip.judgements, windows }, summary: summarize(clip, windows) };
 }
 
 function summarize(clip: AnalysisV3, windows: JudgementWindow[]): AnalysisV3['summary'] {
+  const totalW = windows.length;
   const judged = windows.filter((w) => w.team.total !== null);
+  const judgedW = judged.length;
+  const armW = windows.filter((w) => w.team.arm !== null).length;
   const gc: Record<Grade, number> = { PERFECT: 0, GREAT: 0, GOOD: 0, MISS: 0 };
   for (const w of judged) if (w.team.grade) gc[w.team.grade]++;
   const bars = new Map<number, number[]>();
@@ -651,12 +655,21 @@ function summarize(clip: AnalysisV3, windows: JudgementWindow[]): AnalysisV3['su
       bestBar = b;
     }
   }
+  const minWins = totalW > 0 ? Math.min(10, Math.max(3, Math.floor(totalW / 4))) : 1;
+  const ratio = judgedW / Math.max(totalW, 1);
+  const sufficient = totalW > 0 && judgedW >= minWins && ratio >= 0.15 && (armW > 0 || windows.every((w) => w.pattern === 'transition'));
+  const minMemberWins = judgedW > 0 ? Math.min(8, Math.max(2, Math.floor(judgedW / 5))) : 1;
   const mt: Record<string, number | null> = {};
-  for (const m of clip.members) mt[m.id] = round(mean(windows.map((w) => w.members[m.id]?.total ?? null)));
+  for (const m of clip.members) {
+    const vals = windows.map((w) => w.members[m.id]?.total ?? null).filter((v): v is number => v !== null);
+    mt[m.id] = vals.length && judgedW > 0 && vals.length >= minMemberWins && vals.length / judgedW >= 0.15
+      ? round(mean(vals))
+      : null;
+  }
   const ranked = Object.keys(mt).filter((id) => mt[id] !== null).sort((a, b) => (mt[b] as number) - (mt[a] as number));
   const rank = new Map(ranked.map((id, i) => [id, i + 1]));
   return {
-    total: round(mean(windows.map((w) => w.team.total))),
+    total: sufficient ? round(mean(windows.map((w) => w.team.total))) : null,
     arm: round(mean(windows.map((w) => w.team.arm))),
     leg: round(mean(windows.map((w) => w.team.leg))),
     timing: round(mean(windows.map((w) => w.team.timing))),
@@ -664,6 +677,13 @@ function summarize(clip: AnalysisV3, windows: JudgementWindow[]): AnalysisV3['su
     gradeCounts: gc,
     bestBar,
     members: Object.fromEntries(clip.members.map((m) => [m.id, { total: mt[m.id], rank: rank.get(m.id) ?? clip.members.length }])),
+    coverage: {
+      judged: judgedW,
+      total: totalW,
+      arm: armW,
+      ratio: Math.round(ratio * 1000) / 1000,
+      sufficient,
+    },
   };
 }
 
