@@ -8,6 +8,39 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 - User decisions (2026-12-13): generation must use **real human coordinates** shown at least as readable 2D silhouettes (3D dropped); small tickets, thorough even if slow; docs kept easy in Obsidian (vault restructured to `00 시작하기 / 10 응원단 기초 / 20 영상 평가 (Eval) / 30 안무 생성 (Gen) / 90 지난 버전 보관`, backup `KC-local/backups/kc-vault-261213-0241.zip`).
 - Open asks to user: review snippets in `/create/library` (18% curated); try F1 once W6 lands. Nothing pushed yet (~60 local commits) — do a full diff review + tests before pushing.
 
+## 2026-12-13 · W10 · web-rebuild agent — per-member practice card
+- **Small cleanup first:** `d115f73` removed dead v2 `parseCvTrackImport` / `CvOverlay*`, `RehearsalSession`, `parseSession` and their tests (npm test 245 -> 240); `939dcb4` deleted unlinked `docs/beyond-syncup-diagram.png` (kept `mark.svg`) and ticked W2 as superseded by the W4/W5 re-base.
+- **What:** `/analyze/<clip>/member/<id>` (link from the member drawer; `?ref=<clip>&refShift&refMirror` carries an active library reference). Pure logic in `lib/analysis/practice.ts`, silhouette sources in `lib/analysis/figure.ts`, UI in `components/practice/`. kc-eval windows now say which reference members were the target (`refMembers`, `partners`; `e933da9`).
+- **Ranking (proposal, not tuned to outcomes):** per category (left/right arm, left/right leg, timing) frequency = flagged / judged windows, severity = mean lost points on flagged windows; both arms/legs merge into one issue when their flagged windows overlap (Jaccard >= 0.5) or share the worst bar. Legs are weighted 0.5 because camera angle makes leg angles less reliable (without it, legs filled the top 3 for most members: 61 % of m1's windows on UJlXXOm4xeg). Needs judged >= 8 and flagged >= 3. Worst 8-count = bar with most lost points -> loop segment and figure moment. Direction words (높아요/낮아요, 늦게/빨리) only when >= 70 % of >= 3 signed events agree (arms only when the model has signed errors); otherwise neutral ("모양이 달라요"), or "이 구간에서는 ..." when only the worst 8-count is one-sided.
+- **Card contents:** top 3 issues (where, what, size, how often, tip, caveat), loop at 0.5x/0.75x/1x with the member boxed and everyone else dimmed (local video, not printed), member vs medoid of the other members (or reference slot partner / consensus medoid) with the problem limb in colour; timing issues show three silhouettes (-0.13 s, 0, +0.13 s). 잘한 점 (best untouched part or best 8-count), first-half vs second-half trend per part, honest notes (id-uncertain spans, 15 fps resolution, leg camera caveat, team-wide timing bias).
+- **Export:** `@media print` (A4, white paper, no nav/buttons/video, issues not split across pages) via browser print -> PDF; "카톡용 글 복사" copies the plain text. Silhouettes are drawn from keypoints only, so exports contain no faces.
+- **Checked against the timeline (script, not by eye alone):** for each issue the bar's per-half-beat grades of the member vs the share flagged in all other bars, plus an independent limb-angle distance of the member to the others' medoid at the flagged windows vs the member's best 8-count.
+  - UJlXXOm4xeg m1: timing 3마디 flagged 40 % vs 5 % elsewhere (stop points median -0.09 s, i.e. early); leg 18마디 100 % vs 54 %, geometry 50 deg vs 15 deg; arm rArm 1마디 5~8카운트 100 % vs 4 %, 25 deg vs 11 deg. m4: leg 19마디 100 % vs 73 % (77 deg vs 2 deg), timing 3마디 38 % vs 9 % (stop points -0.13 s), lArm 3마디 23 % vs 4 % (27 deg vs 6 deg).
+  - C9er8zlV03g m2: arm 13마디 100 % vs 21 % (53 deg vs 14 deg), timing 2마디 29 % vs 6 % (stop points +0.11 s late, matching "늦게"), leg 4마디 87 % vs 32 % (44 deg vs 3 deg). m4: timing 31마디 29 % vs 8 %, leg 4마디 93 % vs 32 %.
+  - Did not match: C9er8zlV03g m4 rArm 27마디 is flagged 47 % vs 7 %, but the member's distance to the all-others medoid is only 15 deg (control 30 deg). That bar is mostly `level` windows where the judged group differs from the all-members medoid, and the sign flips across windows (neutral wording is used). Treat as a limit of the group-mode silhouette, not a confirmed error.
+- **Visual:** screenshots (video hidden, silhouettes only): `docs/screenshots/v3-practice-card-screen-UJlXXOm4xeg-m1.png`, `v3-practice-card-print-C9er8zlV03g-m2.png`, `v3-practice-card-print-UJlXXOm4xeg-m4.png` (print media emulation). I did not check the loop video against a real browser session with sound; the loop was only exercised headless (no console errors).
+- **KakaoTalk sample (UJlXXOm4xeg, member 4, group basis):**
+```
+[연습 카드] 4번
+기준: 같은 영상의 다른 멤버들
+종합 51점 (팔 78 · 다리 43 · 박자 61)
+잘한 점: 가장 잘 맞은 구간은 1마디(99점)예요.
+
+이번에 연습할 것
+1. 양다리 각도가 다른 멤버들과 달라요 - 19마디 1~8카운트
+   발 간격과 무릎 굽힘을 영상으로 비교해 보세요. (18·21·29마디에서도)
+   ※ 다리 각도는 카메라 위치의 영향이 커서 참고로만 봐 주세요.
+2. 이 구간에서는 동작이 박자보다 빨리 멈춰요 - 3마디 1~8카운트 (약 0.13초)
+   박을 한 번 더 듣고, 박에 딱 맞춰 멈춰 보세요. (2·28·35마디에서도)
+3. 왼팔이 다른 멤버들보다 낮아요 - 3마디 1~3카운트 (약 42°)
+   왼팔을 끝까지 올려서 한 번 멈춰 보세요. 멈추는 순간 팔 높이를 다른 멤버들 쪽에 맞추는 게 목표예요. (4·7·22마디에서도)
+
+흐름: 팔 나아짐 · 다리 비슷 · 박자 비슷
+
+※ 자동 분석이라 틀릴 수 있어요. 영상과 같이 확인해 주세요.
+```
+- **Gaps:** group mode gives the angle difference only for the worse limb of a window (the window stores one arm/leg error); canon/wave windows are not drawn as figures; reference by URL works for library clips only (exported reference files cannot be passed); thresholds for trends (+-5 points, >= 12 values) and ranking weights are judgement calls, not validated with the club. `npm test` 254/254, typecheck and `next build` pass.
+
 ## 2026-12-13 · D2 · web-rebuild agent — legacy cleanup
 - **Removed (restore from git history, last commit containing them: `4bee883`):** `services/cv-extractor` (v2 YOLO-Pose / MediaPipe prototype; its `uv.lock` pulled `ultralytics`, AGPL-3.0) and `services/audio-analyzer` (v2 librosa CLI) in `ab656fb`; `docs/roadmap.md`, `docs/architecture.svg`, `docs/studio-preview.png`, `docs/studio-coaching.png`, `docs/hero-cheer-studio.png` in `5982048` (restore with `git checkout 4bee883 -- <path>`). Local `.venv`/`__pycache__` of the two services were deleted too (regenerable, untracked).
 - Before removing: `git grep` over the whole repo (root/workspace `package.json` scripts, `apps`, `packages`, tests, docs, AGENTS.md; no CI config exists) found only prose references (README, AGENTS, analyzer README, kc-gen / shared-domain READMEs, the removed docs); no code in `apps/`, `packages/` or `services/analyzer` imports from them. README "v3 이전 자료" note and the licence rows for ultralytics / mediapipe dropped.
