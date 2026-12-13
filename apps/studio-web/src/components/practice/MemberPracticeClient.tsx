@@ -211,18 +211,18 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
       {refPending && <div className="mb-3 text-[12.5px] text-muted print:hidden">기준 안무와 비교하는 중이에요…</div>}
       {refError && <div className="mb-3 rounded-lg border border-miss/40 bg-miss/10 px-3 py-2 text-[12.5px] text-miss print:hidden">{refError}</div>}
 
-      <header className="panel mb-4 p-5 print:border-0 print:p-0">
+      <header className="panel mb-4 p-4 sm:p-5 print:border-0 print:p-0">
         <div className="flex flex-wrap items-center gap-4">
           <span className="grid size-12 place-items-center rounded-2xl text-[18px] font-black text-[#0b0c14]" style={{ background: member.color }}>{member.label}</span>
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[8.5rem] flex-1">
             <div className="eyebrow">연습 카드</div>
             <h1 className="truncate text-[24px] font-extrabold tracking-tight">{name}</h1>
-            <div className="truncate text-[12.5px] text-muted">
+            <div className="line-clamp-2 text-[12.5px] text-muted sm:truncate">
               {analysis.source.title ?? clipId} · 비교 기준: {basis === 'reference' ? `기준 안무${refTitle ? ` (${refTitle})` : ''}` : '같은 영상의 다른 멤버들'}
             </div>
           </div>
           {total !== null && (
-            <div className="flex items-end gap-4">
+            <div className="flex w-full items-end justify-between gap-4 sm:w-auto sm:justify-start">
               <div className="text-right">
                 <div className="text-[44px] font-black leading-none tracking-tighter" style={{ color: scoreColor(total) }}>{total.toFixed(0)}<span className="ml-0.5 text-[16px] opacity-60">점</span></div>
               </div>
@@ -365,7 +365,7 @@ function IssueBlock({
               <span>{isTiming ? '멈추는 순간 앞뒤로 보기' : '문제가 가장 컸던 순간'}</span>
               <span className="font-normal text-faint">{issue.figure.t.toFixed(1)}초 근처</span>
             </div>
-            <div className={`grid gap-2 ${steps.length > 1 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+            <div className={`grid gap-2 ${steps.length > 1 ? 'grid-cols-3' : 'grid-cols-1'}`}>
               {steps.map((s) => (
                 <div key={s.dt} className="space-y-1">
                   {steps.length > 1 && <div className="text-center text-[11px] text-faint">{s.dt === 0 ? '이 순간' : `${s.dt > 0 ? '+' : ''}${s.dt.toFixed(2)}초`}</div>}
