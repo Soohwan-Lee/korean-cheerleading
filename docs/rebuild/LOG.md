@@ -135,6 +135,54 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 - Tests: 229 -> 244 (kc-eval 13: angle maths, stops, count map, alignment found / not confident for another choreography, near-perfect self score, injected arm error only on that arm and bars, signed error both ways, one-count-late, wrong manual shift, 0.125 s delayed bars, role-exempt, flag agreement; studio-web 2 for the same-song hint). `tsc`, `npm run typecheck`, `npm run build` pass. Screenshots (video hidden, silhouettes + UI only): `w8-reference-injected-arm.png`, `w8-reference-card-other-choreography.png`, `w8-reference-card-count-shift.png`.
 - Not done / honest: (1) no real same-choreography reference exists yet, so the real-data evidence is the injection check plus the different-choreography rows; a real 정모션 clip of the same routine is what would give a true agreement number. (2) 15 fps limits timing precision (one frame = 67 ms vs the 30 ms PERFECT band); a constant offset is absorbed as latency by design. (3) Alignment is whole counts only and assumes the same tempo grid per count (linear time map between beats); a different arrangement or a cut song needs the manual offset. (4) The comparison uses the clip's group-mode windows (formation score and route-only transition windows are kept from group mode); id-uncertain members are not re-weighted. (5) Mirror-image reference (filmed from the other side) is a checkbox, not tested on real data. (6) Leg grading against a reference is noisy at the analyzer's 7/12/20 deg thresholds (14 % MISS floor); arm and timing are the trustworthy columns. (7) Runs on the main thread (~0.4 s per shift); a worker would be nicer for long clips.
 
+## 2026-12-13 · A7 · analyzer agent — full corpus batch (24 clips) + library rebuild
+
+**Done / verified (commands run, numbers from the files):** the 15 clips that had no analysis were analysed sequentially with `kc-analyze batch` (standard quality, 15 fps, resumable); all 15 finished `[done]`, **0 failures**, no `--quality high` rerun (see "hand-judged" below). Crouch guard `4a80006` (stand/step/wide needs mean hip-ankle drop >= 1.33 torso, lift tested first, +1 test, pytest 126 passed). `motion-library.json` rebuilt from all 24 clips (`parseMotionLib` OK: 171 moves, 1318 snippets, 150 transitions, 11.5 MB). Analyses/library stay in `~/Desktop/KC-local` (not committed).
+
+| clip | kind | dur s | BPM | members | members/frame | coverage % | id-unc win % | total | arm/leg/timing | wall s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2NNv1uZhQdk | perf | 202 | 161.7 | 11 | 8.65 | 78.6 | 15 | 69.72 | 75.5/69.6/54.1 | 517 |
+| 8ME02XQ9vgc | perf | 143 | 174.0 | 12 | 7.72 | 64.4 | 29 | 65.95 | 60.9/70.9/56.9 | 289 |
+| DIYqulfGv0w | perf | 239 | 159.9 | 13 | 8.91 | 68.5 | 32 | 67.24 | 71.3/68.3/53.8 | 531 |
+| FscW1mPRiso | perf | 175 | 157.0 | 8 | 5.25 | 65.6 | 21 | 59.83 | 69.3/54.6/None | 351 |
+| IGD8vFxd85U | perf | 258 | 168.0 | 8 | 5.24 | 65.6 | 30 | 63.75 | 70.5/64.4/55.5 | 532 |
+| O1N-fCEH2FY | perf | 122 | 87.4 | 9 | 6.71 | 74.6 | 15 | 70.08 | 75.9/75.1/58.1 | 284 |
+| PkniWhGInAs | perf | 276 | 172.0 | 9 | 7.09 | 78.8 | 19 | 67.84 | 71.5/68.4/51.3 | 635 |
+| Ub5LSmptg6o | perf | 160 | 161.6 | 9 | 6.07 | 67.5 | 17 | 57.41 | 62.6/59.7/46.1 | 341 |
+| awuoiKzjS80 | perf | 173 | 157.0 | 11 | 8.62 | 78.4 | 29 | 76.25 | 75.4/81.9/52.6 | 394 |
+| oRGLydsAJxA | perf | 151 | 173.6 | 15 | 10.62 | 70.8 | 18 | 68.78 | 63.3/77.6/58.4 | 317 |
+| L8aaSazTb-M | tutorial | 669 | 150.2 | 1 | 1.00 | 99.6 | 0 | None | - | 1139 |
+| O5LbWSCJ7I4 | tutorial | 684 | 91.8 | 1 | 1.00 | 99.9 | 0 | None | - | 1163 |
+| d9mxOeRIicY | tutorial | 206 | 75.0 | 1 | 0.96 | 95.6 | 0 | None | - | 327 |
+| mU4lLf9FXmA | tutorial | 473 | 140.3 | 3 | 1.76 | 58.7 | 21 | 73.93 | 63.2/88.1/None | 860 |
+| rmNImGLrTfQ | tutorial | 833 | 95.1 | 1 | 0.83 | 83.0 | 0 | None | - | 1413 |
+
+(`total` = analyzer's group score, not validated against any human rating; `None` = fewer than 2 members so no group comparison. Per-clip pose cost ~6.5-9.7 fps; the 15 clips took ~2.5 h wall.)
+
+**Library growth, 9 clips (A8b) -> 24 clips + crouch guard** (both include the later changes since A8b only where noted; the two numbers differ by the new clips *and* by `4a80006`, which moves low stances out of stand holds):
+
+| | 9 clips | 24 clips |
+|---|---|---|
+| moves / snippets | 137 / 940 | 171 / 1318 |
+| hold moves / snippets | 19 / 478 | 21 / 625 |
+| 2-beat phrase moves / snippets | 19 / 327 | 30 / 504 |
+| phrase4 moves / snippets | 60 / 81 | 60 / 100 |
+| phrase8 moves / snippets | 39 / 54 | 60 / 89 |
+| transitions | 94 | 150 |
+| file | 8.0 MB | 11.5 MB |
+
+**Clips contributing nothing:** none (every clip has >= 1 snippet). Lowest: d9mxOeRIicY 3, L8aaSazTb-M 9, DIYqulfGv0w 15, AA_L3ujlRN4 16, O5LbWSCJ7I4 16. Highest: NeSFp4C3Hf4 169, 2NNv1uZhQdk 156. The 5 tutorials add 87 snippets in total, all one-beat holds (66) and 2-beat phrases (21), none of the mined 8-/4-count phrases (checked in the file); reason not investigated (likely the 8-/4-count filters on single-instructor demo footage with slow/odd beat grids).
+
+**Hand-judged from debug stills (not measured):**
+- DIYqulfGv0w and 2NNv1uZhQdk are wide stage shots with small figures (~150 px tall) and DIYqulfGv0w has long kneeling/low floor work and heavy occlusion (id-uncertain 32 % of windows, coverage 68 %). Poses still look right on the stills, so no `--quality high` rerun; not tested whether it would help.
+- FscW1mPRiso is a promo cut: archival photo sequence (1987 caption), handheld close-ups and the performance; analysis covers all of it, so coverage/scores are diluted by non-performance segments.
+- Ub5LSmptg6o is a multi-scene promo (courtyard, field, drone-like cuts); the camera changes, so the floor/formation score there is unreliable (lowest total, 57.4).
+- BPM for O1N-fCEH2FY (87.4), and the tutorials O5LbWSCJ7I4 / d9mxOeRIicY / rmNImGLrTfQ (75-95) look like half-time of the song tempo or the instructor's own counting; not checked against the audio, so 8-count windows in those clips may span two real bars.
+
+**Tooling notes:** `kc-analyze batch` defaults to `--kind performance`, so tutorials need `--kind tutorial` (my first group-3 run silently processed nothing and exited 0; rerun with the flag). One RuntimeWarning (`Mean of empty slice` in `motion.py:144`) shows on at least one clip; harmless so far, not investigated.
+
+**Next:** A6 (auto floor + `reapply --floor`) as agreed; nothing else pending from A7.
+
 ## 2026-12-13 · W4/W5 re-base · web-rebuild agent — generation from real 8-count phrases
 - Layers (3+1 commits): `b34f536` shared-domain `parseMotionLib` keeps `labels, legs, legsByBeat, changes, agree, weakBeats` (optional, additive), accepts `pose:null` holds and the literal `phrase8/phrase4` kinds (read as `kind:"phrase"`, beats checked). `dedc83a` + `5145e76` kc-gen: `phrase-plan.ts` (`planPhrases`, `alternativesForBar`, `applyPhraseLabels`, `repairWeakBeats`), `realize.ts` (`realizeRoutine({phrases})`), `phrase-metrics.ts`, `song.ts` (`fallbackBlockEnergy`). `a58bf9a` /create UI (`PhraseStrip`, `lib/create/phrases.ts`).
 - Casting (proposal = rule-based scoring, no learned model): per 8-count a whole mined 8-count window is preferred (+0.3), else two 4-count windows, else the routine's hold-by-hold casting. Score = quality + agreement of other members - weak beats - |arm changes - energy target| - repeats (previous bar -1, last 3 bars -0.4, same snippet earlier -0.25, same pose sequence in the last 4 bars -0.6) - jump from the last pose, + noise per seed; approved snippets +0.45. Energy: measured loudness when the audio decodes, blended with the section label; without audio the analyzer's structural sections (longest label = loud) or an alternating 2+2 pattern. A repeated chorus (same motif, later run) reuses the earlier chorus's phrases on purpose; inside one run every bar is chosen fresh. Mirror/alternating roles dance the mirror image, canon members lag by their delay (tail beats carry into the next bar), 느슨 may use another recorded variant of the same phrase per member, 칼군무/보통 share one snippet. Bars with hand-edited poses stay with the routine (the phrase would overwrite them); a hand-set step survives.
