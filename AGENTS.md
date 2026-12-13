@@ -38,7 +38,7 @@ Project proposals, literature reviews, system designs, evaluation plans, and bui
   - `packages/kc-eval/` — pose-label evaluation, routine evaluator, and `reference/` (beat-grid alignment + per-member comparison against a reference analysis)
   - `packages/kc-gen/` — rule-based routine generator, phrase planner and phrase-first realizer over the real-motion library, 8-count sheet and reference-routine export
   - `services/analyzer/` — Python 3.12 (`uv`): RTMO (`rtmlib`) pose, ByteTrack (`trackers`) + identity stitching, floor homography, `Beat This!` beats, judgement, motion-library builder; CLI `kc-analyze`
-  - `docs/` — `rebuild/` (CONTRACT, PLAN, BACKLOG, LOG, corpus, stack notes), `screenshots/` (UI-only or silhouettes), `mark.svg`, `beyond-syncup-diagram.png`
+  - `docs/` — `rebuild/` (CONTRACT, PLAN, BACKLOG, LOG, corpus, stack notes), `screenshots/` (UI-only or silhouettes), `mark.svg`
 
 ## Project Scope & Two Tracks
 
