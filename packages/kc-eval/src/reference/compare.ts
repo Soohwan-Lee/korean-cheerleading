@@ -74,6 +74,10 @@ export interface RefWindowResult {
   team: TeamJudgement;
   /** at least half of the graded members have a limb graded MISS */
   differs: boolean;
+  /** reference members whose consensus was the target ('consensus' windows; empty otherwise) */
+  refMembers: string[];
+  /** 'slot' windows: the reference member each clip member was compared with */
+  partners: Record<string, string>;
 }
 
 export interface ReferenceComparison {
@@ -170,6 +174,8 @@ interface RefTarget {
   mode: RefMode;
   /** consensus: one vector for everybody */
   vec?: Float64Array;
+  /** consensus: the reference members that make up the consensus */
+  main?: string[];
   /** slot: vector of every reference member by id */
   byMember?: Map<string, Float64Array>;
   /** slot: reference member ids ordered like the line (slotOrder) that have a pose now */
@@ -263,7 +269,7 @@ class ReferenceTargets {
       if (limbs >= 2) vecs.set(id, this.mirror ? flipAngles(v, new Float64Array(8)) : v);
     }
     if (!vecs.size) return null;
-    if (vecs.size === 1 && this.force === 'auto') return { mode: 'consensus', vec: [...vecs.values()][0] };
+    if (vecs.size === 1 && this.force === 'auto') return { mode: 'consensus', vec: [...vecs.values()][0], main: [...vecs.keys()] };
     const main = mainCluster(vecs);
     // unison in this moment: most reference members do the same plain move -> one consensus target
     if (this.force === 'auto' && main.members.length >= Math.max(2, Math.ceil(vecs.size * 0.6)) && main.flipped.size === 0) {
@@ -274,7 +280,7 @@ class ReferenceTargets {
         const dev = main.members.map((id) => vecs.get(id)![c]).filter(Number.isFinite).map((v) => adiff(v, vec[c]));
         spread[c] = dev.length >= 2 ? median(dev) : 0;
       }
-      return { mode: 'consensus', vec, spread };
+      return { mode: 'consensus', vec, spread, main: main.members };
     }
     return { mode: 'slot', byMember: vecs, ordered: this.rs.order.filter((id) => vecs.has(id)), byId: this.byId };
   }
@@ -462,6 +468,8 @@ export function compareToReference(clip: AnalysisV3, ref: AnalysisV3, options: C
       limbs: {},
       team: skipped === 'transition' ? original.team : { arm: null, leg: null, timing: null, formation: null, total: null, grade: null },
       differs: false,
+      refMembers: [],
+      partners: {},
     });
     if (original.pattern === 'transition' || original.tags.includes('route-only')) {
       out.push(keep('transition'));
@@ -479,6 +487,7 @@ export function compareToReference(clip: AnalysisV3, ref: AnalysisV3, options: C
     const target = targets.at(map.map(tmid)!);
     const members: Record<string, MemberJudgement> = {};
     const limbsOut: Record<string, Partial<Record<LimbKey, LimbErr>>> = {};
+    const partners: Record<string, string> = {};
     for (const id of cs.order) {
       const m = cs.members.get(id)!;
       const orig = original.members[id];
@@ -567,6 +576,7 @@ export function compareToReference(clip: AnalysisV3, ref: AnalysisV3, options: C
         ...(orig?.idConfidence !== undefined ? { idConfidence: orig.idConfidence } : {}),
       };
       limbsOut[id] = limbErr;
+      if (target.mode === 'slot') partners[id] = slotPartner(target, rankOf(id), id);
     }
     const live = Object.values(members).filter((m) => !m.abstain);
     const arm = mean(live.map((m) => m.arm));
@@ -587,6 +597,8 @@ export function compareToReference(clip: AnalysisV3, ref: AnalysisV3, options: C
       limbs: limbsOut,
       team: { arm: round(arm), leg: round(leg), timing: round(timing), formation: formation, total: round(total), grade: total === null ? null : gradeOfTotal(total) },
       differs: graded.length > 0 && missing * 2 >= graded.length,
+      refMembers: target?.mode === 'consensus' ? (target.main ?? []) : [],
+      partners,
     });
   });
 

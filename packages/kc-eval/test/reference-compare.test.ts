@@ -368,3 +368,28 @@ test('self-reference: dancers who stand differently are not flagged against the 
   assert.equal(same.stats.differs, 0)
   assert.ok((same.stats.legPoints ?? 0) > 99.9)
 })
+
+test('windows say which reference members were the target: consensus members, or the slot partner of every clip member', () => {
+  const clip = build(base, N)
+  const ref = build(base, N)
+  const refIds = new Set(ref.members.map((m) => m.id))
+  const c = compareToReference(clip, ref)
+  const compared = c.windows.filter((w) => w.skipped === null)
+  assert.ok(compared.length > 0)
+  for (const w of compared) {
+    if (w.mode === 'consensus') {
+      assert.ok(w.refMembers.length >= 1 && w.refMembers.every((id) => refIds.has(id)))
+      assert.deepEqual(w.partners, {})
+    }
+  }
+  assert.ok(compared.some((w) => w.mode === 'consensus'))
+  const slot = compareToReference(clip, ref, { target: 'slot' })
+  for (const w of slot.windows.filter((x) => x.skipped === null)) {
+    assert.equal(w.mode, 'slot')
+    assert.deepEqual(w.refMembers, [])
+    for (const [id, partner] of Object.entries(w.partners)) {
+      assert.ok(clip.members.some((m) => m.id === id) && refIds.has(partner))
+    }
+  }
+  assert.ok(slot.windows.some((w) => Object.keys(w.partners).length === 4))
+})
