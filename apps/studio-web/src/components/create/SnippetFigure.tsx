@@ -1,11 +1,16 @@
 'use client';
 
 import { memo, useEffect, useRef } from 'react';
-import type { MotionSnippet } from '@kc/shared-domain';
+import type { MotionFrame, MotionSnippet } from '@kc/shared-domain';
 import { paletteFor, silhouetteShapes } from '@/lib/create/silhouette';
 
 /** One frame of a library snippet as the same silhouette the stage draws (torso units, hip-mid at the origin, y up). */
 export const SnippetFigure = memo(function SnippetFigure({ snippet, frame, size = 176 }: { snippet: MotionSnippet; frame: number; size?: number }) {
+  return <FrameFigure frame={snippet.kp[Math.min(snippet.kp.length - 1, Math.max(0, Math.round(frame)))]} size={size} />;
+});
+
+/** The silhouette of one COCO-17 frame given directly (torso units, hip-mid at the origin, y up). */
+export const FrameFigure = memo(function FrameFigure({ frame: f, size = 176, color = '#7b8cff' }: { frame: MotionFrame; size?: number; color?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -19,8 +24,7 @@ export const SnippetFigure = memo(function SnippetFigure({ snippet, frame, size 
     const px = size / 3.9;
     const ox = size / 2;
     const oy = size * 0.42;
-    const f = snippet.kp[Math.min(snippet.kp.length - 1, Math.max(0, Math.round(frame)))];
-    const pal = paletteFor('#7b8cff');
+    const pal = paletteFor(color);
     for (const shape of silhouetteShapes(f, { pomRadius: 0.14 })) {
       ctx.beginPath();
       shape.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(ox + p.x * px, oy - p.y * px) : ctx.lineTo(ox + p.x * px, oy - p.y * px)));
@@ -38,6 +42,6 @@ export const SnippetFigure = memo(function SnippetFigure({ snippet, frame, size 
       }
       ctx.globalAlpha = 1;
     }
-  }, [snippet, frame, size]);
+  }, [f, size, color]);
   return <canvas ref={ref} width={size} height={size} style={{ width: size, height: size }} aria-label="동작 실루엣" />;
 });

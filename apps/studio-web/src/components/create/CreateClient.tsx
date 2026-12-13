@@ -29,6 +29,9 @@ import {
   ROUTINE_PATTERN_LABELS,
   ROUTINE_POSE_LABELS,
   SECTION_LABELS,
+  applyPhraseLabels,
+  fallbackBlockEnergy,
+  planPhrases,
   type Difficulty,
 } from '@kc/gen';
 import { useMetronome } from '@/components/player/useMetronome';
@@ -42,13 +45,16 @@ import {
   toggleCountLock,
   toggleFlag,
   lockedCountTotal,
+  locksOf,
   type LockMap,
 } from '@/lib/create/edit';
 import { estimateBeats } from '@/lib/create/estimate';
+import { barInfos, flipOverride, keepFixed, nextCandidate, pinnedOf, toggleFixed, type PhraseOverrides } from '@/lib/create/phrases';
 import { barLabel } from '@/lib/create/grid';
 import { useAudioClock } from '@/lib/create/useAudioClock';
 import { BeatsJob } from './BeatsJob';
 import { Inspector } from './Inspector';
+import { PhraseStrip } from './PhraseStrip';
 import { SilhouetteStage } from './SilhouetteStage';
 import { Timeline } from './Timeline';
 import { SECTION_COLORS, clock } from './labels';
@@ -130,6 +136,9 @@ export function CreateClient() {
   const [locks, setLocks] = useState<LockMap>({});
   const locksRef = useRef<LockMap>({});
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [allowLevel, setAllowLevel] = useState(false);
+  const [phraseOverrides, setPhraseOverrides] = useState<PhraseOverrides>({});
+  const [compare, setCompare] = useState(false);
 
   const [looseness, setLooseness] = useState<'tight' | 'mid' | 'loose'>('tight');
   const [skeleton, setSkeleton] = useState(false);
@@ -206,6 +215,7 @@ export function CreateClient() {
     clockApi.setRate(1);
     setRoutine(null);
     setLocks({});
+    setPhraseOverrides({});
     setSelection(null);
     setDecoded(null);
     setDecodeFailed(false);
@@ -249,6 +259,8 @@ export function CreateClient() {
     [decoded, blocks],
   );
   const ready = audioGrid !== null && blocks.length > 0 && (energy !== null || decodeFailed);
+  // no decoded audio (file missing or undecodable): read the analyzer's structural sections instead of a flat loudness
+  const songEnergy = useMemo(() => energy ?? (audioGrid && blocks.length ? fallbackBlockEnergy(blocks, audioGrid.sections) : null), [energy, audioGrid, blocks]);
 
   useEffect(() => {
     if (!ready || !audioGrid) return;
@@ -258,25 +270,41 @@ export function CreateClient() {
       members,
       difficulty,
       title: `${song?.title ?? '노래'} 응원단 안무`,
-      energy: energy ?? undefined,
+      energy: songEnergy ?? undefined,
     });
     setRoutine(restoreLocked(result.routine, routineRef.current, locksRef.current));
     // generation inputs only; edits live in `routine`
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, audioGrid, energy, memberCount, seed, difficulty]);
+  }, [ready, audioGrid, songEnergy, memberCount, seed, difficulty]);
 
   const countTimes = useMemo(() => songCountTimes(blocks), [blocks]);
-  const model = useMemo(() => (routine && countTimes.length >= routine.bars.length * BAR_COUNTS ? buildPlayback(routine, countTimes) : null), [routine, countTimes]);
+  // real mined 8-/4-count phrases chosen per 8-count; the routine as danced takes their pose labels
+  const phraseInfos = useMemo(() => (routine ? barInfos(routine, songEnergy, locks) : null), [routine, songEnergy, locks]);
+  const plan = useMemo(() => {
+    if (!routine || !phraseInfos || motion.status !== 'ready') return null;
+    try {
+      return planPhrases(motion.library, phraseInfos, { seed, allowLevel, pinned: pinnedOf(phraseOverrides) });
+    } catch (error) {
+      console.warn('planPhrases failed', error);
+      return null;
+    }
+  }, [routine, phraseInfos, motion, seed, allowLevel, phraseOverrides]);
+  const shownRoutine = useMemo(
+    () => (routine && plan ? applyPhraseLabels(routine, plan, (bar, count) => locksOf(locks, bar).lower.includes(count)) : routine),
+    [routine, plan, locks],
+  );
+  const model = useMemo(() => (shownRoutine && countTimes.length >= shownRoutine.bars.length * BAR_COUNTS ? buildPlayback(shownRoutine, countTimes) : null), [shownRoutine, countTimes]);
   const realization = useMemo(() => {
     if (!model || motion.status !== 'ready') return null;
     try {
-      return realizeRoutine(model, motion.library, { seed, spread: SPREAD[looseness] });
+      return realizeRoutine(model, motion.library, { seed, spread: SPREAD[looseness], phrases: plan });
     } catch (error) {
       console.warn('realizeRoutine failed', error);
       return null;
     }
-  }, [model, motion, seed, looseness]);
-  const audit = useMemo(() => (routine ? auditRoutine(routine) : null), [routine]);
+  }, [model, motion, seed, looseness, plan]);
+  const audit = useMemo(() => (shownRoutine ? auditRoutine(shownRoutine) : null), [shownRoutine]);
+  const blockedBars = useMemo(() => new Set((phraseInfos ?? []).flatMap((b, i) => (b.blocked ? [i] : []))), [phraseInfos]);
   const warnings = useMemo(
     () => (audit ? [...audit.transitionWarnings, ...audit.staminaWarnings, ...audit.crossBarTransitionWarnings, ...audit.sightlineWarnings] : []),
     [audit],
@@ -296,8 +324,8 @@ export function CreateClient() {
   // the pose label follows what the dancers are doing: they start the snap into a count ~0.17 s before its beat
   const lookAhead = model ? Math.min(0.17, 0.45 * model.period) : 0;
   const moving = useCurrentCount(model, timeRef, lookAhead);
-  const poseBar = routine?.bars[Math.min(moving.bar, routine.bars.length - 1)];
-  const activeBar = Math.min(selection?.bar ?? current.bar, (routine?.bars.length ?? 1) - 1);
+  const poseBar = shownRoutine?.bars[Math.min(moving.bar, shownRoutine.bars.length - 1)];
+  const activeBar = Math.min(selection?.bar ?? current.bar, (shownRoutine?.bars.length ?? 1) - 1);
 
   useMetronome({
     enabled: metronome,
@@ -336,12 +364,35 @@ export function CreateClient() {
       try {
         const nextSeed = `${seed}:${bar}:${Math.floor(Math.random() * 1e6)}`;
         setRoutine(regenerateBar(r, locksRef.current, bar, nextSeed, difficulty));
+        if (motion.status === 'ready' && phraseInfos) setPhraseOverrides((o) => (o[bar]?.locked ? o : nextCandidate(motion.library, phraseInfos, o, bar, seed, allowLevel)));
         flash(`${bar + 1}번째 8카운트를 다시 만들었어요.`);
       } catch (error) {
         flash(error instanceof Error ? error.message : '다시 만들지 못했어요.');
       }
     },
-    [seed, difficulty, flash],
+    [seed, difficulty, flash, motion, phraseInfos, allowLevel],
+  );
+
+  const nextPhrase = useCallback(
+    (bar: number) => {
+      if (motion.status !== 'ready' || !phraseInfos) return;
+      setPhraseOverrides((o) => nextCandidate(motion.library, phraseInfos, o, bar, seed, allowLevel));
+    },
+    [motion, phraseInfos, seed, allowLevel],
+  );
+  const flipPhrase = useCallback(
+    (bar: number) => {
+      const pick = plan?.bars[bar]?.pick;
+      if (pick) setPhraseOverrides((o) => flipOverride(o, bar, pick));
+    },
+    [plan],
+  );
+  const fixPhrase = useCallback(
+    (bar: number) => {
+      const pick = plan?.bars[bar]?.pick;
+      if (pick) setPhraseOverrides((o) => toggleFixed(o, bar, pick));
+    },
+    [plan],
   );
 
   const seekCount = useCallback(
@@ -375,12 +426,12 @@ export function CreateClient() {
 
   // ---- export ----------------------------------------------------------------------------------
   const exportSheet = () => {
-    if (!routine || !audioGrid) return;
-    download(`${song?.title ?? 'routine'}-8count.md`, exportSongSheet(routine, countTimes, { songTitle: song?.title ?? '노래', seed }), 'text/markdown');
+    if (!shownRoutine || !audioGrid) return;
+    download(`${song?.title ?? 'routine'}-8count.md`, exportSongSheet(shownRoutine, countTimes, { songTitle: song?.title ?? '노래', seed }), 'text/markdown');
   };
   const exportReference = () => {
-    if (!routine || !audioGrid) return;
-    const doc = routineToReferenceAnalysis(routine, countTimes, audioGrid, { title: routine.title, seed });
+    if (!shownRoutine || !audioGrid) return;
+    const doc = routineToReferenceAnalysis(shownRoutine, countTimes, audioGrid, { title: shownRoutine.title, seed });
     download(`${song?.title ?? 'routine'}-reference.kc-analysis-v3.json`, JSON.stringify(doc), 'application/json');
   };
 
@@ -484,6 +535,16 @@ export function CreateClient() {
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            className="chip h-9 px-3 text-[12.5px]"
+            data-on={allowLevel}
+            aria-pressed={allowLevel}
+            onClick={() => setAllowLevel((v) => !v)}
+            title="무릎 꿇기·웅크리기·다리 들기가 들어간 실제 동작도 쓸 수 있게 해요. 쓰이면 해당 8카운트 카드에 ‘레벨’이라고 표시돼요."
+          >
+            레벨 동작 허용
+          </button>
           <form
             className="flex items-center gap-1.5"
             onSubmit={(e) => {
@@ -495,7 +556,12 @@ export function CreateClient() {
               시드
               <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="h-7 w-[104px] rounded-md bg-black/30 px-2 text-[13px] font-semibold text-fg outline-none focus:ring-1 focus:ring-accent" aria-label="시드" />
             </label>
-            <button type="submit" className="btn" title="같은 시드와 설정이면 같은 안무가 나와요. 잠근 칸은 그대로 둡니다.">
+            <button
+              type="submit"
+              className="btn"
+              onClick={() => setPhraseOverrides((o) => keepFixed(o))}
+              title="같은 시드와 설정이면 같은 안무가 나와요. 잠근 칸과 ‘고정’한 8카운트는 그대로 둡니다."
+            >
               전체 다시 만들기
             </button>
             <button
@@ -507,6 +573,7 @@ export function CreateClient() {
                 const next = `kc-${Math.floor(Math.random() * 9000 + 1000)}`;
                 setSeedInput(next);
                 setSeed(next);
+                setPhraseOverrides((o) => keepFixed(o));
               }}
             >
               <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -616,6 +683,15 @@ export function CreateClient() {
                     동작 검수{motion.curated ? ' ✓' : ''}
                   </Link>
                 )}
+                {plan && realization && (
+                  <span
+                    className="rounded-md bg-black/50 px-2 py-1 text-[11.5px] font-bold backdrop-blur"
+                    style={{ color: plan.stats.phrase8Bars + plan.stats.phrase4Bars > 0 ? '#3ccb7f' : '#ff9a3d' }}
+                    title={`영상 속 사람이 실제로 춘 8카운트/4카운트 구절을 그대로 이어 붙였어요. 칸 기준 ${Math.round((100 * realization.stats.phraseCounts) / Math.max(1, realization.stats.counts))}%가 실제 구절이고, 나머지는 자세별 동작이에요.`}
+                  >
+                    실제 구절 {plan.stats.phrase8Bars + plan.stats.phrase4Bars}/{plan.stats.bars}
+                  </span>
+                )}
                 {realization && realization.stats.substituted > 0 && (
                   <span className="rounded-md bg-black/50 px-2 py-1 text-[11.5px] font-bold text-good backdrop-blur" title="라이브러리에 그 자세(또는 좌우 반전)가 없어 가장 가까운 동작으로 대신 보여준 칸이에요.">
                     대체 동작 {realization.stats.substituted}칸
@@ -633,7 +709,7 @@ export function CreateClient() {
 
             {routine && audioGrid ? (
               <Inspector
-                routine={routine}
+                routine={shownRoutine ?? routine}
                 countTimes={countTimes}
                 locks={locks}
                 bar={activeBar}
@@ -713,9 +789,31 @@ export function CreateClient() {
             </div>
           </div>
 
+          {shownRoutine && model && (
+            <PhraseStrip
+              plan={plan}
+              routine={shownRoutine}
+              library={motion.status === 'ready' ? motion.library : null}
+              real={realization}
+              overrides={phraseOverrides}
+              blocked={blockedBars}
+              countTimes={countTimes}
+              currentBar={Math.min(Math.max(0, current.bar), shownRoutine.bars.length - 1)}
+              compare={compare}
+              onToggleCompare={() => setCompare((v) => !v)}
+              onSeekBar={(bar) => {
+                setSelection(null);
+                clockApi.seek(countTimes[bar * BAR_COUNTS]);
+              }}
+              onNext={nextPhrase}
+              onFlip={flipPhrase}
+              onToggleFix={fixPhrase}
+            />
+          )}
+
           {routine && model ? (
             <Timeline
-              routine={routine}
+              routine={shownRoutine ?? routine}
               model={model}
               peaks={peaks}
               locks={locks}
