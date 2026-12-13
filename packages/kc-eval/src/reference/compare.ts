@@ -131,6 +131,8 @@ export interface CompareOptions {
   only?: readonly string[];
   /** compare against the left-right mirror of the reference (a reference filmed from behind) */
   mirror?: boolean;
+  /** ignore automatic shifts smaller than this many counts (use with reference = the clip itself to find repeats) */
+  minAbsDelta?: number;
 }
 
 // -------------------------------------------------------------------------------------------- grading helpers
@@ -331,7 +333,7 @@ function limbErrors(a: MemberArgs): Partial<Record<number, LimbErr>> | null {
 
 // -------------------------------------------------------------------------------------------- main
 export function compareToReference(clip: AnalysisV3, ref: AnalysisV3, options: CompareOptions = {}): ReferenceComparison {
-  const alignment = options.alignment ?? alignByCounts(clip, ref, options.manual ?? 0);
+  const alignment = options.alignment ?? alignByCounts(clip, ref, options.manual ?? 0, options.minAbsDelta ?? 0);
   const cs = buildSeries(clip);
   const rs = buildSeries(ref);
   const map = new CountMap(clip, ref, alignment.delta);
@@ -747,6 +749,48 @@ function barDiffs(
     });
   }
   return bars;
+}
+
+export interface FlagAgreement {
+  /** member-windows graded in BOTH modes */
+  memberWindows: number;
+  groupFlag: number;
+  refFlag: number;
+  both: number;
+  /** share of member-windows on which the two modes agree (flagged in both or in neither) */
+  agree: number;
+  /** Cohen's kappa of the two flags, null when it is undefined (one mode flags everything or nothing) */
+  kappa: number | null;
+}
+
+/**
+ * How well the two comparison modes agree on "this member's limb is off" (flag = any limb graded MISS) over the
+ * member-windows that both graded. `group` is the original clip analysis, `cmp` the reference-mode result.
+ */
+export function flagAgreement(group: AnalysisV3, cmp: ReferenceComparison): FlagAgreement {
+  let n = 0;
+  let g = 0;
+  let r = 0;
+  let both = 0;
+  group.judgements.windows.forEach((w, i) => {
+    const x = cmp.windows[i];
+    if (!x || x.skipped) return;
+    for (const id of Object.keys(x.members)) {
+      const gm = w.members[id];
+      const rm = x.members[id];
+      if (!gm || gm.abstain || gm.total === null || rm.abstain || rm.total === null) continue;
+      n++;
+      const gf = Object.values(gm.limbs).some((v) => v === 'MISS');
+      const rf = Object.values(rm.limbs).some((v) => v === 'MISS');
+      if (gf) g++;
+      if (rf) r++;
+      if (gf && rf) both++;
+    }
+  });
+  const none = n - g - r + both;
+  const agree = n ? (both + none) / n : 0;
+  const pe = n ? (g / n) * (r / n) + (1 - g / n) * (1 - r / n) : 0;
+  return { memberWindows: n, groupFlag: g, refFlag: r, both, agree, kappa: n && pe < 1 ? (agree - pe) / (1 - pe) : null };
 }
 
 export { CONF };

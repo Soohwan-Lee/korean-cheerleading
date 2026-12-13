@@ -167,9 +167,10 @@ function countDistance(clipRow: Float64Array[], refRow: Float64Array[]): number 
  * that shift (median member within 25 degrees of its closest reference member). A genuinely shared routine matches
  * in many blocks at exactly one shift; unrelated clips reach 6 of 8 only by accident (a few percent of blocks).
  * `blockHit` of the winner and of the 90th-percentile shift are reported so a bad match is flagged, not trusted.
- * `manual` (counts) is added to the result.
+ * `manual` (counts) is added to the result. `minAbsDelta` skips the trivial shifts, e.g. to find where a clip repeats
+ * itself (reference = the same clip).
  */
-export function alignByCounts(clip: AnalysisV3, ref: AnalysisV3, manual = 0): ReferenceAlignment {
+export function alignByCounts(clip: AnalysisV3, ref: AnalysisV3, manual = 0, minAbsDelta = 0): ReferenceAlignment {
   const cs = buildSeries(clip);
   const rs = buildSeries(ref);
   const cp = countPoses(clip, cs);
@@ -193,6 +194,7 @@ export function alignByCounts(clip: AnalysisV3, ref: AnalysisV3, manual = 0): Re
     return d;
   };
   for (let delta = -(nc - MIN_OVERLAP); delta <= nr - MIN_OVERLAP; delta++) {
+    if (Math.abs(delta) < minAbsDelta) continue;
     let hit = 0;
     let blocks = 0;
     let match = 0;

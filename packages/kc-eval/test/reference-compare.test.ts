@@ -13,6 +13,7 @@ import {
   buildSeries,
   circMean,
   compareToReference,
+  flagAgreement,
   elevation,
   flipAngles,
   wrap180,
@@ -312,4 +313,21 @@ test('members confirmed role-exempt are not graded', () => {
   const some = c.windows.find((w) => w.skipped === null)!
   assert.equal(some.members.m2.abstain, 'role-exempt')
   assert.equal(some.members.m2.total, null)
+})
+
+test('flag agreement: counts member-windows graded in both modes, kappa undefined when nothing is flagged', () => {
+  const clip = build(base, N)
+  // give the clip a "group mode" judgement for m0: MISS left arm in every window, nothing for the others
+  for (const w of clip.judgements.windows) {
+    w.members.m0 = { arm: 0, leg: 100, timing: null, total: 50, grade: 'GOOD', limbs: { lArm: 'MISS' }, armErrDeg: 40, legErrDeg: 0, timingErrSec: null, abstain: null }
+    w.members.m1 = { arm: 100, leg: 100, timing: null, total: 100, grade: 'PERFECT', limbs: { lArm: 'PERFECT' }, armErrDeg: 0, legErrDeg: 0, timingErrSec: null, abstain: null }
+  }
+  const c = compareToReference(clip, build(base, N))
+  const f = flagAgreement(clip, c)
+  assert.ok(f.memberWindows > 100)
+  assert.equal(f.refFlag, 0)
+  assert.ok(f.groupFlag > 50)
+  assert.equal(f.both, 0)
+  assert.equal(f.kappa, 0) // the reference never flags, so agreement is exactly chance level
+  assert.ok(f.agree > 0.3 && f.agree < 0.7)
 })
