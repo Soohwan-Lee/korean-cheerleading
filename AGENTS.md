@@ -31,15 +31,15 @@ Project proposals, literature reviews, system designs, evaluation plans, and bui
 
 ## Repository Layout & Current Phase
 
-- **Current phase:** Local eight-count prototype. The layout below includes planned capabilities. Check package READMEs for implemented scope.
-- **Layout:**
-  - `apps/studio-web/` — unified Next.js + Three.js coaching & co-creation studio
-  - `packages/shared-domain/` — Motion DSL schema, symmetry operators (`Unison`, `Mirror-LR`, `Canon`, `Level`), formation templates
-  - `packages/kc-eval/` — Track A symmetry-/role-aware Hold/Snap synchronization, formation geometry, grounded drill card generator
-  - `packages/kc-gen/` — Track B 3-stage neuro-symbolic macro/micro choreography generator, club constraint solver, 8-count sheet exporter
-  - `services/cv-extractor/` — Python 2-tier pose & ground-plane extractor (Tier A: `Multi-HMR`/`GVHMR` + `SAM 2` for any monocular video; Tier B: `RTMPose`/`YOLO-Pose` + `ByteTrack` + homography)
-  - `services/audio-analyzer/` — Python metrical beat & functional section analyzer (`Beat This!` + `All-In-One`)
-  - `docs/` — public visual architecture assets, roadmap, and design contracts
+- **Current phase:** Local-first prototype (v3): offline video analysis -> `kc-analysis-v3` JSON -> web player; real-motion library -> phrase-first generation -> reference comparison. Planned work is marked as such in package READMEs and `docs/rebuild/`; `docs/rebuild/LOG.md` records what was verified and what was not.
+- **Layout (what exists today):**
+  - `apps/studio-web/` — Next.js 16 + React 19 + Tailwind 4 studio, Canvas 2D (no Three.js): `/` library, `/analyze/<clipId>` coaching player (group vs reference comparison, ID / role-exempt review, floor calibration), `/create` generation (song -> beat grid -> routine -> real-keypoint silhouettes, 8-count sheet, reference export), `/create/library` motion snippet review; local API routes that queue `kc-analyze` jobs
+  - `packages/shared-domain/` — TS types and validating parsers for `kc-analysis-v3`, `kc-ids-v1`, `kc-motion-lib-v1`, `kc-motion-curation-v1`; `Routine` DSL, formation templates, homography
+  - `packages/kc-eval/` — pose-label evaluation, routine evaluator, and `reference/` (beat-grid alignment + per-member comparison against a reference analysis)
+  - `packages/kc-gen/` — rule-based routine generator, phrase planner and phrase-first realizer over the real-motion library, 8-count sheet and reference-routine export
+  - `services/analyzer/` — Python 3.12 (`uv`): RTMO (`rtmlib`) pose, ByteTrack (`trackers`) + identity stitching, floor homography, `Beat This!` beats, judgement, motion-library builder; CLI `kc-analyze`
+  - `services/cv-extractor/`, `services/audio-analyzer/` — legacy v2 prototypes (YOLO-Pose / librosa-style CLI), superseded by `services/analyzer`, kept for reference
+  - `docs/` — `rebuild/` (CONTRACT, PLAN, BACKLOG, LOG, corpus), `screenshots/` (UI-only or silhouettes), older v1/v2 assets (`roadmap.md`, `architecture.svg`, ...) that predate v3
 
 ## Project Scope & Two Tracks
 
