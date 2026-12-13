@@ -707,6 +707,66 @@ def interpolate_gaps(frames: list[dict[str, Person]], max_gap: int = 3) -> int:
     return filled
 
 
+def suppress_brief_side_ambiguity(frames: list[dict[str, Person]], fps: float) -> int:
+    """Abstain on brief bilateral label reversals, without choosing anatomical sides.
+
+    A stable surrounding pose can identify a discontinuity but cannot establish
+    which side labels are correct. Zero limb confidence excludes these samples
+    from confident-joint smoothing and downstream pose scoring; retain raw xy.
+    Only 1–2 confident, same-track samples with two stable shoulder anchors on
+    either side qualify. Sustained turns, crossings and missing data are left alone.
+    """
+    arm = np.arange(L_SHO, R_WRI + 1)
+    swap = np.array([R_SHO, L_SHO, R_ELB, L_ELB, R_WRI, L_WRI])
+    count = 0
+    for pid in sorted({k for fr in frames for k in fr if k.startswith("m")}):
+        original = {i: fr[pid].kp.copy() for i, fr in enumerate(frames) if pid in fr}
+        last = -1
+        for start in range(2, len(frames) - 2):
+            if start <= last:
+                continue
+            for length in range(1, min(2, int(fps * .15)) + 1):
+                stop = start + length
+                indices = list(range(start - 2, stop + 2))
+                if any(i not in original for i in indices):
+                    continue
+                people = [frames[i][pid] for i in indices]
+                if any(p.interpolated or p.src != people[0].src for p in people):
+                    continue
+                if any(not np.isfinite(original[i][arm]).all() for i in indices):
+                    continue
+                a, b = original[start - 1], original[stop]
+                scale = min(np.linalg.norm(q[L_SHO, :2] - q[R_SHO, :2]) for q in (a, b))
+                if scale < .005 or min(a[arm, 2].min(), b[arm, 2].min()) < .6:
+                    continue
+                anchors = [original[i] for i in (start - 2, start - 1, stop, stop + 1)]
+                if any(q[arm[:2], 2].min() < .6 or
+                       np.linalg.norm(q[arm[:2], :2] - a[arm[:2], :2], axis=1).max() > scale * .45
+                       for q in anchors):
+                    continue
+                good = True
+                for i in range(start, stop):
+                    q = original[i]
+                    if q[arm, 2].min() < .6:
+                        good = False
+                        break
+                    for ref in (a, b):
+                        flipped = np.linalg.norm(q[swap, :2] - ref[arm, :2], axis=1)
+                        unchanged = np.linalg.norm(q[arm, :2] - ref[arm, :2], axis=1)
+                        if flipped.max() > scale * .65 or np.any(flipped * 3 >= unchanged):
+                            good = False
+                            break
+                    if not good:
+                        break
+                if good:
+                    for i in range(start, stop):
+                        frames[i][pid].kp[L_SHO:R_ANK + 1, 2] = 0
+                    count += length
+                    last = stop - 1
+                    break
+    return count
+
+
 def smooth_members(frames: list[dict[str, Person]]) -> None:
     """3-tap [1,2,1]/4 temporal smoothing of x,y for member tracks (confident keypoints only)."""
     ids = {k for fr in frames for k in fr if k.startswith("m")}
@@ -863,6 +923,7 @@ def resolve(raw: dict, fps: float, members: int | None = None, overrides: dict |
     frames, rename = apply_overrides(frames, times, overrides)
     dedupe_frames(frames)
     interpolate_gaps(frames)
+    suppress_brief_side_ambiguity(frames, fps)
     smooth_members(frames)
     flag_occlusion(frames)
     apply_crossing_confidence(frames, fps)
