@@ -4,7 +4,7 @@
  *
  *   node --experimental-strip-types packages/kc-gen/scripts/measure-generation.ts \
  *     [--songs jippunggado,returns] [--seeds kc-2026,kc-a,kc-b,kc-c] [--members 8] [--spread 0.1] \
- *     [--library <motion-library.json>] [--clips id1,id2,...] [--curated] [--allow-level] [--label name] [--json out.json]
+ *     [--library <motion-library.json>] [--clips id1,id2,...] [--curated] [--allow-level] [--monotony-weight 0.6 (0 = casting before the penalty)] [--label name] [--json out.json]
  *
  * Reads $KC_MEDIA_ROOT/songs/<id>/beats.json and $KC_MEDIA_ROOT/motion-library.json (default root ~/Desktop/KC-local).
  * `--clips` keeps only snippets of those clips (to compare library sizes under the same classifier).
@@ -47,6 +47,7 @@ const spread = Number(opt('spread') ?? 0.1);
 const label = opt('label') ?? 'run';
 const only = opt('clips')?.split(',');
 const allowLevel = flag('allow-level');
+const monotony = opt('monotony-weight') === undefined ? undefined : Number(opt('monotony-weight'));
 
 let library: MotionLibrary = parseMotionLib(JSON.parse(readFileSync(opt('library') ?? path.join(root, 'motion-library.json'), 'utf8')));
 if (flag('curated')) {
@@ -106,7 +107,7 @@ function runOne(song: string, seed: string): Run {
   const energy = fallbackBlockEnergy(blocks, beats.sections);
   const sr = generateSongRoutine(beats, { seed, members: defaultMemberNames(memberCount), title: song, energy });
   const infos: PhraseBarInfo[] = sr.routine.bars.map((b, i) => ({ section: b.section, energy: barEnergy(b.section, energy[i]), motifId: b.motifId }));
-  const plan = planPhrases(library, infos, { seed, allowLevel });
+  const plan = planPhrases(library, infos, { seed, allowLevel, monotonyPenalty: monotony });
   const shown = applyPhraseLabels(sr.routine, plan);
   const real = realizeRoutine(buildPlayback(shown, sr.countTimes), library, { seed, spread, phrases: plan });
   const chorus = sr.routine.bars.flatMap((b, i) => (b.section === 'chorus' ? [i] : []));
@@ -148,7 +149,7 @@ const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.le
 const agg = (rs: Run[], pick: (c: Cells) => number, part: 'whole' | 'chorus') => mean(rs.map((r) => pick(r[part])));
 
 console.log(`# ${label}`);
-console.log(`library: ${libStats.clips} clips, ${libStats.moves} moves, ${libStats.snippets} snippets (phrase8 ${libStats.phrase8Snippets}, phrase4 ${libStats.phrase4Snippets}); ${memberCount} dancers, spread ${spread}, seeds ${seeds.join(', ')}${allowLevel ? ', level allowed' : ''}${flag('curated') ? ', curated' : ''}`);
+console.log(`library: ${libStats.clips} clips, ${libStats.moves} moves, ${libStats.snippets} snippets (phrase8 ${libStats.phrase8Snippets}, phrase4 ${libStats.phrase4Snippets}); ${memberCount} dancers, spread ${spread}, seeds ${seeds.join(', ')}${allowLevel ? ', level allowed' : ''}, monotony weight ${monotony ?? 'default'}${flag('curated') ? ', curated' : ''}`);
 const rows: { name: string; pick: (c: Cells) => number; fmt: (x: number) => string; part: 'whole' | 'chorus' }[] = [
   { name: 'real-phrase cells, chorus', pick: (c) => c.real, fmt: pct, part: 'chorus' },
   { name: 'real-phrase cells, whole song', pick: (c) => c.real, fmt: pct, part: 'whole' },

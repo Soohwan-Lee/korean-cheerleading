@@ -23,7 +23,9 @@ import {
   generateSongRoutine,
   measureFootSlide,
   measureRealization,
+  MONOTONY_PENALTY,
   measureVariety,
+  monotonyPenalty,
   phraseLibOf,
   planPhrases,
   realizeRoutine,
@@ -424,4 +426,27 @@ test("measureVariety: distinct poses per 8-count, monotonous 8-counts (>= 6 of 8
   assert.equal(part.monotonousBars, 0);
   assert.equal(part.distinctSequences, 1);
   assert.equal(measureVariety(routine, { monotonousBeats: 5 }).monotonousBars, 3);
+});
+
+test("monotony penalty: a held-pose phrase loses to a varied one of equal quality in a chorus, not when the weight is 0 or the section is quiet", () => {
+  // 0 at half the beats on one pose, full weight at all of them, more in a loud section
+  assert.equal(monotonyPenalty(4, 8, 1), 0);
+  assert.ok(Math.abs(monotonyPenalty(8, 8, 1) - MONOTONY_PENALTY) < 1e-9);
+  assert.ok(monotonyPenalty(7, 8, 0.9) > monotonyPenalty(7, 8, 0.2));
+  assert.equal(monotonyPenalty(8, 8, 1, 0), 0);
+  const monotone = synthMove("mono8", P("t", "t", "t", "t", "t", "t", "t", "high-v"), { quality: 0.9, clip: "m1" });
+  const varied = synthMove("var8", P("t", "high-v", "dagger", "neutral", "t", "high-v", "dagger", "neutral"), { quality: 0.9, clip: "m2" });
+  const lib: MotionLibrary = { ...fixture, moves: [...fixture.moves, monotone, varied] };
+  const infos = bars(1, 0.9);
+  let variedWins = 0;
+  let monotoneWinsWithout = 0;
+  for (let i = 0; i < 12; i++) {
+    const seed = `mono-${i}`;
+    const on = planPhrases(lib, infos, { seed });
+    const off = planPhrases(lib, infos, { seed, monotonyPenalty: 0 });
+    if (on.bars[0]?.slots[0].pick.moveId === "var8") variedWins++;
+    if (off.bars[0]?.slots[0].pick.moveId === "mono8") monotoneWinsWithout++;
+  }
+  assert.ok(variedWins >= 11, `varied phrase should win with the penalty (${variedWins}/12)`);
+  assert.ok(monotoneWinsWithout >= 1, "without the penalty the held-pose phrase is still cast for some seeds");
 });

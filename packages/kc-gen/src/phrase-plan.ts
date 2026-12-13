@@ -78,6 +78,8 @@ export interface PhraseCand {
   level: boolean;
   /** number of arm changes inside the phrase (energy proxy) */
   changes: number;
+  /** beats of the pose shown longest (8 = one pose all eight counts); high = a held pose rather than choreography */
+  maxSame: number;
   /** weak beats of the source (their pose is replaced by the neighbouring beat) */
   weak: number[];
   /** pose per beat after weak-beat repair */
@@ -155,6 +157,12 @@ function baseLabels(s: MotionSnippet, beats: number, steps: number, weak: Readon
   });
 }
 
+function longestPose(labels: readonly RoutinePose[]): number {
+  const n = new Map<RoutinePose, number>();
+  for (const l of labels) n.set(l, (n.get(l) ?? 0) + 1);
+  return Math.max(0, ...n.values());
+}
+
 function countChanges(labels: readonly RoutinePose[]): number {
   let n = 0;
   for (let i = 1; i < labels.length; i++) if (labels[i] !== labels[i - 1]) n++;
@@ -185,7 +193,7 @@ export class PhraseLib {
           (source.legs !== undefined && source.legs !== null && LEVEL_LEGS.has(source.legs)) ||
           (source.legsByBeat ?? []).some((l) => l !== null && LEVEL_LEGS.has(l)) ||
           medianHipAnkle(source, beats, this.steps) < LOW_STANCE_HIP_ANKLE;
-        const cand: PhraseCand = { move, source, beats, level, changes: source.changes ?? countChanges(labels), weak, labels };
+        const cand: PhraseCand = { move, source, beats, level, changes: source.changes ?? countChanges(labels), maxSame: longestPose(labels), weak, labels };
         this.byBeats.set(beats, [...(this.byBeats.get(beats) ?? []), cand]);
         this.byId.set(source.id, cand);
         this.byMove.set(move.id, [...(this.byMove.get(move.id) ?? []), cand]);
@@ -309,6 +317,20 @@ export interface PlanOptions {
   allowLevel?: boolean;
   /** bars the user fixed ("고정") or hand-picked; used as they are */
   pinned?: Readonly<Record<number, BarPick>>;
+  /** weight of the penalty on held-pose phrases (default `MONOTONY_PENALTY`; 0 = the casting of before this penalty existed) */
+  monotonyPenalty?: number;
+}
+
+/**
+ * Score penalty for a phrase that mostly holds one pose ("T 자세×7 -> 기본 자세"): 0 when the longest-held pose covers
+ * at most half of the beats, the full weight when it covers all of them, scaled up with the section's energy (a held
+ * pose is fine in a quiet verse, dull in a chorus). Found by measuring the generator on the 24-clip library
+ * (docs/rebuild/LOG.md, G1): without it 62-67 % of the 8-counts of a song were >= 6 beats of one pose.
+ */
+export const MONOTONY_PENALTY = 0.3;
+export function monotonyPenalty(maxSame: number, beats: number, energy: number, weight = MONOTONY_PENALTY): number {
+  const held = Math.min(1, Math.max(0, (maxSame / beats - 0.5) / 0.5));
+  return weight * held * (0.5 + 0.5 * Math.min(1, Math.max(0, energy)));
 }
 
 const SECTION_LEVEL: Record<SectionType, number> = { intro: 0.25, verse: 0.4, "pre-chorus": 0.65, chorus: 0.9, outro: 0.3 };
@@ -323,6 +345,7 @@ interface PlanContext {
   lib: PhraseLib;
   seed: string;
   allowLevel: boolean;
+  monotony: number;
   bars: readonly PhraseBarInfo[];
   /** picks of bars before the one being ranked */
   history: (BarPick | null)[];
@@ -349,6 +372,7 @@ function slotScore(ctx: PlanContext, bar: number, cand: PhraseCand, flipped: boo
   // arm changes vs. energy: a loud 8-count wants busy arms, a quiet one wants few changes
   const want = cand.beats === 8 ? 1 + 3.5 * e : 0.5 + 1.8 * e;
   s -= 0.07 * Math.abs(cand.changes - want);
+  s -= monotonyPenalty(cand.maxSame, cand.beats, e, ctx.monotony);
   if (cand.source.approved) s += 0.45;
   if (flipped) s -= 0.03;
   if (cand.level) s += LEVEL_BONUS; // when levels are allowed they should actually show up
@@ -524,7 +548,7 @@ function planStats(bars: (BarPlan | null)[]): PhrasePlanStats {
 export function planPhrases(library: MotionLibrary, bars: readonly PhraseBarInfo[], options: PlanOptions): PhrasePlan {
   const lib = phraseLibOf(library);
   const allowLevel = options.allowLevel === true;
-  const ctx: PlanContext = { lib, seed: options.seed, allowLevel, bars, history: [] };
+  const ctx: PlanContext = { lib, seed: options.seed, allowLevel, monotony: options.monotonyPenalty ?? MONOTONY_PENALTY, bars, history: [] };
   const out: (BarPlan | null)[] = [];
   let prevRun = new Map<string, BarPick[]>();
   let curRun = new Map<string, BarPick[]>();
@@ -580,7 +604,7 @@ export function alternativesForBar(
   limit = 12,
 ): BarPick[] {
   const lib = phraseLibOf(library);
-  const ctx: PlanContext = { lib, seed: options.seed, allowLevel: options.allowLevel === true, bars, history: plan.bars.slice(0, bar).map((b) => b?.pick ?? null) };
+  const ctx: PlanContext = { lib, seed: options.seed, allowLevel: options.allowLevel === true, monotony: options.monotonyPenalty ?? MONOTONY_PENALTY, bars, history: plan.bars.slice(0, bar).map((b) => b?.pick ?? null) };
   const current = plan.bars[bar]?.pick;
   const seen = new Set<string>(current ? [barPickKey(current)] : []);
   const result: BarPick[] = [];
