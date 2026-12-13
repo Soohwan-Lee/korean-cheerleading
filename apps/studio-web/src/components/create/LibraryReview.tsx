@@ -1,5 +1,6 @@
 'use client';
 
+import { BuildMotionLibrary } from './BuildMotionLibrary';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -438,7 +439,9 @@ export function LibraryReview() {
       <div className="mx-auto max-w-[760px] px-5 py-16">
         <h1 className="text-[20px] font-bold">동작 조각 검수</h1>
         <p className="mt-3 text-muted">{load.message}</p>
-        {load.command && <pre className="mt-3 overflow-x-auto rounded-lg bg-raised p-3 font-mono text-[12.5px] text-fg">{load.command}</pre>}
+        <div className="mt-4">
+          <BuildMotionLibrary command={load.command} onDone={() => window.location.reload()} />
+        </div>
         <Link href="/create" className="mt-4 inline-block text-accent underline">안무 만들기로 돌아가기</Link>
       </div>
     );

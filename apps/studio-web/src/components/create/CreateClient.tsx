@@ -1,5 +1,6 @@
 'use client';
 
+import { BuildMotionLibrary } from './BuildMotionLibrary';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -558,7 +559,7 @@ export function CreateClient() {
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Stepper value={memberCount} min={MIN_MEMBERS} max={MAX_MEMBERS} onChange={setMemberCount} suffix="명" />
-          <div className="flex rounded-[10px] border border-line2 bg-white/4 p-0.5 text-[12.5px] font-semibold">
+          <div className="flex rounded-[10px] border border-line2 bg-white/4 p-0.5 text-[12.5px] font-semibold" title="동작 난이도">
             {(['beginner', 'advanced'] as const).map((d) => (
               <button key={d} type="button" onClick={() => setDifficulty(d)} className={`h-8 rounded-lg px-3 transition-colors ${difficulty === d ? 'bg-white/12 text-fg' : 'text-muted hover:text-fg'}`}>
                 {d === 'beginner' ? '입문' : '숙련'}
@@ -589,23 +590,23 @@ export function CreateClient() {
               setSeed(seedInput.trim() || 'kc');
             }}
           >
-            <label className="flex h-9 items-center gap-2 rounded-[10px] border border-line2 bg-white/4 pl-3 pr-1 text-[12px] font-semibold text-faint">
-              시드
-              <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="h-7 w-[104px] rounded-md bg-black/30 px-2 text-[13px] font-semibold text-fg outline-none focus:ring-1 focus:ring-accent" aria-label="시드" />
+            <label className="flex h-9 items-center gap-2 rounded-[10px] border border-line2 bg-white/4 pl-3 pr-1 text-[12px] font-semibold text-faint" title="같은 번호와 설정이면 같은 안무가 나와요. 번호를 바꾸면 다른 안무가 나와요.">
+              안무 번호
+              <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="h-7 w-[104px] rounded-md bg-black/30 px-2 text-[13px] font-semibold text-fg outline-none focus:ring-1 focus:ring-accent" aria-label="안무 번호" />
             </label>
             <button
               type="submit"
               className="btn"
               onClick={() => setPhraseOverrides((o) => keepFixed(o))}
-              title="같은 시드와 설정이면 같은 안무가 나와요. 잠근 칸과 ‘고정’한 8카운트는 그대로 둡니다."
+              title="같은 번호와 설정이면 같은 안무가 나와요. 잠근 칸과 ‘고정’한 8카운트는 그대로 둡니다."
             >
               전체 다시 만들기
             </button>
             <button
               type="button"
               className="btn"
-              title="새 시드로 다시 만들기"
-              aria-label="새 시드"
+              title="새 번호로 다시 만들기"
+              aria-label="새 번호로 다시 만들기"
               onClick={() => {
                 const next = `kc-${Math.floor(Math.random() * 9000 + 1000)}`;
                 setSeedInput(next);
@@ -619,11 +620,11 @@ export function CreateClient() {
               </svg>
             </button>
           </form>
-          <button type="button" className="btn" onClick={exportSheet} disabled={!routine}>
-            8카운트표
+          <button type="button" className="btn" onClick={exportSheet} disabled={!routine} title="연습할 때 나눠 줄 8카운트별 동작표를 내려받아요">
+            8카운트표 받기
           </button>
-          <button type="button" className="btn" onClick={exportReference} disabled={!routine} title="kc-analysis-v3 형식의 기준 안무예요. 화면에 보이는 실제 사람의 동작 키포인트를 그대로 담아서, 분석 화면의 “기준 안무와 비교”에서 ‘만든 안무 파일 열기’로 불러오면 같은 박자에 맞춰 단원별로 비교해요.">
-            기준 안무
+          <button type="button" className="btn" onClick={exportReference} disabled={!routine} title="만든 안무를 파일로 저장해요. 분석 화면의 “기준 안무와 비교”에서 이 파일을 불러오면, 같은 박자에 맞춰 단원별로 비교해요.">
+            기준 안무 파일 받기
           </button>
         </div>
       </div>
@@ -662,7 +663,7 @@ export function CreateClient() {
               {stageMessage && (
                 <div className="absolute inset-0 grid place-items-center bg-bg/55 text-[13.5px] font-medium text-muted backdrop-blur-[2px]">{stageMessage}</div>
               )}
-              {motion.status === 'missing' && <MotionMissing command={motion.command} onRetry={() => void loadMotion()} flash={flash} />}
+              {motion.status === 'missing' && <MotionMissing command={motion.command} onRetry={() => void loadMotion()} />}
               {motion.status === 'error' && (
                 <div className="absolute inset-x-0 top-1/3 mx-auto w-[min(520px,90%)] rounded-xl border border-line2 bg-raised/95 p-5 text-[13.5px]">
                   <div className="font-bold text-miss">모션 라이브러리를 읽지 못했어요</div>
@@ -888,30 +889,17 @@ export function CreateClient() {
   );
 }
 
-function MotionMissing({ command, onRetry, flash }: { command: string; onRetry: () => void; flash: (m: string) => void }) {
+function MotionMissing({ command, onRetry }: { command: string; onRetry: () => void; flash?: (m: string) => void }) {
   return (
-    <div className="absolute inset-x-0 top-[22%] mx-auto flex w-[min(620px,92%)] flex-col gap-3 rounded-2xl border border-line2 bg-raised/95 p-6 shadow-[var(--shadow-pop)]">
+    <div className="absolute inset-x-0 top-[22%] z-10 mx-auto flex w-[min(620px,92%)] flex-col gap-3 rounded-2xl border border-line2 bg-raised/95 p-5 shadow-[var(--shadow-pop)] sm:p-6">
       <div>
-        <div className="eyebrow mb-1.5">실제 동작 데이터가 필요해요</div>
-        <h2 className="text-[18px] font-extrabold tracking-tight">모션 라이브러리가 아직 없어요</h2>
+        <div className="eyebrow mb-1.5">안무를 사람 모습으로 보려면</div>
+        <h2 className="text-[18px] font-extrabold tracking-tight">먼저 실제 동작을 모아야 해요</h2>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted">
-          분석된 영상 속 실제 사람의 동작을 모아 두어야 안무를 사람 모습으로 보여줄 수 있어요. 아래 명령을 한 번 실행하면 로컬 영상 라이브러리에서 임시 라이브러리를 만들어요(파일은 이 컴퓨터에만 저장돼요).
+          분석된 영상 속 실제 사람의 동작을 모아 두면, 만든 안무를 그 동작으로 보여줘요. 라이브러리에서 영상을 먼저 분석한 뒤 아래 버튼을 한 번 눌러 주세요. 만든 파일은 이 컴퓨터에만 저장돼요.
         </p>
       </div>
-      {command && (
-        <div className="rounded-xl border border-line2 bg-black/40 p-3">
-          <div className="mb-1.5 flex items-center justify-between text-[11.5px] font-semibold text-faint">
-            <span>저장소 폴더에서 실행</span>
-            <button type="button" className="rounded-md px-2 py-0.5 text-muted hover:bg-white/8 hover:text-fg" onClick={() => void navigator.clipboard?.writeText(command).then(() => flash('명령을 복사했어요.'))}>
-              복사
-            </button>
-          </div>
-          <code className="block whitespace-pre-wrap break-all font-mono text-[12.5px] leading-relaxed text-[#cfd3ff]">{command}</code>
-        </div>
-      )}
-      <div>
-        <button type="button" className="btn btn-primary" onClick={onRetry}>실행했어요 · 다시 확인</button>
-      </div>
+      <BuildMotionLibrary command={command} onDone={onRetry} />
     </div>
   );
 }
