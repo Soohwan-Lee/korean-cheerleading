@@ -1,6 +1,7 @@
 import { AnalyzeLauncher } from '@/components/analyze/AnalyzePanel';
 import { FirstRunGuide } from '@/components/FirstRunGuide';
 import { LibraryCard } from '@/components/LibraryCard';
+import { LibraryGrid } from '@/components/LibraryGrid';
 import { readLibrary } from '@/lib/server/media';
 
 export const dynamic = 'force-dynamic';
@@ -24,12 +25,10 @@ export default async function LibraryPage() {
       <FirstRunGuide />
       <AnalyzeLauncher />
 
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-5">
-        {entries.map((entry) => (
-          <LibraryCard key={entry.clipId} entry={entry} />
-        ))}
-        {onlyDemo && <HowTo />}
-      </div>
+      <LibraryGrid
+        items={entries.map((entry) => ({ id: entry.clipId, text: [entry.title, entry.school, entry.song, entry.clipId].filter(Boolean).join(' '), node: <LibraryCard entry={entry} /> }))}
+        extra={onlyDemo ? <HowTo /> : undefined}
+      />
       {!onlyDemo && (
         <p className="mt-10 text-[12.5px] text-faint">
           터미널에서 <code className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[12px] text-muted">uv run kc-analyze video &lt;video.mp4&gt;</code>로 분석해도 이 목록에 자동으로 추가돼요.{' '}
