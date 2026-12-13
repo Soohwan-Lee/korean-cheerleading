@@ -11,6 +11,7 @@ const TONE: Record<string, string> = {
   shift: 'border-[#B28CFF]/45 bg-[#B28CFF]/15 text-[#dccbff]',
   route: 'border-[#FF7AC6]/45 bg-[#FF7AC6]/15 text-[#ffc4e6]',
   excluded: 'border-line2 bg-white/5 text-muted',
+  ref: 'border-[#F5C84B]/50 bg-[#F5C84B]/14 text-[#ffe3a0]',
 };
 
 export function ComparePill({ hud }: { hud: Hud }) {

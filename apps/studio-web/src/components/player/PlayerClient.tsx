@@ -27,6 +27,8 @@ import { RoleExemptCards } from './RoleExemptCards';
 import { useReapply } from './useReapply';
 import { Stage, type PickInfo } from './Stage';
 import { ComparePill, TeamCard } from './TeamCard';
+import { ReferenceCard } from './ReferenceCard';
+import { useReference } from './useReference';
 import { Timeline } from './Timeline';
 import { KeyHints, Transport, type ToggleState } from './Transport';
 import { useMetronome } from './useMetronome';
@@ -109,7 +111,15 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded; onReload: () => Promise<void> }) {
-  const { model } = initial;
+  const baseModel = initial.model;
+  // Reference comparison (kc-eval): while it is on, the whole player shows the reference-mode judgements instead.
+  const reference = useReference(baseModel.analysis, clipId);
+  const refModel = useMemo(() => (reference.comparison ? buildModel(reference.comparison.analysis) : null), [reference.comparison]);
+  const model = reference.active && refModel ? refModel : baseModel;
+  const refDiff = useMemo(() => {
+    if (!reference.active || !reference.comparison) return null;
+    return Uint8Array.from(reference.comparison.windows, (w) => (w.skipped ? 2 : w.differs ? 1 : 0));
+  }, [reference.active, reference.comparison]);
   const a = model.analysis;
   const duration = a.source.duration;
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -527,7 +537,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
               <KeyHints />
             </div>
           </div>
-          <Timeline model={model} timeRef={timeRef} duration={duration} onSeek={seekAndRelock} />
+          <Timeline model={model} timeRef={timeRef} duration={duration} onSeek={seekAndRelock} refDiff={refDiff} />
         </div>
       </div>
 
@@ -563,6 +573,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           onDismissError={reapply.clearError}
         />
         <IdUncertainCard model={model} ids={ids} time={time} busy={reapply.state.running} onSeek={seekAndRelock} onExclude={(r) => void excludeSpan(r)} onRestore={(id) => void restoreSpan(id)} />
+        <ReferenceCard reference={reference} base={baseModel.analysis} clipId={clipId} onSeek={seekAndRelock} />
         <TeamCard hud={hud} coach={coach} />
 
         <section className="panel p-3.5">

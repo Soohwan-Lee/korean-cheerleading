@@ -13,6 +13,8 @@ const H_LANE = 16;
 const H_TICKS = 18;
 const GAP = 4;
 export const TIMELINE_HEIGHT = H_SECTION + GAP + H_BARS + GAP + H_LANE + GAP + H_TICKS;
+/** with the "기준과 다름" lane (reference mode) */
+export const TIMELINE_HEIGHT_REF = TIMELINE_HEIGHT + H_LANE + GAP;
 
 const PATTERN_FILL: Record<string, string> = {
   mirror: '#4F8CFF',
@@ -27,13 +29,19 @@ interface Props {
   timeRef: RefObject<number>;
   duration: number;
   onSeek: (t: number) => void;
+  /**
+   * Reference mode: one entry per half-beat window, 1 = differs from the reference, 0 = matches, 2 = not compared
+   * (no reference there). Adds the "기준과 다름" lane under the pattern lane.
+   */
+  refDiff?: Uint8Array | null;
 }
 
 function scoreHeight(v: number, floor: number): number {
   return Math.max(3, Math.min(1, Math.max(0, (v - floor) / (100 - floor))) * H_BARS);
 }
 
-export function Timeline({ model, timeRef, duration, onSeek }: Props) {
+export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: Props) {
+  const height = refDiff ? TIMELINE_HEIGHT_REF : TIMELINE_HEIGHT;
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
@@ -72,16 +80,17 @@ export function Timeline({ model, timeRef, duration, onSeek }: Props) {
     if (!canvas || width === 0) return;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(TIMELINE_HEIGHT * dpr);
+    canvas.height = Math.round(height * dpr);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, width, TIMELINE_HEIGHT);
+    ctx.clearRect(0, 0, width, height);
     const pps = width / duration;
     const X = (t: number) => t * pps;
     const barsTop = H_SECTION + GAP;
     const laneTop = barsTop + H_BARS + GAP;
-    const ticksTop = laneTop + H_LANE + GAP;
+    const diffTop = laneTop + H_LANE + GAP;
+    const ticksTop = refDiff ? diffTop + H_LANE + GAP : laneTop + H_LANE + GAP;
 
     // Sections
     const secs = model.analysis.audio.sections ?? [];
@@ -204,6 +213,39 @@ export function Timeline({ model, timeRef, duration, onSeek }: Props) {
       i = j + 1;
     }
 
+    // "기준과 다름" lane (reference mode): red where the members differ from the reference, hatched where it has no beat
+    if (refDiff) {
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.beginPath();
+      ctx.roundRect(0, diffTop, width, H_LANE, 4);
+      ctx.fill();
+      model.windows.forEach((w, k) => {
+        const v = refDiff[k];
+        const x = X(w.t0);
+        const bw = Math.max(1, X(w.t1) - x - gap);
+        if (v === 1) {
+          ctx.fillStyle = 'rgba(255,92,122,0.78)';
+          ctx.fillRect(x, diffTop + 1, bw, H_LANE - 2);
+        } else if (v === 2) {
+          ctx.fillStyle = 'rgba(255,255,255,0.10)';
+          ctx.fillRect(x, diffTop + 5, bw, H_LANE - 10);
+        } else if (v === 0) {
+          ctx.fillStyle = 'rgba(80,220,140,0.28)';
+          ctx.fillRect(x, diffTop + 6, bw, H_LANE - 12);
+        }
+      });
+      ctx.font = `700 10px ${FONT}`;
+      ctx.textBaseline = 'middle';
+      const label = '기준과 다름';
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(14,16,22,0.78)';
+      ctx.beginPath();
+      ctx.roundRect(3, diffTop + 1.5, tw + 10, H_LANE - 3, 4);
+      ctx.fill();
+      ctx.fillStyle = '#ff9aae';
+      ctx.fillText(label, 8, diffTop + H_LANE / 2 + 0.5);
+    }
+
     // Bar ticks + labels
     const barPx = model.bars.length > 1 ? X(model.bars[1].t0) - X(model.bars[0].t0) : 100;
     const every = barPx >= 26 ? 1 : barPx >= 13 ? 2 : barPx >= 7 ? 4 : 8;
@@ -241,7 +283,7 @@ export function Timeline({ model, timeRef, duration, onSeek }: Props) {
       const label = x1 - x0 > 90 ? '★ BEST 8카운트' : '★';
       ctx.fillText(label, x0 + 22, ticksTop + 11);
     }
-  }, [model, width, duration, sectionAvg]);
+  }, [model, width, duration, sectionAvg, refDiff, height]);
 
   // Playhead + dimmed future follow the clock without re-rendering React.
   useEffect(() => {
@@ -283,7 +325,7 @@ export function Timeline({ model, timeRef, duration, onSeek }: Props) {
     <div
       ref={wrapRef}
       className="relative cursor-pointer touch-none select-none"
-      style={{ height: TIMELINE_HEIGHT }}
+      style={{ height }}
       onPointerDown={(e) => {
         dragging.current = true;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -298,9 +340,9 @@ export function Timeline({ model, timeRef, duration, onSeek }: Props) {
       onPointerUp={() => (dragging.current = false)}
       onPointerLeave={() => setHover(null)}
     >
-      <canvas ref={canvasRef} className="absolute inset-0" style={{ width, height: TIMELINE_HEIGHT }} />
-      <div ref={futureRef} className="pointer-events-none absolute top-0 bg-bg/30" style={{ height: TIMELINE_HEIGHT - H_TICKS }} />
-      <div ref={headRef} className="pointer-events-none absolute left-0 top-0" style={{ height: TIMELINE_HEIGHT }}>
+      <canvas ref={canvasRef} className="absolute inset-0" style={{ width, height }} />
+      <div ref={futureRef} className="pointer-events-none absolute top-0 bg-bg/30" style={{ height: height - H_TICKS }} />
+      <div ref={headRef} className="pointer-events-none absolute left-0 top-0" style={{ height }}>
         <div className="absolute -left-px h-full w-[2px] rounded-full bg-white shadow-[0_0_10px_2px_rgba(255,255,255,0.55)]" />
         <div className="absolute -left-[5px] -top-1 size-[10px] rotate-45 rounded-[2px] bg-white" />
       </div>

@@ -622,7 +622,7 @@ export function CreateClient() {
           <button type="button" className="btn" onClick={exportSheet} disabled={!routine}>
             8카운트표
           </button>
-          <button type="button" className="btn" onClick={exportReference} disabled={!routine} title="kc-analysis-v3 형식의 기준 안무예요. 화면에 보이는 실제 사람의 동작 키포인트를 그대로 담아서, 분석 화면에서 기준으로 고를 수 있어요.">
+          <button type="button" className="btn" onClick={exportReference} disabled={!routine} title="kc-analysis-v3 형식의 기준 안무예요. 화면에 보이는 실제 사람의 동작 키포인트를 그대로 담아서, 분석 화면의 “기준 안무와 비교”에서 ‘만든 안무 파일 열기’로 불러오면 같은 박자에 맞춰 단원별로 비교해요.">
             기준 안무
           </button>
         </div>
