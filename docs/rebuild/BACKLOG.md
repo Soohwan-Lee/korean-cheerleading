@@ -40,4 +40,5 @@ Order after A3: A4 → A5 → A8 → A6 → A7.
 
 ## Docs
 
+- [x] W8b (2a55582) Reference mode self-noise: self-reference windows differing 23.1 % -> 2.0 % (legs graded beyond the reference group's own spread); injected-edit detection unchanged. See LOG.md.
 - [ ] D1 README KO/EN rewrite with mermaid pipeline diagrams + verified numbers + v3 screenshots (after W3/A3).
