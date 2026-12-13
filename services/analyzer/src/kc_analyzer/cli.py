@@ -181,6 +181,17 @@ def main(argv: list[str] | None = None) -> int:
     cb = sub.add_parser("calibrate", help="arm-angle noise floor: leave-one-out error with each noise-reduction option (skilled-unison clips)")
     cb.add_argument("clip_id", nargs="+")
     cb.add_argument("--out", type=Path, help="write the markdown table here")
+    cv = sub.add_parser("compare-video", help="render side-by-side L/R-colored pose overlay MP4 + strip from two analysis.json files")
+    cv.add_argument("video", type=Path)
+    cv.add_argument("left_analysis", type=Path)
+    cv.add_argument("right_analysis", type=Path)
+    cv.add_argument("--out", type=Path, required=True)
+    cv.add_argument("--strip", type=Path)
+    cv.add_argument("--start", type=float)
+    cv.add_argument("--end", type=float)
+    cv.add_argument("--left-label", default="Baseline (RTMO-m)")
+    cv.add_argument("--right-label", default="Improved (RTMPose-l+TTA+Viterbi)")
+    cv.add_argument("--panel-width", type=int, default=960)
     args = ap.parse_args(argv)
     try:
         return _dispatch(args)
@@ -245,6 +256,24 @@ def _dispatch(args) -> int:
     elif args.cmd == "nulltest":
         for cid in args.clip_id:
             _nulltest(cid)
+    elif args.cmd == "compare-video":
+        from .compare_video import render_side_by_side
+
+        left = json.loads(args.left_analysis.read_text())
+        right = json.loads(args.right_analysis.read_text())
+        res = render_side_by_side(
+            args.video,
+            left,
+            right,
+            args.out,
+            start=args.start,
+            end=args.end,
+            left_label=args.left_label,
+            right_label=args.right_label,
+            panel_width=args.panel_width,
+            strip_path=args.strip,
+        )
+        print(f"[compare-video] {res}")
     return 0
 
 
