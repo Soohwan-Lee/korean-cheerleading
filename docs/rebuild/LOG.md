@@ -8,6 +8,22 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 - User decisions (2026-12-13): generation must use **real human coordinates** shown at least as readable 2D silhouettes (3D dropped); small tickets, thorough even if slow; docs kept easy in Obsidian (vault restructured to `00 시작하기 / 10 응원단 기초 / 20 영상 평가 (Eval) / 30 안무 생성 (Gen) / 90 지난 버전 보관`, backup `KC-local/backups/kc-vault-261213-0241.zip`).
 - Open asks to user: review snippets in `/create/library` (18% curated); try F1 once W6 lands. Nothing pushed yet (~60 local commits) — do a full diff review + tests before pushing.
 
+## 2026-12-13 · W11b · web-rebuild agent — W11 open items
+- **Scope:** the open/partial frictions of W11 (#8, #10, #23-#29). Same method as W11 (one developer, Chromium 1440 and 390 px; not a usability test). Screenshots `docs/screenshots/w11b-NN-*-{before,after}.png` (video and thumbnails hidden). "Before" files exist only where W11 had already captured the old state (create phone, practice phone, reference card); the others are described, not pictured.
+- **Status of the W11 list:**
+  - #8 fixed - `cardSubtitle()` (UI-side, 2 tests) drops a school text that is the title itself (w11b-08).
+  - #10 fixed - the "-%" placeholder is now "아직 없음" (w11b-06).
+  - #23 fixed - `GET /api/motion-library` answers 200 `{status:"missing", reason, command}`; `/create` and `/create/library` read that (no 404 in the console, checked on an empty root).
+  - #24 fixed - the number-check card shows the 5 spans with the highest (1 - minConfidence) x duration, grouped by member, rest behind "나머지 N곳 더 보기" (`prioritizeIdSpans`, `groupIdSpansByMember`, 1 test; w11b-04). Decided spans give up their top slot. The priority formula is my choice, not from the analyzer.
+  - #25 fixed - one legend line under the timeline header + tooltip: "구간 A·B·C = 소리 크기가 비슷한 부분끼리 묶은 이름", "★ = 가장 잘 맞은 8카운트" (kept honest: audio.py groups by loudness, no verse/chorus claim; w11b-05). "BEST 8카운트" label is now "가장 잘 맞은 8카운트". BPM itself is still not explained in the player (deferred: the number is standard for the club audience; low value).
+  - #26 fixed - the cause was not padding: with one frame the 2-column wrapper put the pair in half a column (75x88 px canvases). Now 156x184 on 390 px, aspect 0.85 so the canvas is not square-padded (w11b-02).
+  - #27 fixed - `/analyze` shows a picker, most recently analysed first (file mtime of `analysis.json`; the demo only when nothing else exists; w11b-07).
+  - #28 fixed - below 1024 px `/create` is view-only: playback, 8-count cards (no edit buttons), the two downloads; song upload, member count, difficulty, looseness, seed, inspector, timeline editing and the 1-count shift are hidden with one line "폰에서는 보기 전용이에요…" (w11b-01). Edits stay possible on a big screen. Not tried on a real phone.
+  - #29 fixed (walked it myself end to end: pick clip -> offset -> mode switch -> practice card -> back). Friction found and fixed: (a) the comparison was lost on reload and on "← 분석 화면" from the practice card -> the player keeps `ref/refShift/refMirror/refMode` in the address bar and the practice card's back link carries them; (b) the offset read "106카운트 뒤" -> "8카운트 13개 + 2카운트 뒤"; (c) "만든 안무 파일 열기" and "기준 없애기" wrapped; (d) jargon "κ", "(자동 +106 +8)", "기준과 다른 반박자" -> plain wording, kappa moved to a tooltip; (e) "그룹 63.1" -> "그룹 기준 63.1"; (f) a dev-only bug: React StrictMode's second effect run dropped the `refShift` of a deep link. Not done with an actual junior.
+  - #30 still unknown (first-run model download untested here).
+- **Also found while screenshotting:** the practice-card header squeezed the member name into a one-letter column on 390 px; fixed (score block wraps to its own row).
+- **Checks:** `npm test` 259/259, typecheck, `next build` pass; analyzer untouched.
+
 ## 2026-12-13 · W11 · web-rebuild agent — first-time junior walk-through + phone
 - **How:** one pass through library -> upload -> wait -> player -> number/role/floor -> practice card -> create -> reference compare with (a) an empty `KC_MEDIA_ROOT`, a 12 s clip uploaded through the page (analysed in 36 s, no console errors), and (b) the real library; phone = Chromium at 390x844 with touch emulation. I did this alone as the developer, not with a real first-time user: the list below is my reading of the screens, not usability-test findings. Screenshots hide `<video>` and thumbnails; before/after files are `docs/screenshots/w11-NN-*-{before,after}.png`.
 - **Friction list (30; status = fixed / partial / open):**
