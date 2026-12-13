@@ -12,7 +12,6 @@ import {
   interpolateArmAngles,
   mirrorRoutinePose,
   parseAudioAnalysis,
-  parseCvTrackImport,
   parseRoutine,
   parseRoutineSession,
   routineRoleForMember,
@@ -264,34 +263,7 @@ test('validates kc-audio-analysis-v1 contracts cleanly', () => {
   );
 });
 
-test('imports kc-pose-track-v2 JSON with abstention and ID-switch flags preserved', () => {
-  const trackJson = JSON.stringify({
-    schema: 'kc-pose-track-v2',
-    detector: 'yolo11s-pose',
-    diagnostics: { glitchesRepaired: 2, abstainedCells: 1, idSwitchRiskCells: 1 },
-    members: [
-      {
-        trackId: 1,
-        label: '좌1',
-        counts: [
-          { count: 1, pose: 'high-v', confidence: 0.91, occluded: false, idSwitchRisk: false },
-          { count: 2, pose: null, confidence: 0.0, occluded: true, idSwitchRisk: true },
-        ],
-      },
-    ],
-  });
-
-  const parsed = parseCvTrackImport(trackJson, 3, 16);
-  assert.equal(parsed.summary.detector, 'yolo11s-pose');
-  assert.equal(parsed.summary.glitchesRepaired, 2);
-  assert.equal(parsed.observations[0][0]?.pose, 'high-v');
-  assert.equal(parsed.observations[0][1]?.occluded, true);
-  assert.equal(parsed.observations[0][1]?.idSwitchRisk, true);
-  assert.equal(parsed.observations[2][0], null);
-  assert.throws(() => parseCvTrackImport('{}', 3, 16), TypeError);
-});
-
-test('supports all 17 articulated poses, mirror symmetry, kinematics metadata, and overlayFrames import', () => {
+test('supports all 17 articulated poses, mirror symmetry, kinematics metadata', () => {
   assert.equal(ROUTINE_POSES.length, 17);
   for (const pose of ROUTINE_POSES) {
     assert.ok(POSE_ARM_ANGLES[pose]);
@@ -308,43 +280,4 @@ test('supports all 17 articulated poses, mirror symmetry, kinematics metadata, a
   const wrap = (deg: number) => ((deg + 540) % 360) - 180;
   assert.equal(wrap(180 - hips.leftUpper), wrap(hips.rightUpper));
   assert.equal(wrap(180 - hips.leftForearm), wrap(hips.rightForearm));
-
-  const overlayJson = JSON.stringify({
-    schema: 'kc-pose-track-v2',
-    detector: 'yolo11s-pose',
-    diagnostics: { glitchesRepaired: 1, abstainedCells: 0, idSwitchRiskCells: 0 },
-    members: [
-      {
-        trackId: 1,
-        label: '단원1',
-        counts: [{ count: 1, pose: 'dagger', confidence: 0.9, occluded: false, idSwitchRisk: false }],
-      },
-    ],
-    overlayFrames: [
-      {
-        frameIndex: 90,
-        t: 3.0,
-        dancers: [
-          {
-            memberIndex: 0,
-            trackId: 1,
-            label: '단원1',
-            bbox: [0.1, 0.2, 0.3, 0.8],
-            keypoints: Array.from({ length: 17 }, () => [0.2, 0.4, 0.9]),
-            pose: 'dagger',
-            occluded: false,
-            idSwitchRisk: false,
-            confidence: 0.9,
-            leftUpperDeg: -110,
-            rightUpperDeg: -70,
-          },
-        ],
-      },
-    ],
-  });
-  const imported = parseCvTrackImport(overlayJson, 2, 8);
-  assert.equal(imported.observations[0][0]?.pose, 'dagger');
-  assert.equal(imported.overlayFrames?.length, 1);
-  assert.equal(imported.overlayFrames?.[0].dancers[0].pose, 'dagger');
-  assert.equal(imported.overlayFrames?.[0].dancers[0].keypoints.length, 17);
 });

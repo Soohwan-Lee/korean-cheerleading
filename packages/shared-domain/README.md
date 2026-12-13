@@ -18,8 +18,4 @@ Types, validating parsers and small pure helpers shared by `apps/studio-web`, `@
 - `src/routine.ts`: multi-bar `Routine` with the extended pose table (`POSE_ARM_ANGLES`, `POSE_KINEMATICS`), footwork, patterns (`unison`, `mirror`, `alternating`, `level`, `canon` with wave directions), formation templates (`line`, `v-shape`, `two-rows`, `diagonal`, `diamond`), slot assignment and transition speed/collision checks (`analyzeFormationTransition`), cross-bar expansion (`expandRoutine`), and `version: 2` routine session serialization.
 - `AudioAnalysisResult` / `parseAudioAnalysis` is the beat-grid shape `@kc/gen` builds from a `kc-analysis-v3` grid (`songToAudioAnalysis`).
 
-## Older formats kept for compatibility
-
-`parseCvTrackImport` (v2 pose-track import) and `RehearsalSession` / `parseSession` (`src/session.ts`) are v2-era and exercised only by tests; the web app does not use them. The v3 analyzer does not produce them.
-
 Run tests from the repository root: `npm test`.
