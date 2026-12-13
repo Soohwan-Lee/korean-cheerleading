@@ -57,6 +57,23 @@ def _nulltest(clip_id: str) -> None:
     print(text)
 
 
+def select_batch(entries: list[dict], only: set[str] | None, kind: str) -> tuple[list[dict], str | None]:
+    """Manifest entries a batch run will process, plus an error message when that is nothing (a silent no-op that exits 0
+    is how a wrong --kind goes unnoticed)."""
+    by_id = [e for e in entries if not only or e["id"] in only]
+    picked = [e for e in by_id if kind == "all" or e.get("kind") == kind]
+    if picked:
+        return picked, None
+    if not by_id:
+        return [], "no clips matched --only" + (f"={','.join(sorted(only))}" if only else "") + f" ({len(entries)} entries in the manifest)"
+    other: dict[str, int] = {}
+    for e in by_id:
+        other[e.get("kind") or "?"] = other.get(e.get("kind") or "?", 0) + 1
+    avail = ", ".join(f"{n} {k}s" for k, n in sorted(other.items()))
+    first = sorted(other)[0]
+    return [], f"no clips matched --kind={kind} ({avail} available: use --kind {first} or --kind all)"
+
+
 def _batch(args) -> int:
     """Resumable corpus run: skips clips that already have analysis.json (unless --force),
     continues after failures, prints + writes a summary table."""
@@ -67,12 +84,12 @@ def _batch(args) -> int:
 
     entries = json.loads(args.manifest.read_text())
     only = set(args.only.split(",")) if args.only else None
+    selected, problem = select_batch(entries, only, args.kind)
+    if problem:
+        print(f"[error] {problem}", file=sys.stderr, flush=True)
+        return 2
     rows = []
-    for e in entries:
-        if only and e["id"] not in only:
-            continue
-        if args.kind != "all" and e.get("kind") != args.kind:
-            continue
+    for e in selected:
         cid = e["id"]
         out = library_dir(cid) / "analysis.json"
         title = e.get("title") or cid
