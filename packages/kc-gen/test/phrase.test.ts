@@ -373,7 +373,7 @@ test("the reference export can carry the realized real keypoints (still a valid 
   const doc = routineToReferenceAnalysis(routine, sr.countTimes, audio, { title: "r", realization: real });
   const parsed = parseAnalysisV3(JSON.parse(JSON.stringify(doc)));
   assert.equal(parsed.pipeline.kind, "reference-routine");
-  assert.match(parsed.pipeline.generator, /real recorded/);
+  assert.match(parsed.pipeline.generator ?? "", /real recorded/);
   assert.equal(parsed.members.length, 4);
   assert.equal(parsed.judgements.windows.every((w) => w.members.m1.arm === null), true);
   assert.ok(plan.stats.phrase8Bars > 0);
