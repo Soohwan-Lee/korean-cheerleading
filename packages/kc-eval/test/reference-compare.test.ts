@@ -71,7 +71,7 @@ function lerpAngle(a: number, b: number, f: number): number {
   return a + wrap180(b - a) * f
 }
 
-function person(id: string, cx: number, left: number, right: number): FramePerson {
+function person(id: string, cx: number, left: number, right: number, tilt = 0): FramePerson {
   const kp: [number, number, number][] = Array.from({ length: 17 }, () => [cx, 0.2, 0.9])
   const set = (j: number, x: number, y: number) => {
     kp[j] = [x, y, 0.9]
@@ -80,10 +80,12 @@ function person(id: string, cx: number, left: number, right: number): FramePerso
   set(6, cx - 0.04, 0.3)
   set(11, cx + 0.03, 0.5)
   set(12, cx - 0.03, 0.5)
-  set(13, cx + 0.03, 0.65)
-  set(14, cx - 0.03, 0.65)
-  set(15, cx + 0.03, 0.8)
-  set(16, cx - 0.03, 0.8)
+  // legs tilt sideways by `tilt` degrees (all dancers stand differently), both legs parallel
+  const dx = (0.15 * H * Math.tan((tilt * Math.PI) / 180)) / W
+  set(13, cx + 0.03 + dx, 0.65)
+  set(14, cx - 0.03 + dx, 0.65)
+  set(15, cx + 0.03 + 2 * dx, 0.8)
+  set(16, cx - 0.03 + 2 * dx, 0.8)
   const seg = 0.09 * H
   for (const [sho, elb, wri, ang] of [
     [5, 7, 9, left],
@@ -99,7 +101,7 @@ function person(id: string, cx: number, left: number, right: number): FramePerso
   return { id, kp, box: [cx - 0.06, 0.15, cx + 0.06, 0.85], floor: null, occluded: false }
 }
 
-function build(table: PoseTable, nCounts: number, opts: { skipCounts?: number } = {}): AnalysisV3 {
+function build(table: PoseTable, nCounts: number, opts: { skipCounts?: number; tilt?: (m: number) => number } = {}): AnalysisV3 {
   const members = [0, 1, 2, 3].map((m) => ({
     id: `m${m}`, label: `${m + 1}`, name: null, color: '#fff', slotOrder: m, role: null,
   }))
@@ -116,7 +118,7 @@ function build(table: PoseTable, nCounts: number, opts: { skipCounts?: number } 
       const cur = table(m, k)
       const prev = k > 0 ? table(m, k - 1) : cur
       const fr = sub >= 3 ? 1 : (sub + 1) / 4
-      return person(mem.id, 0.2 + 0.2 * m, lerpAngle(prev.l, cur.l, fr), lerpAngle(prev.r, cur.r, fr))
+      return person(mem.id, 0.2 + 0.2 * m, lerpAngle(prev.l, cur.l, fr), lerpAngle(prev.r, cur.r, fr), opts.tilt?.(m) ?? 0)
     })
     frames.push({ t: f / FPS, people })
   }
@@ -330,4 +332,39 @@ test('flag agreement: counts member-windows graded in both modes, kappa undefine
   assert.equal(f.both, 0)
   assert.equal(f.kappa, 0) // the reference never flags, so agreement is exactly chance level
   assert.ok(f.agree > 0.3 && f.agree < 0.7)
+})
+
+test('self-reference: dancers who stand differently are not flagged against the reference consensus (legs), arms stay strict', () => {
+  // 4 dancers with leg tilts -21, -7, 7, 21 degrees: the reference consensus is ~0, the outer dancers are 21 away
+  // (> the 20 degree MISS threshold) but the reference members themselves stray 14 degrees from it
+  const tilt = (m: number) => (m - 1.5) * 14
+  const clip = build(base, N, { tilt })
+  const ref = build(base, N, { tilt })
+  const legMiss = (c: ReturnType<typeof compareToReference>) => {
+    let n = 0
+    let miss = 0
+    for (const w of c.windows) {
+      for (const m of Object.values(w.members)) {
+        for (const l of ['lLeg', 'rLeg'] as const) {
+          const g = m.limbs[l]
+          if (!g) continue
+          n++
+          if (g === 'MISS') miss++
+        }
+      }
+    }
+    return miss / n
+  }
+  const strict = compareToReference(clip, ref, { allowance: 'none' })
+  const dflt = compareToReference(clip, ref)
+  assert.ok(legMiss(strict) > 0.3, `without the allowance ${legMiss(strict)}`)
+  assert.ok(legMiss(dflt) < 0.05, `with the allowance ${legMiss(dflt)}`)
+  assert.ok(dflt.stats.differs < strict.stats.differs / 4)
+  // a leg that is really off (the reference stands straight, the clip is tilted 40 degrees) is still flagged
+  const off = compareToReference(build(base, N, { tilt: () => 40 }), build(base, N))
+  assert.ok(legMiss(off) > 0.9, `${legMiss(off)}`)
+  // same member in a same-performance reference: exact
+  const same = compareToReference(clip, ref, { target: 'slot', partner: 'id' })
+  assert.equal(same.stats.differs, 0)
+  assert.ok((same.stats.legPoints ?? 0) > 99.9)
 })

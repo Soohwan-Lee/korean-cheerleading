@@ -133,6 +133,16 @@ export interface CompareOptions {
   mirror?: boolean;
   /** ignore automatic shifts smaller than this many counts (use with reference = the clip itself to find repeats) */
   minAbsDelta?: number;
+  /** 'slot' = never use the reference consensus, compare with one reference member (diagnostics, same-performance references) */
+  target?: 'auto' | 'slot';
+  /** slot partner: 'rank' = the reference member at the same place of the line (default), 'id' = the same member id when present */
+  partner?: 'rank' | 'id';
+  /**
+   * subtract the reference members' own spread (median stray from their consensus) from consensus errors:
+   * 'legs' (default: leg stance and perspective differ between dancers far more than the choreographed arms),
+   * 'all' or 'none'
+   */
+  allowance?: 'none' | 'legs' | 'all';
 }
 
 // -------------------------------------------------------------------------------------------- grading helpers
@@ -164,6 +174,10 @@ interface RefTarget {
   byMember?: Map<string, Float64Array>;
   /** slot: reference member ids ordered like the line (slotOrder) that have a pose now */
   ordered?: string[];
+  /** slot: match a clip member to the reference member with the same id when there is one */
+  byId?: boolean;
+  /** consensus: per column, how far the reference members themselves stray from their consensus (median, degrees) */
+  spread?: Float64Array;
 }
 
 function pairDistance(a: Float64Array, b: Float64Array): number {
@@ -222,9 +236,13 @@ class ReferenceTargets {
   private cache = new Map<number, RefTarget | null>();
   private readonly rs: Series;
   private readonly mirror: boolean;
-  constructor(rs: Series, mirror: boolean) {
+  private readonly force: 'auto' | 'slot';
+  private readonly byId: boolean;
+  constructor(rs: Series, mirror: boolean, force: 'auto' | 'slot' = 'auto', byId = false) {
     this.rs = rs;
     this.mirror = mirror;
+    this.force = force;
+    this.byId = byId;
   }
 
   at(tr: number): RefTarget | null {
@@ -245,20 +263,26 @@ class ReferenceTargets {
       if (limbs >= 2) vecs.set(id, this.mirror ? flipAngles(v, new Float64Array(8)) : v);
     }
     if (!vecs.size) return null;
-    if (vecs.size === 1) return { mode: 'consensus', vec: [...vecs.values()][0] };
+    if (vecs.size === 1 && this.force === 'auto') return { mode: 'consensus', vec: [...vecs.values()][0] };
     const main = mainCluster(vecs);
     // unison in this moment: most reference members do the same plain move -> one consensus target
-    if (main.members.length >= Math.max(2, Math.ceil(vecs.size * 0.6)) && main.flipped.size === 0) {
+    if (this.force === 'auto' && main.members.length >= Math.max(2, Math.ceil(vecs.size * 0.6)) && main.flipped.size === 0) {
       const vec = new Float64Array(8);
       for (let c = 0; c < 8; c++) vec[c] = circMean(main.members.map((id) => vecs.get(id)![c]));
-      return { mode: 'consensus', vec };
+      const spread = new Float64Array(8);
+      for (let c = 0; c < 8; c++) {
+        const dev = main.members.map((id) => vecs.get(id)![c]).filter(Number.isFinite).map((v) => adiff(v, vec[c]));
+        spread[c] = dev.length >= 2 ? median(dev) : 0;
+      }
+      return { mode: 'consensus', vec, spread };
     }
-    return { mode: 'slot', byMember: vecs, ordered: this.rs.order.filter((id) => vecs.has(id)) };
+    return { mode: 'slot', byMember: vecs, ordered: this.rs.order.filter((id) => vecs.has(id)), byId: this.byId };
   }
 }
 
 /** the reference member that stands where clip member `rank` of `count` stands (0..1 along the line) */
-function slotPartner(target: RefTarget, rank: number): string {
+function slotPartner(target: RefTarget, rank: number, id?: string): string {
+  if (target.byId && id !== undefined && target.byMember!.has(id)) return id;
   const ordered = target.ordered!;
   return ordered[Math.min(ordered.length - 1, Math.max(0, Math.round(rank * (ordered.length - 1))))];
 }
@@ -276,10 +300,11 @@ interface MemberArgs {
   mapT: (t: number) => number | null;
   targets: ReferenceTargets;
   mirror: boolean;
+  allowance: 'none' | 'legs' | 'all';
 }
 
-function targetVector(target: RefTarget, rank: number): Float64Array {
-  return target.mode === 'consensus' ? target.vec! : target.byMember!.get(slotPartner(target, rank))!;
+function targetVector(target: RefTarget, rank: number, id: string): Float64Array {
+  return target.mode === 'consensus' ? target.vec! : target.byMember!.get(slotPartner(target, rank, id))!;
 }
 
 /** limb errors of one member over the samples of a window (best of -1/0/+1 frame, like the analyzer) */
@@ -303,7 +328,7 @@ function limbErrors(a: MemberArgs): Partial<Record<number, LimbErr>> | null {
         if (tr === null) continue;
         const target = targets.at(tr);
         if (!target) continue;
-        const ref = targetVector(target, a.rank);
+        const ref = targetVector(target, a.rank, a.m.id);
         if (!ref) continue;
         angleAt(cs, m, t + s * dt, ang);
         weightAt(cs, m, t + s * dt, w);
@@ -312,10 +337,14 @@ function limbErrors(a: MemberArgs): Partial<Record<number, LimbErr>> | null {
         for (let si = 0; si < 2; si++) {
           const c = li * 2 + si;
           if (!Number.isFinite(ang[c]) || !Number.isFinite(ref[c]) || !(w[c] > 0)) continue;
-          esum += adiff(ang[c], ref[c]) * w[c];
+          // the reference group is not perfectly unison itself: a dancer is only "off" by what exceeds the
+          // reference members' own typical stray from their consensus
+          const allow = (a.allowance === 'all' || (a.allowance === 'legs' && li >= 2)) && target.spread ? target.spread[c] : 0;
+          esum += Math.max(0, adiff(ang[c], ref[c]) - allow) * w[c];
           wsum += w[c];
           valid++;
-          ssum += elevation(ang[c]) - elevation(ref[c]);
+          const sd = elevation(ang[c]) - elevation(ref[c]);
+          ssum += Math.sign(sd) * Math.max(0, Math.abs(sd) - allow);
           sn++;
         }
       }
@@ -338,7 +367,7 @@ export function compareToReference(clip: AnalysisV3, ref: AnalysisV3, options: C
   const rs = buildSeries(ref);
   const map = new CountMap(clip, ref, alignment.delta);
   const mirror = options.mirror ?? false;
-  const targets = new ReferenceTargets(rs, mirror);
+  const targets = new ReferenceTargets(rs, mirror, options.target ?? 'auto', options.partner === 'id');
   const th = {
     arm: clip.judgements.thresholds.arm,
     leg: clip.judgements.thresholds.leg,
@@ -374,7 +403,7 @@ export function compareToReference(clip: AnalysisV3, ref: AnalysisV3, options: C
     let candidates: Stop[];
     if (!target) continue;
     if (target.mode === 'slot') {
-      const id = slotPartner(target, rankOf(st.member));
+      const id = slotPartner(target, rankOf(st.member), st.member);
       const limb = mirror ? (LIMB_ORDER[SWAP[LIMB_ORDER.indexOf(st.limb) * 2] / 2] as Stop['limb']) : st.limb;
       candidates = refStopsByLimb.get(`${id}|${limb}`) ?? [];
     } else {
@@ -481,7 +510,7 @@ export function compareToReference(clip: AnalysisV3, ref: AnalysisV3, options: C
         members[id] = emptyMember('low-conf');
         continue;
       }
-      const errs = limbErrors({ clipSeries: cs, m, rank: rankOf(id), target, ts, th, mapT: (t) => map.map(t), targets, mirror });
+      const errs = limbErrors({ clipSeries: cs, m, rank: rankOf(id), target, ts, th, mapT: (t) => map.map(t), targets, mirror, allowance: options.allowance ?? 'legs' });
       if (!errs) {
         members[id] = emptyMember('low-conf');
         continue;
@@ -693,7 +722,7 @@ function barDiffs(
             if ((only && !only.has(id)) || exempt.has(id)) continue;
             const m = cs.members.get(id)!;
             angleAt(cs, m, t, ang);
-            const ref = targetVector(target, rankOf(id));
+            const ref = targetVector(target, rankOf(id), id);
             if (!ref) continue;
             for (let c2 = 0; c2 < 8; c2++) {
               const limb = c2 >> 1;
