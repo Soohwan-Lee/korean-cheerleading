@@ -161,6 +161,17 @@ body {
   background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0 2px, transparent 2px 6px);
 }
 
+/* Touch screens: buttons and chips big enough for a thumb */
+@media (pointer: coarse) {
+  .btn,
+  .chip {
+    min-height: 40px;
+  }
+  .btn {
+    height: auto;
+  }
+}
+
 /* Printed practice card (browser print -> PDF): light paper, no navigation, cards do not split across pages */
 @page {
   size: A4;

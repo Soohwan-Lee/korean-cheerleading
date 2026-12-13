@@ -13,14 +13,14 @@ export function TopNav() {
   const pathname = usePathname();
   return (
     <header className="sticky top-0 z-40 h-[52px] border-b border-line bg-bg/80 backdrop-blur-xl print:hidden">
-      <div className="mx-auto flex h-full max-w-[1680px] items-center gap-8 px-5">
-        <Link href="/" className="flex items-center gap-2.5">
+      <div className="mx-auto flex h-full max-w-[1680px] items-center gap-3 px-3 sm:gap-8 sm:px-5">
+        <Link href="/" className="flex shrink-0 items-center gap-2 sm:gap-2.5">
           <span className="grid size-6 place-items-center rounded-[7px] bg-accent text-[13px] font-black text-[#0b0c14]">K</span>
-          <span className="text-[14px] font-bold tracking-tight">
-            KC Studio <span className="ml-1 font-medium text-faint">응원단 안무 분석</span>
+          <span className="whitespace-nowrap text-[14px] font-bold tracking-tight">
+            KC Studio <span className="ml-1 hidden font-medium text-faint lg:inline">응원단 안무 분석</span>
           </span>
         </Link>
-        <nav className="flex items-center gap-1">
+        <nav className="flex min-w-0 items-center gap-0.5 sm:gap-1">
           {ITEMS.map((item) => {
             const on = item.match(pathname);
             return (
@@ -28,7 +28,7 @@ export function TopNav() {
                 key={item.href}
                 href={item.href}
                 data-on={on}
-                className="relative rounded-lg px-3 py-1.5 text-[13.5px] font-semibold text-muted transition-colors hover:text-fg data-[on=true]:text-fg"
+                className="relative whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] font-semibold text-muted sm:px-3 sm:text-[13.5px] transition-colors hover:text-fg data-[on=true]:text-fg"
               >
                 {item.label}
                 {on && <span className="absolute inset-x-3 -bottom-[11px] h-[2px] rounded-full bg-accent" />}

@@ -188,7 +188,7 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
   return (
     <div className="mx-auto max-w-[1120px] px-5 py-6 print:max-w-none print:px-0 print:py-0" data-testid="practice-card" data-member={memberId} data-basis={basis}>
       <div className="mb-4 flex flex-wrap items-center gap-2 print:hidden">
-        <Link href={`/analyze/${encodeURIComponent(clipId)}?open=${encodeURIComponent(memberId)}`} className="btn !h-8 !px-3 !text-[12.5px]">← 분석 화면</Link>
+        <Link href={`/analyze/${encodeURIComponent(clipId)}?open=${encodeURIComponent(memberId)}`} className="btn !h-11 !px-3 !text-[13px] sm:!h-8 sm:!text-[12.5px]">← 분석 화면</Link>
         {ref_ && (
           <div className="flex items-center gap-1.5" role="group" aria-label="비교 기준">
             <button type="button" className="chip" data-on={basis === 'group'} onClick={() => onBasis('group')}>다른 멤버들과 비교</button>
@@ -196,8 +196,8 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
           </div>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <button type="button" className="btn !h-8 !px-3 !text-[12.5px]" onClick={copy} data-testid="copy-text">{copied ? '복사했어요' : '카톡용 글 복사'}</button>
-          <button type="button" className="btn btn-primary !h-8 !px-3 !text-[12.5px]" onClick={() => window.print()} data-testid="print">인쇄 / PDF로 저장</button>
+          <button type="button" className="btn !h-11 !px-3 !text-[13px] sm:!h-8 sm:!text-[12.5px]" onClick={copy} data-testid="copy-text">{copied ? '복사했어요' : '카톡용 글 복사'}</button>
+          <button type="button" className="btn btn-primary !h-11 !px-3 !text-[13px] sm:!h-8 sm:!text-[12.5px]" onClick={() => window.print()} data-testid="print">인쇄 / PDF로 저장</button>
         </div>
       </div>
       {refPending && <div className="mb-3 text-[12.5px] text-muted print:hidden">기준 안무와 비교하는 중이에요…</div>}
@@ -363,7 +363,7 @@ function IssueBlock({
                   {steps.length > 1 && <div className="text-center text-[11px] text-faint">{s.dt === 0 ? '이 순간' : `${s.dt > 0 ? '+' : ''}${s.dt.toFixed(2)}초`}</div>}
                   <div className={`grid ${steps.length > 1 ? 'grid-cols-1' : 'grid-cols-2'} justify-items-center gap-1`}>
                     <Fig source={s.own} color={color} highlight={highlight} mark="#ff5a5f" caption={name} size={steps.length > 1 ? 150 : 200} />
-                    <Fig source={s.target} color="#8a93a8" highlight={highlight} mark="#3ccb7f" caption={targetLabel} size={steps.length > 1 ? 150 : 200} />
+                    <Fig source={s.target} color="#8a93a8" highlight={highlight} mark="#3ccb7f" caption={steps.length > 1 ? (card.basis === 'reference' ? '기준 안무' : '다른 멤버') : targetLabel} size={steps.length > 1 ? 150 : 200} />
                   </div>
                 </div>
               ))}
@@ -385,11 +385,11 @@ function IssueBlock({
 
 function Fig({ source, color, highlight, mark, caption, size }: { source: FigureSource | null; color: string; highlight: readonly LimbKey[]; mark: string; caption: string; size: number }) {
   return (
-    <figure className="text-center">
+    <figure className="w-full text-center">
       {source ? (
         <PracticeFigure frame={source.frame} color={color} highlight={highlight} mark={mark} size={size} label={caption} />
       ) : (
-        <div className="grid place-items-center rounded-lg border border-dashed border-line2 px-2 text-center text-[11.5px] leading-snug text-faint" style={{ width: size, height: size }}>
+        <div className="grid place-items-center rounded-lg border border-dashed border-line2 px-2 text-center text-[11.5px] leading-snug text-faint" style={{ width: '100%', maxWidth: size, aspectRatio: '1' }}>
           이 순간은 몸이 가려져서<br />그릴 수 없어요
         </div>
       )}

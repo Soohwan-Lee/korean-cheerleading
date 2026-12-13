@@ -162,8 +162,8 @@ export function SegmentLoop({
         )}
         <canvas ref={canvasRef} className="pointer-events-none absolute inset-0 size-full" />
       </div>
-      <div className="mt-2 flex items-center gap-2">
-        <button type="button" className="btn !h-8 !px-3 !text-[12.5px]" onClick={toggle} data-testid="loop-toggle">
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="button" className="btn !h-11 whitespace-nowrap !px-3 !text-[13px] sm:!h-8 sm:!text-[12.5px]" onClick={toggle} data-testid="loop-toggle">
           {playing ? '멈춤' : '반복 재생'}
         </button>
         {RATES.map((r) => (
@@ -171,7 +171,7 @@ export function SegmentLoop({
             {r}배
           </button>
         ))}
-        <span className="ml-auto text-[11.5px] text-faint">{(t1 - t0).toFixed(1)}초 구간</span>
+        <span className="ml-auto whitespace-nowrap text-[11.5px] text-faint">{(t1 - t0).toFixed(1)}초 구간</span>
       </div>
     </div>
   );

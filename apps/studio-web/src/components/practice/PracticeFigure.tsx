@@ -73,5 +73,5 @@ export const PracticeFigure = memo(function PracticeFigure({
       }
     }
   }, [frame, color, highlight, mark, size]);
-  return <canvas ref={ref} width={size} height={size} style={{ width: size, height: size }} role="img" aria-label={label} />;
+  return <canvas ref={ref} width={size} height={size} style={{ width: '100%', maxWidth: size, aspectRatio: '1' }} role="img" aria-label={label} />;
 });
