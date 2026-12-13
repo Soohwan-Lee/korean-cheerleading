@@ -19,6 +19,7 @@ import {
   SECTION_LABELS,
   auditRoutine,
 } from "./routine.ts";
+import { sampleRealization, type Realization } from "./realize.ts";
 import {
   buildPlayback,
   cocoKeypoints,
@@ -53,12 +54,19 @@ export interface ReferenceOptions {
   fps?: number;
   createdAt?: string;
   seed?: number | string;
+  /**
+   * The routine as realized from real recorded phrases (`realizeRoutine`): frames are then the recorded people's
+   * keypoints (mapped to the dancers' stage positions) instead of the synthetic angle-table rig. Must be built from
+   * the same routine and count times.
+   */
+  realization?: Realization | null;
 }
 
 /**
- * A generated routine as a `kc-analysis-v3` document: synthetic COCO-17 frames from the same rig the
- * preview uses, per-count windows carrying the intended pattern and no scores. It is a reference, not a
- * measurement; `pipeline.kind` says so and every judgement is null.
+ * A generated routine as a `kc-analysis-v3` document: COCO-17 frames, per-count windows carrying the intended
+ * pattern and no scores. Frames come from the realization when one is given (the real recorded phrases the preview
+ * shows) and otherwise from the synthetic angle-table rig. It is a reference, not a measurement; `pipeline.kind`
+ * says so and every judgement is null.
  */
 export function routineToReferenceAnalysis(
   routine: Routine,
@@ -67,7 +75,9 @@ export function routineToReferenceAnalysis(
   options: ReferenceOptions,
 ): AnalysisV3 {
   const model = buildPlayback(routine, countTimes);
-  const fps = options.fps ?? 10;
+  const real = options.realization ?? null;
+  // the real motion has 0.17 s snaps: sample it finer than the 10 fps of the synthetic rig
+  const fps = options.fps ?? (real ? 15 : 10);
   const members: Member[] = routine.members.map((name, i) => ({
     id: `m${i + 1}`,
     label: `${i + 1}`,
@@ -81,17 +91,32 @@ export function routineToReferenceAnalysis(
   const tEnd = model.countTimes[model.totalCounts - 1] + model.period;
   const frames: AnalysisFrame[] = [];
   for (let t = t0; t <= tEnd + 1e-9; t += 1 / fps) {
-    const states = sampleAll(model, t);
-    const people: FramePerson[] = states.map((state, i) => {
-      const skeleton = worldSkeleton(state);
-      const pts = cocoKeypoints(skeleton).map(([x, y]) => project(x, y));
+    const states = real ? null : sampleAll(model, t);
+    const realized = real ? sampleRealization(real, t) : null;
+    const people: FramePerson[] = members.map((_, i) => {
+      let floorX: number;
+      let floorDepth: number;
+      let pts: [number, number][];
+      let conf: number[] | null = null;
+      if (realized) {
+        const f = realized[i];
+        floorX = f.x;
+        floorDepth = f.depth;
+        pts = f.joints.map(([x, y]) => project(f.x + x, y));
+        conf = f.conf;
+      } else {
+        const state = states![i];
+        floorX = state.x;
+        floorDepth = state.depth;
+        pts = cocoKeypoints(worldSkeleton(state)).map(([x, y]) => project(x, y));
+      }
       const xs = pts.map((p) => p[0]);
       const ys = pts.map((p) => p[1]);
       return {
         id: members[i].id,
-        kp: pts.map(([x, y]): [number, number, number] => [r4(x), r4(y), 1]),
+        kp: pts.map(([x, y], j): [number, number, number] => [r4(x), r4(y), conf ? r4(Math.min(1, Math.max(0, conf[j] ?? 1))) : 1]),
         box: [r4(Math.min(...xs) - 0.01), r4(Math.min(...ys) - 0.01), r4(Math.max(...xs) + 0.01), r4(Math.max(...ys) + 0.01)],
-        floor: [r4(state.x), r4(state.depth)],
+        floor: [r4(floorX), r4(floorDepth)],
         occluded: false,
       };
     });
@@ -146,8 +171,10 @@ export function routineToReferenceAnalysis(
     },
     pipeline: {
       kind: "reference-routine",
-      generator: "kc-gen (rule-based, synthetic rig)",
-      note: "Generated, not measured: keypoints come from the preview rig and all judgements are null.",
+      generator: real ? "kc-gen (rule-based phrase casting, real recorded keypoints)" : "kc-gen (rule-based, synthetic rig)",
+      note: real
+        ? "Generated, not measured: keypoints are recorded people's phrases cast onto the song's counts (see tags), mapped to the dancers' stage positions; all judgements are null."
+        : "Generated, not measured: keypoints come from the preview rig and all judgements are null.",
       ...(options.seed !== undefined ? { seed: String(options.seed) } : {}),
     },
     audio: {

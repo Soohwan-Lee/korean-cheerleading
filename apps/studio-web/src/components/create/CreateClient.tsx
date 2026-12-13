@@ -468,7 +468,7 @@ export function CreateClient() {
   };
   const exportReference = () => {
     if (!shownRoutine || !audioGrid) return;
-    const doc = routineToReferenceAnalysis(shownRoutine, countTimes, audioGrid, { title: shownRoutine.title, seed });
+    const doc = routineToReferenceAnalysis(shownRoutine, countTimes, audioGrid, { title: shownRoutine.title, seed, realization });
     download(`${song?.title ?? 'routine'}-reference.kc-analysis-v3.json`, JSON.stringify(doc), 'application/json');
   };
 
@@ -622,7 +622,7 @@ export function CreateClient() {
           <button type="button" className="btn" onClick={exportSheet} disabled={!routine}>
             8카운트표
           </button>
-          <button type="button" className="btn" onClick={exportReference} disabled={!routine} title="kc-analysis-v3 형식의 기준 안무. 아직은 각도표로 만든 합성 키포인트예요(실제 동작 기반으로 바꾸는 건 다음 단계).">
+          <button type="button" className="btn" onClick={exportReference} disabled={!routine} title="kc-analysis-v3 형식의 기준 안무예요. 화면에 보이는 실제 사람의 동작 키포인트를 그대로 담아서, 분석 화면에서 기준으로 고를 수 있어요.">
             기준 안무
           </button>
         </div>

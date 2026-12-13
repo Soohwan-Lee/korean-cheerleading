@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  parseAnalysisV3,
   mirrorRoutinePose,
   parseMotionLib,
   type MotionFrame,
@@ -24,6 +25,7 @@ import {
   phraseLibOf,
   planPhrases,
   realizeRoutine,
+  routineToReferenceAnalysis,
   repairWeakBeats,
   sampleMember,
   slotAt,
@@ -362,4 +364,32 @@ test("fallbackBlockEnergy: the longest structural label is loud, short ones quie
   assert.deepEqual(alt.slice(0, 4), [0.3, 0.3, 0.85, 0.85]);
   assert.ok(barEnergy("chorus", null) > barEnergy("verse", null));
   assert.ok(barEnergy("verse", 1) > barEnergy("verse", 0));
+});
+
+test("the reference export can carry the realized real keypoints (still a valid null-judgement kc-analysis-v3)", () => {
+  const { sr, real, plan, routine } = setup({ barCount: 4, members: 4 });
+  const audio = fakeAudio(4);
+  const synthetic = routineToReferenceAnalysis(routine, sr.countTimes, audio, { title: "s", fps: 10 });
+  const doc = routineToReferenceAnalysis(routine, sr.countTimes, audio, { title: "r", realization: real });
+  const parsed = parseAnalysisV3(JSON.parse(JSON.stringify(doc)));
+  assert.equal(parsed.pipeline.kind, "reference-routine");
+  assert.match(parsed.pipeline.generator, /real recorded/);
+  assert.equal(parsed.members.length, 4);
+  assert.equal(parsed.judgements.windows.every((w) => w.members.m1.arm === null), true);
+  assert.ok(plan.stats.phrase8Bars > 0);
+  // a frame at a count time equals what the preview shows for that member (same joints, projected)
+  const k = 9;
+  const t = sr.countTimes[k] + 0.02;
+  const frame = parsed.frames.reduce((best, f) => (Math.abs(f.t - t) < Math.abs(best.t - t) ? f : best));
+  const shown = sampleMember(real, 1, frame.t);
+  const wrist = frame.people[1].kp[9];
+  const expectX = 0.5 + (shown.x + shown.joints[9][0]) / 10;
+  assert.ok(Math.abs(wrist[0] - expectX) < 1e-3, `wrist x ${wrist[0]} vs ${expectX}`);
+  assert.ok(Math.abs(frame.people[1].floor![0] - shown.x) < 1e-3);
+  // recorded people face the camera, so their left shoulder (COCO 5) is on the image's right: the same convention
+  // as every analysed clip (the synthetic rig draws its "left" on the viewer's left, which is why it is not used here)
+  assert.ok(frame.people[1].kp[5][0] > frame.people[1].kp[6][0]);
+  // the real frames are not the synthetic rig: the arm pose of a recorded person differs in the elbows
+  assert.notDeepEqual(doc.frames[20].people[1].kp.map((p) => p[0]), synthetic.frames[20].people[1].kp.map((p) => p[0]));
+  assert.ok(parsed.frames.length > synthetic.frames.length * 0.9, "sampled at 15 fps");
 });
