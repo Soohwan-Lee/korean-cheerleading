@@ -42,6 +42,8 @@ cd services/analyzer && uv sync && cd ../..  # 분석기 (rtmlib, onnxruntime, t
 npm run dev                                  # http://127.0.0.1:4173
 ```
 
+**폰이나 다른 기기에서 보기 (선택, 주의).** 기본값은 이 컴퓨터에서만 열리는 `127.0.0.1`입니다. 같은 Wi-Fi의 폰에서 연습 카드를 보려면 `npm run dev -- --hostname 0.0.0.0`으로 열고 폰에서 `http://<이 컴퓨터의 IP>:4173`에 접속하세요. **이렇게 열면 같은 네트워크의 누구나 이 컴퓨터의 연습 영상 전체를 보고, 영상을 올리고, 번호·역할 설정을 바꿀 수 있습니다(로그인이 없습니다).** 집이나 동아리방의 믿을 수 있는 네트워크에서만, 필요한 시간 동안만 쓰고 끄세요. 카페·학교 공용 Wi-Fi에서는 쓰지 마세요.
+
 영상 분석은 둘 중 하나로 합니다.
 
 ```sh
@@ -206,7 +208,8 @@ docs/screenshots/     v3 화면 (합성 데모 / 실루엣 / 영상 숨김 캡�
 npm install
 cd services/analyzer && uv sync && cd ../..
 npm run dev                      # http://127.0.0.1:4173
-# analyse a video: upload it on the library page, or
+# analyse a video: upload it on the library page, or (phone preview on the same Wi-Fi: `npm run dev -- --hostname 0.0.0.0`,
+# which exposes every local video and the upload/edit endpoints to that network with no login - trusted networks only)
 cd services/analyzer && uv run kc-analyze video clip.mp4 --clip-id my-clip --title "My clip"
 ```
 
