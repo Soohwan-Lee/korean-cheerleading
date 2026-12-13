@@ -1,172 +1,225 @@
-<div align="center">
+# KC Studio — Korean Cheerleading Studio
 
-<img src="docs/mark.svg" alt="Korean Cheerleading Studio mark" width="68" height="68">
+**한국어** · [English](#english)
 
-# Korean Cheerleading Studio (`KC-Gen` · `KC-Eval`)
+한국 대학 응원단(응원단) 연습 영상을 오프라인으로 분석해 박자 단위 싱크 코칭을 만들고, 같은 분석 데이터에서 뽑은 실제 사람의 동작 조각으로 8카운트 안무를 만들어 보는 로컬 도구입니다. 영상 한 편에서 멤버를 고정(ID)하고, 반박자마다 팔·다리·타이밍·대형을 판정하고, 실제 동작 구절을 곡의 박자에 얹어 새 루틴을 만든 뒤, 만든 루틴(또는 선배 영상)을 기준으로 다시 비교합니다. 영상·음원·모델 가중치는 모두 내 컴퓨터(`KC_MEDIA_ROOT`, 기본 `~/Desktop/KC-local`)에만 있고 저장소에는 들어가지 않습니다.
 
-**Upload a fight song to co-create 16-pose university cheer routines visually — then overlay live skeleton coaching directly onto your rehearsal video.**
+> 상태: 연구용 프로토타입입니다. 점수는 사람 심사와 비교해 검증한 적이 없고, 생성 결과도 사용자 평가를 받지 않았습니다. 확인한 것과 못 한 것은 아래 [검증된 수치](#검증된-수치)와 [한계](#한계--아직-검증-안-된-것)에 모았습니다.
 
-**English** · [한국어 (Korean)](README.ko.md)
+## 무엇을 할 수 있나요
 
-[![Node Tests](https://img.shields.io/badge/Node%20tests-61%2F61%20passing-10B981)](#honest-status--verification)
-[![Python Tests](https://img.shields.io/badge/Python%20tests-14%2F14%20passing-10B981)](#honest-status--verification)
-[![Tracks](https://img.shields.io/badge/tracks-KC--Gen%20%2B%20KC--Eval-2563EB)](#closed-loop-dual-track-architecture)
-[![Target](https://img.shields.io/badge/target-UIST%20%2F%20CHI-F43F5E)](#why-cheerleading-needs-beyond-syncup)
-[![License](https://img.shields.io/badge/license-MIT-64748B)](LICENSE)
-
-<br>
-
-<img src="docs/hero-cheer-studio.png" alt="Editorial illustration of a 5-member Korean university cheerleading squad in a V-formation executing 45-degree High-V poses with skeletal angle arcs, top-down minimap, and 8-count timeline" width="940">
-
-<sub><strong>Create Visually</strong> (<code>KC-Gen</code>) &rarr; <strong>Print Role Sheets</strong> (<code>.md</code>) &rarr; <strong>Overlay &amp; Coach Real Rehearsal Videos</strong> (<code>KC-Eval</code>) — built for Korean university cheerleading clubs (응원단).</sub>
-
-</div>
-
----
-
-Korean university cheerleading (**응원단**) follows a **geometrically crisp, role-synchronized group grammar**: cyclic lower-body footwork loops, canonical straight- and bent-elbow upper holds (`High-V`, `T`, `Dagger`, `Broken-T`, `Bow & Arrow`, `K-Line`) with sharp ease-out snaps, and formation-driven role transforms (`Unison`, `Mirror-LR`, `Alternating`, `Level`, and cross-bar `Canon` waves).
-
-This repository pursues two aligned goals:
-1. **Practical, Effortless Club Studio:** Help choreographers go from an `.mp3` song or template to a clickable visual 8-count routine and printable `.md` club sheet in seconds — and overlay live 17-joint coaching skeletons straight onto rehearsal `.mp4` videos without false alarms on occlusions or waves.
-2. **HCI & Applied AI Research (UIST / CHI):** Empirically ground cheerleading motion synthesis (`motion_miner.py` across 4 real university clips) and study **Beyond-SyncUp** coaching that separates role intention, wave order vs. global timing offset, formation paths, and uncertainty abstention.
-
----
-
-## Friendly Daylight Studio (`apps/studio-web`)
-
-Built for **zero learning curve** on a clean light canvas (`#F7F8FA` / `#FFFFFF` / Cobalt `#2563EB`) with plain Korean copy, guided steps, and zero research jargon on screen.
-
-<div align="center">
-
-### 1. Create Choreography Visually (`#gen`)
-<img src="docs/studio-preview.png" alt="Bright consumer-friendly KC Studio #gen view showing the 4-item header, preset and MP3 upload strip, single focal cheerleader stage with front/top toggle, bar setup card, 8 visual count cards, and 16-pose illustrated picture picker" width="940">
-
-<br><br>
-
-### 2. Coach Directly on Rehearsal Video (`#eval`)
-<img src="docs/studio-coaching.png" alt="Bright KC Studio #eval view featuring the layered video + canvas skeleton overlay workspace, plain-Korean 3-card coaching summary, jump-to-scene drill cards, and clickable member timeline" width="940">
-
-<sub>Actual headless Chrome captures (<code>1440px</code>) of <code>apps/studio-web</code> serving locally at <code>http://127.0.0.1:4173</code>.</sub>
-
-</div>
-
-<br>
-
-| Studio Workspace Feature | Designed for First-Time Club Members | Implementation |
+| 화면 | 하는 일 | 구현 위치 |
 | --- | --- | --- |
-| **Step 1 · Song Strip & MP3 Drop** | Click `ELKA 5인 기본`, `파도타기·2열`, `입문 4인 루틴`, `질풍가도 스타일` (`152 BPM`), `Returns 스타일` (`152 BPM`), or drop any `.mp3`/`.wav` file for instant browser beat detection and synced `<audio>` playback. | [`song-templates.ts`](apps/studio-web/src/song-templates.ts), [`audio-browser.ts`](apps/studio-web/src/audio-browser.ts) |
-| **Step 2 · Focal Stage + Bar Controls** | Toggle **`앞에서 보기`** / **`위에서 대형 보기`** cleanly without split clutter. Articulated cheerleaders render all **16 basic poses** (including bent elbows on `Dagger`, `Broken-T`, `Bow & Arrow`, `Clasp`) with `0.5×` slow motion and click audio. | [`figure.ts`](apps/studio-web/src/figure.ts), [`stage.ts`](apps/studio-web/src/stage.ts) |
-| **Step 3 · Visual 16-Pose Picture Picker** | Click any of the **8 visual count cards**, then pick a new posture from the **16 illustrated pose cards** with 1-line beginner hints, lower footwork chips, and lock toggles — no cramped text dropdowns. | [`main.ts`](apps/studio-web/src/main.ts), [`labels.ts`](apps/studio-web/src/labels.ts) |
-| **Video Mode · Live `<video>+<canvas>` Overlay** | Drop an `.mp4` rehearsal video + `kc-pose-track-v2` JSON to draw color-coded 17-joint COCO skeletons, dotted green target arms on mismatches, and amber `가림 · 자동 보류` badges synced directly over the video frame. | [`video-overlay.ts`](apps/studio-web/src/video-overlay.ts), [`practice-demo.ts`](apps/studio-web/src/practice-demo.ts) |
+| `/` 라이브러리 | 분석된 영상 목록, 웹에서 영상 올려 분석 시작(진행률·취소·재시작 후 복구) | `apps/studio-web/src/app/page.tsx`, `lib/server/analysis-*.ts` |
+| `/analyze/<clipId>` 분석 플레이어 | 영상 위 스켈레톤·판정 오버레이, 반박자 타임라인, 8카운트별 점수, 연습 포인트, 대형 미니맵, 멤버별 상세 | `components/player/*` |
+| 〃 ID·역할 확인 | 사람 지정/제외/합치기, "ID 확인 필요" 구간, 역할 제외 제안 확인, 바닥 4점 보정 | `IdEditor`, `IdUncertainCard`, `RoleExemptCards`, `FloorCalibLayer` |
+| 〃 기준 안무와 비교 | 다른 분석 영상 또는 `/create` 가 내보낸 안무를 기준으로 박자에 맞춰 겹쳐 비교 (그룹 기준 / 기준 안무 전환) | `packages/kc-eval/src/reference`, `ReferenceCard` |
+| `/create` 안무 만들기 | 곡 → 박자 격자 → 8카운트별 실제 구절 배정 → 실루엣 재생 → 8카운트표(.md)·기준 안무(JSON) 내보내기 | `components/create/*`, `packages/kc-gen` |
+| `/create/library` 동작 조각 검수 | 모션 라이브러리의 조각을 승인/반려/라벨 수정 | `motion-curation.json` (로컬) |
 
----
+<p align="center">
+  <img src="docs/screenshots/v3-analyze-demo.png" alt="분석 플레이어: 합성 데모 데이터 위의 스켈레톤, 타임라인, 연습 포인트" width="880"><br>
+  <sub>분석 플레이어 (합성 데모 데이터; 실제 영상 화면은 저장소에 싣지 않았습니다)</sub>
+</p>
 
-## 30-Second Quickstart
+<p align="center">
+  <img src="docs/screenshots/v3-create-w4-page.png" alt="안무 만들기: 8카운트별 실제 구절 카드와 원본과 나란히 보는 실루엣" width="880"><br>
+  <sub>안무 만들기: 8카운트마다 실제 구절(출처 클립·멤버·시각)을 배정하고, 아래에서 원본 동작과 만든 동작의 실루엣을 나란히 봅니다</sub>
+</p>
 
-Requires **Node.js 22.18+**. From the repository root:
+<p align="center">
+  <img src="docs/rebuild/w8-reference-injected-arm.png" alt="기준 안무와 비교: 타임라인의 기준과 다름 레인과 8카운트별 차이" width="880"><br>
+  <sub>기준 안무와 비교 (검증용으로 기준의 왼팔을 11~14번째 8카운트에서 45° 돌린 경우: 그 구간만 "왼팔 높이 +36° (더 높음)" 등으로 표시됩니다. 영상은 숨기고 스켈레톤만 캡처)</sub>
+</p>
+
+## 빠른 시작
+
+필요한 것: Node.js 22.18+, [uv](https://docs.astral.sh/uv/), `ffmpeg`/`ffprobe`(PATH), Python 3.12(uv가 관리). macOS(Apple Silicon)에서 개발·측정했습니다. Windows는 경로·환경변수를 OS 중립으로 썼지만 돌려 본 적이 없습니다.
 
 ```sh
-npm ci
-npm test
-npm run typecheck
-npm run serve
+npm install                                  # 저장소 루트: 웹 + 패키지 (npm workspaces)
+cd services/analyzer && uv sync && cd ../..  # 분석기 (rtmlib, onnxruntime, trackers, beat-this, torch ...)
+npm run dev                                  # http://127.0.0.1:4173
 ```
 
-Open **[http://127.0.0.1:4173](http://127.0.0.1:4173)** and try:
+영상 분석은 둘 중 하나로 합니다.
 
-1. **Create a routine (`1. 안무 만들기`):** Click **질풍가도 스타일** (or drop your own `.mp3`), watch the articulated front/top stage with **0.5×** slow playback, click any count card, and swap poses using the **16-pose picture grid**. Export a printable Korean club sheet with **동작표 받기 `.md`**.
-2. **Inspect real-video coaching (`2. 영상으로 연습 점검`):** Click **예시 연습 결과 보기** to preview the skeleton overlay, wave/occlusion diagnosis, and **`이 장면 보기 ▶`** seek cards — or load a local `.mp4` + `track_cli.py` `kc-pose-track-v2` JSON (with `overlayFrames`) and click **1카운트 맞추기**.
+```sh
+# 1) 웹: 라이브러리 화면의 "영상 분석하기"에서 영상을 올리거나 고르기 (내부적으로 아래 CLI를 실행, 한 번에 하나씩 순서대로)
+# 2) CLI
+cd services/analyzer
+uv run kc-analyze video ~/Desktop/KC-local/samples/clip.mp4 --clip-id my-clip --title "내 영상" [--members 5]
+```
 
----
+결과는 `$KC_MEDIA_ROOT/library/<clipId>/analysis.json` 에 쌓이고 라이브러리에 나타납니다. `/create` 는 분석된 영상들로 `uv run kc-analyze motionlib` 을 한 번 돌려 만든 모션 라이브러리(`$KC_MEDIA_ROOT/motion-library.json`)가 있어야 실제 구절로 안무를 만듭니다(없으면 화면에 그렇다고 알립니다). 곡 파일(`.mp3/.wav`)은 `/create` 에서 올리면 분석기가 박자 격자를 만듭니다. 환경변수: `KC_MEDIA_ROOT`, `KC_ANALYZER_DIR`, `KC_UV`, `KC_FFMPEG`, `KC_FFPROBE`. CLI 옵션 전체는 [`services/analyzer/README.md`](services/analyzer/README.md).
 
-## Real-Video Basic-Motion Mining (`services/cv-extractor/motion_miner.py`)
+테스트: `npm test`(Node), `cd services/analyzer && uv run pytest -q`, `npm run typecheck`, `npm run build`.
 
-Why did we expand from 10 straight-arm poses to **16 articulated poses**? We ran [`motion_miner.py`](services/cv-extractor/motion_miner.py) with `YOLO11s-Pose` + `ByteTrack` + foreground height gating across **4 real UNICH & ELKA university cheerleading clips** (`8` windows, **`4,747` tracked dancer-frames**, videos kept strictly outside git):
+## 시스템 구조
 
-| Empirical Finding Across 4 Real Clips (`4,747` Frames) | Measured Value | How It Informed `KC-Gen` & `KC-Eval` |
+```mermaid
+flowchart LR
+  V["연습·공연 영상"] --> AN["services/analyzer<br/>kc-analyze"]
+  S["곡 mp3 / wav"] --> AN
+  AN --> J[("analysis.json<br/>kc-analysis-v3")]
+  AN --> ML[("motion-library.json<br/>kc-motion-lib-v1")]
+  J --> LIB["/ 라이브러리"]
+  J --> PL["/analyze 플레이어"]
+  ML --> GEN["packages/kc-gen<br/>구절 배정 · 실현"]
+  AN -->|"박자 격자"| GEN
+  GEN --> CR["/create"]
+  RV["/create/library 검수"] -.->|"motion-curation.json"| ML
+  CR --> SH["8카운트표 .md"]
+  CR --> RJ["기준 안무 JSON<br/>kc-analysis-v3"]
+  RJ --> CMP["packages/kc-eval/reference<br/>기준 비교"]
+  J --> CMP
+  CMP --> PL
+```
+
+웹은 분석기를 직접 import 하지 않습니다. 둘 사이의 약속은 JSON 파일 형식뿐입니다([데이터 계약](#데이터-계약)).
+
+## 분석 파이프라인 (`services/analyzer`)
+
+```mermaid
+flowchart LR
+  A["1 ingest<br/>ffprobe · audio.wav"] --> B["2 beats<br/>Beat This! final0<br/>BPM · 8카운트 · 구간"]
+  A --> C["3 pose<br/>RTMO COCO-17<br/>onnxruntime"]
+  C --> D["4a track<br/>ByteTrack"]
+  D --> E["4b identity<br/>slot 배정 · 이어붙이기<br/>idConfidence · ids.json"]
+  E --> F["5 floor<br/>4점 호모그래피 또는 auto-feet"]
+  E --> G["6 judge<br/>패턴 · 정지점 · 판정 · 이벤트"]
+  B --> G
+  F --> G
+  G --> H["7 writer<br/>analysis.json"]
+  C -.-> I[("poses.raw.json 캐시")]
+  D -.-> I
+```
+
+- **판정 단위는 반박자(half-beat) 창**입니다. 팔·다리는 이미지 평면 관절 각도(Savitzky–Golay 평활, 어깨너비 기반 요 보정, 신뢰도 가중)를 같은 동작을 하는 다른 멤버들의 원형 평균(leave-one-out)과 비교하고, 팔은 손목이 멈춘 홀드 구간에서만 비교합니다. 임계값은 팔 10/20/35°, 다리 7/12/20°, 타이밍 0.03/0.06/0.10초, 위치 0.15/0.30/0.45 m, 점수는 100/80/50/0점이며 팀 점수는 팔·다리·타이밍·대형의 평균입니다.
+- **패턴 자동 감지**: 유니즌, 좌우 거울, 카논/웨이브(시간차를 빼고 판정), 레벨(무릎 등 높이 차이는 다리 면제), 대형 전환(동선만 판정). 두 명 미만이 비교 가능하면 그 창은 판정에서 제외합니다.
+- **타이밍은 비트 잠금이 통계적으로 확인될 때만** 채점합니다(Rayleigh p<0.01, R≥0.10, 정지점 30개 이상). 아니면 `null` 이고 이유를 태그로 남깁니다.
+- **기권(abstain)**: 가림, 낮은 신뢰도, 역할 제외는 점수 대신 기권으로 표시합니다. 역할 제외는 자동 "제안"이고 사람이 확인해야 반영됩니다.
+- 오디오 트랙이 없는 영상은 동작에서 추정한 템포를 쓰고 타이밍을 채점하지 않습니다(`--audio`/`--bpm` 지정 권장).
+
+## 생성 파이프라인 (`packages/kc-gen`)
+
+```mermaid
+flowchart LR
+  CO["코퍼스 영상<br/>manifest.json"] -->|"kc-analyze batch"| AJ[("analysis.json 여러 편")]
+  AJ -->|"kc-analyze motionlib"| MLB["motion-library.json<br/>홀드 + 다리 분류 + 8·4카운트 구절"]
+  CUR["motion-curation.json<br/>사람 검수"] -.-> MLB
+  SONG["곡 + 박자 격자"] --> PLAN["planPhrases<br/>8카운트마다 구절 배정"]
+  MLB --> PLAN
+  PLAN --> REAL["realizeRoutine<br/>박에 맞춰 시간 정렬<br/>실제 키포인트 재생"]
+  REAL --> SIL["실루엣 · 원본과 나란히"]
+  REAL --> SHEET["8카운트표 .md"]
+  REAL --> REF["기준 안무 JSON"]
+```
+
+- 모션 라이브러리는 분석된 영상에서 **박 단위 홀드, 다리 분류(서기·넓게·스텝·무릎·웅크림·들기), 8·4카운트 구절**을 잘라 모은 것입니다. 신뢰할 수 없는 구간(ID 확신 낮음, 역할 제외 멤버)은 제외합니다.
+- 생성기는 **규칙 기반**입니다(학습 모델 아님): 에너지·반복 규칙으로 8카운트마다 실제 구절을 고르고, 후렴은 앞 후렴을 의도적으로 반복하며, 좌우 반전·고정·다른 후보를 카드에서 바꿀 수 있습니다. 칸을 직접 고치면 그 8카운트는 "직접 편집"으로 바뀝니다.
+
+## 기준 안무와 비교 (`packages/kc-eval/src/reference`)
+
+그룹 기준(같은 영상 속 다른 멤버)은 "팀 안에서의 차이"를, 기준 안무 모드는 "정해진 안무와의 차이"를 봅니다. 두 클립의 카운트 격자를 정수 카운트로 맞추고(자동 추정 + 수동 오프셋), 멤버마다 반박자 창에서 기준과 같은 팔·다리 각도와 정지점 타이밍을 비교합니다. 자동 맞춤이 우연 수준을 확실히 넘지 못하면 "같은 안무로 보기 어려워요"라고 알립니다. 8카운트별로 "왼팔 높이 −25°", "1박 빠름", "0.09초 늦음" 같은 요약을 만들고, 타임라인에 "기준과 다름" 레인을 그립니다. 계산은 브라우저에서 하며 `analysis.json` 을 바꾸지 않습니다.
+
+## 데이터 계약
+
+| 이름 | 무엇 | 만드는 곳 → 읽는 곳 | 문서 / 파서 |
+| --- | --- | --- | --- |
+| `kc-analysis-v3` | 영상 한 편의 프레임별 키포인트, 멤버, 박 격자, 반박자 판정, 이벤트, 요약. 생성 안무의 기준 JSON도 같은 형식(판정은 `null`) | analyzer, `kc-gen` → studio-web, `kc-eval` | [CONTRACT.md](docs/rebuild/CONTRACT.md), `packages/shared-domain/src/analysis-v3.ts` |
+| `kc-ids-v1` | 사람이 고친 멤버 ID(합치기·이름·분리·제외) | studio-web → analyzer `reapply` | CONTRACT.md |
+| `kc-motion-lib-v1` | 실제 동작 라이브러리(홀드·구절·전이) | analyzer `motionlib` → `kc-gen` | CONTRACT.md, `motion-lib.ts` |
+| `kc-motion-curation-v1` | 동작 조각 승인/반려/라벨 수정 | studio-web → analyzer, `kc-gen` | CONTRACT.md, `motion-curation.ts` |
+
+분석 작업 큐 API(`/api/analysis/*`, `/api/library/*`)도 CONTRACT.md 에 있습니다. 개발 과정의 결정·수치·실패는 [`docs/rebuild/LOG.md`](docs/rebuild/LOG.md), 남은 일은 [`BACKLOG.md`](docs/rebuild/BACKLOG.md) 입니다.
+
+## 검증된 수치
+
+아래는 이 저장소의 코드로 실제로 재서 로그에 남긴 값만 적었습니다(날짜는 모두 2026-12-13 작업분). "사람 심사와 일치한다"는 뜻이 아닙니다.
+
+| 무엇 | 값 | 출처 (LOG.md 항목) |
 | --- | --- | --- |
-| **Bent-Elbow Cheer Shapes (`>= 35°` elbow angle)** | **`76.5%`** overall (`94.9%` / `93.7%` on ELKA `NeSFp4C3Hf4`) | Straight-arm templates miss most real choreography; adding `dagger`, `broken-t`, `bow-arrow-left/right`, and `k-left/right` brought 16-pose frame match coverage to **`91.5%`** (`4,264 / 4,659` arm-observed frames). |
-| **Most Frequent Bent-Elbow Basic Poses** | `dagger` **`447`** (#4 overall, #1 on ELKA `@3s` with `229` frames), `bow-arrow-right` **`196`**, `bow-arrow-left` **`145`**, `k-left` **`120`**, `k-right` **`63`**, `broken-t` **`42`** | Included directly in `POSE_ARM_ANGLES`, `POSE_KINEMATICS`, and the visual 16-pose picture picker. |
-| **Top Empirical Pose Transitions** | `dagger <-> clasp` (`117×`), `low-v <-> neutral` (`84×`), `neutral <-> clasp` (`52×`), `dagger <-> bow-arrow-right` (`42×`) | Grounded **16 set-phrases** in `packages/kc-gen/src/routine.ts` (`CHEER_SET_PHRASES`), pairing `dagger`/`clasp`/`bow-arrow`/`k-line`/`broken-t` with straight-arm hits. |
-| **Snap vs. Hold Velocity Split** | **`30.8%`** fast snap frames (`>= 12°/f`, `p90 = 37.87°/f`), **`51.5%`** steady hold (`< 6°/f`, median `5.6°/f`), **`50.4%`** wide stance (`>= 1.55×` hip width) | Validates the quick snap-to-crisp-hold motion envelope and V-stance stage modeling in `POSE_KINEMATICS`. |
+| 자동 테스트 | Node `npm test` 245개, Python `pytest` 126개 통과 (이 README를 쓴 날 실행) | — |
+| 박자 격자가 동작과 맞는지 (질풍가도 `85lm83M1ydM`, 정지점 1332개) | 진짜 격자 R=0.303 (p≈1e-53), 템포 ×0.94/×1.06 격자는 R=0.046/0.022. 틀린 템포의 타이밍 점수는 43.2/39.0점으로 우연 수준(39.3) | A1 + A2 |
+| 타이밍 잠금 | 5개 클립에서 박자 단위 R 0.15–0.36, 반박자 단위 R 0.04–0.13. 클립 2개(`AA_L3ujlRN4`, `j6ErVC36jiM`)는 잠금이 없어 타이밍을 `null` 로 둠 | A1 + A2 |
+| 템포 추정 버그 수정 | 박 슬롯이 ~90박마다 미끄러지던 오류를 고쳐 `UJlXXOm4xeg` 156.9, `85lm83M1ydM` 157.0, `C9er8zlV03g` 165.0 BPM. 선형 적합 뒤 박 잔차 sd 11–17 ms | A1 + A2 |
+| ID 유지 개선 (정답 라벨 없음, 대리 지표) | 멤버-프레임 커버리지 `85lm83M1ydM` 69.2→86.3 %, `C9er8zlV03g` 70.6→79.7 %. 바뀌었을 수 있는 구간은 `events.idUncertain` 로 표시 | A5 |
+| 분석 속도 | RTMO-m 포즈 단계 약 7–8 fps (표준), `--quality high`는 약 2 fps (Apple M3 Pro, 다른 작업과 겹쳐 측정) | A4 |
+| 모션 라이브러리 | 9개 클립에서 동작 137개, 조각 940개, 전이 94개. 8카운트 구절 후보 131개 중 라이브러리 8카운트 조각 54개(7개 클립에서). 1박 창의 약 66 %는 품질 게이트에서 탈락 | A8 + A8b |
+| 생성 결과의 내부 일관성 (질풍가도, 17개 8카운트) | 후렴 칸의 100 %가 실제 구절, 박 도착 오차 중앙값 14.5 ms (p90 29.5 ms), 발 미끄러짐 0.113 m/s (홀드 단위 기준선 0.207), 연속 반복 0회. 생성기 출력 키포인트에서 잰 값이며 사람이 보기에 좋다는 뜻은 아님 | W4/W5 re-base |
+| 기준 비교의 잡음 바닥 | 기준=자기 자신일 때 "다름"으로 표시되는 반박자 23.1 % → 2.0 % (원인은 개인 vs 기준 합의 비교, 다리만 기준 그룹의 흩어짐을 허용) | W8b |
+| 기준 비교가 의도한 것만 잡는지 | 기준의 11~14번째 8카운트 왼팔만 45° 돌리면 그 구간 왼팔 MISS 2 %→76 %, 구간 밖 2 %, 오른팔(대조) 0 %. 21~24번째를 1박 늦추면 22~24번째가 "1박 빠름" | W8, W8b |
+| 다른 안무를 기준으로 삼았을 때 | 같은 곡 다른 학교 영상 3개와 생성 안무 기준으로 비교한 결과 59–75 %의 반박자가 "다름". 자동 맞춤은 모두 신뢰 기준 미만으로 표시 | W8, W8b |
 
----
+## 한계 / 아직 검증 안 된 것
 
-## Real-Video Foreground Gating & Skeleton Overlay (`track_cli.py`, `render_overlay.py`)
+- **점수의 타당성**: 사람 심사나 정답 라벨과 비교한 적이 없습니다. 타이밍은 정지점이 박 격자에 통계적으로 잠겼을 때만 채점하는데(위 수치), 15 fps 분석이라 프레임 하나가 67 ms입니다. 한 정지점의 타이밍은 잡음이 커서(원형 sd 약 0.09초) 집계에서만 의미가 있고, 일정한 카메라·오디오 지연은 분리할 수 없어 보정값으로 따로 보고합니다. 반박자("and") 동작은 박에 대한 오차처럼 보입니다.
+- **ID 유지**: 정답 라벨이 없고 눈으로 몇 편만 확인했습니다. 교차·가림·무대 위 스태프(크루) 때문에 번호가 바뀌거나 비멤버가 자리를 차지할 수 있습니다. 15명 이상의 밀집 대형, 작고 먼 무용수는 놓칩니다.
+- **영상 한 대 기준 이미지 평면 각도**: 카메라 방향과 몸의 회전에 영향을 받고, 요 보정은 어깨너비 휴리스틱입니다. 대형 위치는 **4점 바닥 보정을 해야** 미터 단위이고, 아니면 미니맵은 대략적인 추정입니다.
+- **기준 비교**: 라이브러리에 실제로 같은 안무인 영상이 없어서(같은 곡 다른 학교 버전뿐), 같은 안무 기준의 일치율은 아직 없습니다. 정수 카운트로만 맞추고, 편곡이 다르면 수동 오프셋이 필요하며, 다리 열이 가장 불안정합니다. 기준 영상의 좌우 반전 옵션은 실제 데이터로 시험하지 못했습니다.
+- **생성**: 규칙 기반 구절 배정이고 사용자(안무가·단원) 평가를 받지 않았습니다. 라이브러리가 작아서(곡 하나에 서로 다른 구절 10–12개) 구절 대부분이 1–3개 포즈 변화이거나 한 자세를 오래 유지하는 동작입니다. 자세 이름은 팔 각도만으로 붙인 자동 라벨이라 틀릴 수 있습니다(검수 화면은 그래서 있습니다).
+- **연구 목표**: 이 프로젝트는 UIST/CHI 수준의 HCI 연구를 목표로 하지만, 이 저장소에는 사용자 연구 결과가 없습니다. 위 수치는 시스템 동작 확인이지 연구 성과가 아닙니다.
+- **개발 환경**: macOS에서만 돌려 봤습니다. 영상·음원·가중치는 저장소 밖이며, 곡과 영상의 저작권 처리는 사용자 몫입니다.
 
-Stock single-frame detectors collapse on dark auditorium footage: baseline MediaPipe `cli.py` detected `>= 2` people in only **`1 / 64` sampled beats (`1.6%`)**. Pairing LAB CLAHE dark-stage enhancement (`gamma 0.80`) with `YOLO11s-Pose` + `ByteTrack` raised `>= 2` dancer detections to **`930 / 968` frames (`96.1%`)** across the 8 windows, and adding `--min-box-height-ratio 0.55` foreground gating + the 16-pose vocabulary further sharpened stage tracking:
-
-| Clip Window (`120 BPM · 8 Counts`) | MediaPipe `>=2` Beats | Un-gated YOLO11s (`>=2` f) | **16-Pose + FG Gating (`>=2` f)** | Mean Det/f (`Before → After`) | Tracked IDs | Abstained Cells (`Before → After`) | Dark Boost |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `ELKA NeSFp4C3Hf4 @ 3s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `6.26 → 5.21` | `6` | **`36 → 12`** | `true` |
-| `ELKA NeSFp4C3Hf4 @ 10.5s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `6.33 → 5.33` | `6` | **`37 → 19`** | `true` |
-| `UNICH AA_L3ujlRN4 @ 3s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `5.16 → 4.68` | **`5`** | **`16 → 13`** | `false` |
-| `UNICH AA_L3ujlRN4 @ 10.5s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `5.82 → 5.36` | `8` | `28 → 29` | `false` |
-| `UNICH Fgrzwi1sR5Q @ 3s` | `1 / 8` | `118 / 121` | **`118 / 121`** | `5.46 → 5.29` | `8` | `23 → 22` | `true` |
-| `UNICH Fgrzwi1sR5Q @ 10.5s` | `0 / 8` | `87 / 121` | **`87 / 121`** | `2.17 → 2.13` | **`6`** | **`49 → 37`** | `true` |
-| `ELKA j6ErVC36jiM @ 3s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `12.43 → 12.43` | `8` | `20 → 15` | `true` |
-| `ELKA j6ErVC36jiM @ 10.5s` | `0 / 8` | `121 / 121` | **`121 / 121`** | `12.26 → 12.26` | `8` | `11 → 5` | `true` |
-
-- **Observed Limitation:** Height gating filters distant upper/lower silhouettes cleanly on mid-frame shots (`ELKA 5인` drops to `5.21` mean detections and detects all 5 dancers cleanly as `Dagger` in rendered overlay checks), whereas on wide full-stage shots (`j6ErVC36jiM`) back-row band members have similar pixel height to dancers (`12.43`), still requiring spatial stage ROI polygon filtering in future work.
-
----
-
-## Real Cheer Song Analysis (`services/audio-analyzer/cli.py`)
-
-Offline tests on two 55-second cheer anthem excerpts (stored outside git under `~/Desktop/KC-local/audio/`) verify BPM normalization, 8-count bar slicing, and SSM Chorus motif grouping (`kc-audio-analysis-v1`):
-
-| Test Track (`54.994 s` Excerpt) | Estimated BPM | Beat 1 Offset | Section & Energy Breakdown (`cli.py`) | Chorus Motif Lock |
-| --- | --- | --- | --- | --- |
-| **유정석 — 질풍가도** | `152.0 BPM` | `0.348 s` | `Bar 0`: `intro` (`0.000`) &rarr; `Bar 1`: `pre-chorus` (`0.505`, onset `1.000`) &rarr; `Bars 2–7`: `chorus` (`0.883–1.000`) | `Bars 2–7` &rarr; `"M1"` |
-| **엠씨더맥스 — Returns** | `152.0 BPM` | `0.557 s` | `Bar 0`: `intro` (`0.090`) &rarr; `Bars 1–2`: `verse` (`0.208 / 0.000`) &rarr; `Bars 3–7`: `chorus` (`0.518–1.000`) | `Bars 3–7` &rarr; `"M1"` |
-
----
-
-## Why Cheerleading Needs "Beyond SyncUp"
-
-<div align="center">
-<img src="docs/beyond-syncup-diagram.png" alt="Split concept diagram contrasting rigid unison grid false alarms on mirrored dancers against role-aware mirror arcs, domino wave ripples, formation paths, and frosted-glass occlusion abstention" width="880">
-<sub><strong>Left:</strong> Unison-only comparisons falsely penalize intentional left-right mirroring. <strong>Right:</strong> Role-aware normalization, wave ripple decomposition, formation path tracking, and uncertainty abstention.</sub>
-</div>
-
-<br>
-
-Prior group-dance feedback systems such as [SyncUp (2021)](https://arxiv.org/abs/2107.13847) explicitly excluded waves and formation-driven role differences, while entertainment sync percentages hide root causes and corrupt scores when lighting drops or arms cross. **KC Studio** evaluates **`Unison`, `Mirror-LR`, `Alternating`, `Level`, and cross-bar `Canon`**, decomposes waves into **Order vs. Spacing vs. Global Music Offset**, separates **Formation Path Safety** from **Arrival Error**, abstains transparently on occluded/swapped segments (`occluded`, `idSwitchRisk`, low confidence), supports **Leader Intent Overrides**, and compares **Attempt 1 vs. Attempt 2**.
-
----
-
-## Closed-Loop Dual-Track Architecture
-
-<div align="center">
-<img src="docs/architecture.svg" alt="KC Studio dual-track closed-loop architecture connecting 16-pose Shared Motion DSL, Track B KC-Gen, Track A KC-Eval, Consumer-Friendly Studio UI with Video Overlay, and Offline CV/Audio Extractors" width="940">
-</div>
-
-<br>
+## 저장소 구조
 
 ```text
-korean-cheerleading/
-├── apps/
-│   └── studio-web/          # Daylight consumer UI: #gen 3-step visual studio, #eval <video>+<canvas> skeleton overlay, 16-pose cards
-├── packages/
-│   ├── shared-domain/       # Routine v2 DSL, 16 poses + POSE_KINEMATICS, formations, assignFormationSlots, snapEaseOut, overlayFrames
-│   ├── kc-gen/              # 16 real-motion set-phrases × 6 loops, presets, generateRoutineFromAudio, motif sync, audit, .md sheets
-│   └── kc-eval/             # Role-normalized scorer, wave 3-factor, formation path/arrival, abstention, overrides, retry diff
-├── services/
-│   ├── audio-analyzer/      # Offline Python CLI (librosa + ffmpeg): BPM, 8-count bars, energy, SSM chorus -> kc-audio-analysis-v1
-│   └── cv-extractor/        # Offline Python CV suite: cli.py, track_cli.py (YOLO11+ByteTrack+FG gating), motion_miner.py, render_overlay.py
-└── docs/                    # Editorial illustrations, consumer studio screenshots, SVG architecture & roadmap
+apps/studio-web/      Next.js 16 + React 19 + Tailwind 4 (Canvas 2D). /, /analyze, /create, /create/library, 로컬 API
+packages/shared-domain/ TS 타입·파서 (kc-analysis-v3, ids, motion-lib, curation), Routine DSL, 대형, 호모그래피
+packages/kc-eval/     pose-label 평가, routine 평가, reference/ 기준 비교
+packages/kc-gen/      루틴 생성, 구절 배정·실현, 8카운트표, 기준 안무 내보내기
+services/analyzer/    Python 3.12 + uv: RTMO · ByteTrack · 식별 · 바닥 · Beat This! · 판정 · 모션 라이브러리 (kc-analyze)
+services/cv-extractor/, services/audio-analyzer/   v2 시절 프로토타입 (분석기로 대체됨, 참고용)
+docs/rebuild/         CONTRACT, PLAN, BACKLOG, LOG, 코퍼스 목록, 스택 조사
+docs/screenshots/     v3 화면 (합성 데모 / 실루엣 / 영상 숨김 캡처만)
 ```
+
+`docs/roadmap.md`, `docs/architecture.svg`, `docs/studio-*.png`, `docs/hero-cheer-studio.png` 는 v3 이전 자료라 현재 화면과 다릅니다.
+
+## 라이선스와 서드파티
+
+이 저장소의 코드는 [MIT](LICENSE) 입니다. 아래는 2026-12-13에 설치된 패키지의 메타데이터에서 확인한 값입니다(모델 가중치는 별도입니다).
+
+| 구성 요소 | 용도 | 라이선스 |
+| --- | --- | --- |
+| `rtmlib` 0.0.16 | RTMO 포즈 추론 코드 | Apache-2.0 |
+| RTMO 가중치 (`download.openmmlab.com`의 mmpose 배포본, `body7` 학습) | 포즈 모델 | `rtmlib`는 가중치 라이선스를 적지 않음. **상업적 이용 전 mmpose/원 데이터셋 조건 확인 필요** |
+| `beat-this` 1.1.0 (JKU) | 박·다운비트 추정 코드 | MIT |
+| Beat This! 체크포인트 `final0` | 박 추정 모델 | 설치된 패키지 설명에 체크포인트 라이선스가 따로 적혀 있지 않음. **확인 필요** |
+| `trackers` 2.7.1 (Roboflow) / `supervision` 0.33.2 | ByteTrack / 보조 | Apache-2.0 / MIT |
+| `onnxruntime` 1.32.0, `torch` 2.15.0, `numpy` 2.5.5 | 추론·수치 | MIT / 복합(Apache-2.0·BSD 등) / BSD-3-Clause 등 |
+| Next.js 16.5.1, React 19.3.1, Tailwind 4.3.5 | 웹 | MIT |
+| Pretendard 1.3.9 | 글꼴 | OFL-1.1 |
+| (legacy) `services/cv-extractor`: `ultralytics` 8.4.123 | v2 프로토타입의 YOLO-Pose | **AGPL-3.0** — v3 분석기는 쓰지 않습니다. 이 서비스를 배포·결합할 때는 AGPL 조건을 따라야 합니다 |
+| (legacy) `mediapipe` 0.10.32 | v2 프로토타입 | Apache-2.0 |
 
 ---
 
-## Honest Status & Verification
+<a id="english"></a>
 
-All `.mp4` videos, `.mp3` songs, and `.pt`/`.task` model weights stay strictly outside git under `~/Desktop/KC-local/`:
+# English
 
-| Category | Verified Status |
-| --- | --- |
-| **TypeScript Core & Friendly Studio (Verified Locally)** | **`61 / 61` Node tests passing** (`audio-browser`, `dom-contract`, `studio-modules`, `kc-eval`, `kc-gen`, `shared-domain`), **`tsc --noEmit` `0` errors**, **`esbuild` bundle `208.6kb`**, headless Chrome screenshots verified at `1440px` width on `#gen` & `#eval`. |
-| **Offline Python Audio & CV Pipelines (Verified Locally)** | **`2 / 2`** `services/audio-analyzer` unit tests + **`12 / 12`** `services/cv-extractor` unit tests passing (`4,747`-frame 4-clip motion mining + rendered `overlay-elka-NeSFp4C3Hf4.mp4` & `overlay-unich-AA_L3ujlRN4.mp4` verified locally). |
-| **Open Research & Validation Work** | <ul><li>Benchmarking in-browser `audio-browser.ts` accuracy against manual beat ground truth on noisy live stadium audio, and upgrading Python CLI with `Beat This!` + `All-In-One`.</li><li>Adding spatial stage ROI polygon filtering for wide-shot back-row bands (`j6ErVC36jiM`), measuring 16-pose classification F1 against human frame annotations, and adding Tier A 3D (`Multi-HMR`/`GVHMR` + `SAM 2`).</li><li>Running choreographer generation usability tests (`KC-Gen`) and club rehearsal coaching evaluations (`KC-Eval`) with UNICH / ELKA squads.</li></ul> |
+**KC Studio** is a local-first toolkit for Korean university cheerleading clubs (응원단). It (1) analyses a rehearsal video offline into a persistent-member, half-beat-level coaching report (`kc-analysis-v3`), (2) mines real human motion phrases from analysed videos and uses them to build 8-count routines on a song's beat grid, and (3) compares a clip against a reference choreography (another analysed clip or an exported generated routine). Videos, audio and model weights stay on your machine (`KC_MEDIA_ROOT`, default `~/Desktop/KC-local`), never in the repository.
 
-See [the implementation roadmap](docs/roadmap.md) for phased milestones. Released under the [MIT License](LICENSE).
+> Status: research prototype. Scores have not been validated against human judges and generated routines have not been user-tested. See "Verified numbers" and "Limits" below; the full evidence trail is in [`docs/rebuild/LOG.md`](docs/rebuild/LOG.md).
+
+**Quick start** (Node.js 22.18+, [uv](https://docs.astral.sh/uv/), `ffmpeg`/`ffprobe` on `PATH`; developed on macOS / Apple Silicon only):
+
+```sh
+npm install
+cd services/analyzer && uv sync && cd ../..
+npm run dev                      # http://127.0.0.1:4173
+# analyse a video: upload it on the library page, or
+cd services/analyzer && uv run kc-analyze video clip.mp4 --clip-id my-clip --title "My clip"
+```
+
+**Architecture.** The three diagrams above (system, analyzer pipeline, generation pipeline) are the same in both languages. `services/analyzer` (Python: RTMO via `rtmlib`, ByteTrack via `trackers`, identity stitching with `idConfidence`, floor homography, Beat This! beats, judgement, motion-library builder) writes JSON; `apps/studio-web` (Next.js, Canvas 2D) and the TypeScript packages read it. The only coupling is the file formats in [`docs/rebuild/CONTRACT.md`](docs/rebuild/CONTRACT.md): `kc-analysis-v3`, `kc-ids-v1`, `kc-motion-lib-v1`, `kc-motion-curation-v1`.
+
+**How judging works.** Half-beat windows; arm/leg image-plane segment angles compared with a leave-one-out circular mean of the other members doing the same move (arms only at holds); thresholds arm 10/20/35 deg, leg 7/12/20 deg, timing 0.03/0.06/0.10 s, position 0.15/0.30/0.45 m; points 100/80/50/0. Patterns (unison, mirror, canon/wave, level, transition) are detected and handled; timing is graded only when stop points are statistically locked to the beat grid; occlusion / low confidence / role-exempt members abstain.
+
+**Verified numbers** (all from `docs/rebuild/LOG.md`, 2026-12-13; they show the system behaves as designed, not that it agrees with human judges): tests 245 (Node) + 126 (pytest) pass; on the 질풍가도 clip `85lm83M1ydM` the true beat grid has R=0.303 versus 0.046 / 0.022 for grids at x0.94 / x1.06 tempo; ID coverage 69.2 -> 86.3 % there (proxy metric, no ground truth); motion library from 9 clips = 137 moves, 940 snippets; generated 질풍가도 chorus is 100 % real-phrase cells with median beat-arrival error 14.5 ms (internal consistency only); reference-mode self-comparison noise 23.1 % -> 2.0 % of half-beats flagged; an injected 45 deg left-arm edit raises left-arm MISS from 2 % to 76 % in the edited bars only (right arm 0 %).
+
+**Limits.** No human-judge validation; 15 fps analysis (67 ms per frame, per-stop timing noisy); identity stitching has no ground-truth labels and can swap or adopt non-members; image-plane angles depend on camera view; formation distances are metric only after a 4-point floor calibration; no clip in the library shares a choreography with another, so reference comparison has no true same-choreography agreement number yet; generation is rule-based, the library is small, and phrase labels are automatic; no user study exists, so UIST/CHI-level claims are a goal, not a result.
+
+**Licenses.** Repository code: MIT. Dependencies (from installed package metadata): rtmlib Apache-2.0, beat-this MIT, trackers Apache-2.0, supervision MIT, onnxruntime MIT, Next.js / React / Tailwind MIT, Pretendard OFL-1.1. **Not stated in the packages and to be checked before commercial use:** the license of the RTMO weights (OpenMMLab mmpose release trained on body7) and of the Beat This! `final0` checkpoint. The legacy `services/cv-extractor` depends on `ultralytics` (**AGPL-3.0**); the v3 analyzer does not.
