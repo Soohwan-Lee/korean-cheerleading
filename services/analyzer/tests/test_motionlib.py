@@ -327,6 +327,13 @@ def leg_mod_step_left(k):
     k[14, 0] -= 30
 
 
+def leg_mod_short_legs(k):  # straight but short legs: mean hip-to-ankle drop 1.2 torso (a crouched dancer), knees bent just enough to pass the knee gate
+    tor = float(np.linalg.norm((k[5, :2] + k[6, :2]) / 2 - (k[11, :2] + k[12, :2]) / 2))
+    for h, kn, an in ((11, 13, 15), (12, 14, 16)):
+        k[kn, :2] = [k[h, 0], k[h, 1] + 0.62 * tor]
+        k[an, :2] = [k[h, 0], k[h, 1] + 1.2 * tor]
+
+
 def leg_mod_low_conf(k):
     k[13:17, 2] = 0.3
 
@@ -341,6 +348,20 @@ def test_leg_classes(name, mod, want):
         mod(k)
     frames = ml.normalise_frames(np.stack([k] * 6), 40)
     assert lg.classify(frames) == want
+
+
+def test_short_hip_ankle_drop_is_not_stand():
+    # a clip whose own standing reference is small (ref 1.0) would call this a stand by ratio; the absolute floor makes it crouch
+    k = figure(*POSE_ARM_ANGLES["t"], scale=110)
+    leg_mod_short_legs(k)
+    frames = ml.normalise_frames(np.stack([k] * 6), 40)
+    assert lg.classify(frames, ref=1.0) == "crouch"
+    ok = figure(*POSE_ARM_ANGLES["t"], scale=110)  # unmodified synthetic legs drop 1.9 torso -> still stand at the same ref
+    assert lg.classify(ml.normalise_frames(np.stack([ok] * 6), 40), ref=1.0) == "stand"
+    # a one-leg lift does not trip the guard through its lowered mean ankle height
+    lift = figure(*POSE_ARM_ANGLES["t"], scale=110)
+    leg_mod_lift_left(lift)
+    assert lg.classify(ml.normalise_frames(np.stack([lift] * 6), 40), ref=1.0) == "lift-L"
 
 
 def test_leg_mirror_and_dominant():

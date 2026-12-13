@@ -25,6 +25,7 @@ CROUCH_KNEE = 0.85
 LIFT = 0.3
 WIDE_SEP = 1.35
 STEP_MID = 0.3
+STAND_MIN_DROP = 1.33  # absolute: a stand/step/wide stance needs the mean hip-to-ankle drop >= this many torsos, else it is a low (crouch) stance
 
 
 def leg_reference(kp: np.ndarray, width: int, height: int, min_torso_px: float = 40.0) -> float | None:
@@ -64,6 +65,8 @@ def classify(hold: np.ndarray, ref: float = DEFAULT_LEG_REF) -> str | None:
         return "lift-L"
     if lift < -LIFT:
         return "lift-R"
+    if -(a_l[1] + a_r[1]) / 2 < STAND_MIN_DROP:  # j6ErVC36jiM crouched members read as `stand` against a clip-level ref (web W5 measured crouch 1.15, stand 1.57)
+        return "crouch"
     if sep > WIDE_SEP:
         return "wide"
     if abs(mid) > STEP_MID:
