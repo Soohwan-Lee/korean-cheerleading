@@ -280,7 +280,7 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
       ctx.font = `700 11px ${FONT}`;
       ctx.fillStyle = '#F5D04A';
       ctx.textBaseline = 'middle';
-      const label = x1 - x0 > 90 ? '★ BEST 8카운트' : '★';
+      const label = x1 - x0 > 110 ? '★ 가장 잘 맞은 8카운트' : '★';
       ctx.fillText(label, x0 + 22, ticksTop + 11);
     }
   }, [model, width, duration, sectionAvg, refDiff, height]);

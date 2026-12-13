@@ -528,6 +528,9 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
             <div className="flex items-center gap-3 text-[12px]">
               <span className="font-bold text-fg">타임라인</span>
               <span className="text-faint">반박자마다 한 칸 · 높이 = 점수 · 색 = 판정</span>
+              <span className="hidden text-faint md:inline" title="분석기가 곡을 소리 크기가 비슷한 8카운트끼리 묶어 A, B, C로 이름 붙였어요. 벌스·후렴 같은 뜻은 따로 알아내지 않아요. 같은 글자는 소리 크기가 비슷한 부분이에요. ★는 팀이 가장 잘 맞은 8카운트예요." data-testid="timeline-legend">
+                구간 A·B·C = 소리 크기가 비슷한 부분끼리 묶은 이름 · ★ = 가장 잘 맞은 8카운트
+              </span>
             </div>
             <div className="flex items-center gap-3 text-[12px] font-bold">
               {(['PERFECT', 'GREAT', 'GOOD', 'MISS'] as const).map((g) => (
