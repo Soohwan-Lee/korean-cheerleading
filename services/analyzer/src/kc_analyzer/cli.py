@@ -29,6 +29,10 @@ def _add_video(sub) -> None:
     v.add_argument("--audio", help="external audio file (song) to take beats from if the video has no audio")
     v.add_argument("--audio-offset", type=float, default=0.0, help="video time of the external audio's t=0")
     v.add_argument("--pose-model", choices=["s", "m", "l"], default="m")
+    v.add_argument("--refine", choices=["none", "rtmpose-m", "rtmpose-l", "rtmpose-x", "vitpose-b", "vitpose-l"], default="rtmpose-l",
+                   help="per-person top-down crop refinement model (default rtmpose-l; 'none' disables)")
+    v.add_argument("--flip-tta", action=argparse.BooleanOptionalAction, default=True,
+                   help="feature-level horizontal Flip TTA during top-down refinement (default True)")
     v.add_argument("--quality", choices=["standard", "high"], default="standard",
                    help="high: also detect on upscaled tiles along the stage band (small/far dancers; ~5x slower pose stage)")
     v.add_argument("--tiles", type=int, default=1, help="extra overlapping square tiles for small far dancers (slower)")
@@ -102,7 +106,8 @@ def _batch(args) -> int:
             try:
                 # absolute path: ids may start with '-'
                 run_video(Params(clip_id=cid, video=str((args.manifest.parent / e["file"]).resolve()), title=title,
-                                 fps=args.fps, pose_model=args.pose_model, quality=args.quality, force=args.force))
+                                 fps=args.fps, pose_model=args.pose_model, refine=args.refine, flip_tta=args.flip_tta,
+                                 quality=args.quality, force=args.force))
                 row["status"] = "ok"
             except Exception as exc:  # noqa: BLE001 - keep the batch going
                 print(f"[batch] FAILED {cid}: {exc}", file=sys.stderr)
@@ -150,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--only", help="comma-separated clip ids")
     b.add_argument("--fps", type=float, default=15.0)
     b.add_argument("--pose-model", choices=["s", "m", "l"], default="m")
+    b.add_argument("--refine", choices=["none", "rtmpose-m", "rtmpose-l", "rtmpose-x", "vitpose-b", "vitpose-l"], default="rtmpose-l")
+    b.add_argument("--flip-tta", action=argparse.BooleanOptionalAction, default=True)
     b.add_argument("--quality", choices=["standard", "high"], default="standard")
     b.add_argument("--force", action="store_true")
     d = sub.add_parser("debug", help="render skeleton+id debug frames to $KC_MEDIA_ROOT/debug/<clipId>/")
@@ -190,8 +197,8 @@ def _dispatch(args) -> int:
             clip_id=args.clip_id or args.path.stem, video=str(args.path), title=args.title, fps=args.fps,
             members=args.members, start=args.start, end=args.end, floor=args.floor, stage_w=args.stage_w,
             stage_d=args.stage_d, count_offset=args.count_offset, bpm=args.bpm, beat_offset=args.beat_offset,
-            audio_file=args.audio, audio_offset=args.audio_offset, pose_model=args.pose_model, tiles=args.tiles, quality=args.quality,
-            force=args.force, copy=args.copy,
+            audio_file=args.audio, audio_offset=args.audio_offset, pose_model=args.pose_model, refine=args.refine,
+            flip_tta=args.flip_tta, tiles=args.tiles, quality=args.quality, force=args.force, copy=args.copy,
         )
         run_video(p)
     elif args.cmd == "reapply":

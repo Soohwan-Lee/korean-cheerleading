@@ -34,6 +34,8 @@ class Params:
     audio_file: str | None = None
     audio_offset: float = 0.0
     pose_model: str = "m"
+    refine: str = "rtmpose-l"
+    flip_tta: bool = True
     tiles: int = 1
     quality: str = "standard"      # standard | high (stage-band tiles for small, far dancers; ~5x slower)
     force: bool = False
@@ -124,6 +126,23 @@ def stage_audio(p: Params, clip: Path, meta: dict, force: bool) -> tuple[dict | 
     return block, src_tag, info
 
 
+def pose_cache_matches(raw: dict, p: Params, start: float, end: float) -> bool:
+    """Return True only when cached `poses.raw.json` was generated with matching extraction settings."""
+    pl = raw.get("pipeline") or {}
+    want_refine = p.refine or "none"
+    want_tta = bool(p.flip_tta and want_refine != "none")
+    return (
+        abs(raw["samplingFps"] - p.fps) < 1e-6
+        and abs(raw["span"][0] - start) < 1e-3
+        and abs(raw["span"][1] - end) < 1e-3
+        and pl.get("tiles", 1) == p.tiles
+        and pl.get("quality", "standard") == p.quality
+        and str(pl.get("pose", "")).endswith(p.pose_model)
+        and pl.get("refine", "none") == want_refine
+        and bool(pl.get("flipTta", False)) == want_tta
+    )
+
+
 # ------------------------------------------------------------------ run
 def run_video(p: Params) -> dict:
     t_all = time.time()
@@ -138,14 +157,23 @@ def run_video(p: Params) -> dict:
     # stage 3-4: pose + tracklets (cached)
     raw_path = clip / "poses.raw.json"
     raw = None if p.force else library.read_json(raw_path)
-    if raw is not None:
-        same = (abs(raw["samplingFps"] - p.fps) < 1e-6 and abs(raw["span"][0] - start) < 1e-3 and abs(raw["span"][1] - end) < 1e-3
-                and raw["pipeline"].get("tiles", 1) == p.tiles and raw["pipeline"].get("quality", "standard") == p.quality and raw["pipeline"]["pose"].endswith(p.pose_model))
-        if not same:
-            log("[pose] cache parameters differ -> re-running pose")
-            raw = None
+    if raw is not None and not pose_cache_matches(raw, p, start, end):
+        log("[pose] cache parameters differ -> re-running pose")
+        raw = None
     if raw is None:
-        raw = pose.run_pose(video, start, end, p.fps, meta, model=p.pose_model, tiles=p.tiles, quality=p.quality, log=log)
+        raw = pose.run_pose(
+            video,
+            start,
+            end,
+            p.fps,
+            meta,
+            model=p.pose_model,
+            tiles=p.tiles,
+            quality=p.quality,
+            refine=p.refine,
+            flip_tta=p.flip_tta,
+            log=log,
+        )
         log(f"[pose] {raw['timing']} provider={raw['pipeline']['provider']}")
         raw["tracklets"] = track.build_tracklets(raw["frames"], p.fps, meta["width"], meta["height"])
         library.write_json_compact(raw_path, raw)
@@ -222,8 +250,11 @@ def finish(p: Params, clip: Path, meta: dict, raw: dict, t_all: float) -> dict:
     title = p.title
     if title:
         source["title"] = title
+    ref_tag = raw["pipeline"].get("refine")
+    tta_tag = "+TTA" if raw["pipeline"].get("flipTta") else ""
+    pose_str = f"{raw['pipeline']['pose']} + {ref_tag}{tta_tag}" if ref_tag and ref_tag != "none" else raw["pipeline"]["pose"]
     pipeline = {
-        "pose": f"{raw['pipeline']['pose']} ({raw['pipeline']['provider']}, tiles={raw['pipeline'].get('tiles', 1)}, quality={raw['pipeline'].get('quality', 'standard')})",
+        "pose": f"{pose_str} ({raw['pipeline']['provider']}, tiles={raw['pipeline'].get('tiles', 1)}, quality={raw['pipeline'].get('quality', 'standard')})",
         "tracker": "ByteTrack(trackers)+Hungarian tracklet stitching",
         "beats": beat_src,
         "floor": floor["method"] if floor else "none",

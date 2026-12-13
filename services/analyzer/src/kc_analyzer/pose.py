@@ -20,6 +20,49 @@ RTMO_MODELS = {
     "l": _BASE + "rtmo-l_16xb16-600e_body7-640x640-b37118ce_20231211.zip",
 }
 
+COCO_LR_PAIRS: tuple[tuple[int, int], ...] = (
+    (1, 2), (3, 4), (5, 6), (7, 8), (9, 10), (11, 12), (13, 14), (15, 16)
+)
+_TORSO_IDXS = [L_SHO, R_SHO, L_HIP, R_HIP]
+
+_RTMPOSE_BASE = "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/"
+_VITPOSE_BASE = "https://huggingface.co/JunkyByte/easy_ViTPose/resolve/main/onnx/coco/"
+REFINE_MODELS: dict[str, dict] = {
+    "rtmpose-m": {
+        "kind": "rtmpose",
+        "url": _RTMPOSE_BASE + "rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip",
+        "input_size": (192, 256),
+    },
+    "rtmpose-l": {
+        "kind": "rtmpose",
+        "url": _RTMPOSE_BASE + "rtmpose-l_simcc-body7_pt-body7_420e-256x192-4dba18fc_20230504.zip",
+        "input_size": (192, 256),
+    },
+    "rtmpose-x": {
+        "kind": "rtmpose",
+        "url": _RTMPOSE_BASE + "rtmpose-x_simcc-body7_pt-body7_700e-384x288-71d7b7e9_20230629.zip",
+        "input_size": (288, 384),
+    },
+    "vitpose-b": {
+        "kind": "vitpose",
+        "url": _VITPOSE_BASE + "vitpose-b-coco.onnx",
+        "input_size": (192, 256),
+    },
+    "vitpose-l": {
+        "kind": "vitpose",
+        "url": _VITPOSE_BASE + "vitpose-l-coco.onnx",
+        "input_size": (192, 256),
+    },
+}
+
+
+def swap_lr_channels(arr: np.ndarray, axis: int = 1) -> np.ndarray:
+    """Swap COCO-17 left/right channels along `axis` after horizontal feature mirror."""
+    idx = np.arange(arr.shape[axis])
+    for a, b in COCO_LR_PAIRS:
+        idx[a], idx[b] = b, a
+    return np.take(arr, idx, axis=axis)
+
 
 def enhance_dark_stage(frame_bgr: np.ndarray, luma_threshold: float = 95.0) -> tuple[np.ndarray, bool]:
     """LAB CLAHE + mild gamma lift when the frame is dark (stage / auditorium lighting)."""
@@ -209,6 +252,141 @@ def _merge_dets(dets: list[Detection], iou_thr: float) -> list[Detection]:
     return keep
 
 
+def _detector_torso_anchor(det: Detection) -> np.ndarray:
+    """Reference center of the target person from detector torso joints, else bbox center."""
+    pts = det.kp[_TORSO_IDXS]
+    ok = pts[:, 2] >= 0.3
+    if int(ok.sum()) >= 2:
+        return pts[ok, :2].mean(axis=0)
+    return np.array([(det.box[0] + det.box[2]) / 2.0, (det.box[1] + det.box[3]) / 2.0], dtype=np.float32)
+
+
+def _refined_torso_center(kp: np.ndarray) -> np.ndarray | None:
+    pts = kp[_TORSO_IDXS]
+    ok = pts[:, 2] >= 0.25
+    if int(ok.sum()) < 2:
+        return None
+    return pts[ok, :2].mean(axis=0)
+
+
+class TopDownPoseRefiner:
+    """Per-person top-down crop pose estimator (RTMPose / ViTPose) with feature-level Flip TTA
+    and a neighbor-bleed guard so crowded crops do not lock onto an adjacent dancer."""
+
+    def __init__(self, model: str = "rtmpose-l", device: str = "auto", flip_tta: bool = True, _estimator=None):
+        if model not in REFINE_MODELS:
+            raise ValueError(f"unknown refine model: {model!r} (expected one of {list(REFINE_MODELS)})")
+        spec = REFINE_MODELS[model]
+        self.model_name = model
+        self.kind = spec["kind"]
+        self.input_size = spec["input_size"]
+        self.flip_tta = bool(flip_tta)
+
+        if _estimator is not None:
+            self._est = _estimator
+            self.provider = getattr(_estimator, "provider", "stub")
+            return
+
+        import onnxruntime as ort
+        from rtmlib import RTMPose, ViTPose
+
+        cls = RTMPose if self.kind == "rtmpose" else ViTPose
+        providers = ort.get_available_providers()
+        if device == "auto":
+            # Empirically, CoreML speeds RTMPose up ~11x (0.14px parity), whereas ViT attention stays faster on CPU.
+            chosen = "mps" if (self.kind == "rtmpose" and "CoreMLExecutionProvider" in providers) else "cpu"
+        else:
+            chosen = device
+        try:
+            self._est = cls(spec["url"], model_input_size=self.input_size, backend="onnxruntime", device=chosen)
+            self.provider = self._est.session.get_providers()[0]
+        except Exception as exc:
+            print(f"[pose] refine {model} on {chosen} failed ({exc}); falling back to cpu", file=sys.stderr)
+            self._est = cls(spec["url"], model_input_size=self.input_size, backend="onnxruntime", device="cpu")
+            self.provider = self._est.session.get_providers()[0]
+
+    def _infer_crop(self, img_bgr: np.ndarray, bbox_xyxy: np.ndarray, padding: float) -> tuple[list[np.ndarray], np.ndarray, np.ndarray]:
+        from rtmlib.tools.pose_estimation.pre_processings import bbox_xyxy2cs, top_down_affine
+
+        center, scale = bbox_xyxy2cs(bbox_xyxy, padding=padding)
+        resized, scale_out = top_down_affine(self.input_size, scale, center, img_bgr)
+        mean = np.asarray(self._est.mean, dtype=np.float32)
+        std = np.asarray(self._est.std, dtype=np.float32)
+        inp = (resized.astype(np.float32) - mean) / std
+        return self._est.inference(inp), center, scale_out
+
+    def infer_one(self, img_bgr: np.ndarray, img_flip: np.ndarray | None, bbox_xyxy: np.ndarray, padding: float = 1.25) -> np.ndarray:
+        """Estimate (17, 3) pixel keypoints on one xyxy box, fusing mirrored features if `img_flip` is supplied."""
+        w_img = img_bgr.shape[1]
+        bbox = np.asarray(bbox_xyxy, dtype=np.float32)
+        out_o, center, scale_o = self._infer_crop(img_bgr, bbox, padding)
+
+        if self.kind == "rtmpose":
+            from rtmlib.tools.pose_estimation.post_processings import get_simcc_maximum
+
+            sx_o, sy_o = out_o[0], out_o[1]
+            if img_flip is not None:
+                bbox_f = np.array([w_img - 1 - bbox[2], bbox[1], w_img - 1 - bbox[0], bbox[3]], dtype=np.float32)
+                out_f, _, _ = self._infer_crop(img_flip, bbox_f, padding)
+                sx_f = swap_lr_channels(out_f[0][:, :, ::-1], axis=1)
+                sy_f = swap_lr_channels(out_f[1], axis=1)
+                sx = 0.5 * (sx_o + sx_f)
+                sy = 0.5 * (sy_o + sy_f)
+            else:
+                sx, sy = sx_o, sy_o
+            locs, scores = get_simcc_maximum(sx, sy)
+            kpts = locs[0] / 2.0 / np.asarray(self.input_size, dtype=np.float32) * scale_o + center - scale_o / 2.0
+            sc = np.clip(scores[0], 0.0, 1.0)
+            return np.concatenate([kpts, sc[:, None]], axis=1).astype(np.float32)
+
+        from rtmlib.tools.pose_estimation.post_processings import post_dark_udp
+
+        hm_o = out_o[0]
+        if img_flip is not None:
+            bbox_f = np.array([w_img - 1 - bbox[2], bbox[1], w_img - 1 - bbox[0], bbox[3]], dtype=np.float32)
+            out_f, _, _ = self._infer_crop(img_flip, bbox_f, padding)
+            hm_f = swap_lr_channels(out_f[0][:, :, :, ::-1], axis=1)
+            hm = 0.5 * (hm_o + hm_f)
+        else:
+            hm = hm_o
+        n, k, h_hm, w_hm = hm.shape
+        hm_r = hm.reshape((n, k, -1))
+        idx = np.argmax(hm_r, axis=2).reshape((n, k, 1))
+        scores = np.max(hm_r, axis=2).reshape((n, k, 1))
+        coords = np.tile(idx, (1, 1, 2)).astype(np.float32)
+        coords[..., 0] %= w_hm
+        coords[..., 1] //= w_hm
+        coords = np.where(np.tile(scores, (1, 1, 2)) > 0.0, coords, -1)
+        coords = post_dark_udp(coords, hm.copy(), kernel=11)
+        kpts = coords[0] / np.array([w_hm - 1, h_hm - 1], dtype=np.float32) * scale_o + center - scale_o / 2.0
+        sc = np.clip(np.squeeze(scores, axis=2)[0], 0.0, 1.0)
+        return np.concatenate([kpts, sc[:, None]], axis=1).astype(np.float32)
+
+    def refine(self, frame_bgr: np.ndarray, dets: list[Detection], flip_tta: bool | None = None) -> list[Detection]:
+        """Refine every detected person's keypoints; reject drifted crops that snap to a neighbor."""
+        if not dets:
+            return []
+        use_tta = self.flip_tta if flip_tta is None else bool(flip_tta)
+        img_flip = cv2.flip(frame_bgr, 1) if use_tta else None
+        out: list[Detection] = []
+        for d in dets:
+            bw = max(float(d.box[2] - d.box[0]), 1.0)
+            bh = max(float(d.box[3] - d.box[1]), 1.0)
+            max_drift = 0.45 * max(bw, bh)
+            anchor = _detector_torso_anchor(d)
+            kp = self.infer_one(frame_bgr, img_flip, d.box, padding=1.25)
+            rc = _refined_torso_center(kp)
+            if rc is None or float(np.linalg.norm(rc - anchor)) > max_drift:
+                kp_tight = self.infer_one(frame_bgr, img_flip, d.box, padding=1.05)
+                rc_tight = _refined_torso_center(kp_tight)
+                if rc_tight is not None and float(np.linalg.norm(rc_tight - anchor)) <= max_drift:
+                    kp = kp_tight
+                else:
+                    kp = d.kp.copy()
+            out.append(Detection(kp=kp, box=d.box.copy(), score=d.score))
+        return out
+
+
 def run_pose(
     video: Path,
     start: float,
@@ -221,13 +399,19 @@ def run_pose(
     enhance: bool = True,
     tiles: int = 1,
     quality: str = "standard",
+    refine: str = "rtmpose-l",
+    flip_tta: bool = True,
     log=print,
 ) -> dict:
-    """Detect people on every sampled frame. Returns the `poses.raw.json` payload (no tracklets yet)."""
+    """Detect people on every sampled frame (optionally with top-down crop refinement + flip TTA)."""
     w, h = meta["width"], meta["height"]
     times = ingest.sample_times(start, end, fps)
     log(f"[stage] model-load RTMO-{model}")
     det = PoseDetector(model=model, device=device, score_thr=score_thr)
+    refiner = None
+    if refine and refine != "none":
+        log(f"[stage] model-load refine={refine}")
+        refiner = TopDownPoseRefiner(model=refine, device=device, flip_tta=flip_tta)
     band = None
     if quality == "high":
         band = estimate_band(video, times, det, enhance=enhance)
@@ -241,6 +425,8 @@ def run_pose(
         enhanced_frames += int(was_enh)
         t0 = time.time()
         dets = det.detect_band(proc, band) if band else det.detect(proc, tiles=tiles if quality != "high" else 3)
+        if refiner is not None:
+            dets = refiner.refine(proc, dets, flip_tta=flip_tta)
         t_infer += time.time() - t0
         people = []
         for d in dets:
@@ -268,6 +454,9 @@ def run_pose(
         "pipeline": {
             "pose": f"rtmlib RTMO-{model}",
             "provider": det.provider,
+            "refine": refine or "none",
+            "flipTta": bool(flip_tta and refine and refine != "none"),
+            "refineProvider": refiner.provider if refiner else None,
             "enhancedFrames": enhanced_frames,
             "scoreThr": score_thr,
             "tiles": tiles,
