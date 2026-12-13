@@ -50,6 +50,12 @@ models/
 checkpoints/
 .cache/
 
+# Local media root (default ~/Desktop/KC-local is outside the repo; these guard a KC_MEDIA_ROOT set inside it)
+KC-local/
+motion-library*.json
+motion-curation.json
+*.zip
+
 # Local rehearsal exports and frame diagnostics
 *frame-diagnostics*.json
 kc-studio-*.json
