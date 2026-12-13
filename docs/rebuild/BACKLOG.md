@@ -22,6 +22,8 @@ Order after A3: A4 → A5 → A8 → A6 → A7.
 - [x] A8 (8ca34a8) **Real-motion library** (user 2026-12-13: generation must be built from *real human coordinates*): from analyzed corpus clips, cut per-member 8-count (and per-count) keypoint snippets at hold/snap moments, normalize (root-centred, scaled by torso, mirrored variants), smooth, quality-filter (confidence, no occlusion), cluster into moves, auto-label with the 16-pose vocabulary + tutorial clips, and export `motion-library.json` (`kc-motion-lib-v1`: moves → snippets with COCO-17 sequences at fixed fps, source clip/time, bpm, quality). ✔ = library with N moves × M snippets; contact sheet of snippet silhouettes looks like real cheer moves.
 - [x] A8b (65c5314) **Lower body + real phrases** (lead 2026-12-13): `legs` class per snippet with kneel/crouch/lift gated into their own moves, mined 8-/4-count beat-aligned phrases with per-beat labels, `changes`, unison consensus and near-duplicate clustering, contact sheets v2. ✔ = counts, sheets, parseMotionLib valid, pytest green.
 
+- [ ] A9 Corpus v2 — frontal action songs (user preference 2026-12-13): add QU1iMEgDoXc, CVdP0_X7ME4 and search for more frontal fixed-camera 액션곡 performances (rank above promo/handheld/wide/tutorial); download locally, analyse, rebuild library. ✔ = clips added, per-clip table, library delta.
+
 ## Web track (agent: web-rebuild)
 
 - [x] W1 (0b01e7d, ce757ae, 3dd7d05) `/create` step 1: song list/upload + beat grid from `kc-analyze audio` (API runs it if missing, with progress) + `<audio>`-driven playback with count HUD and metronome. ✔ = 질풍가도 plays, counts tick exactly on beats (screenshot + timing log). Evidence in LOG.md (HUD change 2-16 ms after the beat, metronome scheduling +1..16 ms; not listened to).
