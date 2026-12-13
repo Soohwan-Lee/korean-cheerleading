@@ -18,7 +18,15 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from .config import (L_ANK, L_ELB, L_HIP, L_KNE, L_SHO, L_WRI, R_ANK, R_ELB, R_HIP, R_KNE, R_SHO, R_WRI)
+from .config import (L_ANK, L_EAR, L_ELB, L_EYE, L_HIP, L_KNE, L_SHO, L_WRI, NOSE,
+                     R_ANK, R_EAR, R_ELB, R_EYE, R_HIP, R_KNE, R_SHO, R_WRI)
+
+COCO_LR_PAIRS: tuple[tuple[int, int], ...] = (
+    (L_EYE, R_EYE), (L_EAR, R_EAR),
+    (L_SHO, R_SHO), (L_ELB, R_ELB), (L_WRI, R_WRI),
+    (L_HIP, R_HIP), (L_KNE, R_KNE), (L_ANK, R_ANK),
+)
+_BILATERAL_BODY = (L_SHO, R_SHO, L_ELB, R_ELB, L_WRI, R_WRI, L_HIP, R_HIP, L_KNE, R_KNE, L_ANK, R_ANK)
 
 INF = 1e9
 COST_ACCEPT = 2.2
@@ -707,6 +715,183 @@ def interpolate_gaps(frames: list[dict[str, Person]], max_gap: int = 3) -> int:
     return filled
 
 
+def _swap_kp_lr(kp: np.ndarray) -> np.ndarray:
+    """Return a copy of (17, 3) keypoints with all COCO bilateral L/R joints swapped."""
+    out = kp.copy()
+    for a, b in COCO_LR_PAIRS:
+        out[a], out[b] = kp[b].copy(), kp[a].copy()
+    return out
+
+
+def _member_body_scales(kps: list[np.ndarray]) -> tuple[float, float, float]:
+    """Estimate (frontal shoulder width, frontal hip width, torso length) for a member."""
+    arr = np.stack(kps)
+    ok_sho = (arr[:, L_SHO, 2] >= 0.3) & (arr[:, R_SHO, 2] >= 0.3)
+    w_front = float(np.percentile(np.abs(arr[ok_sho, L_SHO, 0] - arr[ok_sho, R_SHO, 0]), 90)) if ok_sho.sum() >= 3 else 0.02
+    w_front = max(w_front, 1e-4)
+
+    ok_hip = (arr[:, L_HIP, 2] >= 0.3) & (arr[:, R_HIP, 2] >= 0.3)
+    h_front = float(np.percentile(np.abs(arr[ok_hip, L_HIP, 0] - arr[ok_hip, R_HIP, 0]), 90)) if ok_hip.sum() >= 3 else 0.55 * w_front
+    h_front = max(h_front, 1e-4)
+
+    ok_tor = ok_sho & ok_hip
+    if ok_tor.any():
+        sm = (arr[ok_tor, L_SHO, :2] + arr[ok_tor, R_SHO, :2]) / 2.0
+        hm = (arr[ok_tor, L_HIP, :2] + arr[ok_tor, R_HIP, :2]) / 2.0
+        torso = float(np.median(np.linalg.norm(sm - hm, axis=1)))
+    else:
+        torso = 2.0 * w_front
+    return w_front, h_front, max(torso, w_front, 1e-4)
+
+
+def _split_orientation_segments(frames: list[dict[str, Person]], indices: list[int], pid: str, max_gap: int) -> list[list[int]]:
+    """Split a member's frame list into kinematically contiguous segments."""
+    if not indices:
+        return []
+    segs: list[list[int]] = [[indices[0]]]
+    for prev_i, cur_i in zip(indices[:-1], indices[1:]):
+        gap = cur_i - prev_i
+        pa, pb = frames[prev_i][pid], frames[cur_i][pid]
+        ca = np.array([(pa.box[0] + pa.box[2]) / 2.0, (pa.box[1] + pa.box[3]) / 2.0])
+        cb = np.array([(pb.box[0] + pb.box[2]) / 2.0, (pb.box[1] + pb.box[3]) / 2.0])
+        bh = max(float(pa.box[3] - pa.box[1]), float(pb.box[3] - pb.box[1]), 1e-4)
+        jump = float(np.linalg.norm(cb - ca)) > 0.85 * bh * max(gap ** 0.5, 1.0)
+        if gap > max_gap or jump:
+            segs.append([cur_i])
+        else:
+            segs[-1].append(cur_i)
+    return segs
+
+
+def resolve_orientation_continuity(frames: list[dict[str, Person]], fps: float) -> int:
+    """Resolve transient L/R body-orientation flips along each track via global Viterbi DP.
+
+    Models binary state per frame (0=keep raw keypoints, 1=swap COCO bilateral L/R pairs).
+    Heavily penalizes instantaneous wide-shoulder L<->R reversals and limb teleports across
+    short gaps, while allowing genuine slow turns through narrow profile (|sho_dx| < 0.35*w_front)
+    with zero reversal penalty so sustained back-facing sequences stay intact.
+    Returns total number of frames swapped.
+    """
+    max_seg_gap = max(4, int(round(0.45 * fps)))
+    max_trans_gap = max(3, int(round(0.25 * fps)))
+    flipped_total = 0
+
+    for pid in sorted({k for fr in frames for k in fr if k.startswith("m")}):
+        indices = [i for i, fr in enumerate(frames) if pid in fr]
+        if len(indices) < 3:
+            continue
+        w_front, h_front, torso = _member_body_scales([frames[i][pid].kp for i in indices])
+        segs = _split_orientation_segments(frames, indices, pid, max_seg_gap)
+
+        def emission(p: Person, kp_s: np.ndarray, state: int) -> float:
+            cost = 0.0 if state == 0 else (0.25 if p.interpolated else 0.65)
+            sho_ok = kp_s[L_SHO, 2] >= 0.3 and kp_s[R_SHO, 2] >= 0.3
+            hip_ok = kp_s[L_HIP, 2] >= 0.3 and kp_s[R_HIP, 2] >= 0.3
+            sdx = float(kp_s[L_SHO, 0] - kp_s[R_SHO, 0])
+            hdx = float(kp_s[L_HIP, 0] - kp_s[R_HIP, 0])
+            if sho_ok and hip_ok and abs(sdx) >= 0.30 * w_front and abs(hdx) >= 0.25 * h_front:
+                if (sdx > 0) != (hdx > 0):
+                    cost += 0.45
+            # High-confidence upright face with matching eye order modestly anchors front-facing shoulders.
+            if (
+                sho_ok
+                and min(kp_s[NOSE, 2], kp_s[L_EYE, 2], kp_s[R_EYE, 2]) >= 0.65
+                and abs(float(kp_s[L_EYE, 0] - kp_s[R_EYE, 0])) >= 0.12 * w_front
+            ):
+                sho_mid_y = float((kp_s[L_SHO, 1] + kp_s[R_SHO, 1]) / 2.0)
+                if kp_s[NOSE, 1] <= sho_mid_y + 0.10 * torso:
+                    if kp_s[L_EYE, 0] > kp_s[R_EYE, 0] and sdx < -0.25 * w_front:
+                        cost += 1.2
+            return cost
+
+        def transition(kp_a: np.ndarray, kp_b: np.ndarray, dt: int) -> float:
+            if dt > max_trans_gap:
+                return 0.0
+            cost = 0.0
+            inv_sq = dt ** -0.5
+            if (kp_a[L_SHO, 2] >= 0.3 and kp_a[R_SHO, 2] >= 0.3
+                    and kp_b[L_SHO, 2] >= 0.3 and kp_b[R_SHO, 2] >= 0.3):
+                ua = float(kp_a[L_SHO, 0] - kp_a[R_SHO, 0]) / w_front
+                ub = float(kp_b[L_SHO, 0] - kp_b[R_SHO, 0]) / w_front
+                if (ua > 0) != (ub > 0):
+                    alpha = float(np.clip((min(abs(ua), abs(ub)) - 0.35) / 0.20, 0.0, 1.0))
+                    cost += 6.5 * inv_sq * alpha
+            if (kp_a[L_HIP, 2] >= 0.3 and kp_a[R_HIP, 2] >= 0.3
+                    and kp_b[L_HIP, 2] >= 0.3 and kp_b[R_HIP, 2] >= 0.3):
+                va = float(kp_a[L_HIP, 0] - kp_a[R_HIP, 0]) / h_front
+                vb = float(kp_b[L_HIP, 0] - kp_b[R_HIP, 0]) / h_front
+                if (va > 0) != (vb > 0):
+                    beta = float(np.clip((min(abs(va), abs(vb)) - 0.38) / 0.22, 0.0, 1.0))
+                    cost += 2.0 * inv_sq * beta
+            if dt <= 2:
+                disps = []
+                for j in _BILATERAL_BODY:
+                    if kp_a[j, 2] >= 0.3 and kp_b[j, 2] >= 0.3:
+                        disps.append(float(np.linalg.norm(kp_b[j, :2] - kp_a[j, :2])) / torso)
+                if disps:
+                    cost += (1.5 / dt) * min(float(np.mean(disps)), 2.0)
+            return cost
+
+        for seg in segs:
+            m = len(seg)
+            if m < 3:
+                continue
+            states = [(frames[fi][pid].kp, _swap_kp_lr(frames[fi][pid].kp)) for fi in seg]
+            emis = np.array([[emission(frames[fi][pid], states[k][s], s) for s in (0, 1)] for k, fi in enumerate(seg)], dtype=float)
+            dp = np.zeros((m, 2), dtype=float)
+            bp = np.zeros((m, 2), dtype=int)
+            dp[0] = emis[0]
+            trans_cache: list[np.ndarray] = []
+            for k in range(1, m):
+                dt = seg[k] - seg[k - 1]
+                mat = np.array([[transition(states[k - 1][sp], states[k][sc], dt) for sc in (0, 1)] for sp in (0, 1)], dtype=float)
+                trans_cache.append(mat)
+                for sc in (0, 1):
+                    c0 = dp[k - 1, 0] + mat[0, sc]
+                    c1 = dp[k - 1, 1] + mat[1, sc]
+                    if c1 < c0:
+                        dp[k, sc] = c1 + emis[k, sc]
+                        bp[k, sc] = 1
+                    else:
+                        dp[k, sc] = c0 + emis[k, sc]
+                        bp[k, sc] = 0
+
+            path = [0] * m
+            path[-1] = int(np.argmin(dp[-1]))
+            for k in range(m - 1, 0, -1):
+                path[k - 1] = bp[k, path[k]]
+
+            # Only commit contiguous state-1 runs that yield a clear continuity gain (>= 1.5).
+            k = 0
+            while k < m:
+                if path[k] != 1:
+                    k += 1
+                    continue
+                j = k
+                while j + 1 < m and path[j + 1] == 1:
+                    j += 1
+                cost_keep = float(emis[k : j + 1, 0].sum())
+                cost_swap = float(emis[k : j + 1, 1].sum())
+                for t in range(k + 1, j + 1):
+                    cost_keep += float(trans_cache[t - 1][0, 0])
+                    cost_swap += float(trans_cache[t - 1][1, 1])
+                if k > 0:
+                    sp = path[k - 1]
+                    cost_keep += float(trans_cache[k - 1][sp, 0])
+                    cost_swap += float(trans_cache[k - 1][sp, 1])
+                if j + 1 < m:
+                    sn = path[j + 1]
+                    cost_keep += float(trans_cache[j][0, sn])
+                    cost_swap += float(trans_cache[j][1, sn])
+                if cost_keep - cost_swap >= 1.5:
+                    for t in range(k, j + 1):
+                        fi = seg[t]
+                        frames[fi][pid].kp = states[t][1]
+                        flipped_total += 1
+                k = j + 1
+    return flipped_total
+
+
 def suppress_brief_side_ambiguity(frames: list[dict[str, Person]], fps: float) -> int:
     """Abstain on brief bilateral label reversals, without choosing anatomical sides.
 
@@ -923,6 +1108,7 @@ def resolve(raw: dict, fps: float, members: int | None = None, overrides: dict |
     frames, rename = apply_overrides(frames, times, overrides)
     dedupe_frames(frames)
     interpolate_gaps(frames)
+    orient_fixed = resolve_orientation_continuity(frames, fps)
     suppress_brief_side_ambiguity(frames, fps)
     smooth_members(frames)
     flag_occlusion(frames)
@@ -953,6 +1139,7 @@ def resolve(raw: dict, fps: float, members: int | None = None, overrides: dict |
         "excluded": excluded,
         "leftover": [t.id for t in leftover],
         "slots": {f"m{i + 1}": [t.id for t in s.trks] for i, s in enumerate(slots)},
+        "orientationFixed": orient_fixed,
         "uncertain": uncertain_spans(frames, times, fps),
     }
     return Identity(frames=frames, members=mem, info=info)
