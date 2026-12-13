@@ -38,10 +38,12 @@ interface ListProps {
   focusId: string | null;
   onFocus: (id: string | null) => void;
   onOpen: (id: string) => void;
+  /** link to the member's practice card; absent = no link */
+  practiceHref?: (id: string) => string;
 }
 
 /** Slot order by default (left -> right on stage); score ordering is opt-in so newcomers are not ranked in public. */
-export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, focusId, onFocus, onOpen }: ListProps) {
+export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, focusId, onFocus, onOpen, practiceHref }: ListProps) {
   const rows = model.members.map((m) => {
     const series = model.liveMember.get(m.id);
     const v = wi >= 0 && series ? series[Math.min(wi, series.length - 1)] : Number.NaN;
@@ -49,9 +51,9 @@ export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, 
   });
   const ordered = sortByScore ? [...rows].sort((a, b) => (b.score ?? -1) - (a.score ?? -1)) : [...rows].sort((a, b) => a.member.slotOrder - b.member.slotOrder);
   return (
-    <section className="panel p-3.5">
+    <section className="panel p-3.5" id="member-list">
       <div className="mb-2.5 flex items-center justify-between">
-        <div className="text-[12.5px] font-bold">멤버별 보기</div>
+        <div className="text-[12.5px] font-bold">멤버별 보기 <span className="ml-1 text-[11px] font-medium text-faint">이름을 누르면 자세히, "연습 카드"는 보낼 수 있는 카드예요</span></div>
         <button type="button" className="chip !h-6 !px-2 !text-[11px]" data-on={sortByScore} onClick={() => onSortChange(!sortByScore)}>
           {sortByScore ? '점수순' : '무대 위치순'}
         </button>
@@ -75,6 +77,11 @@ export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, 
                   {score === null ? '–' : score.toFixed(0)}
                 </span>
               </button>
+              {practiceHref && !tagged && (
+                <Link href={practiceHref(member.id)} className="chip !h-7 shrink-0 !px-2 !text-[11px]" data-testid="member-practice-link">
+                  연습 카드
+                </Link>
+              )}
               <button type="button" title="이 멤버만 강조" onClick={() => onFocus(focusId === member.id ? null : member.id)} className={`grid size-6 place-items-center rounded-md text-faint transition-colors hover:text-fg ${focusId === member.id ? '!text-accent' : ''}`}>
                 <EyeIcon on={focusId === member.id} />
               </button>

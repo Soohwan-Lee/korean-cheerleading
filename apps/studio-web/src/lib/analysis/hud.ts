@@ -110,10 +110,10 @@ export interface CompareMode {
 }
 
 export function compareMode(w: JudgementWindow | null): CompareMode {
-  if (!w) return { text: '판정 대기 중', tone: 'excluded' };
+  if (!w) return { text: '재생하면 점수가 나와요', tone: 'excluded' };
   const judged = Object.values(w.members).filter((m) => !m.abstain && m.total !== null).length;
   if (w.tags.includes('no-reference')) return { text: '기준 안무가 없는 구간', tone: 'excluded' };
-  if (w.team.total === null || judged === 0) return { text: '판정 제외', tone: 'excluded' };
+  if (w.team.total === null || judged === 0) return { text: '이 순간은 점수 없음', tone: 'excluded' };
   // reference mode (kc-eval reference comparison): every member is graded against the reference choreography
   if (w.tags.includes('reference')) return { text: `기준 안무와 비교 · ${judged}명`, tone: 'ref' };
   switch (w.pattern) {

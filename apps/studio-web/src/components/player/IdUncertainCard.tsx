@@ -58,7 +58,7 @@ export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onR
     <section className="panel border-l-2 border-l-[#F5C84B] p-3.5" data-testid="id-uncertain">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-[13px] font-bold">{rows.length > 0 ? `ID 확인 필요 · ${rows.length}곳` : 'ID 확인'}</div>
+          <div className="text-[13px] font-bold">{rows.length > 0 ? `번호 확인 필요 · ${rows.length}곳` : '번호 확인'}</div>
           <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
             {rows.length > 0 ? `${members}명의 번호가 다른 사람과 바뀌었을 수 있는 구간이에요. 영상에서는 점선으로 흐리게 보여요.` : '더 확인할 구간이 없어요.'}
           </p>

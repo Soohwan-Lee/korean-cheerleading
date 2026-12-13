@@ -36,7 +36,7 @@ export function InfoPopover({ model }: { model: AnalysisModel }) {
               <tr className="text-faint">
                 <th className="pb-2 text-left font-semibold" />
                 {(['PERFECT', 'GREAT', 'GOOD'] as const).map((g, i) => (
-                  <th key={g} className="pb-2 text-right font-bold" style={{ color: ['#3CCB7F', '#F5D04A', '#FF9A3D'][i] }}>{g}</th>
+                  <th key={g} className="pb-2 text-right font-bold" style={{ color: ['#3CCB7F', '#F5D04A', '#FF9A3D'][i] }}>{g}<span className="block text-[10.5px] font-semibold opacity-70">{['퍼펙트', '그레이트', '굿'][i]}</span></th>
                 ))}
               </tr>
             </thead>
@@ -51,7 +51,7 @@ export function InfoPopover({ model }: { model: AnalysisModel }) {
               ))}
             </tbody>
           </table>
-          <p className="mt-3 text-[11.5px] leading-relaxed text-faint">이 값은 분석 파일에 기록된 기준입니다. 이 기준보다 크게 틀리면 MISS입니다. 가려짐·역할 제외 구간은 판정하지 않습니다.</p>
+          <p className="mt-3 text-[11.5px] leading-relaxed text-faint">이 값은 분석 파일에 기록된 기준입니다. 이 기준보다 크게 틀리면 MISS(미스)입니다. 가려짐·역할 제외 구간은 판정하지 않습니다.</p>
         </div>
       )}
     </div>

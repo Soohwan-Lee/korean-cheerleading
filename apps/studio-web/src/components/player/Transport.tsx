@@ -53,18 +53,18 @@ export function Transport({ playing, time, duration, count, toggles, onToggle, o
       </div>
       {!coach && <div className="flex flex-wrap items-center gap-1.5">
         <span className="mr-0.5 hidden text-[11px] font-semibold text-faint 2xl:inline">표시</span>
-        {chip('skeleton', '스켈레톤')}
-        {chip('labels', '이름·점수')}
-        {chip('fx', '바닥 효과')}
+        {chip('skeleton', '관절 선', '영상 위에 분석된 관절(뼈대)을 선으로 그려요')}
+        {chip('labels', '이름·점수', '사람 머리 위에 이름과 점수를 보여줘요')}
+        {chip('fx', '바닥 효과', '발 밑에 판정 색 원을 그려요')}
         {chip('memberColor', '멤버 색상', '켜면 판정색 대신 멤버 고유색으로 표시')}
       </div>}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="mr-0.5 hidden text-[11px] font-semibold text-faint 2xl:inline">재생</span>
-        {chip('slow', '0.5×')}
+        {chip('slow', '0.5배속', '절반 속도로 재생해요')}
         {chip('loop', '8카운트 반복', '현재 8카운트를 반복 재생')}
-        {chip('metronome', '메트로놈')}
+        {chip('metronome', '박자 소리', '분석된 박자에 맞춰 소리를 내요')}
       </div>
-      {!coach && <div className="flex items-center gap-1.5 2xl:ml-auto">{chip('editor', '사람 지정', '영상에서 사람을 눌러 멤버 지정·제외')}</div>}
+      {!coach && <div className="flex items-center gap-1.5 2xl:ml-auto">{chip('editor', '사람 번호 고치기', '영상에서 사람을 눌러 번호가 바뀐 멤버를 고치거나, 멤버가 아닌 사람을 뺄 수 있어요')}</div>}
     </div>
   );
 }

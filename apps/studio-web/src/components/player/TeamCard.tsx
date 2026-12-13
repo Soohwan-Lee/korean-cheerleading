@@ -35,7 +35,7 @@ export function TeamCard({ hud, coach }: { hud: Hud; coach: boolean }) {
       />
       <div className="relative flex items-center justify-between">
         <div className="eyebrow">팀 싱크</div>
-        <div className="text-[12px] font-semibold text-muted">{hud.count ? formatBarCount(hud.count.bar, hud.count.count) : '박자 대기'}</div>
+        <div className="text-[12px] font-semibold text-muted">{hud.count ? formatBarCount(hud.count.bar, hud.count.count) : '재생 전'}</div>
       </div>
       <div className="relative mt-2 flex items-end gap-4">
         <div className={`font-black leading-[0.9] tracking-tighter ${coach ? 'text-[84px]' : 'text-[64px]'}`} style={{ color }}>

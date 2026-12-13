@@ -11,7 +11,7 @@ import { roleExemptMembers, withRoleDecision, type RoleDecision } from '@/lib/an
 import { barRange, buildModel, neighbourCountTime, windowAt, type AnalysisModel } from '@/lib/analysis/model';
 import { buildScene } from '@/lib/analysis/scene';
 import { formatTime } from '@/lib/analysis/format';
-import { GRADE_COLORS } from '@/lib/overlay/grades';
+import { GRADE_COLORS, GRADE_LABELS_KO } from '@/lib/overlay/grades';
 import { IdEditor } from './IdEditor';
 import { InfoPopover } from './InfoPopover';
 import { FormationCard } from './Minimap';
@@ -367,6 +367,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
     return { w: r?.width ?? 800, h: r?.height ?? 500 };
   })();
 
+  const practiceRef = reference.active && reference.source?.kind === 'clip' ? reference : null;
   const coach = mode === 'coach';
   const showResult = ended && !playing && !resultDismissed;
   useEffect(() => {
@@ -380,10 +381,10 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
   );
 
   return (
-    <div className={`relative mx-auto grid h-[calc(100dvh-52px)] max-w-[1920px] gap-4 ${coach ? "grid-cols-[minmax(0,1fr)_minmax(420px,480px)]" : "grid-cols-[minmax(0,1fr)_minmax(380px,420px)]"} overflow-hidden p-4`}>
+    <div className={`relative mx-auto flex max-w-[1920px] flex-col gap-4 p-3 lg:grid lg:h-[calc(100dvh-52px)] lg:overflow-hidden lg:p-4 ${coach ? "lg:grid-cols-[minmax(0,1fr)_minmax(420px,480px)]" : "lg:grid-cols-[minmax(0,1fr)_minmax(380px,420px)]"}`}>
       {/* Left: header + stage + transport + timeline */}
       <div className="flex min-h-0 min-w-0 flex-col gap-3">
-        <div className="flex items-center justify-between gap-4 px-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1">
           <div className="flex min-w-0 items-center gap-3">
             <Link href="/" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-fg" aria-label="라이브러리">←</Link>
             <div className="min-w-0">
@@ -405,10 +406,13 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <ComparePill hud={hud} />
+            <button type="button" className="chip" onClick={() => document.getElementById('member-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} data-testid="to-member-list" title="멤버별 연습 카드로 이동해요">
+              연습 카드
+            </button>
             <InfoPopover model={model} />
             <div className="flex rounded-full border border-line bg-white/3 p-0.5" role="group" aria-label="화면 모드">
               {(['coach', 'detail'] as const).map((m) => (
-                <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m} className={`h-6 rounded-full px-3 text-[12px] font-bold transition-colors ${mode === m ? 'bg-fg text-bg' : 'text-muted hover:text-fg'}`}>
+                <button key={m} type="button" title={m === 'coach' ? '큰 글씨로 핵심만 보여줘요 (연습할 때)' : '모든 지표를 보여줘요'} onClick={() => setMode(m)} aria-pressed={mode === m} className={`h-6 rounded-full px-3 text-[12px] font-bold transition-colors ${mode === m ? 'bg-fg text-bg' : 'text-muted hover:text-fg'}`}>
                   {m === 'coach' ? '코치 모드' : '상세 모드'}
                 </button>
               ))}
@@ -416,7 +420,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           </div>
         </div>
 
-        <div ref={stageWrapRef} className="panel relative min-h-[240px] flex-1 overflow-hidden !rounded-2xl">
+        <div ref={stageWrapRef} className="panel relative aspect-video w-full flex-none overflow-hidden !rounded-2xl lg:aspect-auto lg:min-h-[240px] lg:flex-1">
           <Stage
             model={model}
             ids={ids}
@@ -441,7 +445,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
             )}
             {toggles.editor && (
               <div data-stage-ui className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-xl border border-accent/40 bg-bg/80 px-3 py-2 text-[12.5px] font-semibold text-[#d6d9ff] backdrop-blur">
-                사람 지정 모드 · 영상 속 사람을 눌러 멤버를 연결하거나 제외하세요
+                사람 번호 고치기 · 영상 속 사람을 눌러 멤버를 연결하거나 제외하세요
               </div>
             )}
             {(stale || toggles.editor) && saveState !== 'idle' && (
@@ -530,7 +534,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
                 <span key={g} className="flex items-center gap-1.5" style={{ color: GRADE_COLORS[g] }}>
                   <span className="size-2 rounded-[3px]" style={{ background: GRADE_COLORS[g] }} />
                   <span className="tabular-nums">{tallies[g]}</span>
-                  <span className="hidden font-semibold opacity-60 2xl:inline">{g}</span>
+                  <span className="hidden font-semibold opacity-60 lg:inline">{GRADE_LABELS_KO[g]}</span>
                 </span>
               ))}
               <KeyHints />
@@ -541,7 +545,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
       </div>
 
       {/* Right: HUD */}
-      <aside className="-mr-1 flex min-h-0 flex-col gap-3 overflow-y-auto pr-1 [&>*]:shrink-0">
+      <aside className="flex min-h-0 flex-col gap-3 lg:-mr-1 lg:overflow-y-auto lg:pr-1 [&>*]:shrink-0">
         {calib && calibSize && (
           <FloorCalibPanel
             floor={a.floor}
@@ -600,9 +604,9 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           <>
             <MetricCards hud={hud} model={model} people={scene.people} />
             <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} onCalibrate={hasVideo ? startCalib : undefined} />
-            <MemberList model={model} ids={ids} exempt={exempt} wi={wi} sortByScore={sortByScore} onSortChange={setSortByScore} focusId={focusId} onFocus={setFocusId} onOpen={setDrawerId} />
           </>
         )}
+        <MemberList model={model} ids={ids} exempt={exempt} wi={wi} sortByScore={sortByScore} onSortChange={setSortByScore} focusId={focusId} onFocus={setFocusId} onOpen={setDrawerId} practiceHref={(id) => practiceHrefOf(clipId, id, practiceRef)} />
         {coach && <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} onCalibrate={hasVideo ? startCalib : undefined} />}
 
       </aside>
@@ -618,7 +622,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
             onFocus={setFocusId}
             onSeek={seekAndRelock}
             onClose={() => setDrawerId(null)}
-            practiceHref={practiceHrefOf(clipId, drawerId, reference.active && reference.source?.kind === 'clip' ? reference : null)}
+            practiceHref={practiceHrefOf(clipId, drawerId, practiceRef)}
           />
       )}
     </div>

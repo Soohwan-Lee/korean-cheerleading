@@ -31,7 +31,7 @@ export function IdEditor({ model, ids, person, x, y, bounds, onMerge, onRename, 
     <div data-stage-ui className="animate-pop absolute z-30 rounded-2xl border border-line2 bg-raised p-4 shadow-[var(--shadow-pop)]" style={{ left, top, width: W }} onClick={(e) => e.stopPropagation()}>
       <div className="flex items-start justify-between">
         <div>
-          <div className="eyebrow">사람 지정</div>
+          <div className="eyebrow">사람 번호 고치기</div>
           <div className="mt-1 flex items-center gap-2 text-[15px] font-bold">
             {member && <span className="size-2.5 rounded-full" style={{ background: member.color }} />}
             {member ? memberName(member, ids) : `${person.rawId} · 미배정`}
@@ -70,7 +70,7 @@ export function IdEditor({ model, ids, person, x, y, bounds, onMerge, onRename, 
             {person.excluded ? '다시 단원으로 포함' : '단원 아님 (관객·스태프 제외)'}
           </button>
           {member && (
-            <button type="button" className="btn !justify-start" onClick={() => onSplit(person.id)} title="두 사람의 ID가 바뀐 시점부터 다른 사람으로 나눕니다">
+            <button type="button" className="btn !justify-start" onClick={() => onSplit(person.id)} title="두 사람의 번호가 바뀐 시점부터 다른 사람으로 나눕니다">
               이 시점부터 다른 사람으로 분리
             </button>
           )}

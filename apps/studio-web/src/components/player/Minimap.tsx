@@ -74,8 +74,8 @@ export function Minimap({ floor, people, targets, hud, focusId, onCalibrate }: P
           </span>
         </span>
         {onCalibrate && (
-          <button type="button" className="shrink-0 font-semibold text-accent hover:underline" onClick={onCalibrate} data-testid="floor-open">
-            {state === 'calibrated' ? '다시 맞추기' : '바닥 맞추기'}
+          <button type="button" className="chip shrink-0 !h-7 !text-[11.5px] font-semibold text-accent" onClick={onCalibrate} data-testid="floor-open" title="영상 속 무대 바닥 네 모서리를 눌러 대형·이동 거리를 맞춰요">
+            {state === 'calibrated' ? '바닥 다시 맞추기' : '바닥 맞추기 (대형 점수용)'}
           </button>
         )}
       </div>
