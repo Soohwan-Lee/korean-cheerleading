@@ -10,6 +10,7 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@kc/eval": "*",
     "@kc/gen": "*",
     "@kc/shared-domain": "*",
     "next": "^16.5.1",

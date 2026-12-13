@@ -246,3 +246,10 @@ export function alignByCounts(clip: AnalysisV3, ref: AnalysisV3, manual = 0, min
 /** re-export for tests */
 export { CONF };
 export type { MemberSeries };
+
+/** The same automatic estimate with another manual shift (counts), without re-running the search. */
+export function withManual(a: ReferenceAlignment, manual: number): ReferenceAlignment {
+  const delta = a.auto + manual;
+  const bars = Math.trunc(delta / 8);
+  return { ...a, delta, manual, bars, counts: delta - bars * 8 };
+}
