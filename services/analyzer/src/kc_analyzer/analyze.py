@@ -13,7 +13,7 @@ from .config import ARM_LIMBS, GRADES, LEG_LIMBS, LIMB_ORDER, THRESHOLDS
 from .geometry import (CONF, SWAP, adiff, circ_mean, circ_mean_w, elevation, flip_angles, grade_of, grade_of_total,
                        mean_or_none, points_of, sample_circ, seg_angles, seg_weights, spread_grade)
 from .smooth import smooth_keypoints, yaw_xscale
-from .timing import half_beat_bars, lock_stats, signed_errors
+from .timing import half_beat_bars, lock_stats, signed_errors, tempo_check
 from .motion import (LIMB_JOINT, Series, detect_staggers, detect_stops, detect_transitions, joint_speed, torso_len)
 
 
@@ -550,6 +550,9 @@ def _analyze_once(
         events["beatLock"] = {"n": lock["n"], "R": _round(lock["R"], 3), "Z": _round(lock["Z"], 1), "p": float(f"{lock['p']:.3g}"),
                               "offsetSec": _round(lock["offsetSec"], 3), "periodSec": _round(lock["periodSec"], 3),
                               "graded": timing_gradable, "halfBeatBars": sorted(half_bars)}
+    tc = tempo_check(t_adj_all, beats, bpm) if (len(stops) and beat_source != "motion-derived") else None
+    if tc is not None:
+        events["tempoCheck"] = tc  # suggest-only: the beat grid itself is never changed
     summary = summarize(windows, ids, counts)
     return {"windows": windows, "events": events, "summary": summary,
             "_stats": {"stopPoints": len(stop_events), "staggers": len(staggers), "transitions": len(transitions)}}

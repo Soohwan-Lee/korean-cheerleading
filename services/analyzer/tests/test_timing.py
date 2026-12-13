@@ -115,3 +115,31 @@ def test_half_beat_grid_only_where_offbeat_stops_exist():
     e1, _ = signed_errors(np.array([b[20] + per / 2]), b, 0.0, 1)
     e2, g2 = signed_errors(np.array([b[20] + per / 2]), b, 0.0, 2)
     assert abs(e1[0]) > 0.15 and abs(e2[0]) < 1e-9 and g2[0] == 2 * 20 + 1
+
+
+# ---------------------------------------------------------------- A7b: suggest-only half-time check
+def _grid(period, n=400):
+    return np.arange(n) * period
+
+
+def test_tempo_check_fires_when_stops_sit_on_half_beats_of_a_slow_grid():
+    from kc_analyzer.timing import tempo_check
+    beats = _grid(0.69)  # 87 BPM grid
+    rng = np.random.default_rng(0)
+    stops = np.sort(np.concatenate([beats[:-1], beats[:-1] + 0.345]) + rng.normal(0, 0.01, 2 * (len(beats) - 1)))
+    r = tempo_check(stops, beats, 87.0)
+    assert r["suggest"] == "double" and r["suggestedBpm"] == 174.0 and r["R2"] > 0.8 and r["R1"] < 0.15
+
+
+def test_tempo_check_stays_quiet_for_beat_locked_stops_fast_grids_and_few_stops():
+    from kc_analyzer.timing import tempo_check
+    rng = np.random.default_rng(1)
+    beats = _grid(0.69)
+    on_beat = np.sort(beats[:-1] + rng.normal(0, 0.01, len(beats) - 1))
+    assert tempo_check(on_beat, beats, 87.0)["suggest"] is None  # a true 87 BPM clip
+    fast = _grid(0.375)  # 160 BPM: doubling would be 320
+    both = np.sort(np.concatenate([fast[:-1], fast[:-1] + 0.1875]))
+    assert tempo_check(both, fast, 160.0)["suggest"] is None
+    few = np.sort(np.concatenate([beats[:50], beats[:50] + 0.345]))
+    assert tempo_check(few, beats, 87.0)["suggest"] is None  # < 200 stops
+    assert tempo_check(np.array([]), beats, 87.0) is None

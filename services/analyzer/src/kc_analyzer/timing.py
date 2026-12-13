@@ -67,6 +67,34 @@ def lock_stats(t: np.ndarray, beats: np.ndarray) -> dict:
             "ok": bool(r["n"] >= MIN_STOPS and r["p"] < LOCK_P and r["R"] >= LOCK_MIN_R)}
 
 
+TEMPO_MIN_STOPS = 200   # stop points needed before a tempo suggestion is made
+TEMPO_MIN_R2 = 0.25     # half-beat lock the stops need ...
+TEMPO_R2_OVER_R1 = 1.5  # ... and it must clearly exceed the beat lock
+TEMPO_MAX_BPM = 100.0   # only a grid slow enough that doubling stays in dancing range (<= 200 BPM) is questioned
+
+
+def tempo_check(t: np.ndarray, beats: np.ndarray, bpm: float | None) -> dict | None:
+    """Suggest-only half-time check. R1 / R2 = lock of the stop points to the beat grid / to its 2x harmonic (stops on beats
+    AND half-beats). A grid at half the true tempo has R2 >> R1. Never changes the grid: it only reports numbers and, when
+    the rule fires, `suggest: "double"`. The thresholds were set on the 24-clip corpus after the fact (one positive,
+    O1N-fCEH2FY; the other low-BPM clips had R2/R1 <= 0.5), so treat a suggestion as a prompt to listen, not as a finding."""
+    t = np.asarray(t, float)
+    if len(beats) < 3 or bpm is None:
+        return None
+    t = t[(t > beats[0]) & (t < beats[-1])]
+    ph, per = beat_phase(t, beats)
+    ok = (per > 0.25) & (per < 1.2)
+    ph = ph[ok]
+    n = int(len(ph))
+    if n < 8:
+        return None
+    r1 = float(abs(np.exp(2j * np.pi * ph).mean()))
+    r2 = float(abs(np.exp(4j * np.pi * ph).mean()))
+    fire = bool(bpm < TEMPO_MAX_BPM and n >= TEMPO_MIN_STOPS and r2 >= TEMPO_MIN_R2 and r2 >= TEMPO_R2_OVER_R1 * r1)
+    return {"n": n, "R1": round(r1, 3), "R2": round(r2, 3), "suggest": "double" if fire else None,
+            "suggestedBpm": round(2 * bpm, 2) if fire else None}
+
+
 def signed_errors(t: np.ndarray, beats: np.ndarray, offset: float = 0.0, k: np.ndarray | int = 1) -> tuple[np.ndarray, np.ndarray]:
     """Signed error (s) of each time to its nearest grid point after removing `offset`, and that point's
     index on the half-beat grid (beat j = 2j, half-beat after beat j = 2j+1).
