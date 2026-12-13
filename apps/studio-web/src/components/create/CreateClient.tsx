@@ -174,9 +174,9 @@ export function CreateClient() {
     setMotion({ status: 'loading' });
     try {
       const response = await fetch('/api/motion-library', { cache: 'no-store' });
-      const data = (await response.json()) as { library?: MotionLibrary; provisional?: boolean; curated?: boolean; error?: string; command?: string };
+      const data = (await response.json()) as { library?: MotionLibrary; provisional?: boolean; curated?: boolean; error?: string; command?: string; status?: string; reason?: string };
       if (response.ok && data.library) setMotion({ status: 'ready', library: data.library, provisional: data.provisional === true, curated: data.curated === true });
-      else if (response.status === 404) setMotion({ status: 'missing', command: data.command ?? '', message: data.error ?? '' });
+      else if (response.ok && data.status === 'missing') setMotion({ status: 'missing', command: data.command ?? '', message: data.reason ?? '' });
       else setMotion({ status: 'error', message: data.error ?? '모션 라이브러리를 읽지 못했어요.' });
     } catch (error) {
       setMotion({ status: 'error', message: error instanceof Error ? error.message : '모션 라이브러리를 읽지 못했어요.' });

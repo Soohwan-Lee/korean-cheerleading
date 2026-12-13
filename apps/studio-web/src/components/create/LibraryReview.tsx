@@ -179,10 +179,14 @@ export function LibraryReview() {
     (async () => {
       try {
         const [libRes, curRes] = await Promise.all([fetch('/api/motion-library?curated=0', { cache: 'no-store' }), fetch('/api/motion-curation', { cache: 'no-store' })]);
-        const lib = (await libRes.json()) as { library?: MotionLibrary; provisional?: boolean; error?: string; command?: string };
+        const lib = (await libRes.json()) as { library?: MotionLibrary; provisional?: boolean; error?: string; command?: string; status?: string; reason?: string };
         if (cancelled) return;
+        if (libRes.ok && lib.status === 'missing') {
+          setLoad({ status: 'missing', message: lib.reason ?? '모션 라이브러리가 아직 없어요.', command: lib.command ?? '' });
+          return;
+        }
         if (!libRes.ok || !lib.library) {
-          setLoad(libRes.status === 404 ? { status: 'missing', message: lib.error ?? '모션 라이브러리가 아직 없어요.', command: lib.command ?? '' } : { status: 'error', message: lib.error ?? '모션 라이브러리를 읽지 못했어요.' });
+          setLoad({ status: 'error', message: lib.error ?? '모션 라이브러리를 읽지 못했어요.' });
           return;
         }
         const cur = (await curRes.json()) as { curation?: MotionCuration; error?: string };

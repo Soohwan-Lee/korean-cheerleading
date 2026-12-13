@@ -32,9 +32,10 @@ export async function GET(req: Request) {
   try {
     const text = (await tryRead(path.join(root, 'motion-library.json'))) ?? (await tryRead(path.join(root, 'motion-library.provisional.json')));
     if (text === null) {
+      // "not built yet" is a normal state of a fresh install, not an error: 200, so the browser console stays quiet
       return NextResponse.json(
-        { error: '모션 라이브러리가 아직 없어요. 분석된 영상에서 실제 동작을 모아 만들어야 해요.', command: BUILD_COMMAND },
-        { status: 404 },
+        { status: 'missing', reason: '모션 라이브러리가 아직 없어요. 분석된 영상에서 실제 동작을 모아 만들어야 해요.', command: BUILD_COMMAND },
+        { headers: { 'cache-control': 'no-store' } },
       );
     }
     const built = parseMotionLib(JSON.parse(text));
