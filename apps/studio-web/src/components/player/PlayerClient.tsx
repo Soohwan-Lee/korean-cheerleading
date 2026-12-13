@@ -17,8 +17,11 @@ import { FormationCard } from './Minimap';
 import { MetricCards } from './MetricCards';
 import { MemberDrawer, MemberList, PracticePoints } from './MemberPanels';
 import { ResultCard } from './ResultCard';
+import { floorProblem, initialDraft, orderCorners, type Pt } from '@/lib/analysis/floor-calib';
 import { withSpanExcluded, withSpanRestored } from '@/lib/analysis/id-exclude';
 import type { IdSpanRow } from '@/lib/analysis/id-uncertain';
+import { FloorCalibLayer } from './FloorCalibLayer';
+import { FloorCalibPanel } from './FloorCalibPanel';
 import { IdUncertainCard } from './IdUncertainCard';
 import { RoleExemptCards } from './RoleExemptCards';
 import { useReapply } from './useReapply';
@@ -319,6 +322,35 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
     },
     [commitIdsNow, ids, reapply],
   );
+  // --- 무대 바닥 맞추기: 4 clicked floor points + real size -> `reapply` with the floor
+  const [calib, setCalib] = useState<{ points: Pt[]; wText: string; dText: string } | null>(null);
+  const [calibApplying, setCalibApplying] = useState(false);
+  const startCalib = useCallback(() => {
+    pause();
+    const d = initialDraft(a.floor);
+    setCalib({ points: d.points, wText: String(d.stageW), dText: String(d.stageD) });
+    setCalibApplying(false);
+    setToggles((p) => ({ ...p, editor: false }));
+    setPick(null);
+  }, [a.floor, pause]);
+  const calibSize = calib ? { w: Number(calib.wText.replace(',', '.')), d: Number(calib.dText.replace(',', '.')) } : null;
+  const applyCalib = useCallback(() => {
+    if (!calib || !calibSize) return;
+    const ordered = orderCorners(calib.points);
+    if (!ordered || floorProblem({ points: calib.points, stageW: calibSize.w, stageD: calibSize.d })) return;
+    setCalibApplying(true);
+    reapply.requestFloor({ points: ordered, stageW: calibSize.w, stageD: calibSize.d });
+  }, [calib, calibSize, reapply]);
+  const autoFloor = useCallback(() => {
+    setCalibApplying(true);
+    reapply.requestFloor('auto');
+  }, [reapply]);
+  // close the mode when the recalculation that applied the floor has finished without an error
+  useEffect(() => {
+    if (!calibApplying || reapply.state.running) return;
+    setCalibApplying(false);
+    if (!reapply.state.error) setCalib(null);
+  }, [calibApplying, reapply.state.running, reapply.state.error]);
   const exempt = useMemo(() => roleExemptMembers(a.events.roleExempt, ids), [a, ids]);
 
   const bounds = (() => {
@@ -387,6 +419,17 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
             onVideoError={() => setHasVideo(false)}
             onTogglePlay={toggle}
           >
+            {calib && hasVideo && (
+              <FloorCalibLayer
+                videoRef={videoRef}
+                sourceSize={{ width: a.source.width, height: a.source.height }}
+                points={calib.points}
+                stageW={calibSize?.w ?? Number.NaN}
+                stageD={calibSize?.d ?? Number.NaN}
+                onPoints={(points) => setCalib((c) => (c ? { ...c, points } : c))}
+                onCancel={() => !reapply.state.running && setCalib(null)}
+              />
+            )}
             {toggles.editor && (
               <div data-stage-ui className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-xl border border-accent/40 bg-bg/80 px-3 py-2 text-[12.5px] font-semibold text-[#d6d9ff] backdrop-blur">
                 사람 지정 모드 · 영상 속 사람을 눌러 멤버를 연결하거나 제외하세요
@@ -490,6 +533,24 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
 
       {/* Right: HUD */}
       <aside className="-mr-1 flex min-h-0 flex-col gap-3 overflow-y-auto pr-1 [&>*]:shrink-0">
+        {calib && calibSize && (
+          <FloorCalibPanel
+            floor={a.floor}
+            points={calib.points}
+            stageW={calibSize.w}
+            stageD={calibSize.d}
+            wText={calib.wText}
+            dText={calib.dText}
+            running={reapply.state.running}
+            startedAt={reapply.state.startedAt}
+            onSize={(field, text) => setCalib((c) => (c ? { ...c, [field === 'w' ? 'wText' : 'dText']: text } : c))}
+            onUndoPoint={() => setCalib((c) => (c ? { ...c, points: c.points.slice(0, -1) } : c))}
+            onClear={() => setCalib((c) => (c ? { ...c, points: [] } : c))}
+            onApply={applyCalib}
+            onCancel={() => setCalib(null)}
+            onAuto={autoFloor}
+          />
+        )}
         <RoleExemptCards
           model={model}
           ids={ids}
@@ -528,11 +589,11 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
         {!coach && (
           <>
             <MetricCards hud={hud} model={model} people={scene.people} />
-            <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} />
+            <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} onCalibrate={hasVideo ? startCalib : undefined} />
             <MemberList model={model} ids={ids} exempt={exempt} wi={wi} sortByScore={sortByScore} onSortChange={setSortByScore} focusId={focusId} onFocus={setFocusId} onOpen={setDrawerId} />
           </>
         )}
-        {coach && <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} />}
+        {coach && <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} onCalibrate={hasVideo ? startCalib : undefined} />}
 
       </aside>
 

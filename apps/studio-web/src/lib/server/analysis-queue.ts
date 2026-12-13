@@ -1,4 +1,5 @@
 import { applyLine, estimate, initialProgress, type JobProgress } from '../analysis/job-progress.ts';
+import type { FloorInput } from '../analysis/floor-calib.ts';
 import type { AnalysisJobKind, AnalysisJobState, AnalysisJobView } from '../analysis/job-types.ts';
 
 /** What the queue needs to know to run one `kc-analyze` job. */
@@ -11,6 +12,8 @@ export interface JobInput {
   videoPath: string;
   durationSec: number | null;
   members: number | null;
+  /** `reapply` only: set (a validated calibration) or clear (`'auto'`) the stage floor; absent = keep what run.json has */
+  floor?: FloorInput | 'auto';
 }
 
 export interface RunCallbacks {

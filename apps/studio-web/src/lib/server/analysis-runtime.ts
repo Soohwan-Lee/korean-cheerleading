@@ -3,6 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseAnalysisV3 } from '@kc/shared-domain';
+import { floorCliArgs } from '../analysis/floor-calib.ts';
 import type { CorpusFile } from '../analysis/job-types.ts';
 import { analyzerProject, uvBinary } from './analyzer';
 import { AnalysisQueue, type JobInput, type PersistedJob, type Runner } from './analysis-queue.ts';
@@ -20,10 +21,15 @@ function shellQuote(value: string): string {
 
 /** The same job as a terminal command (run from the repo root); `--flag=value` / `--` so ids starting with `-` are safe. */
 export function analysisCommand(input: JobInput): string {
-  if (input.kind === 'reapply') return `uv run --project services/analyzer kc-analyze reapply -- ${shellQuote(input.clipId)}`;
+  if (input.kind === 'reapply') return ['uv run --project services/analyzer kc-analyze reapply', ...reapplyFlags(input).map(shellQuote), '--', shellQuote(input.clipId)].join(' ');
   const parts = ['uv run --project services/analyzer kc-analyze video', shellQuote(input.videoPath), `--clip-id=${shellQuote(input.clipId)}`, `--title=${shellQuote(input.title)}`];
   if (input.members) parts.push(`--members=${input.members}`);
   return parts.join(' ');
+}
+
+/** `--floor=…` flags of a reapply job (validated again here: a persisted job file is not trusted). */
+function reapplyFlags(input: JobInput): string[] {
+  return input.floor ? floorCliArgs(input.floor) : [];
 }
 
 export const jobsDir = () => path.join(mediaRoot(), 'jobs');
@@ -31,7 +37,7 @@ export const jobsFile = () => path.join(jobsDir(), 'jobs.json');
 
 /** Arguments after `uv run --project <analyzer>` for a job. */
 export function analyzerArgs(input: JobInput): string[] {
-  if (input.kind === 'reapply') return ['kc-analyze', 'reapply', '--', input.clipId];
+  if (input.kind === 'reapply') return ['kc-analyze', 'reapply', ...reapplyFlags(input), '--', input.clipId];
   const args = ['kc-analyze', 'video', input.videoPath, `--clip-id=${input.clipId}`, `--title=${input.title}`];
   if (input.members) args.push(`--members=${input.members}`);
   return args;
@@ -121,6 +127,10 @@ export async function verifyAnalysis(input: JobInput, since: number): Promise<vo
     analysis = parseAnalysisV3(JSON.parse(await readFile(file, 'utf8')));
   } catch (e) {
     throw new Error(`분석은 끝났지만 결과 파일을 읽지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (input.kind === 'reapply' && input.floor) {
+    const calibrated = analysis.floor?.method === 'manual-4pt';
+    if (input.floor === 'auto' ? calibrated : !calibrated) throw new Error('다시 계산은 끝났지만 바닥 보정이 결과에 반영되지 않았어요.');
   }
   if (analysis.frames.length === 0) throw new Error('분석 결과에 프레임이 없어요. 영상에서 사람을 찾지 못했을 수 있어요.');
 }

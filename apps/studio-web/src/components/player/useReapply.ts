@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FloorInput } from '@/lib/analysis/floor-calib';
 import type { AnalysisJobView } from '@/lib/analysis/job-types';
 
 export interface ReapplyState {
@@ -25,6 +26,8 @@ export function useReapply(clipId: string, onReloaded: () => Promise<void>) {
   const dirty = useRef(false);
   const running = useRef(false);
   const alive = useRef(true);
+  // a floor calibration waits here until a run with it has succeeded, so a retry or a queued re-run never drops it
+  const floorRef = useRef<FloorInput | 'auto' | null>(null);
   const reloaded = useRef(onReloaded);
   reloaded.current = onReloaded;
 
@@ -37,7 +40,11 @@ export function useReapply(clipId: string, onReloaded: () => Promise<void>) {
 
   const once = useCallback(async (): Promise<string | null> => {
     const base = '/api/analysis/jobs';
-    const res = await fetch(`/api/library/${encodeURIComponent(clipId)}/reapply`, { method: 'POST' });
+    const floor = floorRef.current;
+    const res = await fetch(`/api/library/${encodeURIComponent(clipId)}/reapply`, {
+      method: 'POST',
+      ...(floor ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ floor }) } : {}),
+    });
     const body = (await res.json()) as { job?: AnalysisJobView; error?: string };
     let job = body.job ?? null;
     if (!res.ok) {
@@ -57,6 +64,7 @@ export function useReapply(clipId: string, onReloaded: () => Promise<void>) {
       current = ((await r.json()) as { job: AnalysisJobView }).job;
       if (current.state === 'queued' || current.state === 'running') continue;
       if (current.state === 'done') {
+        if (floor) floorRef.current = null;
         await reloaded.current();
         return null;
       }
@@ -66,7 +74,7 @@ export function useReapply(clipId: string, onReloaded: () => Promise<void>) {
     }
   }, [clipId]);
 
-  const request = useCallback(() => {
+  const start = useCallback(() => {
     dirty.current = true;
     if (running.current) return;
     running.current = true;
@@ -86,7 +94,17 @@ export function useReapply(clipId: string, onReloaded: () => Promise<void>) {
     })();
   }, [once]);
 
+  const request = useCallback(() => start(), [start]);
+  /** Also set (or `'auto'` = clear) the stage floor calibration in the next run. */
+  const requestFloor = useCallback(
+    (floor: FloorInput | 'auto') => {
+      floorRef.current = floor;
+      start();
+    },
+    [start],
+  );
+
   const fail = useCallback((message: string) => setState({ running: false, startedAt: null, error: message, command: null }), []);
   const clearError = useCallback(() => setState((s) => ({ ...s, error: null, command: null })), []);
-  return { state, request, clearError, fail };
+  return { state, request, requestFloor, clearError, fail };
 }

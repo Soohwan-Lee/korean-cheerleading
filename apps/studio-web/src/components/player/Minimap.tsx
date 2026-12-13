@@ -1,6 +1,7 @@
 'use client';
 
 import type { FloorCalibration } from '@kc/shared-domain';
+import { floorSize, floorState } from '@/lib/analysis/floor-calib';
 import type { Hud } from '@/lib/analysis/hud';
 import type { OverlayPerson, TargetOverlay } from '@/lib/overlay/draw';
 import { Card } from './MetricCards';
@@ -11,10 +12,14 @@ interface Props {
   targets: TargetOverlay[];
   hud: Hud;
   focusId: string | null;
+  /** opens the "무대 바닥 맞추기" mode (absent when there is no video to click on) */
+  onCalibrate?: () => void;
 }
 
 /** Top-down stage view: members as dots with names, centre axis, audience at the bottom. */
-export function Minimap({ floor, people, targets, hud, focusId }: Props) {
+export function Minimap({ floor, people, targets, hud, focusId, onCalibrate }: Props) {
+  const state = floorState(floor);
+  const size = floor && state === 'calibrated' ? floorSize(floor) : null;
   const stage = floor?.stagePoints ?? [[-4, 0], [4, 0], [4, 5], [-4, 5]];
   const xs = stage.map((p) => p[0]);
   const ys = stage.map((p) => p[1]);
@@ -61,6 +66,19 @@ export function Minimap({ floor, people, targets, hud, focusId }: Props) {
           })}
         </svg>
       )}
+      <div className="flex items-center justify-between gap-2 border-t border-line px-2.5 py-1.5 text-[11.5px]" data-testid="floor-badge" data-state={state}>
+        <span className="flex min-w-0 items-center gap-1.5 font-semibold" style={{ color: state === 'calibrated' ? '#3CCB7F' : '#F5C84B' }}>
+          <span className="size-1.5 shrink-0 rounded-full" style={{ background: 'currentColor' }} />
+          <span className="truncate">
+            {size ? `보정됨 · 가로 ${size.w.toFixed(1)}m × 세로 ${size.d.toFixed(1)}m` : state === 'approximate' ? '대략 추정 · 거리는 정확하지 않아요' : '바닥 보정 없음'}
+          </span>
+        </span>
+        {onCalibrate && (
+          <button type="button" className="shrink-0 font-semibold text-accent hover:underline" onClick={onCalibrate} data-testid="floor-open">
+            {state === 'calibrated' ? '다시 맞추기' : '바닥 맞추기'}
+          </button>
+        )}
+      </div>
       {pat && <span className="absolute left-2 top-2 rounded-md bg-black/50 px-1.5 py-0.5 text-[10.5px] font-bold text-muted backdrop-blur">{pat}</span>}
     </div>
   );
@@ -69,7 +87,7 @@ export function Minimap({ floor, people, targets, hud, focusId }: Props) {
 export function FormationCard({ hud, ...rest }: Props) {
   const f = hud.metrics.formation;
   return (
-    <Card title="대형 · 동선" value={f} raw={hud.window?.team.formation == null ? '이번 구간 판정 없음' : `이번 구간 ${hud.window.team.formation.toFixed(0)}점${hud.window.pattern === 'transition' ? ' · 이동 중' : ''}`}>
+    <Card title="대형 · 동선" value={f} raw={hud.window?.team.formation == null ? (floorState(rest.floor) === 'calibrated' ? '이번 구간 판정 없음' : '바닥을 맞추면 대형 점수도 매겨요') : `이번 구간 ${hud.window.team.formation.toFixed(0)}점${hud.window.pattern === 'transition' ? ' · 이동 중' : ''}`}>
       <Minimap hud={hud} {...rest} />
     </Card>
   );
