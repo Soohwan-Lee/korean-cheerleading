@@ -227,3 +227,38 @@ def test_calibration_summary_runs_on_collected_rows():
     analyze.analyze(ser, beats, counts_for(beats), "audio", None, None, 150.0, options=analyze.Options(hold_only=False), collect=rows)
     st = summarize_rows(rows, hold_population=False)
     assert st["n"] > 20 and 0 <= st["p50"] < 30 and st["w50"] >= 0
+
+
+# ---------------------------------------------------------------- A6: approximate formation from the auto floor
+def _floors(xs, n=60, ys=None):
+    return {f"m{i + 1}": np.tile([x, 0.0 if ys is None else ys[i]], (n, 1)) for i, x in enumerate(xs)}
+
+
+def _swing_run(n_members, xs, method, ys=None):
+    ser = make_series(n_members, 60, 15.0, lambda m, i: {"arm": (-swing(i), -swing(i), 180 + swing(i), 180 + swing(i))})
+    return run(ser, floors=_floors(xs, 60, ys), floor_method=method)
+
+
+def test_lateral_only_formation_ignores_depth():
+    flat = {"a": np.array([-2.0, 0.0]), "b": np.array([-1.0, 0.0]), "c": np.array([1.0, 0.0]), "d": np.array([2.0, 0.0])}
+    deep = {k: np.array([v[0], d]) for (k, v), d in zip(flat.items(), (0.0, 7.0, 1.0, 9.0))}
+    assert analyze.formation_score(flat, lateral_only=True)[0] == analyze.formation_score(deep, lateral_only=True)[0] == 100.0
+    assert analyze.formation_score(deep)[0] < 100.0  # with depth the same group is not symmetric
+
+
+def test_auto_floor_formation_is_approximate_and_kept_out_of_total():
+    xs = [-3.0, -1.0, 1.0, 3.0]
+    none = _swing_run(4, xs, None)
+    auto = _swing_run(4, xs, "auto-feet", ys=[0.0, 5.0, 1.0, 9.0])  # depth garbage must not matter
+    judged = [w for w in auto["windows"] if w["team"]["formation"] is not None]
+    assert judged and all(w["team"]["formationApprox"] and w["team"]["formation"] == 100.0 for w in judged)
+    assert auto["summary"]["formation"] == 100.0 and auto["summary"]["formationApprox"] is True
+    assert auto["summary"]["total"] == none["summary"]["total"]  # headline unchanged by an approximate number
+    manual = _swing_run(4, xs, "manual-4pt")
+    assert manual["summary"]["formation"] is not None and "formationApprox" not in manual["summary"]
+
+
+def test_auto_floor_formation_needs_a_group_and_a_plausible_spread():
+    assert _swing_run(3, [-2.0, 0.0, 2.0], "auto-feet")["summary"]["formation"] is None  # 3 people: too few
+    assert _swing_run(4, [-60.0, -20.0, 20.0, 60.0], "auto-feet")["summary"]["formation"] is None  # 120 m wide: the floor is wrong
+    assert _swing_run(4, [-0.2, -0.1, 0.1, 0.2], "auto-feet")["summary"]["formation"] is None  # 0.4 m wide: same

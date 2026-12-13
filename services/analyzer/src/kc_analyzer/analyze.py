@@ -212,17 +212,24 @@ def limb_errors(As: dict[str, dict[int, np.ndarray]], ids: list[str], Ws: dict[s
     return out
 
 
-def formation_score(pos: dict[str, np.ndarray]) -> tuple[float | None, dict]:
+APPROX_MIN_MEMBERS = 4     # auto-floor formation needs a group, not a pair
+APPROX_SPREAD_M = (2.0, 30.0)  # lateral spread (max - min x, m) a plausible group has; outside it the auto floor is distrusted
+
+
+def formation_score(pos: dict[str, np.ndarray], lateral_only: bool = False) -> tuple[float | None, dict]:
     """Team formation score from floor positions (metres): symmetric-fit residual + spacing evenness.
 
     - position error: mean distance each member must move to make the group mirror-symmetric
       about the vertical centre line (Hungarian match of points to their reflections, /2)
     - spacing error: median deviation of neighbour gaps (sorted by x) from the median gap
-    Both graded with the 15/30/45 cm thresholds and averaged.
+    Both graded with the 15/30/45 cm thresholds and averaged. `lateral_only` ignores depth (auto-feet floor, A6).
     """
     pts = np.array([p for p in pos.values() if np.all(np.isfinite(p))])
     if len(pts) < 3:
         return None, {}
+    if lateral_only:  # the auto floor's depth is not trustworthy: judge only left-right symmetry and spacing
+        pts = pts.copy()
+        pts[:, 1] = 0.0
     c = pts[:, 0].mean()
     refl = pts.copy()
     refl[:, 0] = 2 * c - refl[:, 0]
@@ -517,7 +524,8 @@ def _analyze_once(
         leg = mean_or_none([mo["leg"] for mo in live])
         timing = mean_or_none([mo["timing"] for mo in live])
         formation = None
-        if floors is not None and floor_method == "manual-4pt":
+        formation_approx = False
+        if floors is not None and floor_method in ("manual-4pt", "auto-feet"):
             fi = idx
             pos = {}
             for m in comparable:
@@ -526,12 +534,19 @@ def _analyze_once(
                 p = floors[m][fi]
                 if np.isfinite(p).all(axis=1).any():
                     pos[m] = np.nanmedian(p[np.isfinite(p).all(axis=1)], axis=0)
-            formation, _ = formation_score(pos)
-        total = mean_or_none([arm, leg, timing, formation])
+            if floor_method == "manual-4pt":
+                formation, _ = formation_score(pos)
+            else:  # auto-feet: approximate, lateral only, plausibility-gated, and kept out of `total` (metres are a guess)
+                xs_ = [float(p[0]) for p in pos.values() if np.all(np.isfinite(p))]
+                if len(xs_) >= APPROX_MIN_MEMBERS and APPROX_SPREAD_M[0] <= max(xs_) - min(xs_) <= APPROX_SPREAD_M[1]:
+                    formation, _ = formation_score(pos, lateral_only=True)
+                    formation_approx = formation is not None
+        total = mean_or_none([arm, leg, timing] if formation_approx else [arm, leg, timing, formation])
         if idc and sum(v < ID_MIN_CONF for v in idc.values()) >= max(1.0, ID_TAG_FRAC * len(idc)):
             tags.append("id-uncertain")  # a quarter of the people on stage may be mislabelled here; see members[*].idConfidence
         win.update(team={"arm": _round(arm), "leg": _round(leg), "timing": _round(timing),
-                         "formation": _round(formation), "total": _round(total), "grade": grade_of_total(total)},
+                         "formation": _round(formation), "total": _round(total), "grade": grade_of_total(total),
+                         **({"formationApprox": True} if formation_approx else {})},
                    members=members_out, pattern=pattern, tags=tags)
         attach_idc(members_out)
         windows.append(win)
@@ -665,4 +680,5 @@ def summarize(windows: list[dict], ids: list[str], counts: list[dict]) -> dict:
         "total": _round(mean_or_none([w["team"]["total"] for w in windows])),
         "arm": avg("arm"), "leg": avg("leg"), "timing": avg("timing"), "formation": avg("formation"),
         "gradeCounts": gc, "bestBar": best_bar, "members": members,
+        **({"formationApprox": True} if any(w["team"].get("formationApprox") for w in windows) else {}),
     }
