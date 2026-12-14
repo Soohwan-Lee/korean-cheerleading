@@ -2,6 +2,48 @@
 
 Newest entry on top. Each entry: date · stage · who · what changed · how verified · next.
 
+## 2026-12-14 · P1–P4 · multi-person pose upgrade, video QA, 8-count reconstruction & score guard
+
+- **Scope & commits:** executed the 4-priority handoff from `987ddbd`:
+  - `7e1041a`: top-down per-person crop refinement (`REFINE_MODELS`, default `rtmpose-l`, `CoreMLExecutionProvider` for `rtmpose-*`, CPU for `vitpose-*`), feature-level SimCC/heatmap Flip TTA (`swap_lr_channels`), `[0,1]` clamp, and neighbor-bleed guard (`padding=1.05` retry -> detector fallback) in `pose.py`, `pipeline.py`, `cli.py`, plus `scripts/bench_pose.py` (`pytest` 153 passed).
+  - `241510c`: 2-state kinematic Viterbi body-orientation continuity resolver (`resolve_orientation_continuity` in `identity.py` using conservative face anchors `min(nose, leye, reye) >= 0.65` + eye span + shoulder/hip/limb continuity cost, preserving narrow-profile turns; `pytest` 157 passed).
+  - `41de306`: side-by-side baseline vs improved pose overlay renderer `kc-analyze compare-video` with L Cyan / R Orange skeleton & `[F]/[B]` tag (`compare_video.py`, `cli.py`; `pytest` 158 passed).
+  - `f603843`: standalone 8-count 2D filled-silhouette reconstruction verifier `kc-analyze reconstruct` (`reconstruct.py`, `cli.py`; `pytest` 159 passed).
+  - `f2d42b2`: non-transition window `arm`-required guard (`"arm-ungraded"` tag, `leg`/`timing` kept visible), minimum coverage & member-window thresholds in `summarize()` (`summary.coverage`), mirrored TypeScript parser & reference comparison (`packages/shared-domain`, `packages/kc-eval`), and `"근거 부족"` UI state in `apps/studio-web/src/components/player/ResultCard.tsx` (`pytest` 162, `npm test` 264, `typecheck`, `next build` OK).
+- **Priority 1a — Model + TTA + FPS benchmarks (`bench_pose.py`, Apple M3 Pro, 4-clip 150f subset `pf=1392` + `85lm83M1ydM` `m5 89.40–90.20s` 13 frames):**
+
+| config | fps | m5 exact13 (rev) | flips (per 1k pf) | wide flips | jitter med | LOO arm med / p90° |
+|---|---|---|---|---|---|---|
+| `rtmo-m` (baseline) | 9.13 | 3/13 (4) | 155 (111.35) | 116 | 0.4266 | 30.31 / 81.52 |
+| `+rtmpose-m` (noTTA) | 13.66 | 12/12 sub (0) | 65 (46.70) | 44 | 0.3818 | 22.93 / 63.55 |
+| `+rtmpose-m` (TTA) | 6.69 | 13/13 (0) | 54 (38.79) | 37 | 0.3400 | 20.68 / 61.83 |
+| `+rtmpose-l` (noTTA) | 10.08 | 12/12 sub (0) | 58 (41.67) | 44 | 0.3215 | 22.50 / 60.98 |
+| `+rtmpose-l` (TTA, **chosen**) | 6.53 | **13/13 (0)** | **58 (41.67)** | **40** | **0.2965** | **21.80 / 60.47** |
+| `+rtmpose-x` (TTA) | 2.32 | 13/13 (0) | 73 (52.44) | 52 | 0.3558 | 25.61 / 65.48 |
+| `+vitpose-b` (TTA, CPU) | 0.32 | 9/13 (5) | 108 (77.59) | 82 | — | — |
+| `+vitpose-l` (TTA, CPU) | 0.11 | 12/12 sub (0) | 75 (53.88) | 48 | — | — |
+
+  - `15 vs 30 FPS` (`85lm83M1ydM 85.0–95.0s`, `+rtmpose-l TTA`): `15.0 fps` (`47.8s`, `3.14 fps`, `41` flips / `33` wide, `72` stops, timing error `med 92.9 / p90 177.0 ms`, `jit 0.1148`) vs `30.0 fps` (`102.5s`, `2.93 fps`, `57` flips / `51` wide over 2x frames, `120` stops, `med 68.4 / p90 159.5 ms` `-26.4%`, `jit 0.0709`). Keeps `15 fps` as default for turnaround and documents `30 fps` / A10 fast-motion gain.
+- **Priority 1b — Kinematic Viterbi continuity (`identity.py`):**
+  - Observed during Stage 3 development that `rtmpose-l` emits `nose_c ~0.71–0.76` even on genuine back-facing turns (`85lm_turn`, `2NN_turn`), so face anchors only constrain the DP when `min(nose, leye, reye) >= 0.65`, eye span `>= 0.12*w_front`, and nose is above shoulders.
+  - Across a 4-clip 330f benchmark (`+rtmpose-l TTA` -> `+Viterbi`): total flips `416 (126.48/1k) -> 128 (38.92/1k)` (`-69.2%`), wide flips `252 (76.62/1k) -> 8 (2.43/1k)` (`-96.8%`); `85lm_m5` flips `54->0` (LOO arm diff `27.5->10.5°`), `NeSF` `29->18` (`21->2`), `CVdP` `264->83` (`152->6`), `QU1i` `69->27` (`31->0`).
+  - Turn preservation check: full `85lm83M1ydM` old `RTMO-m + Viterbi` recovered `m5 89.4–90.2s` `13/13` front-facing while preserving genuine 180° back turn `m2 39.5–42.5s` `45/45` back-facing; turn sub-clips `85lm_turn` (`flips 69->30`, `wide 38->3`, back frames `554->565`) & `2NN_turn` (`flips 92->27`, `wide 63->5`, back frames `670->648`).
+- **Priority 2 & 3 — Visual video overlay comparison & 8-count silhouette reconstruction (local `.mp4` + strip QA in `~/Desktop/KC-local/debug/`):**
+  - Verified 4 `compare-video` MP4s (`ffprobe h264 yuv420p`) + strips (`85lm_m5_zoom13.jpg`, `85lm_m5_strip.jpg`, `85lm_chorus_strip.jpg`, `NeSF_stage_strip.jpg`, `QU1i_gym_strip.jpg`): Baseline `m5` oscillates `[B]/[F]` 4 times with collapsed/crossed arms, while Improved holds `[F]` on all `13/13` frames with clean L Cyan / R Orange T-pose arms.
+  - Verified 4 `reconstruct` MP4s + 8-count keyframe strips (`85lm_bar30_kneel_side8.jpg`, `85lm_bar16_chorus_side8.jpg`, `NeSF_bar6_stage_side8.jpg`, `QU1i_bar7_gym15_side8.jpg`): standalone 2D silhouettes faithfully reproduce bowed-head kneeling T-poses, stage jumps/punches, and 15-dancer asymmetric cannon waves.
+  - **Honest failure cases found by eye:** (a) sub-clips starting mid-song (`--start 88` on `85lm_bar30_kneel`) clip ByteTrack Frame-0 warmup (`track_activation_threshold=0.5`), dropping dancer #2's arms on Counts 1–3 before locking; (b) extreme 90° side profile pivots (`NeSF_bar6` Counts 5–6, `QU1i_bar7` Count 8 left edge) still show transient `[F]/[B]` ambiguity; (c) dense 15-dancer crossings or wide sleeves (`NeSF` dancer #6) can still occlude an inner wrist.
+- **Priority 4a + 4b — Library re-analysis (`3` full `rtmpose-l` + `36` `reapply` across `39` cached clips):**
+  - `NeSFp4C3Hf4`: flips `738->336` (`-54.5%`), wide `201->60` (`-70.1%`), armW `317->340`, judged `585->340/595` (non-arm transition windows guarded), `total 74.73->85.93` (`m3` confirmed `role-exempt` -> `total: null`).
+  - `C9er8zlV03g`: flips `737->246` (`-66.6%`), wide `59->29` (`-50.8%`), armW `291->300`, judged `512->300/533`, `arm 63.10->84.92`, `leg 69.26->72.77`, `timing 51.99->60.51`, `total 63.13->78.37`.
+  - `85lm83M1ydM`: flips `938->479` (`-48.9%`), wide `156->66` (`-57.7%`), armW `395->437`, judged `888->437/999`, `arm 81.70->84.43`, `leg 71.65->75.50`, `timing 55.97->61.32`, `total 71.21->76.31`; exact `m5 89.40–90.20s` 13/13 front-facing (`sho_dx +54.5..+57.2 px`, 0 reversals).
+  - Aggregate across all `39` clips (`after_library_delta.json`): total flips `30,610 -> 16,378 (-46.5%)`, wide flips `4,636 -> 3,532 (-23.8%)`, `armW 13,729 -> 14,054`; zero multi-member corpus clips regressed on `armW`; 4 single-person tutorials (`L8aaSazTb-M`, `O5LbWSCJ7I4`, `d9mxOeRIicY`, `rmNImGLrTfQ`) correctly have `total: null` & `coverage.sufficient: false`. Note that `reapply` alone (reusing old `RTMO-m` poses) still leaves wide flips high on noisy clips (`CVdP0_X7ME4` `1628->1048` flips, `85lm-30fps` `wide 235->297`), so remaining corpus clips should run full `rtmpose-l` video analysis on a fast workstation.
+- **Motion library & generation delta (`38` unique clips, `kc-analyze motionlib` + `measure-generation.ts`):**
+  - Library grew from `198 / 1,348` (G1 24c) and `206 / 1,598` (A9 38c) to **`212 moves / 1,729 snippets`** (`phrase2 752`, `phrase4 146`, `phrase8 115`, quality median `0.869`, 15.6 MB); previously 0-snippet `CVdP0_X7ME4` (`98/19/1/8`), `ChBOTvhjcCE` (`11/2/0/0`), and 9-snippet `aIHLQQclvJw` (`331/79/8/29`) now contribute.
+  - `measure-generation.ts` (mean of 4 seeds, G1 24c -> Post-upgrade 38c):
+    - Monotony whole: `29.4% -> 22.1%` (질풍가도), `34.7% -> 22.2%` (Returns); chorus monotony: `25.0% -> 20.8%` (질풍가도), `32.1% -> 10.7%` (Returns, `0.0%` on `kc-2026`).
+    - Variety poses/8-count whole: `2.87 -> 3.26` (질풍가도), `2.81 -> 3.33` (Returns); chorus `3.04 -> 3.31` / `2.96 -> 3.50`.
+    - **Honest regression & generation redesign takeaways:** selecting more dynamic multi-pose phrases pushed chorus snap `|error|` median `14.5 -> 22.3 ms` / p90 `61.2 -> 160.5 ms` (질풍가도) and median `17.0 -> 26.2 ms` / p90 `95.9 -> 142.8 ms` (Returns), with foot sliding `10.9% -> 14.6%` / `14.5% -> 15.4%`. `phrases_after.png` still contains occasional weak beats (`weakBeats`) inside dynamic 8-count phrases. Redesign next: (1) time-warp internal beat transitions inside multi-beat real phrases to align snaps onto target beat sub-windows rather than replaying source timing verbatim, (2) infill/filter `weakBeats` inside phrases, and (3) anchor stance feet across phrase boundaries.
+
 ## 2026-12-13 · orchestrator checkpoint (before context compaction)
 - Process: one ticket at a time per agent; orchestrator reviews evidence (screenshots/numbers) before sending the next ticket. Running agents: **web-rebuild** (now: isValidClipId leading-dash fix → **W6** run analysis from the web), **analyzer** (now: roleExempt-as-suggestion → **A4** recall). Next analyzer order: A5 → A8 → A6 → A7. Next web after W6: W9 role-exempt confirmation UI, then W4/W5 re-base on real snippets, W7, W8. Then D1 README.
 - Accepted so far: A1, A2 (+robust_bpm fix 848e384), A3; W1, W3, W3b, W3c (W2/W4/W5 provisional).
