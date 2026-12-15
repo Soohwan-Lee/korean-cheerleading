@@ -143,14 +143,19 @@ class Sam3dBody(Runner):
     and the `sam3d` dependency group. 2D keypoints are the model's projections; it has no per-point score,
     so score = 1 for every point (the model always returns a full body). 3D keypoints go to `self.last3d`."""
 
-    def __init__(self, repo: str = "facebook/sam-3d-body-dinov3"):
+    # small per-person outputs kept for later use (MHR rotations/shape drive the 3D avatar)
+    PARAM_MAX = 1024
+
+    def __init__(self, repo: str = "facebook/sam-3d-body-dinov3", mode: str = "full"):
         import io
         import contextlib
         from sam_3d_body import SAM3DBodyEstimator, load_sam_3d_body_hf
         model, cfg = load_sam_3d_body_hf(repo)
         self.est = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=cfg)
         self._quiet = lambda: contextlib.redirect_stdout(io.StringIO())
+        self.mode = mode  # "full" = body + hand decoders; "body" = body decoder only (~3.7x faster)
         self.last3d = None
+        self.last_params: list[dict] = []
 
     @torch.inference_mode()
     def __call__(self, img, boxes):
@@ -161,8 +166,15 @@ class Sam3dBody(Runner):
             return arr
         rgb = np.ascontiguousarray(img[:, :, ::-1])
         with self._quiet():
-            outs = self.est.process_one_image(rgb, bboxes=np.asarray(boxes, np.float32))
+            outs = self.est.process_one_image(rgb, bboxes=np.asarray(boxes, np.float32), inference_type=self.mode)
+        self.last_params = []
         for i, o in enumerate(outs[:n]):
+            self.last_params.append({
+                k: np.asarray(v, np.float32) for k, v in o.items()
+                if k not in ("pred_keypoints_2d", "pred_keypoints_3d", "pred_vertices")
+                and np.ndim(v) > 0 and np.size(v) <= self.PARAM_MAX
+                and np.issubdtype(np.asarray(v).dtype, np.number)
+            })
             k2 = np.asarray(o["pred_keypoints_2d"], np.float32)
             k3 = np.asarray(o["pred_keypoints_3d"], np.float32)
             arr[i, :, :2] = k2[G_MAP, :2]
@@ -196,6 +208,8 @@ def make(name: str) -> Runner:
         return Rtmw3d()
     if name == "sam3d-body":
         return Sam3dBody()
+    if name == "sam3d-body-fast":
+        return Sam3dBody(mode="body")
     if name == "rtmpose-l-tta":
         return RtmposeTTA("rtmpose-l")
     if name == "rtmw-x":
@@ -221,6 +235,7 @@ def main() -> None:
         col = {t: i for i, t in enumerate(tids)}
         kp = np.full((len(tr["frames"]), len(tids), NK, 3), np.nan, np.float32)
         kp3 = np.full_like(kp, np.nan)
+        params: dict[str, np.ndarray] = {}
         sec = 0.0
         for fi, f in enumerate(tr["frames"]):
             if not f["boxes"]:
@@ -234,7 +249,12 @@ def main() -> None:
                 kp[fi, col[int(r[5])]] = k
                 if getattr(runner, "last3d", None) is not None:
                     kp3[fi, col[int(r[5])]] = runner.last3d[j]
+                for key, v in (getattr(runner, "last_params", None) or [{}] * len(res))[j].items():
+                    if key not in params:
+                        params[key] = np.full((len(tr["frames"]), len(tids), *v.shape), np.nan, np.float32)
+                    params[key][fi, col[int(r[5])]] = v
         extra = {"kp3d": kp3} if not np.isnan(kp3).all() else {}
+        extra.update({f"mhr_{k}": v for k, v in params.items()})
         np.savez_compressed(d / f"pose_{name}.npz", kp=kp, tids=np.array(tids, np.int32), sec=sec, **extra)
         n = sum(len(f["boxes"]) for f in tr["frames"])
         print(f"{name} {wid}: {n} person-crops in {sec:.1f}s ({n / max(sec, 1e-6):.1f} crops/s)", flush=True)
