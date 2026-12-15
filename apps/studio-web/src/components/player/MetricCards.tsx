@@ -4,10 +4,10 @@ import { useEffect, useRef } from 'react';
 import type { Hud } from '@/lib/analysis/hud';
 import type { AnalysisModel } from '@/lib/analysis/model';
 import type { OverlayPerson } from '@/lib/overlay/draw';
-import { GRADE_LABELS_KO, gradeFromScore, scoreColor, withAlpha } from '@/lib/overlay/grades';
+import { GRADE_LABELS_KO, gradeFromScore, scoreInk, withAlpha } from '@/lib/overlay/grades';
 
 function Bar({ value }: { value: number | null }) {
-  const c = scoreColor(value);
+  const c = scoreInk(value);
   return (
     <div className="h-1 overflow-hidden rounded-full bg-hover">
       <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${Math.max(0, Math.min(100, value ?? 0))}%`, background: c }} />
@@ -22,10 +22,10 @@ export function Card({ title, value, badge, raw, sub, children, className = '' }
     <div className={`flex min-w-0 flex-col gap-2 ${className}`}>
       <div className="flex items-center justify-between gap-2">
         <div className="text-[12.5px] font-medium text-muted">{title}</div>
-        {(badge ?? g) && <span className="text-[11px] font-semibold" style={{ color: scoreColor(value) }}>{badge ?? (g ? GRADE_LABELS_KO[g] : '')}</span>}
+        {(badge ?? g) && <span className="text-[11px] font-semibold" style={{ color: scoreInk(value) }}>{badge ?? (g ? GRADE_LABELS_KO[g] : '')}</span>}
       </div>
       <div className="flex items-baseline gap-1">
-        <span className="text-[26px] font-bold leading-none tracking-[-0.02em] tabular-nums" style={{ color: value === null ? undefined : scoreColor(value) }}>{value === null ? <span className="text-faint">–</span> : value.toFixed(0)}</span>
+        <span className="text-[26px] font-bold leading-none tracking-[-0.02em] tabular-nums" style={{ color: value === null ? undefined : scoreInk(value) }}>{value === null ? <span className="text-faint">–</span> : value.toFixed(0)}</span>
         <span className="text-[12px] text-faint">점</span>
       </div>
       <Bar value={value} />
@@ -51,7 +51,7 @@ function LimbOverlay({ people, kind, aspect }: { people: OverlayPerson[]; kind: 
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    ctx.strokeStyle = 'rgba(17,17,19,0.12)';
+    ctx.strokeStyle = 'rgba(128,128,140,0.28)';
     ctx.setLineDash([3, 4]);
     ctx.beginPath();
     ctx.moveTo(W / 2, 4);

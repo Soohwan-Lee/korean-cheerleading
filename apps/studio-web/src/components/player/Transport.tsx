@@ -13,13 +13,6 @@ export interface ToggleState {
   editor: boolean;
 }
 
-/** Settings that change how playback behaves: when one is on it stays visible next to the play button. */
-const STATUS: { key: keyof ToggleState; label: string }[] = [
-  { key: 'slow', label: '0.5배속' },
-  { key: 'loop', label: '8카운트 반복 중' },
-  { key: 'metronome', label: '박자 소리' },
-];
-
 interface Props {
   playing: boolean;
   time: number;
@@ -30,42 +23,65 @@ interface Props {
   onPlay: () => void;
 }
 
-function Icon({ playing }: { playing: boolean }) {
+function PlayIcon({ playing }: { playing: boolean }) {
   return playing ? (
-    <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor"><rect x="4.5" y="3.5" width="4" height="13" rx="1.2" /><rect x="11.5" y="3.5" width="4" height="13" rx="1.2" /></svg>
+    <svg viewBox="0 0 20 20" className="size-4" fill="currentColor" aria-hidden>
+      <rect x="5" y="4" width="3.4" height="12" rx="1" />
+      <rect x="11.6" y="4" width="3.4" height="12" rx="1" />
+    </svg>
   ) : (
-    <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor"><path d="M6 3.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 6 3.8Z" /></svg>
+    <svg viewBox="0 0 20 20" className="size-4 translate-x-px" fill="currentColor" aria-hidden>
+      <path d="M6.5 4.3v11.4a.7.7 0 0 0 1.06.6l9.2-5.7a.7.7 0 0 0 0-1.2l-9.2-5.7a.7.7 0 0 0-1.06.6Z" />
+    </svg>
   );
 }
 
-/** Play button, clock and the playback settings that are currently on (each one can be switched off here). */
+/**
+ * One-line media transport (Frame.io-style): play, clock and position on the left, playback settings as icon buttons
+ * on the right. Each setting shows its state by brightness; the tooltip says what it does.
+ */
 export function Transport({ playing, time, duration, count, toggles, onToggle, onPlay }: Props) {
-  const on = STATUS.filter((s) => toggles[s.key]);
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="flex items-center gap-3">
-        <button type="button" onClick={onPlay} title="재생 / 일시정지 (Space)" aria-label={playing ? '일시정지' : '재생'} className="grid size-10 place-items-center rounded-full bg-fg text-white transition-colors hover:bg-[#2c2c31]" data-testid="play">
-          <Icon playing={playing} />
-        </button>
-        <div className="leading-tight">
-          <div className="text-[15px] font-semibold tabular-nums">
-            {formatTime(time)} <span className="font-normal text-faint">/ {formatTime(duration)}</span>
-          </div>
-          <div className="mt-0.5 text-[12px] text-muted">{count ? formatBarCount(count.bar, count.count) : '박자 시작 전'}</div>
-        </div>
+    <div className="flex h-12 items-center gap-3 px-3 sm:px-4" data-testid="transport">
+      <button
+        type="button"
+        onClick={onPlay}
+        title="재생 / 일시정지 (Space)"
+        aria-label={playing ? '일시정지' : '재생'}
+        className="grid size-8 shrink-0 place-items-center rounded-full bg-fg text-bg transition-opacity duration-100 hover:opacity-85"
+        data-testid="play"
+      >
+        <PlayIcon playing={playing} />
+      </button>
+      <div className="flex min-w-0 items-baseline gap-3 tabular-nums">
+        <span className="text-[13px] font-[550] text-fg">
+          {formatTime(time)}
+          <span className="font-normal text-faint"> / {formatTime(duration)}</span>
+        </span>
+        <span className="truncate text-[12.5px] text-muted">{count ? formatBarCount(count.bar, count.count) : '박자 시작 전'}</span>
       </div>
-      {on.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5" data-testid="play-status">
-          {on.map((s) => (
-            <button key={s.key} type="button" className="chip" data-on="true" onClick={() => onToggle(s.key)} title={`${s.label} 끄기`} aria-label={`${s.label} 끄기`}>
-              {s.label}
-              <svg viewBox="0 0 16 16" className="-mr-0.5 size-3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
-                <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />
-              </svg>
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="ml-auto flex items-center gap-0.5" data-testid="play-status">
+        <button
+          type="button"
+          className="btn-quiet !px-2 tabular-nums"
+          aria-pressed={toggles.slow}
+          onClick={() => onToggle('slow')}
+          title={toggles.slow ? '보통 속도로' : '절반 속도로 재생'}
+          data-testid="tool-slow"
+        >
+          {toggles.slow ? '0.5×' : '1×'}
+        </button>
+        <button type="button" className="btn-quiet icon" aria-pressed={toggles.loop} onClick={() => onToggle('loop')} title="지금 8카운트 반복" aria-label="지금 8카운트 반복" data-testid="tool-loop">
+          <svg viewBox="0 0 20 20" className="size-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M4 9V8a3 3 0 0 1 3-3h8.5M13 2.5 15.5 5 13 7.5M16 11v1a3 3 0 0 1-3 3H4.5M7 17.5 4.5 15 7 12.5" />
+          </svg>
+        </button>
+        <button type="button" className="btn-quiet icon" aria-pressed={toggles.metronome} onClick={() => onToggle('metronome')} title="박자마다 딸깍 소리" aria-label="박자 소리" data-testid="tool-metronome">
+          <svg viewBox="0 0 20 20" className="size-[18px]" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M7.6 3h4.8l3 13.5H4.6L7.6 3ZM10 12.5l4.5-6.5M6.2 12.5h7.6" />
+          </svg>
+        </button>
+      </div>
     </div>
   );
 }

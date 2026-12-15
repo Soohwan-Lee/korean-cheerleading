@@ -88,3 +88,20 @@ export function withAlpha(hex: string, alpha: number): string {
   const n = parseInt(m[1], 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 }
+
+const GRADE_VARS: Record<Grade, string> = {
+  PERFECT: 'var(--color-perfect)',
+  GREAT: 'var(--color-great)',
+  GOOD: 'var(--color-good)',
+  MISS: 'var(--color-miss)',
+};
+
+/** Grade ink as a CSS variable, for DOM styles: follows the theme (dark player = lighter paint values). */
+export function gradeInk(grade: Grade | null | undefined): string {
+  return grade ? GRADE_VARS[grade] : 'var(--color-faint)';
+}
+
+/** {@link gradeInk} for a 0..100 score. */
+export function scoreInk(score: number | null | undefined): string {
+  return gradeInk(gradeFromScore(score));
+}

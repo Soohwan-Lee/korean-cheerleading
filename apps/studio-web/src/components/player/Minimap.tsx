@@ -43,12 +43,12 @@ export function Minimap({ floor, people, targets, hud, focusId, onCalibrate }: P
         <svg viewBox={`${vx} ${-pad} ${vw} ${vh}`} className="block w-full" style={{ aspectRatio: `${vw} / ${vh}` }} preserveAspectRatio="xMidYMid meet">
           <defs>
             <pattern id="mm-grid" width="1" height="1" patternUnits="userSpaceOnUse" x={x0} y={y0}>
-              <path d="M 1 0 L 0 0 0 1" fill="none" stroke="rgba(17,17,19,0.06)" strokeWidth="0.02" />
+              <path d="M 1 0 L 0 0 0 1" fill="none" style={{ stroke: "var(--color-line)" }} strokeWidth="0.02" />
             </pattern>
           </defs>
-          <rect x={x0} y={sy(y1)} width={x1 - x0} height={y1 - y0} rx={0.12} fill="url(#mm-grid)" stroke="rgba(17,17,19,0.18)" strokeWidth={0.03} />
-          <line x1={sx(0)} y1={sy(y1)} x2={sx(0)} y2={sy(y0)} stroke="rgba(17,17,19,0.22)" strokeWidth={0.03} strokeDasharray="0.14 0.12" />
-          <text x={sx(0)} y={sy(y0) + 0.42} textAnchor="middle" fontSize={0.28} fill="#8b8b96" fontWeight={500}>▼ 관객석</text>
+          <rect x={x0} y={sy(y1)} width={x1 - x0} height={y1 - y0} rx={0.12} fill="url(#mm-grid)" style={{ stroke: "var(--color-line2)" }} strokeWidth={0.03} />
+          <line x1={sx(0)} y1={sy(y1)} x2={sx(0)} y2={sy(y0)} style={{ stroke: "var(--color-faint)" }} strokeWidth={0.03} strokeDasharray="0.14 0.12" />
+          <text x={sx(0)} y={sy(y0) + 0.42} textAnchor="middle" fontSize={0.28} style={{ fill: "var(--color-faint)" }} fontWeight={500}>▼ 관객석</text>
           {targets.map((t, i) => (
             <circle key={i} cx={sx(t.floor[0])} cy={sy(t.floor[1])} r={0.34} fill="none" stroke={t.color} strokeWidth={0.04} strokeDasharray="0.12 0.1" opacity={0.9} />
           ))}
@@ -58,8 +58,8 @@ export function Minimap({ floor, people, targets, hud, focusId, onCalibrate }: P
             const color = p.color ?? '#8b8b96';
             return (
               <g key={p.rawId} opacity={dim}>
-                <circle cx={sx(fx)} cy={sy(fy)} r={0.19} fill={color} stroke="#ffffff" strokeWidth={0.05} />
-                <text x={sx(fx)} y={sy(fy) + 0.56} textAnchor="middle" fontSize={0.28} fill={p.isMember ? '#17171a' : '#8b8b96'} fontWeight={500}>{p.isMember ? p.name : p.id}</text>
+                <circle cx={sx(fx)} cy={sy(fy)} r={0.19} fill={color} style={{ stroke: "var(--color-surface)" }} strokeWidth={0.05} />
+                <text x={sx(fx)} y={sy(fy) + 0.56} textAnchor="middle" fontSize={0.28} style={{ fill: p.isMember ? 'var(--color-fg)' : 'var(--color-faint)' }} fontWeight={500}>{p.isMember ? p.name : p.id}</text>
               </g>
             );
           })}

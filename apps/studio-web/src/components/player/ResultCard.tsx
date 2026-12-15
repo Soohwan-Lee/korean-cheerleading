@@ -4,7 +4,7 @@ import type { IdsV1 } from '@kc/shared-domain';
 import { memberName } from '@/lib/analysis/ids';
 import { formatBarCount } from '@/lib/analysis/format';
 import { memberStats, type AnalysisModel } from '@/lib/analysis/model';
-import { GRADE_COLORS, GRADE_LABELS_KO, scoreColor } from '@/lib/overlay/grades';
+import { GRADE_LABELS_KO, gradeInk, scoreInk } from '@/lib/overlay/grades';
 
 export function ResultCard({ model, ids, onReplay, onBest, onClose }: { model: AnalysisModel; ids: IdsV1; onReplay: () => void; onBest: (() => void) | null; onClose: () => void }) {
   const s = model.analysis.summary;
@@ -46,7 +46,7 @@ export function ResultCard({ model, ids, onReplay, onBest, onClose }: { model: A
             </>
           ) : (
             <>
-              <div className="text-[40px] sm:text-[52px] font-bold leading-[0.9] tracking-[-0.04em] tabular-nums" style={{ color: s.total === null ? undefined : scoreColor(s.total) }}>
+              <div className="text-[40px] sm:text-[52px] font-bold leading-[0.9] tracking-[-0.04em] tabular-nums" style={{ color: s.total === null ? undefined : scoreInk(s.total) }}>
                 {s.total === null ? '–' : s.total.toFixed(1)}
                 <span className="ml-1 text-[24px] font-semibold">%</span>
               </div>
@@ -62,14 +62,14 @@ export function ResultCard({ model, ids, onReplay, onBest, onClose }: { model: A
           {sub.map(([k, v]) => (
             <div key={k} className="px-2 py-2.5 text-center">
               <div className="text-[12px] text-faint">{k}</div>
-              <div className="mt-0.5 text-[19px] font-semibold tabular-nums" style={{ color: v === null ? undefined : scoreColor(v) }}>{v === null ? '–' : v.toFixed(0)}</div>
+              <div className="mt-0.5 text-[19px] font-semibold tabular-nums" style={{ color: v === null ? undefined : scoreInk(v) }}>{v === null ? '–' : v.toFixed(0)}</div>
             </div>
           ))}
         </div>
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px]">
           {(['PERFECT', 'GREAT', 'GOOD', 'MISS'] as const).map((g) => (
             <span key={g} className="flex items-center gap-1.5 text-muted">
-              <span className="size-2 rounded-full" style={{ background: GRADE_COLORS[g] }} />
+              <span className="size-2 rounded-full" style={{ background: gradeInk(g) }} />
               {GRADE_LABELS_KO[g]} <b className="font-semibold tabular-nums text-fg">{s.gradeCounts[g]}</b>
             </span>
           ))}

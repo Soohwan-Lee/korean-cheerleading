@@ -12,9 +12,9 @@ export interface ViewState {
 
 type Row = { label: string; hint: string; on: boolean; onClick: () => void; testId?: string };
 
-/** How many settings differ from the defaults (shown as a badge on the 도구 button). */
+/** How many view settings differ from the defaults (shown next to the 도구 label); playback lives in the transport. */
 export function changedCount(t: ToggleState, v: ViewState): number {
-  return [t.slow, t.loop, t.metronome, t.editor, t.memberColor, !t.skeleton, !t.labels, !t.fx, v.detail, v.big].filter(Boolean).length;
+  return [t.editor, t.memberColor, !t.skeleton, !t.labels, !t.fx, v.detail, v.big].filter(Boolean).length;
 }
 
 /** All advanced player settings behind one "도구" button; nothing here is needed to watch the result. */
@@ -58,10 +58,6 @@ export function ToolsMenu({
       ],
     },
     {
-      title: '재생',
-      rows: [t('slow', '0.5배속', '절반 속도로 재생해요'), t('loop', '8카운트 반복', '지금 8카운트를 계속 반복해요'), t('metronome', '박자 소리', '분석된 박자에 맞춰 딸깍 소리를 내요')],
-    },
-    {
       title: '영상 위에 표시',
       rows: [
         t('skeleton', '관절 선', '분석한 관절(뼈대)을 선으로 그려요'),
@@ -75,21 +71,19 @@ export function ToolsMenu({
   const badge = changedCount(toggles, view);
   return (
     <div ref={ref} className="relative">
-      <button type="button" className="btn !h-8 !px-3 !text-[13px]" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)} data-testid="tools">
-        <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
-          <path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6" />
-          <circle cx="10" cy="4.5" r="1.5" />
-          <circle cx="6" cy="11.5" r="1.5" />
-        </svg>
+      <button type="button" className="btn-quiet" aria-expanded={open} aria-haspopup="true" onClick={() => setOpen((v) => !v)} data-testid="tools">
         도구
-        {badge > 0 && <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-accent px-1 text-[11px] font-semibold tabular-nums text-white">{badge}</span>}
+        {badge > 0 && <span className="tabular-nums text-faint">{badge}</span>}
+        <svg viewBox="0 0 16 16" className="-mr-1 size-3 text-faint" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="m4 6 4 4 4-4" />
+        </svg>
       </button>
       {open && (
-        <div className="panel-raised animate-pop absolute right-0 top-full z-40 mt-2 flex max-h-[calc(100dvh-120px)] w-[320px] flex-col overflow-hidden max-sm:fixed max-sm:inset-x-3 max-sm:top-16 max-sm:mt-0 max-sm:w-auto" role="menu" aria-label="도구">
+        <div className="panel-raised animate-pop absolute right-0 top-full z-40 mt-2 flex max-h-[calc(100dvh-120px)] w-[300px] flex-col overflow-hidden max-sm:fixed max-sm:inset-x-3 max-sm:top-16 max-sm:mt-0 max-sm:w-auto" role="menu" aria-label="도구">
           <div className="overflow-y-auto py-1.5">
             {groups.map((g) => (
               <div key={g.title} className="px-1.5 py-1">
-                <div className="px-2.5 pb-1 pt-1.5 text-[11.5px] font-semibold text-faint">{g.title}</div>
+                <div className="px-2.5 pb-1 pt-1.5 text-[11.5px] font-[550] text-faint">{g.title}</div>
                 {g.rows.map((r) => (
                   <button key={r.label} type="button" role="switch" aria-checked={r.on} onClick={r.onClick} className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-subtle" data-testid={r.testId}>
                     <span className="min-w-0 flex-1">
@@ -102,7 +96,7 @@ export function ToolsMenu({
               </div>
             ))}
             <div className="px-1.5 py-1">
-              <div className="px-2.5 pb-1 pt-1.5 text-[11.5px] font-semibold text-faint">고치기</div>
+              <div className="px-2.5 pb-1 pt-1.5 text-[11.5px] font-[550] text-faint">고치기</div>
               <button
                 type="button"
                 className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-subtle"

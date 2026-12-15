@@ -7,7 +7,7 @@ import { memberName } from '@/lib/analysis/ids';
 import { worstMoments } from '@/lib/analysis/drill';
 import { formatBarCount } from '@/lib/analysis/format';
 import { memberStats, type AnalysisModel } from '@/lib/analysis/model';
-import { GRADE_COLORS, scoreColor } from '@/lib/overlay/grades';
+import { gradeInk, scoreInk } from '@/lib/overlay/grades';
 
 export function EyeIcon({ on }: { on: boolean }) {
   return (
@@ -76,9 +76,9 @@ export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, 
                 <span className="w-16 shrink-0 truncate text-[13px] font-medium">{memberName(member, ids)}</span>
                 {tagged && <RoleTag applied={greyed} />}
                 <span className="relative h-1 flex-1 overflow-hidden rounded-full bg-hover">
-                  <span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-200" style={{ width: `${score ?? 0}%`, background: scoreColor(score) }} />
+                  <span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-200" style={{ width: `${score ?? 0}%`, background: scoreInk(score) }} />
                 </span>
-                <span className="w-9 shrink-0 text-right text-[13px] font-semibold tabular-nums" style={{ color: score === null ? '#8b8b96' : scoreColor(score) }}>
+                <span className="w-9 shrink-0 text-right text-[13px] font-semibold tabular-nums" style={{ color: score === null ? 'var(--color-faint)' : scoreInk(score) }}>
                   {score === null ? '–' : score.toFixed(0)}
                 </span>
               </button>
@@ -132,10 +132,10 @@ function Sparkline({ model, member, t, onSeek }: { model: AnalysisModel; member:
     >
       {[90, 75].filter((v) => v > lo + 4).map((v) => {
         const y = H - 4 - ((v - lo) / (100 - lo)) * (H - 8);
-        return <line key={v} x1={0} x2={W} y1={y} y2={y} stroke="rgba(17,17,19,0.12)" strokeDasharray="3 4" />;
+        return <line key={v} x1={0} x2={W} y1={y} y2={y} style={{ stroke: "var(--color-line2)" }} strokeDasharray="3 4" />;
       })}
       <path d={d} fill="none" stroke={member.color} strokeWidth={1.6} strokeLinejoin="round" />
-      <line x1={(t / dur) * W} x2={(t / dur) * W} y1={0} y2={H} stroke="#17171a" strokeWidth={1.25} />
+      <line x1={(t / dur) * W} x2={(t / dur) * W} y1={0} y2={H} style={{ stroke: "var(--color-fg)" }} strokeWidth={1.25} />
     </svg>
   );
 }
@@ -161,16 +161,16 @@ export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFo
   if (!member) return null;
   const rank = model.analysis.summary.members[memberId]?.rank;
   const metric = (label: string, v: number | null) => (
-    <div className="rounded-lg border border-line px-3 py-2.5">
+    <div className="border-l border-line pl-3 first:border-l-0 first:pl-0">
       <div className="text-[12px] text-faint">{label}</div>
-      <div className="mt-0.5 text-[18px] font-semibold tabular-nums" style={{ color: v === null ? undefined : scoreColor(v) }}>{v === null ? '–' : v.toFixed(0)}</div>
+      <div className="mt-0.5 text-[18px] font-[550] tabular-nums" style={{ color: v === null ? undefined : scoreInk(v) }}>{v === null ? '–' : v.toFixed(0)}</div>
     </div>
   );
   return (
-    <aside className="animate-slide-in fixed inset-y-3 right-3 z-50 flex w-[min(400px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-[var(--shadow-pop)]" data-drawer>
+    <aside className="animate-slide-in fixed inset-y-0 right-0 z-50 flex w-[min(400px,100vw)] flex-col overflow-hidden border-l border-line bg-surface shadow-[var(--shadow-pop)]" data-drawer>
       <div className="flex items-start justify-between gap-3 p-5 pb-3">
         <div className="flex items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-full text-[14px] font-semibold text-white" style={{ background: member.color }}>{member.label}</span>
+          <span className="grid size-9 place-items-center rounded-full text-[13px] font-[600] text-white" style={{ background: member.color }}>{member.label}</span>
           <div>
             <div className="flex items-center gap-2 text-[16px] font-semibold tracking-[-0.01em]">
               {memberName(member, ids)}
@@ -188,14 +188,14 @@ export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFo
       <div className="flex-1 space-y-5 overflow-y-auto px-5 pb-6">
         <div>
           <div className="flex items-end justify-between">
-            <div className="text-[44px] font-bold leading-none tracking-[-0.035em] tabular-nums" style={{ color: stats.total === null ? undefined : scoreColor(stats.total) }}>
-              {stats.total === null ? '–' : stats.total.toFixed(1)}<span className="ml-0.5 text-[18px] font-semibold">%</span>
+            <div className="text-[40px] font-[600] leading-none tracking-[-0.035em] tabular-nums text-fg">
+              {stats.total === null ? '–' : stats.total.toFixed(1)}<span className="ml-1 text-[18px] font-[450] text-faint">%</span>
             </div>
-            <button type="button" className="chip" data-on={focusId === memberId} onClick={() => onFocus(focusId === memberId ? null : memberId)}>
+            <button type="button" className="btn-quiet" aria-pressed={focusId === memberId} onClick={() => onFocus(focusId === memberId ? null : memberId)}>
               <EyeIcon on={focusId === memberId} /> 영상에서 강조
             </button>
           </div>
-          <div className="mt-3 grid grid-cols-3 gap-2">
+          <div className="mt-4 grid grid-cols-3 gap-3">
             {metric('팔', stats.arm)}
             {metric('다리', stats.leg)}
             {metric('박자', stats.timing)}
@@ -203,10 +203,10 @@ export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFo
         </div>
         <div>
           <div className="label mb-2">시간에 따른 점수</div>
-          <div className="rounded-lg border border-line p-2"><Sparkline model={model} member={member} t={time} onSeek={onSeek} /></div>
+          <div className="border-y border-line py-2"><Sparkline model={model} member={member} t={time} onSeek={onSeek} /></div>
           <div className="mt-2 flex gap-3 text-[11.5px] text-muted">
             {(['PERFECT', 'GREAT', 'GOOD', 'MISS'] as const).map((g) => (
-              <span key={g} className="flex items-center gap-1"><span className="size-1.5 rounded-full" style={{ background: GRADE_COLORS[g] }} />{stats.grades[g]}</span>
+              <span key={g} className="flex items-center gap-1"><span className="size-1.5 rounded-full" style={{ background: gradeInk(g) }} />{stats.grades[g]}</span>
             ))}
           </div>
         </div>
@@ -223,7 +223,7 @@ export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFo
               <button key={c.t} type="button" onClick={() => onSeek(Math.max(0, c.t - 0.5))} className="row-btn !px-2.5 !py-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[13.5px] font-medium">{c.where}</span>
-                  <span className="text-[12.5px] font-semibold tabular-nums" style={{ color: scoreColor(c.total) }}>{c.total.toFixed(0)}점</span>
+                  <span className="text-[12.5px] font-semibold tabular-nums" style={{ color: scoreInk(c.total) }}>{c.total.toFixed(0)}점</span>
                 </div>
                 <div className="mt-1 text-[12.5px] leading-snug text-muted">{c.detail}</div>
               </button>
@@ -241,8 +241,8 @@ export function PracticePoints({
   points,
   onSeek,
   big,
-  title = '이번 영상에서 연습할 3가지',
-  sub = '팀 점수가 가장 낮았던 순간이에요. 누르면 그 장면으로 가요.',
+  title = '연습할 곳',
+  sub,
   onReset,
 }: {
   model: AnalysisModel;
@@ -256,39 +256,42 @@ export function PracticePoints({
   onReset?: () => void;
 }) {
   return (
-    <section className="side-section" data-testid="practice-points">
+    <section className="px-5 pb-4 pt-5" data-testid="practice-points">
       <div className="flex items-baseline justify-between gap-3">
-        <div className={`side-title ${big ? '!text-[16px]' : ''}`}>{title}</div>
-        {onReset && (
-          <button type="button" className="shrink-0 text-[12px] font-medium text-accent hover:underline" onClick={onReset}>
-            팀 전체 보기
+        <span className={`rail-label ${big ? '!text-[14px]' : ''}`} title={sub ?? '팀 점수가 가장 낮았던 순간이에요. 타임라인의 번호와 같아요.'}>
+          {title}
+        </span>
+        {onReset ? (
+          <button type="button" className="shrink-0 text-[12px] text-muted underline-offset-4 hover:text-fg hover:underline" onClick={onReset}>
+            팀 전체로
           </button>
+        ) : (
+          <span className="text-[12px] text-faint">점수 낮은 순</span>
         )}
       </div>
-      <p className="mb-2 mt-0.5 text-[12px] text-faint">{sub}</p>
-      <div className="-mx-2.5 divide-y divide-line">
-        {points.length === 0 && <div className="py-3 text-center text-[12.5px] text-faint">판정된 구간이 없습니다</div>}
+      <ol className="-mx-2 mt-2">
+        {points.length === 0 && <li className="px-2 py-3 text-[12.5px] text-faint">판정된 구간이 없어요</li>}
         {points.map((p, i) => {
           const m = p.memberId ? model.memberById.get(p.memberId) : null;
           return (
-            <button key={p.t} type="button" onClick={() => onSeek(Math.max(0, p.t - 0.5))} className="row-btn flex !items-start gap-3 !px-2.5 !py-2.5" data-testid="practice-point">
-              <span className={`mt-px grid shrink-0 place-items-center rounded-full bg-fg font-bold text-white ${big ? 'size-6 text-[12.5px]' : 'size-5 text-[11px]'}`}>{i + 1}</span>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center justify-between gap-3">
-                  <span className={`font-medium ${big ? 'text-[16px]' : 'text-[13.5px]'}`}>{formatBarCount(p.bar, p.count)}</span>
-                  <span className="text-[12.5px] font-semibold tabular-nums" style={{ color: scoreColor(p.total) }}>{p.total.toFixed(0)}점</span>
+            <li key={p.t}>
+              <button type="button" onClick={() => onSeek(Math.max(0, p.t - 0.5))} className="grid w-full grid-cols-[20px_minmax(0,1fr)_auto] gap-x-2 rounded-md px-2 py-2.5 text-left transition-colors duration-100 hover:bg-subtle" data-testid="practice-point">
+                <span className={`tabular-nums text-faint ${big ? 'text-[15px]' : 'text-[12.5px]'} leading-[1.45]`}>{i + 1}</span>
+                <span className={`font-[550] text-fg ${big ? 'text-[16px]' : 'text-[13.5px]'}`}>{formatBarCount(p.bar, p.count)}</span>
+                <span className={`tabular-nums ${big ? 'text-[15px]' : 'text-[12.5px]'}`} style={{ color: scoreInk(p.total) }}>
+                  {p.total.toFixed(0)}
                 </span>
                 {(m || p.detail) && (
-                  <span className={`mt-1 flex items-center gap-1.5 leading-snug text-muted ${big ? 'text-[14px]' : 'text-[12.5px]'}`}>
-                    {m && <span className="size-2 shrink-0 rounded-full" style={{ background: m.color }} />}
+                  <span className={`col-start-2 col-end-4 mt-1 flex items-start gap-1.5 leading-snug text-muted ${big ? 'text-[14px]' : 'text-[12.5px]'}`}>
+                    {m && <span className="mt-[0.45em] size-1.5 shrink-0 rounded-full" style={{ background: m.color }} />}
                     <span className="line-clamp-2">{[m ? memberName(m, ids) : null, p.detail].filter(Boolean).join(' · ')}</span>
                   </span>
                 )}
-              </span>
-            </button>
+              </button>
+            </li>
           );
         })}
-      </div>
+      </ol>
     </section>
   );
 }

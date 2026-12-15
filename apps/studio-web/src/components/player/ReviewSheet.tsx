@@ -14,7 +14,7 @@ export function SideSheet({ title, sub, onClose, children, footer, testId }: { t
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <aside className="animate-slide-in fixed inset-y-3 right-3 z-50 flex w-[min(420px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-[var(--shadow-pop)]" role="dialog" aria-label={title} data-testid={testId}>
+    <aside className="animate-slide-in fixed inset-y-0 right-0 z-50 flex w-[min(420px,100vw)] flex-col overflow-hidden border-l border-line bg-surface shadow-[var(--shadow-pop)]" role="dialog" aria-label={title} data-testid={testId}>
       <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
         <div className="min-w-0">
           <div className="text-[16px] font-semibold tracking-[-0.01em]">{title}</div>
@@ -44,19 +44,19 @@ export function IdNotice({ model, ids, time, onOpen }: { model: AnalysisModel; i
   const now = activeIdSpans(rows, time).length > 0;
   const people = idSpanMembers(rows);
   return (
-    <section className="side-section !py-3">
-      <button type="button" onClick={onOpen} className="group flex w-full items-center gap-3 text-left" data-testid="id-notice">
-        <span className={`size-2 shrink-0 rounded-full ${rows.length > 0 ? 'bg-warn' : 'bg-faint'}`} />
+    <section className="px-3 py-2">
+      <button type="button" onClick={onOpen} className="group flex w-full items-center gap-3 rounded-md px-2 py-2.5 text-left transition-colors duration-100 hover:bg-subtle" data-testid="id-notice">
+        <span className={`size-1.5 shrink-0 rounded-full ${rows.length > 0 ? 'bg-warn' : 'bg-faint'}`} />
         <span className="min-w-0 flex-1">
-          <span className="block text-[13px] font-medium text-fg">
+          <span className="block text-[13px] text-fg">
             {rows.length > 0 ? `번호가 헷갈린 곳 ${rows.length}곳` : `제외한 구간 ${parked.length}곳`}
-            {now && <span className="ml-2 text-[12px] font-medium text-warn">지금 장면 포함</span>}
+            {now && <span className="ml-2 text-[12px] text-warn">지금 장면</span>}
           </span>
           <span className="block text-[12px] leading-snug text-faint">
             {rows.length > 0 ? `${people}명의 번호가 다른 사람과 바뀌었을 수 있어요` : '점수에서 빠져 있어요'}
           </span>
         </span>
-        <span className="shrink-0 text-[12.5px] font-medium text-accent group-hover:underline">확인하기</span>
+        <span className="shrink-0 text-[12.5px] text-muted group-hover:text-fg">확인 ›</span>
       </button>
     </section>
   );

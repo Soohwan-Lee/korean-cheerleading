@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 
-/* Design tokens: see DESIGN.md. Light theme only; the video stage stays dark. */
+/* Design tokens: see DESIGN.md. Light by default; .theme-dark below is the player's review room. */
 @theme {
   --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', 'Malgun Gothic', sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
@@ -231,7 +231,7 @@ body {
     border-top: 1px solid var(--color-line);
   }
   .side-section {
-    padding: 16px 18px;
+    padding: 18px 20px;
   }
   /* "needs your decision" marker on a side section */
   .side-attn {
@@ -309,6 +309,95 @@ body {
     line-height: 1;
     cursor: help;
   }
+}
+
+/*
+ * Dark "review room" (DESIGN.md, round 3): the analysis player and the nav above it. Same token names, so every
+ * component follows; grade ink switches to the lighter canvas "paint" set so data reads on dark.
+ */
+.theme-dark {
+  color-scheme: dark;
+  --color-bg: #0c0c0e;
+  --color-surface: #121215;
+  --color-raised: #18181c;
+  --color-subtle: #1a1a1e;
+  --color-hover: #222227;
+  --color-line: #222226;
+  --color-line2: #2e2e34;
+  --color-fg: #ededf0;
+  --color-muted: #a0a0aa;
+  --color-faint: #686872;
+  --color-accent: #8ea0ff;
+  --color-accent-hover: #a7b5ff;
+  --color-accent-soft: rgba(142, 160, 255, 0.12);
+  --color-accent-ink: #c3cdff;
+  --color-stage: #000000;
+  --color-warn: #e2a33f;
+  --color-warn-soft: rgba(226, 163, 63, 0.1);
+  --color-perfect: #34b38a;
+  --color-great: #b3c54a;
+  --color-good: #e7a14b;
+  --color-miss: #ec6a6a;
+  --shadow-pop: 0 18px 48px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+.theme-dark ::selection {
+  background: rgba(142, 160, 255, 0.28);
+}
+.theme-dark * {
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+/* monochrome primary on dark: white button, black text */
+.theme-dark .btn-primary {
+  background: var(--color-fg);
+  border-color: var(--color-fg);
+  color: var(--color-bg);
+}
+.theme-dark .btn-primary:hover {
+  background: #ffffff;
+}
+.theme-dark [aria-checked='true'] > .switch {
+  background: var(--color-fg);
+}
+.theme-dark [aria-checked='true'] > .switch::after {
+  background: var(--color-bg);
+}
+
+/* quiet text button for toolbars (header, transport): no border until hovered */
+.btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--color-muted);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 100ms, color 100ms;
+}
+.btn-quiet:hover,
+.btn-quiet[aria-expanded='true'] {
+  background: var(--color-subtle);
+  color: var(--color-fg);
+}
+.btn-quiet[aria-pressed='true'] {
+  color: var(--color-fg);
+  background: var(--color-hover);
+}
+.btn-quiet.icon {
+  padding: 0;
+  width: 32px;
+}
+
+/* rail section title: a small label, not a heading */
+.rail-label {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--color-muted);
+  letter-spacing: -0.005em;
 }
 
 @keyframes kc-slide {
