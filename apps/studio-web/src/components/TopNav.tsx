@@ -16,15 +16,9 @@ export function TopNav() {
       <div className="mx-auto flex h-full max-w-[1680px] items-center gap-2 px-3 sm:gap-6 sm:px-6">
         <Link href="/" className="flex shrink-0 items-center gap-2 rounded-md" aria-label="KC Studio 홈">
           <svg viewBox="0 0 64 64" aria-hidden="true" className="size-6 shrink-0">
-            <defs>
-              <linearGradient id="kc-mark-g" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stopColor="#8f95ff" />
-                <stop offset="1" stopColor="#5a60ee" />
-              </linearGradient>
-            </defs>
-            <rect width="64" height="64" rx="16" fill="url(#kc-mark-g)" />
-            <path d="M15 18 L32 44 L49 18" fill="none" stroke="#fff" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
-            <circle cx="32" cy="20" r="6" fill="#fff" />
+            <rect width="64" height="64" rx="15" fill="#3451D1" />
+            <path d="M15 16 L32 37 L49 16 M32 37 V50" fill="none" stroke="#fff" strokeWidth="5.5" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="32" cy="24.5" r="4.5" fill="#fff" />
           </svg>
           <span className="whitespace-nowrap text-[14.5px] font-bold tracking-[-0.01em]">KC Studio</span>
         </Link>
