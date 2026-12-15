@@ -165,9 +165,15 @@ def hit_offsets(speed: np.ndarray, t: np.ndarray, beats: np.ndarray, beat_s: flo
 
 # ---------------------------------------------------------------- main
 
-def main() -> None:
-    wid, model, analysis_path = sys.argv[1:4]
-    n_members = int(sys.argv[4]) if len(sys.argv) > 4 else None
+def load_audio(path: str) -> dict:
+    """The analyzer's `audio` block, from a library analysis.json or a `kc-analyze audio` output."""
+    an = json.loads(open(path, encoding="utf-8").read())
+    return an.get("audio", an)
+
+
+def load_session(wid: str, model: str, audio_path: str, n_members: int | None = None) -> dict:
+    """Members' 3D poses on the beat grid: stitched members (occluded frames NaN), body-frame segment
+    directions, wrist speeds, hit offsets and the frame where the group lands on every beat."""
     d = work_root() / wid
     z = np.load(d / f"pose_{model}.npz")
     tr = json.loads((d / "tracks.json").read_text())
@@ -202,9 +208,9 @@ def main() -> None:
                     break
     k3[occluded] = np.nan
 
-    an = json.loads(open(analysis_path, encoding="utf-8").read())
-    beats = np.array(an["audio"]["beats"], float)
-    counts = an["audio"]["counts"]
+    audio = load_audio(audio_path)
+    beats = np.array(audio["beats"], float)
+    counts = audio["counts"]
     beat_s = float(np.median(np.diff(beats)))
     beats_in = (beats >= t[0] + beat_s) & (beats <= t[-1] - beat_s)
 
@@ -236,6 +242,20 @@ def main() -> None:
     gspeed = np.nanmedian(np.stack(speeds, axis=1), axis=1)
     hold_thr = float(np.nanpercentile(gspeed, 40))
     is_hold = gspeed[beat_idx] <= hold_thr
+    return {"d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols, "tids": tids, "boxes": boxes,
+            "occluded": occluded, "audio": audio, "beats": beats, "counts": counts, "beat_s": beat_s,
+            "beats_in": beats_in, "dirs": dirs, "mdirs": mdirs, "speeds": speeds, "noise": noise,
+            "offsets": offsets, "group_off": group_off, "beat_idx": beat_idx, "is_hold": is_hold}
+
+
+def main() -> None:
+    wid, model, analysis_path = sys.argv[1:4]
+    n_members = int(sys.argv[4]) if len(sys.argv) > 4 else None
+    S = load_session(wid, model, analysis_path, n_members)
+    d, t, fps, M, member_cols, occluded = S["d"], S["t"], S["fps"], S["M"], S["member_cols"], S["occluded"]
+    beats, counts, beat_s, beats_in = S["beats"], S["counts"], S["beat_s"], S["beats_in"]
+    dirs, mdirs, noise = S["dirs"], S["mdirs"], S["noise"]
+    offsets, group_off, beat_idx, is_hold = S["offsets"], S["group_off"], S["beat_idx"], S["is_hold"]
     bars: dict[int, list[int]] = {}
     for i, c in enumerate(counts):
         if beats_in[i]:
