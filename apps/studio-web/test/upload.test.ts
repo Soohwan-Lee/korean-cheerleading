@@ -9,8 +9,8 @@ import { clipIdFromFileName, saveStream, UploadError, uniqueId } from '../src/li
 test('clipIdFromFileName: always yields a valid id', () => {
   const stamp = () => '261213120000';
   const cases: [string, string][] = [
-    ['UJlXXOm4xeg.mp4', 'UJlXXOm4xeg'],
-    ['-a1BDL2Jjsw.mp4', 'a1BDL2Jjsw'],
+    ['Ab3dEf9GhKq.mp4', 'Ab3dEf9GhKq'],
+    ['-x1YZq2Wkpt.mp4', 'x1YZq2Wkpt'],
     ['My Rehearsal (v2).MOV', 'My-Rehearsal-v2'],
     ['연습영상.mp4', 'clip-261213120000'],
     ['..mp4', 'clip-261213120000'],
