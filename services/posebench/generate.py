@@ -284,7 +284,7 @@ class MeshSource:
             sl = slice(c["fa"], c["fb"] + 1)
             v, kp = self.body.posed(g[sl], b[sl], self.shape, self.scale)
             v = to_front(v, kp, self.up[c["wid"]])
-            self.cache[key] = mirror_verts(v) if c["mirrored"] else v
+            self.cache[key] = mirror_verts(v, self.body.mirror_perm) if c["mirrored"] else v
         return self.cache[key]
 
 

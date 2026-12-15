@@ -15,14 +15,14 @@ MHR_L_SHO, MHR_R_SHO, MHR_L_HIP, MHR_R_HIP = 5, 6, 9, 10  # MHR70 keypoint order
 
 
 def smooth_params(x: np.ndarray, valid: np.ndarray) -> np.ndarray:
-    """(F, D) per-frame Euler parameters of one member: unwrap angles, fill short gaps, Savitzky-Golay."""
+    """(F, D) per-frame Euler parameters of one member: unwrap angles, fill short gaps, light Savitzky-Golay."""
     y = x.copy()
     idx = np.arange(len(y))
     if valid.sum() < 7:
         return y
     for d in range(y.shape[1]):
         v = np.interp(idx, idx[valid], np.unwrap(y[valid, d]))
-        y[:, d] = savgol_filter(v, 7, 2)
+        y[:, d] = savgol_filter(v, 5, 2)  # short window: cheer moves snap, a long one blurs the hits
     return y
 
 
@@ -41,6 +41,19 @@ class MHRBody:
         f = self.head.faces.cpu().numpy().astype(np.int32)
         self.faces = f
         self.faces_mirrored = f[:, [0, 2, 1]].copy()
+        self._mirror_perm = None
+
+    @property
+    def mirror_perm(self) -> np.ndarray:
+        """Vertex i -> its left/right counterpart on the rest body (nearest vertex to i reflected in x)."""
+        if self._mirror_perm is None:
+            from scipy.spatial import cKDTree
+            v, _ = self.posed(np.zeros((1, 3)), np.zeros((1, 133)))
+            rest = v[0]
+            ref = rest * np.array([-1.0, 1.0, 1.0])
+            _, idx = cKDTree(rest).query(ref)
+            self._mirror_perm = idx.astype(np.int64)
+        return self._mirror_perm
 
     @torch.inference_mode()
     def posed(self, global_rot: np.ndarray, body_pose: np.ndarray, shape=None, scale=None, batch: int = 128):
@@ -75,8 +88,12 @@ def to_front(verts: np.ndarray, kp: np.ndarray, up: np.ndarray) -> np.ndarray:
     return out
 
 
-def mirror_verts(v: np.ndarray) -> np.ndarray:
-    m = v.copy()
+def mirror_verts(v: np.ndarray, perm: np.ndarray | None = None) -> np.ndarray:
+    """The same move done on the other side. With `perm` (MHRBody.mirror_perm) every vertex keeps its body
+    part: the left hand vertex takes the reflected position of the right hand. Without it the vertex
+    labels stay put and blending a mirrored pose with a plain one sweeps every vertex through the middle
+    of the body (the figure flattens to a sliver for a few frames)."""
+    m = (v[..., perm, :] if perm is not None else v).copy()
     m[..., 0] *= -1
     return m
 
