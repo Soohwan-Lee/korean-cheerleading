@@ -89,7 +89,7 @@ export function MemberPracticeClient({ clipId, memberId }: { clipId: string; mem
   if (error) {
     return (
       <div className="mx-auto grid max-w-md place-items-center gap-4 px-6 py-32 text-center">
-        <div className="text-[18px] font-bold">연습 카드를 열 수 없습니다</div>
+        <div className="text-[18px] font-semibold">연습 카드를 열 수 없습니다</div>
         <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-muted">{error}</p>
         <Link href={`/analyze/${encodeURIComponent(clipId)}`} className="btn">분석 화면으로 돌아가기</Link>
       </div>
@@ -108,7 +108,7 @@ export function MemberPracticeClient({ clipId, memberId }: { clipId: string; mem
   if (!baseModel.memberById.has(memberId)) {
     return (
       <div className="mx-auto grid max-w-md place-items-center gap-4 px-6 py-32 text-center">
-        <div className="text-[18px] font-bold">이 영상에서 그 멤버를 찾을 수 없어요</div>
+        <div className="text-[18px] font-semibold">이 영상에서 그 멤버를 찾을 수 없어요</div>
         <Link href={`/analyze/${encodeURIComponent(clipId)}`} className="btn">분석 화면으로 돌아가기</Link>
       </div>
     );
@@ -194,43 +194,49 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
   };
   const total = card.scores.total;
   return (
-    <div className="mx-auto max-w-[1120px] px-3 py-4 sm:px-5 sm:py-6 print:max-w-none print:px-0 print:py-0" data-testid="practice-card" data-member={memberId} data-basis={basis}>
-      <div className="mb-4 flex flex-wrap items-center gap-2 print:hidden">
-        <Link href={backHref} className="btn !h-11 !px-3 !text-[13px] sm:!h-8 sm:!text-[12.5px]">← 분석 화면</Link>
+    <div className="mx-auto max-w-[1080px] px-4 py-5 sm:px-6 sm:py-8 print:max-w-none print:px-0 print:py-0" data-testid="practice-card" data-member={memberId} data-basis={basis}>
+      <div className="mb-5 flex flex-wrap items-center gap-2 print:hidden">
+        <Link href={backHref} className="btn btn-ghost !h-11 !px-2.5 sm:!h-9">
+          <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M10 3.5 5.5 8l4.5 4.5" />
+          </svg>
+          분석 화면
+        </Link>
         {ref_ && (
-          <div className="flex items-center gap-1.5" role="group" aria-label="비교 기준">
-            <button type="button" className="chip" data-on={basis === 'group'} onClick={() => onBasis('group')}>다른 멤버들과 비교</button>
-            <button type="button" className="chip" data-on={basis === 'reference'} onClick={() => onBasis('reference')} disabled={!comparison}>기준 안무와 비교</button>
+          <div className="seg" role="group" aria-label="비교 기준">
+            <button type="button" aria-pressed={basis === 'group'} onClick={() => onBasis('group')}>다른 멤버들과 비교</button>
+            <button type="button" aria-pressed={basis === 'reference'} onClick={() => onBasis('reference')} disabled={!comparison}>기준 안무와 비교</button>
           </div>
         )}
         <div className="ml-auto flex items-center gap-2">
-          <button type="button" className="btn !h-11 !px-3 !text-[13px] sm:!h-8 sm:!text-[12.5px]" onClick={copy} data-testid="copy-text">{copied ? '복사했어요' : '카톡용 글 복사'}</button>
-          <button type="button" className="btn btn-primary !h-11 !px-3 !text-[13px] sm:!h-8 sm:!text-[12.5px]" onClick={() => window.print()} data-testid="print">인쇄 / PDF로 저장</button>
+          <button type="button" className="btn !h-11 sm:!h-9" onClick={copy} data-testid="copy-text">{copied ? '복사했어요' : '카톡용 글 복사'}</button>
+          <button type="button" className="btn btn-primary !h-11 sm:!h-9" onClick={() => window.print()} data-testid="print">인쇄 / PDF로 저장</button>
         </div>
       </div>
       {refPending && <div className="mb-3 text-[12.5px] text-muted print:hidden">기준 안무와 비교하는 중이에요…</div>}
-      {refError && <div className="mb-3 rounded-lg border border-miss/40 bg-miss/10 px-3 py-2 text-[12.5px] text-miss print:hidden">{refError}</div>}
+      {refError && <div className="mb-3 rounded-lg border border-miss/30 bg-miss/5 px-3 py-2 text-[12.5px] text-miss print:hidden">{refError}</div>}
 
-      <header className="panel mb-4 p-4 sm:p-5 print:border-0 print:p-0">
+      <header className="mb-6 border-b border-line pb-6 print:mb-4 print:pb-4">
         <div className="flex flex-wrap items-center gap-4">
-          <span className="grid size-12 place-items-center rounded-2xl text-[18px] font-black text-white" style={{ background: member.color }}>{member.label}</span>
+          <span className="grid size-12 place-items-center rounded-full text-[17px] font-semibold text-white" style={{ background: member.color }}>{member.label}</span>
           <div className="min-w-[8.5rem] flex-1">
-            <div className="eyebrow">연습 카드</div>
-            <h1 className="truncate text-[24px] font-extrabold tracking-tight">{name}</h1>
-            <div className="line-clamp-2 text-[12.5px] text-muted sm:truncate">
+            <div className="label">연습 카드</div>
+            <h1 className="truncate text-[26px] font-bold tracking-[-0.02em]">{name}</h1>
+            <div className="line-clamp-2 text-[13px] text-muted sm:truncate">
               {analysis.source.title ?? clipId} · 비교 기준: {basis === 'reference' ? `기준 안무${refTitle ? ` (${refTitle})` : ''}` : '같은 영상의 다른 멤버들'}
             </div>
           </div>
           {total !== null && (
-            <div className="flex w-full items-end justify-between gap-4 sm:w-auto sm:justify-start">
-              <div className="text-right">
-                <div className="text-[44px] font-black leading-none tracking-tighter" style={{ color: scoreColor(total) }}>{total.toFixed(0)}<span className="ml-0.5 text-[16px] opacity-60">점</span></div>
+            <div className="flex w-full items-center justify-between gap-6 sm:w-auto sm:justify-start">
+              <div>
+                <div className="text-[12px] text-faint">종합</div>
+                <div className="text-[40px] font-bold leading-none tracking-[-0.03em] tabular-nums" style={{ color: scoreColor(total) }}>{total.toFixed(0)}<span className="ml-0.5 text-[15px] font-semibold">점</span></div>
               </div>
-              <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="flex divide-x divide-line rounded-lg border border-line text-center">
                 {([['팔', card.scores.arm], ['다리', card.scores.leg], ['박자', card.scores.timing]] as const).map(([label, v]) => (
-                  <div key={label} className="rounded-lg bg-subtle px-3 py-1.5 print:bg-black/5">
-                    <div className="text-[10.5px] font-medium text-faint">{label}</div>
-                    <div className="text-[16px] font-extrabold" style={{ color: scoreColor(v) }}>{v === null ? '–' : v.toFixed(0)}</div>
+                  <div key={label} className="px-3.5 py-1.5">
+                    <div className="text-[11.5px] text-faint">{label}</div>
+                    <div className="text-[17px] font-semibold tabular-nums" style={{ color: v === null ? undefined : scoreColor(v) }}>{v === null ? '–' : v.toFixed(0)}</div>
                   </div>
                 ))}
               </div>
@@ -238,16 +244,16 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
           )}
         </div>
         {card.strength && (
-          <p className="mt-4 rounded-lg bg-perfect/10 px-3.5 py-2.5 text-[13.5px] leading-relaxed" data-testid="strength">
-            <span className="mr-2 font-bold text-perfect">잘한 점</span>
+          <p className="mt-5 rounded-lg bg-perfect/[0.07] px-3.5 py-2.5 text-[13.5px] leading-relaxed" data-testid="strength">
+            <span className="mr-2 font-semibold text-perfect">잘한 점</span>
             {card.strength}
           </p>
         )}
         {card.trends.length > 0 && (
-          <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[12.5px] text-muted" data-testid="trends">
+          <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-[13px] text-muted" data-testid="trends">
             {card.trends.map((t) => (
               <li key={t.part} className="flex items-center gap-1.5">
-                <span aria-hidden>{t.trend === 'up' ? '↗' : t.trend === 'down' ? '↘' : '→'}</span>
+                <span aria-hidden className={t.trend === 'up' ? 'text-perfect' : t.trend === 'down' ? 'text-miss' : 'text-faint'}>{t.trend === 'up' ? '↗' : t.trend === 'down' ? '↘' : '→'}</span>
                 {t.text}
               </li>
             ))}
@@ -263,20 +269,24 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
         ))}
       </div>
 
-      <ul className="mt-5 space-y-1 text-[12px] leading-relaxed text-faint">
+      <ul className="mt-6 space-y-1 text-[12.5px] leading-relaxed text-faint">
         {card.notes.map((n) => (
           <li key={n}>· {n}</li>
         ))}
         <li>· 이 카드의 실루엣은 분석된 관절 위치로 그린 그림이에요. 영상 화면은 인쇄·내보내기에 들어가지 않아요.</li>
       </ul>
 
-      <details className="panel mt-5 p-4 print:hidden">
-        <summary className="cursor-pointer text-[13px] font-bold">카톡에 붙여넣을 글 미리보기</summary>
-        <pre className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-subtle p-3 text-[12.5px] leading-relaxed text-muted" data-testid="chat-text">{text}</pre>
+      <details className="panel mt-6 px-4 py-3 print:hidden">
+        <summary className="cursor-pointer text-[13.5px] font-medium">카톡에 붙여넣을 글 미리보기</summary>
+        <pre className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-subtle p-3 font-sans text-[13px] leading-relaxed text-muted" data-testid="chat-text">{text}</pre>
       </details>
     </div>
   );
 }
+
+// limb marks on the light figure panel: problem = MISS paint, target = PERFECT paint
+const MARK_OWN = '#E04F4F';
+const MARK_TARGET = '#2E9E78';
 
 interface Step {
   dt: number;
@@ -339,29 +349,28 @@ function IssueBlock({
   }, [issue, baseModel, analysis, ids, memberId, comparison, ref_, refTimes]);
   const name = card.name;
   const targetLabel = card.basis === 'reference' ? '기준 안무' : '다른 멤버들의 대표 동작';
-  const tone = issue.kind === 'arm' ? 'text-accent' : issue.kind === 'leg' ? 'text-good' : 'text-great';
   const kindLabel = issue.kind === 'arm' ? '팔' : issue.kind === 'leg' ? '다리' : '박자';
   return (
-    <section className="panel overflow-hidden p-4 sm:p-5 print:break-inside-avoid print:border-line2" data-testid="issue" data-rank={issue.rank} data-kind={issue.kind} data-where={issue.where}>
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+    <section className="panel overflow-hidden p-4 sm:p-6 print:break-inside-avoid print:border-line2" data-testid="issue" data-rank={issue.rank} data-kind={issue.kind} data-where={issue.where}>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <div>
           <div className="flex items-center gap-2">
-            <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-[14px] font-black text-accent-ink print:bg-black/10 print:text-black">{issue.rank}</span>
-            <span className={`text-[12px] font-bold ${tone}`}>{kindLabel}</span>
-            <span className="text-[12px] font-semibold text-muted">{issue.where}</span>
+            <span className="grid size-6 place-items-center rounded-full bg-fg text-[12px] font-semibold text-white print:bg-black">{issue.rank}</span>
+            <span className="rounded bg-subtle px-1.5 py-0.5 text-[12px] font-medium text-muted">{kindLabel}</span>
+            <span className="text-[12.5px] text-muted">{issue.where}</span>
           </div>
-          <h2 className="mt-2 text-[19px] font-extrabold leading-snug tracking-tight">{issue.title}</h2>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-muted">{issue.detail}</p>
-          <p className="mt-3 rounded-lg bg-accent-soft/60 px-3 py-2 text-[13px] leading-relaxed print:bg-black/5">
-            <span className="mr-1.5 font-bold">연습 팁</span>
+          <h2 className="mt-3 text-[19px] font-semibold leading-snug tracking-[-0.015em]">{issue.title}</h2>
+          <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted">{issue.detail}</p>
+          <p className="mt-4 rounded-lg bg-accent-soft px-3.5 py-2.5 text-[13.5px] leading-relaxed print:bg-black/5">
+            <span className="mr-1.5 font-semibold text-accent-ink">연습 팁</span>
             {issue.tip}
           </p>
-          {issue.note && <p className="mt-2 text-[12px] leading-relaxed text-faint">※ {issue.note}</p>}
+          {issue.note && <p className="mt-2.5 text-[12.5px] leading-relaxed text-faint">※ {issue.note}</p>}
         </div>
         <div className="min-w-0 space-y-3">
           {hasVideo && <SegmentLoop src={`/api/library/${encodeURIComponent(clipId)}/video`} analysis={analysis} frameTimes={baseModel.frameTimes} ids={ids} memberId={memberId} name={name} color={color} t0={Math.max(0, issue.loop.t0 - 0.15)} t1={issue.loop.t1} />}
-          <div className="rounded-xl bg-[#10121a] p-2 sm:p-3 print:bg-[#e9ebf2]" data-testid="figures">
-            <div className="mb-1 flex items-center justify-between text-[11.5px] font-semibold text-muted">
+          <div className="rounded-xl border border-line bg-bg p-3 sm:p-4 print:bg-white" data-testid="figures">
+            <div className="mb-1 flex items-center justify-between text-[12px] font-medium text-muted">
               <span>{isTiming ? '멈추는 순간 앞뒤로 보기' : '문제가 가장 컸던 순간'}</span>
               <span className="font-normal text-faint">{issue.figure.t.toFixed(1)}초 근처</span>
             </div>
@@ -370,17 +379,17 @@ function IssueBlock({
                 <div key={s.dt} className="space-y-1">
                   {steps.length > 1 && <div className="text-center text-[11px] text-faint">{s.dt === 0 ? '이 순간' : `${s.dt > 0 ? '+' : ''}${s.dt.toFixed(2)}초`}</div>}
                   <div className={`grid ${steps.length > 1 ? 'grid-cols-1' : 'grid-cols-2'} justify-items-center gap-1`}>
-                    <Fig source={s.own} color={color} highlight={highlight} mark="#ff5a5f" caption={name} size={steps.length > 1 ? 150 : 200} />
-                    <Fig source={s.target} color="#8a93a8" highlight={highlight} mark="#3ccb7f" caption={steps.length > 1 ? (card.basis === 'reference' ? '기준 안무' : '다른 멤버') : targetLabel} size={steps.length > 1 ? 150 : 200} />
+                    <Fig source={s.own} color={color} highlight={highlight} mark={MARK_OWN} caption={name} size={steps.length > 1 ? 150 : 200} />
+                    <Fig source={s.target} color="#9a9aa6" highlight={highlight} mark={MARK_TARGET} caption={steps.length > 1 ? (card.basis === 'reference' ? '기준 안무' : '다른 멤버') : targetLabel} size={steps.length > 1 ? 150 : 200} />
                   </div>
                 </div>
               ))}
             </div>
-            <div className="mt-1 flex justify-center gap-4 text-[11px] text-faint">
+            <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1 text-[12px] text-muted">
               {highlight.length > 0 && (
                 <>
-                  <span><span className="mr-1 inline-block h-[3px] w-4 rounded align-middle" style={{ background: '#ff5a5f' }} />{name}의 {issue.limbs.length === 2 ? '문제 부위' : '문제 부위'}</span>
-                  <span><span className="mr-1 inline-block h-[3px] w-4 rounded align-middle" style={{ background: '#3ccb7f' }} />같은 부위의 {targetLabel}</span>
+                  <span><span className="mr-1.5 inline-block h-[3px] w-4 rounded align-middle" style={{ background: MARK_OWN }} />{name}의 {issue.limbs.length === 2 ? '문제 부위' : '문제 부위'}</span>
+                  <span><span className="mr-1.5 inline-block h-[3px] w-4 rounded align-middle" style={{ background: MARK_TARGET }} />같은 부위의 {targetLabel}</span>
                 </>
               )}
             </div>
@@ -397,11 +406,11 @@ function Fig({ source, color, highlight, mark, caption, size }: { source: Figure
       {source ? (
         <PracticeFigure frame={source.frame} color={color} highlight={highlight} mark={mark} size={size} label={caption} />
       ) : (
-        <div className="grid place-items-center rounded-lg border border-dashed border-line2 px-2 text-center text-[11.5px] leading-snug text-faint" style={{ width: '100%', maxWidth: size * FIGURE_ASPECT, aspectRatio: `${FIGURE_ASPECT}` }}>
+        <div className="grid place-items-center rounded-lg border border-dashed border-line2 px-2 text-center text-[12px] leading-snug text-faint" style={{ width: '100%', maxWidth: size * FIGURE_ASPECT, aspectRatio: `${FIGURE_ASPECT}` }}>
           이 순간은 몸이 가려져서<br />그릴 수 없어요
         </div>
       )}
-      <figcaption className="mt-1 text-[11.5px] font-semibold text-muted">{caption}</figcaption>
+      <figcaption className="mt-1 text-[12px] font-medium text-muted">{caption}</figcaption>
     </figure>
   );
 }

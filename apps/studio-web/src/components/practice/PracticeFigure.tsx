@@ -17,7 +17,7 @@ export const PracticeFigure = memo(function PracticeFigure({
   frame,
   color,
   highlight = [],
-  mark = '#ff5a5f',
+  mark = '#E04F4F',
   size = 200,
   label,
 }: {
@@ -67,7 +67,7 @@ export const PracticeFigure = memo(function PracticeFigure({
     ctx.lineJoin = 'round';
     for (const limb of highlight) {
       const [a, b, c] = LIMB_JOINTS[limb];
-      for (const [w, col] of [[px * 0.2, 'rgba(0,0,0,0.55)'], [px * 0.1, mark]] as const) {
+      for (const [w, col] of [[px * 0.2, 'rgba(255,255,255,0.9)'], [px * 0.1, mark]] as const) {
         ctx.strokeStyle = col;
         ctx.lineWidth = w;
         ctx.beginPath();
