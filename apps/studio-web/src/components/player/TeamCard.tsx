@@ -2,7 +2,7 @@
 
 import type { AnalysisSummary } from '@kc/shared-domain';
 import type { Hud } from '@/lib/analysis/hud';
-import { formatBarCount } from '@/lib/analysis/format';
+import { TEAM_SYNC_HELP, formatBarCount } from '@/lib/analysis/format';
 import { GRADE_COLORS, GRADE_LABELS_KO, scoreColor } from '@/lib/overlay/grades';
 import { useAnimatedNumber } from './useAnimatedNumber';
 
@@ -26,7 +26,6 @@ export function ComparePill({ hud }: { hud: Hud }) {
   );
 }
 
-export const TEAM_SYNC_HELP = '팀 싱크는 같은 박자에 멤버들의 팔·다리 각도와 타이밍이 서로 얼마나 같은지를 반박자마다 0~100으로 매긴 점수예요. 높을수록 칼군무에 가까워요.';
 
 /**
  * The one number a first-time viewer needs: the whole-video team sync, with what it means in one line.

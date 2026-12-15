@@ -26,3 +26,6 @@ export const PATTERN_LABELS_KO: Record<string, string> = {
 };
 
 export const LIMB_LABELS_KO = { lArm: '왼팔', rArm: '오른팔', lLeg: '왼다리', rLeg: '오른다리' } as const;
+
+/** One-line meaning of "팀 싱크", shared by the player and the library cards. */
+export const TEAM_SYNC_HELP = '팀 싱크는 같은 박자에 멤버들의 팔·다리 각도와 타이밍이 서로 얼마나 같은지를 반박자마다 0~100으로 매긴 점수예요. 높을수록 칼군무에 가까워요.';

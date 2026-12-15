@@ -9,14 +9,14 @@ export const dynamic = 'force-dynamic';
 
 const DOCS = 'https://github.com/Soohwan-Lee/korean-cheerleading/blob/main/docs/rebuild/PLAN.md';
 
-export default async function LibraryPage() {
-  const entries = await readLibrary();
+export default async function LibraryPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const [entries, query] = await Promise.all([readLibrary(), searchParams]);
   const onlyDemo = entries.length === 1 && entries[0].demo;
   return (
     <div className="mx-auto max-w-[1440px] px-4 pb-20 pt-8 sm:px-8 sm:pt-12">
-      <PageHeader title="라이브러리" description="분석이 끝난 영상을 열면 실제 영상 위에 관절 선, 판정, 박자 그리드가 겹쳐 보여요." />
+      <PageHeader title="라이브러리" description="분석한 응원 영상이에요. 하나를 열면 팀이 얼마나 맞았는지(팀 싱크)와 연습할 곳을 보여줘요." />
 
-      <AnalyzeLauncher />
+      <AnalyzeLauncher initialOpen={query.analyze === '1'} />
       <FirstRunGuide />
 
       <LibraryGrid
