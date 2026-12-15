@@ -45,8 +45,8 @@ const arrivalTime = (s: MotionSnippet) => s.t0 + viewFraction(s) * (s.t1 - s.t0)
 const stillUrl = (s: MotionSnippet) => `/api/motion-library/frame?clip=${encodeURIComponent(s.clipId)}&member=${encodeURIComponent(s.member)}&t=${arrivalTime(s).toFixed(3)}`;
 
 const VERDICT_STYLE: Record<SnippetVerdict, string> = {
-  approved: 'border-perfect/70 bg-perfect/[0.06]',
-  rejected: 'border-miss/45 bg-miss/[0.05] opacity-55',
+  approved: 'border-perfect/50 bg-perfect/[0.04]',
+  rejected: 'border-line bg-surface opacity-50',
   pending: 'border-line bg-surface',
 };
 
@@ -68,9 +68,9 @@ function nextDigit(buffer: string, digit: string): { buffer: string; commit: num
 function StillImage({ snippet }: { snippet: MotionSnippet }) {
   const [failed, setFailed] = useState(false);
   return (
-    <div className="grid size-[176px] shrink-0 place-items-center overflow-hidden rounded-lg bg-black/60">
+    <div className="grid aspect-square min-w-0 max-w-[176px] flex-1 place-items-center overflow-hidden rounded-lg bg-stage">
       {failed ? (
-        <span className="px-3 text-center text-[11.5px] leading-snug text-faint">원본 영상 프레임을 만들지 못했어요</span>
+        <span className="px-4 text-center text-[12px] leading-snug text-white/45">원본 영상 프레임을 만들지 못했어요</span>
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={stillUrl(snippet)} alt="" width={176} height={176} loading="lazy" decoding="async" className="size-full object-cover" onError={() => setFailed(true)} />
@@ -103,18 +103,18 @@ function Card({ snippet, move, curation, focused, onFocus, onApprove, onReject, 
       data-sid={snippet.id}
       data-focus={focused}
       onClick={() => onFocus(snippet.id)}
-      className={`rounded-xl border p-2.5 transition-colors ${VERDICT_STYLE[verdict]} ${focused ? 'outline-2 outline-offset-2 outline-accent' : ''}`}
+      className={`rounded-xl border p-3 transition-colors ${VERDICT_STYLE[verdict]} ${focused ? 'outline-2 outline-offset-2 outline-accent' : ''}`}
     >
       <div className="flex gap-2">
         <StillImage snippet={snippet} />
-        <div className="grid size-[176px] shrink-0 place-items-center overflow-hidden rounded-lg bg-subtle">
+        <div className="grid aspect-square min-w-0 max-w-[176px] flex-1 place-items-center overflow-hidden rounded-lg bg-bg">
           <SnippetFigure snippet={snippet} frame={viewFraction(snippet) * (snippet.kp.length - 1)} />
         </div>
       </div>
-      <div className="mt-2 flex items-center gap-1.5 text-[11.5px]">
+      <div className="mt-2.5 flex items-center gap-1.5 text-[12px]">
         <span className="font-mono text-muted">{snippet.clipId.slice(0, 11)}</span>
-        <span className="font-semibold text-fg">{snippet.member}</span>
-        <span className="font-mono text-muted">{clock(arrivalTime(snippet))}</span>
+        <span className="font-medium text-fg">{snippet.member}</span>
+        <span className="tabular-nums text-muted">{clock(arrivalTime(snippet))}</span>
         <span className="ml-auto text-faint" title="라이브러리를 만들 때 계산한 품질(0~100)이에요.">품질 {Math.round(snippet.quality * 100)}</span>
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
@@ -123,7 +123,7 @@ function Card({ snippet, move, curation, focused, onFocus, onApprove, onReject, 
           onChange={(e) => onRelabel(snippet.id, e.target.value as RoutinePose)}
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => e.stopPropagation()}
-          className="h-7 min-w-0 flex-1 rounded-md border border-line2 bg-raised px-1.5 text-[12px] font-semibold text-fg"
+          className="field !h-8 min-w-0 flex-1 !px-2 !text-[12.5px]"
           title="이 조각이 실제로 보여주는 동작으로 바꿔요"
         >
           {ROUTINE_POSES.map((p, i) => (
@@ -133,17 +133,17 @@ function Card({ snippet, move, curation, focused, onFocus, onApprove, onReject, 
             </option>
           ))}
         </select>
-        <button type="button" className="h-7 rounded-md bg-perfect/15 px-2 text-[12px] font-bold text-perfect hover:bg-perfect/25" onClick={(e) => (e.stopPropagation(), onApprove(snippet.id))} title="승인 (A)">
+        <button type="button" className="btn !h-8 !px-2.5 !text-[12.5px] !text-perfect hover:!bg-perfect/10" onClick={(e) => (e.stopPropagation(), onApprove(snippet.id))} title="승인 (A)">
           승인
         </button>
-        <button type="button" className="h-7 rounded-md bg-miss/15 px-2 text-[12px] font-bold text-miss hover:bg-miss/25" onClick={(e) => (e.stopPropagation(), onReject(snippet.id))} title="제외 (X)">
+        <button type="button" className="btn !h-8 !px-2.5 !text-[12.5px] !text-miss hover:!bg-miss/10" onClick={(e) => (e.stopPropagation(), onReject(snippet.id))} title="제외 (X)">
           제외
         </button>
       </div>
-      <div className="mt-1.5 flex min-h-5 items-center gap-1.5 text-[11.5px]">
-        {verdict === 'approved' && !relabelled && <span className="font-bold text-perfect">승인됨</span>}
-        {verdict === 'approved' && relabelled && <span className="font-bold text-good">→ {ROUTINE_POSE_LABELS[relabelled]}로 바꿈</span>}
-        {verdict === 'rejected' && <span className="font-bold text-miss">{byRule ? '규칙으로 제외됨' : '제외됨'}</span>}
+      <div className="mt-2 flex min-h-5 items-center gap-2 text-[12px]">
+        {verdict === 'approved' && !relabelled && <span className="font-medium text-perfect">✓ 승인됨</span>}
+        {verdict === 'approved' && relabelled && <span className="font-medium text-perfect">→ {ROUTINE_POSE_LABELS[relabelled]}로 바꿈</span>}
+        {verdict === 'rejected' && <span className="font-medium text-miss">{byRule ? '규칙으로 제외됨' : '제외됨'}</span>}
         {verdict === 'pending' && <span className="text-faint">검수 전</span>}
         <button type="button" className="ml-auto text-faint underline-offset-2 hover:text-fg hover:underline" onClick={(e) => (e.stopPropagation(), onBulk(snippet))} title="이 클립의 이 멤버 조각을 모든 동작에서 제외 (B)">
           이 멤버 전부 제외
@@ -441,7 +441,7 @@ export function LibraryReview() {
   if (load.status === 'missing') {
     return (
       <div className="mx-auto max-w-[760px] px-5 py-16">
-        <h1 className="text-[20px] font-bold">동작 조각 검수</h1>
+        <h1 className="text-[22px] font-bold tracking-[-0.02em]">동작 조각 검수</h1>
         <p className="mt-3 text-muted">{load.message}</p>
         <div className="mt-4">
           <BuildMotionLibrary command={load.command} onDone={() => window.location.reload()} />
@@ -453,7 +453,7 @@ export function LibraryReview() {
   if (load.status === 'error') {
     return (
       <div className="mx-auto max-w-[760px] px-5 py-16">
-        <h1 className="text-[20px] font-bold">동작 조각 검수</h1>
+        <h1 className="text-[22px] font-bold tracking-[-0.02em]">동작 조각 검수</h1>
         <p className="mt-3 text-miss">{load.message}</p>
         <Link href="/create" className="mt-4 inline-block text-accent underline">안무 만들기로 돌아가기</Link>
       </div>
@@ -464,30 +464,30 @@ export function LibraryReview() {
   const mp = move ? progress.get(move.id) : undefined;
   const reviewedPct = overall.total ? Math.round(((overall.approved + overall.rejected) / overall.total) * 100) : 0;
   return (
-    <div className="mx-auto max-w-[1680px] px-5 pb-24 pt-4">
-      <div className="mb-3 flex flex-wrap items-center gap-3">
-        <h1 className="text-[18px] font-bold tracking-tight">동작 조각 검수</h1>
-        <span className="text-[12.5px] text-muted">
+    <div className="mx-auto max-w-[1680px] px-4 pb-10 pt-6 sm:px-5 lg:pb-24">
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h1 className="text-[22px] font-bold tracking-[-0.02em]">동작 조각 검수</h1>
+        <span className="text-[13px] tabular-nums text-muted">
           영상 속 실제 동작 {overall.total}개 중 승인 {overall.approved} · 제외 {overall.rejected} · 검수율 {reviewedPct}%
         </span>
-        <div className="h-1.5 w-40 overflow-hidden rounded-full bg-hover" aria-hidden>
+        <div className="h-1 w-40 overflow-hidden rounded-full bg-hover" aria-hidden>
           <div className="h-full bg-perfect" style={{ width: `${overall.total ? (overall.approved / overall.total) * 100 : 0}%` }} />
         </div>
-        <span className={`ml-auto text-[12px] font-semibold ${save === 'error' ? 'text-miss' : 'text-faint'}`} role="status">
+        <span className={`ml-auto text-[12.5px] ${save === 'error' ? 'text-miss' : 'text-faint'}`} role="status">
           {save === 'saving' && '저장 중…'}
           {save === 'saved' && '저장됨'}
           {save === 'error' && `저장 실패: ${saveError}`}
           {save === 'idle' && '변경하면 자동으로 저장돼요'}
         </span>
-        <Link href="/create" className="chip">안무 만들기로</Link>
+        <Link href="/create" className="btn !h-9">안무 만들기로</Link>
       </div>
-      <p className="mb-3 max-w-[900px] text-[12.5px] leading-relaxed text-muted">
+      <p className="mb-6 max-w-[860px] text-[13.5px] leading-relaxed text-muted">
         왼쪽은 원본 영상, 오른쪽은 같은 순간의 실루엣이에요. 영상 속 자세와 위의 동작 이름이 다르면 제외하거나 올바른 동작으로 바꿔 주세요. 검수 결과는 이 컴퓨터의 <code className="font-mono">motion-curation.json</code>에만 저장되고, 라이브러리를 다시 만들 때 반영돼요.
       </p>
 
-      <div className="flex items-start gap-4">
-        <aside className="sticky top-[64px] w-[230px] shrink-0 space-y-3">
-          <nav className="panel max-h-[calc(100dvh-220px)] overflow-y-auto p-1.5" aria-label="동작 목록">
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:gap-6">
+        <aside className="w-full shrink-0 space-y-3 lg:sticky lg:top-[68px] lg:w-[230px]">
+          <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:block lg:max-h-[calc(100dvh-220px)] lg:overflow-y-auto lg:px-0 lg:pb-0" aria-label="동작 목록">
             {moveList.map((m) => {
               const p = progress.get(m.id);
               const on = m.id === moveId;
@@ -498,12 +498,12 @@ export function LibraryReview() {
                   type="button"
                   data-on={on}
                   onClick={() => selectMove(m.id)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-hover data-[on=true]:bg-accent-soft"
+                  className="flex shrink-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left lg:w-full transition-colors hover:bg-subtle data-[on=true]:bg-accent-soft"
                 >
-                  {m.pose && <PoseGlyph pose={m.pose} size={28} color={on ? '#d6d9ff' : '#9aa1b2'} />}
+                  {m.pose && <PoseGlyph pose={m.pose} size={28} color={on ? '#2a40a8' : '#8b8b96'} />}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[12.5px] font-semibold text-fg">{m.pose ? ROUTINE_POSE_LABELS[m.pose] : m.label}</span>
-                    <span className="block text-[11px] text-faint">
+                    <span className={`block truncate text-[13px] font-medium ${on ? 'text-accent-ink' : 'text-fg'}`}>{m.pose ? ROUTINE_POSE_LABELS[m.pose] : m.label}</span>
+                    <span className="block text-[11.5px] tabular-nums text-faint">
                       {done}/{p?.total ?? m.snippets.length} 검수
                     </span>
                   </span>
@@ -513,8 +513,8 @@ export function LibraryReview() {
             })}
           </nav>
           {curation.rules.length > 0 && (
-            <div className="panel p-2.5">
-              <div className="eyebrow mb-1.5">제외 규칙</div>
+            <div className="border-t border-line px-2 pt-3">
+              <div className="label mb-1.5">제외 규칙</div>
               <ul className="space-y-1">
                 {curation.rules.map((r, i) => (
                   <li key={`${r.clipId}:${r.type === 'exclude-member' ? r.member : '*'}`} className="flex items-center gap-1.5 text-[11.5px] text-muted">
@@ -533,24 +533,24 @@ export function LibraryReview() {
 
         <section className="min-w-0 flex-1">
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <h2 className="text-[15px] font-bold">{pose ? ROUTINE_POSE_LABELS[pose] : move?.label}</h2>
+            <h2 className="text-[16px] font-semibold">{pose ? ROUTINE_POSE_LABELS[pose] : move?.label}</h2>
             {mp && (
               <span className="text-[12.5px] text-muted">
                 승인 {mp.approved} · 제외 {mp.rejected} · 남음 {mp.total - mp.approved - mp.rejected} / {mp.total}
               </span>
             )}
-            <div className="ml-auto flex gap-1.5" role="group" aria-label="보기">
+            <div className="seg ml-auto" role="group" aria-label="보기">
               {FILTERS.map((f) => (
-                <button key={f.id} type="button" className="chip" data-on={filter === f.id} onClick={() => setFilter(f.id)}>
+                <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
                   {f.label}
                 </button>
               ))}
             </div>
           </div>
           {visible.length === 0 ? (
-            <div className="panel p-8 text-center text-muted">{filter === 'pending' ? '이 동작은 모두 검수했어요. 다른 동작을 골라 주세요.' : '해당하는 조각이 없어요.'}</div>
+            <div className="rounded-xl border border-dashed border-line2 p-10 text-center text-muted">{filter === 'pending' ? '이 동작은 모두 검수했어요. 다른 동작을 골라 주세요.' : '해당하는 조각이 없어요.'}</div>
           ) : (
-            <div ref={gridRef} className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(400px, 1fr))' }}>
+            <div ref={gridRef} className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(400px, 100%), 1fr))' }}>
               {move &&
                 visible.map((s) => (
                   <Card
@@ -572,7 +572,7 @@ export function LibraryReview() {
         </section>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-bg/90 backdrop-blur-xl">
+      <div className="fixed inset-x-0 bottom-0 z-30 hidden border-t border-line bg-surface lg:block">
         <div className="mx-auto flex max-w-[1680px] flex-wrap items-center gap-x-5 gap-y-1 px-5 py-2.5 text-[12px] text-muted">
           <span><kbd className="kbd">←</kbd> <kbd className="kbd">→</kbd> <kbd className="kbd">↑</kbd> <kbd className="kbd">↓</kbd> 이동</span>
           <span><kbd className="kbd">A</kbd> 승인</span>
@@ -586,30 +586,30 @@ export function LibraryReview() {
       </div>
 
       {relabel && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60" onClick={() => setRelabel(null)}>
-          <div className="panel-raised w-[min(720px,92vw)] p-4 shadow-[var(--shadow-pop)]" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-2 flex items-baseline gap-2">
-              <h3 className="text-[14px] font-bold">이 조각은 어떤 동작인가요?</h3>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-stage/50" onClick={() => setRelabel(null)}>
+          <div className="panel-raised w-[min(720px,92vw)] p-5" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-3 flex items-baseline gap-2">
+              <h3 className="text-[15px] font-semibold">이 조각은 어떤 동작인가요?</h3>
               <span className="text-[12px] text-muted">번호를 누르세요 (10 이상은 두 자리, 또는 Enter) · Esc 닫기</span>
-              <span className="ml-auto font-mono text-[15px] font-bold text-accent">{relabel.buffer || '_'}</span>
+              <span className="ml-auto font-mono text-[15px] font-semibold text-accent">{relabel.buffer || '_'}</span>
             </div>
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
               {ROUTINE_POSES.map((p, i) => (
                 <button
                   key={p}
                   type="button"
-                  className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2 py-1.5 text-left hover:bg-hover"
+                  className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2 py-1.5 text-left hover:bg-subtle data-[hit=true]:bg-accent-soft"
                   data-hit={relabel.buffer !== '' && String(i + 1).startsWith(relabel.buffer)}
-                  style={relabel.buffer !== '' && String(i + 1).startsWith(relabel.buffer) ? { borderColor: '#7c83ff' } : undefined}
+                  style={relabel.buffer !== '' && String(i + 1).startsWith(relabel.buffer) ? { borderColor: '#3451d1' } : undefined}
                   onClick={() => {
                     if (focusId) relabelTo(focusId, p);
                     setRelabel(null);
                   }}
                 >
-                  <PoseGlyph pose={p} size={30} color="#c4c9d8" />
+                  <PoseGlyph pose={p} size={30} color="#6f6f7a" />
                   <span className="min-w-0">
                     <span className="block font-mono text-[11px] text-faint">{i + 1}</span>
-                    <span className="block truncate text-[12px] font-semibold">{ROUTINE_POSE_LABELS[p]}</span>
+                    <span className="block truncate text-[12.5px] font-medium">{ROUTINE_POSE_LABELS[p]}</span>
                   </span>
                 </button>
               ))}
