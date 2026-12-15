@@ -100,7 +100,7 @@ export function BeatsJob({ songId, title, onReady, canEstimate, onEstimate, flas
 
       {running && (
         <div className="flex flex-col gap-2.5">
-          <div className="relative h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-label="박자 분석 중">
+          <div className="relative h-1.5 overflow-hidden rounded-full bg-hover" role="progressbar" aria-label="박자 분석 중">
             <div className="absolute inset-y-0 w-1/3 animate-[kc-slide_1.3s_ease-in-out_infinite] rounded-full bg-accent" />
           </div>
           <div className="flex items-baseline justify-between text-[12.5px]">
@@ -120,14 +120,14 @@ export function BeatsJob({ songId, title, onReady, canEstimate, onEstimate, flas
       )}
 
       {(failed || !running) && command && (
-        <div className="rounded-xl border border-line2 bg-black/40 p-4">
+        <div className="rounded-xl border border-line2 bg-subtle p-4">
           <div className="mb-2 flex items-center justify-between text-[11.5px] font-semibold text-faint">
             <span>직접 실행하려면 (저장소 폴더에서)</span>
-            <button type="button" className="rounded-md px-2 py-0.5 text-muted hover:bg-white/8 hover:text-fg" onClick={() => void navigator.clipboard?.writeText(command).then(() => flash('명령을 복사했어요.'))}>
+            <button type="button" className="rounded-md px-2 py-0.5 text-muted hover:bg-hover hover:text-fg" onClick={() => void navigator.clipboard?.writeText(command).then(() => flash('명령을 복사했어요.'))}>
               복사
             </button>
           </div>
-          <code className="block whitespace-pre-wrap break-all font-mono text-[12.5px] leading-relaxed text-[#cfd3ff]">{command}</code>
+          <code className="block whitespace-pre-wrap break-all font-mono text-[12.5px] leading-relaxed text-accent-ink">{command}</code>
         </div>
       )}
 

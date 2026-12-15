@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeDemoAnalysis, emptyIds, type AnalysisFrame, type FramePerson } from '@kc/shared-domain';
 import { backingSize, containRect, hitTestBoxes, toNormalized, toScreen } from '../src/lib/overlay/geometry.ts';
-import { GRADE_COLORS, gradeColor, gradeFromScore, scoreColor, withAlpha, worseGrade } from '../src/lib/overlay/grades.ts';
+import { GRADE_COLORS, GRADE_PAINT, MEMBER_PALETTE, memberColorAt, withMemberPalette, gradeColor, gradeFromScore, scoreColor, withAlpha, worseGrade } from '../src/lib/overlay/grades.ts';
 import { interpolatePeople } from '../src/lib/overlay/interpolate.ts';
 import { computeBars, findBestBar } from '../src/lib/analysis/bars.ts';
 import { resolveId, withExclude, withMerge, withSplit, nextMemberId, memberName } from '../src/lib/analysis/ids.ts';
@@ -52,7 +52,11 @@ test('hitTestBoxes prefers the smallest containing box', () => {
 });
 
 test('grade colours and thresholds', () => {
-  assert.equal(GRADE_COLORS.PERFECT, '#3CCB7F');
+  assert.equal(GRADE_COLORS.PERFECT, '#13795B');
+  assert.notEqual(GRADE_PAINT.PERFECT, GRADE_COLORS.PERFECT);
+  assert.equal(memberColorAt(0), MEMBER_PALETTE[0]);
+  assert.equal(memberColorAt(MEMBER_PALETTE.length), MEMBER_PALETTE[0]);
+  assert.deepEqual(withMemberPalette({ members: [{ color: '#000000' }, { color: '#000000' }] }).members.map((m) => m.color), [MEMBER_PALETTE[0], MEMBER_PALETTE[1]]);
   assert.equal(gradeColor('MISS'), GRADE_COLORS.MISS);
   assert.notEqual(gradeColor(null), GRADE_COLORS.PERFECT);
   assert.equal(gradeFromScore(95), 'PERFECT');

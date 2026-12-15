@@ -6,12 +6,12 @@ import { GRADE_COLORS, GRADE_LABELS_KO, scoreColor } from '@/lib/overlay/grades'
 import { useAnimatedNumber } from './useAnimatedNumber';
 
 const TONE: Record<string, string> = {
-  same: 'border-accent/40 bg-accent-soft text-[#d6d9ff]',
+  same: 'border-accent/40 bg-accent-soft text-accent-ink',
   mirror: 'border-[#4F8CFF]/45 bg-[#4F8CFF]/15 text-[#bcd3ff]',
   shift: 'border-[#B28CFF]/45 bg-[#B28CFF]/15 text-[#dccbff]',
   route: 'border-[#FF7AC6]/45 bg-[#FF7AC6]/15 text-[#ffc4e6]',
-  excluded: 'border-line2 bg-white/5 text-muted',
-  ref: 'border-[#F5C84B]/50 bg-[#F5C84B]/14 text-[#ffe3a0]',
+  excluded: 'border-line2 bg-subtle text-muted',
+  ref: 'border-warn/40 bg-warn-soft text-warn',
 };
 
 export function ComparePill({ hud }: { hud: Hud }) {

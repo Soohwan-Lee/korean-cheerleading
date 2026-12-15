@@ -52,7 +52,7 @@ export function FirstRunGuide() {
       <ol className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {STEPS.map((s, i) => (
           <li key={s.title} className="flex gap-3">
-            <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-accent-soft text-[12px] font-bold text-[#d6d9ff]">{i + 1}</span>
+            <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-accent-soft text-[12px] font-bold text-accent-ink">{i + 1}</span>
             <div>
               <div className="text-[14px] font-bold">{s.title}</div>
               <p className="mt-1 text-[13px] leading-relaxed text-muted">{s.body}</p>

@@ -104,7 +104,7 @@ function download(name: string, text: string, type: string) {
 
 function Stepper({ value, min, max, onChange, suffix }: { value: number; min: number; max: number; onChange: (v: number) => void; suffix: string }) {
   return (
-    <div className="flex h-9 items-center rounded-[10px] border border-line2 bg-white/4">
+    <div className="flex h-9 items-center rounded-[10px] border border-line2 bg-subtle">
       <button type="button" aria-label="줄이기" disabled={value <= min} onClick={() => onChange(value - 1)} className="grid size-9 place-items-center text-[16px] text-muted hover:text-fg disabled:opacity-30">
         −
       </button>
@@ -579,16 +579,16 @@ export function CreateClient() {
           {!viewOnly && (
             <>
           <Stepper value={memberCount} min={MIN_MEMBERS} max={MAX_MEMBERS} onChange={setMemberCount} suffix="명" />
-          <div className="flex rounded-[10px] border border-line2 bg-white/4 p-0.5 text-[12.5px] font-semibold" title="동작 난이도">
+          <div className="flex rounded-[10px] border border-line2 bg-subtle p-0.5 text-[12.5px] font-semibold" title="동작 난이도">
             {(['beginner', 'advanced'] as const).map((d) => (
-              <button key={d} type="button" onClick={() => setDifficulty(d)} className={`h-8 rounded-lg px-3 transition-colors ${difficulty === d ? 'bg-white/12 text-fg' : 'text-muted hover:text-fg'}`}>
+              <button key={d} type="button" onClick={() => setDifficulty(d)} className={`h-8 rounded-lg px-3 transition-colors ${difficulty === d ? 'bg-hover text-fg' : 'text-muted hover:text-fg'}`}>
                 {d === 'beginner' ? '입문' : '숙련'}
               </button>
             ))}
           </div>
-          <div className="flex rounded-[10px] border border-line2 bg-white/4 p-0.5 text-[12.5px] font-semibold" title="같은 동작을 하는 사람들이 얼마나 똑같이 움직이는지. 칼군무는 같은 실제 동작을 함께 쓰고, 느슨은 사람마다 자기 동작을 써요.">
+          <div className="flex rounded-[10px] border border-line2 bg-subtle p-0.5 text-[12.5px] font-semibold" title="같은 동작을 하는 사람들이 얼마나 똑같이 움직이는지. 칼군무는 같은 실제 동작을 함께 쓰고, 느슨은 사람마다 자기 동작을 써요.">
             {(['tight', 'mid', 'loose'] as const).map((d) => (
-              <button key={d} type="button" onClick={() => setLooseness(d)} className={`h-8 rounded-lg px-2.5 transition-colors ${looseness === d ? 'bg-white/12 text-fg' : 'text-muted hover:text-fg'}`}>
+              <button key={d} type="button" onClick={() => setLooseness(d)} className={`h-8 rounded-lg px-2.5 transition-colors ${looseness === d ? 'bg-hover text-fg' : 'text-muted hover:text-fg'}`}>
                 {LOOSENESS_LABEL[d]}
               </button>
             ))}
@@ -610,9 +610,9 @@ export function CreateClient() {
               setSeed(seedInput.trim() || 'kc');
             }}
           >
-            <label className="flex h-9 items-center gap-2 rounded-[10px] border border-line2 bg-white/4 pl-3 pr-1 text-[12px] font-semibold text-faint" title="같은 번호와 설정이면 같은 안무가 나와요. 번호를 바꾸면 다른 안무가 나와요.">
+            <label className="flex h-9 items-center gap-2 rounded-[10px] border border-line2 bg-subtle pl-3 pr-1 text-[12px] font-semibold text-faint" title="같은 번호와 설정이면 같은 안무가 나와요. 번호를 바꾸면 다른 안무가 나와요.">
               안무 번호
-              <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="h-7 w-[104px] rounded-md bg-black/30 px-2 text-[13px] font-semibold text-fg outline-none focus:ring-1 focus:ring-accent" aria-label="안무 번호" />
+              <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="h-7 w-[104px] rounded-md bg-subtle px-2 text-[13px] font-semibold text-fg outline-none focus:ring-1 focus:ring-accent" aria-label="안무 번호" />
             </label>
             <button
               type="submit"
@@ -844,9 +844,9 @@ export function CreateClient() {
                   <span className="rounded-md bg-perfect/15 px-2 py-0.5 text-[11.5px] font-bold text-perfect" title="beat-this 박자 분석 결과(beats.json)">분석 박자</span>
                 )}
                 {!viewOnly && <span className="flex items-center overflow-hidden rounded-lg border border-line2 text-[11.5px] font-semibold" title="들리는 “하나”가 화면의 1과 다르면 한 박씩 옮겨요. 저장되고 안무가 새 박자에 맞춰 다시 만들어져요.">
-                  <button type="button" className="h-7 px-2 hover:bg-white/8 disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(-1)}>◀</button>
+                  <button type="button" className="h-7 px-2 hover:bg-hover disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(-1)}>◀</button>
                   <span className="px-1 text-faint">1카운트 위치</span>
-                  <button type="button" className="h-7 px-2 hover:bg-white/8 disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(1)}>▶</button>
+                  <button type="button" className="h-7 px-2 hover:bg-hover disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(1)}>▶</button>
                 </span>}
               </div>
             )}

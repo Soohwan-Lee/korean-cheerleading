@@ -16,7 +16,7 @@ export function LibraryCard({ entry }: { entry: LibraryEntry }) {
           <img src={`/api/library/${encodeURIComponent(entry.clipId)}/thumb`} alt="" className="size-full object-cover" loading="lazy" />
         )}
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
-        {entry.demo && <span className="chip absolute left-3 top-3 !h-6 border-accent/40 bg-accent-soft !text-[11px] text-[#d6d9ff]">합성 데모</span>}
+        {entry.demo && <span className="chip absolute left-3 top-3 !h-6 border-accent/40 bg-accent-soft !text-[11px] text-accent-ink">합성 데모</span>}
         {entry.duration !== null && <span className="absolute bottom-2.5 right-3 rounded-md bg-black/60 px-1.5 py-0.5 text-[11.5px] font-semibold text-fg/90 backdrop-blur">{formatTime(entry.duration, 0)}</span>}
       </div>
       <div className="flex items-end justify-between gap-3 p-4">

@@ -1,6 +1,6 @@
 import type { AbstainReason, Grade, Keypoint, LimbKey, MemberJudgement } from '@kc/shared-domain';
 import { applyHomography, type Homography } from '@kc/shared-domain';
-import { GRADE_COLORS, NEUTRAL_LIMB, scoreColor, withAlpha } from './grades.ts';
+import { GRADE_PAINT as GRADE_COLORS, NEUTRAL_LIMB, scorePaint as scoreColor, withAlpha } from './grades.ts';
 import { isIdUncertain } from '../analysis/id-uncertain.ts';
 import { toScreen, type Box, type Rect } from './geometry.ts';
 

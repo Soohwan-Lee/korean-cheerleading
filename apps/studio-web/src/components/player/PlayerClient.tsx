@@ -398,7 +398,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
                 {!hasVideo && (
                   <>
                     <span className="text-faint">·</span>
-                    <span className="text-[#F5C84B]">영상 없음 · 합성 무대</span>
+                    <span className="text-warn">영상 없음 · 합성 무대</span>
                   </>
                 )}
               </div>
@@ -410,7 +410,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
               연습 카드
             </button>
             <InfoPopover model={model} />
-            <div className="flex rounded-full border border-line bg-white/3 p-0.5" role="group" aria-label="화면 모드">
+            <div className="flex rounded-full border border-line bg-subtle p-0.5" role="group" aria-label="화면 모드">
               {(['coach', 'detail'] as const).map((m) => (
                 <button key={m} type="button" title={m === 'coach' ? '큰 글씨로 핵심만 보여줘요 (연습할 때)' : '모든 지표를 보여줘요'} onClick={() => setMode(m)} aria-pressed={mode === m} className={`h-6 rounded-full px-3 text-[12px] font-bold transition-colors ${mode === m ? 'bg-fg text-bg' : 'text-muted hover:text-fg'}`}>
                   {m === 'coach' ? '코치 모드' : '상세 모드'}
@@ -444,7 +444,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
               />
             )}
             {toggles.editor && (
-              <div data-stage-ui className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-xl border border-accent/40 bg-bg/80 px-3 py-2 text-[12.5px] font-semibold text-[#d6d9ff] backdrop-blur">
+              <div data-stage-ui className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-xl border border-accent/40 bg-bg/80 px-3 py-2 text-[12.5px] font-semibold text-accent-ink backdrop-blur">
                 사람 번호 고치기 · 영상 속 사람을 눌러 멤버를 연결하거나 제외하세요
               </div>
             )}
@@ -452,7 +452,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
               <div data-stage-ui className="absolute bottom-3 left-3 z-10 max-w-[70%] rounded-xl border border-line2 bg-bg/85 px-3 py-2 text-[12px] leading-snug text-muted backdrop-blur">
                 {saveState === 'saving' ? '저장 중…' : saveState === 'error' ? '저장하지 못했습니다' : '저장됨'}
                 {stale && saveState !== 'saving' && (
-                  <span className="ml-2 font-semibold text-[#F5C84B]">
+                  <span className="ml-2 font-semibold text-warn">
                     {reapply.state.running ? '점수를 다시 계산하는 중…' : '점수에는 아직 반영 전이에요'}
                     {!reapply.state.running && (
                       <button type="button" className="ml-2 underline" onClick={reapply.request} data-testid="stale-apply">지금 반영하기</button>
@@ -590,12 +590,12 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           <div className="mt-2 flex items-center gap-3">
             <div className="text-[20px] font-extrabold tracking-tight">{hud.section?.label ?? '구간 정보 없음'}</div>
             {hud.section && (
-              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/8">
+              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-hover">
                 <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${hud.section.progress * 100}%` }} />
               </div>
             )}
           </div>
-          <div className="mt-2.5 flex items-center gap-2 rounded-lg bg-white/4 px-3 py-2 text-[12.5px]">
+          <div className="mt-2.5 flex items-center gap-2 rounded-lg bg-subtle px-3 py-2 text-[12.5px]">
             <span className="font-bold text-accent">다음 ▶</span>
             <span className="text-muted">{hud.next ? `${hud.next.label} · ${Math.max(1, Math.round(hud.next.inSec))}초 후` : '이 패턴이 끝까지 이어집니다'}</span>
           </div>

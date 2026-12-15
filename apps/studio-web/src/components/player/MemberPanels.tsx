@@ -21,7 +21,7 @@ export function EyeIcon({ on }: { on: boolean }) {
 /** Small tag for members the user left out of the grading (different role). */
 export function RoleTag({ applied }: { applied: boolean }) {
   return (
-    <span className="shrink-0 rounded-md border border-line2 bg-white/5 px-1.5 py-0.5 text-[10.5px] font-semibold text-muted" title={applied ? '역할이 달라 평가에서 뺐어요' : '평가에서 빼는 중이에요 (점수 다시 계산 중)'} data-testid="role-tag">
+    <span className="shrink-0 rounded-md border border-line2 bg-subtle px-1.5 py-0.5 text-[10.5px] font-semibold text-muted" title={applied ? '역할이 달라 평가에서 뺐어요' : '평가에서 빼는 중이에요 (점수 다시 계산 중)'} data-testid="role-tag">
       역할 제외
     </span>
   );
@@ -70,7 +70,7 @@ export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, 
                 <span className="size-2.5 shrink-0 rounded-full" style={{ background: member.color }} />
                 <span className="w-16 shrink-0 truncate text-[13px] font-semibold">{memberName(member, ids)}</span>
                 {tagged && <RoleTag applied={greyed} />}
-                <span className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-white/8">
+                <span className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-hover">
                   <span className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-200" style={{ width: `${score ?? 0}%`, background: scoreColor(score) }} />
                 </span>
                 <span className="w-9 shrink-0 text-right text-[12.5px] font-bold tabular-nums" style={{ color: score === null ? '#646b7d' : scoreColor(score) }}>
@@ -151,7 +151,7 @@ export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFo
   if (!member) return null;
   const rank = model.analysis.summary.members[memberId]?.rank;
   const metric = (label: string, v: number | null) => (
-    <div className="rounded-lg bg-white/4 p-2.5 text-center">
+    <div className="rounded-lg bg-subtle p-2.5 text-center">
       <div className="text-[11px] font-medium text-faint">{label}</div>
       <div className="mt-0.5 text-[18px] font-extrabold" style={{ color: scoreColor(v) }}>{v === null ? '–' : v.toFixed(0)}</div>
     </div>
@@ -160,7 +160,7 @@ export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFo
     <aside className="animate-slide-in absolute inset-y-4 right-4 z-30 flex w-[392px] flex-col overflow-hidden rounded-2xl border border-line2 bg-surface/95 shadow-[var(--shadow-pop)] backdrop-blur-xl" data-drawer>
       <div className="flex items-start justify-between gap-3 p-5 pb-3">
         <div className="flex items-center gap-3">
-          <span className="grid size-10 place-items-center rounded-xl text-[15px] font-black text-[#0b0c14]" style={{ background: member.color }}>{member.label}</span>
+          <span className="grid size-10 place-items-center rounded-xl text-[15px] font-black text-white" style={{ background: member.color }}>{member.label}</span>
           <div>
             <div className="flex items-center gap-2 text-[17px] font-extrabold tracking-tight">
               {memberName(member, ids)}
@@ -189,7 +189,7 @@ export function MemberDrawer({ model, ids, exempt, memberId, time, focusId, onFo
         </div>
         <div>
           <div className="eyebrow mb-2">시간에 따른 점수</div>
-          <div className="rounded-xl border border-line bg-black/20 p-2"><Sparkline model={model} member={member} t={time} onSeek={onSeek} /></div>
+          <div className="rounded-xl border border-line bg-subtle p-2"><Sparkline model={model} member={member} t={time} onSeek={onSeek} /></div>
           <div className="mt-2 flex gap-3 text-[11.5px] text-muted">
             {(['PERFECT', 'GREAT', 'GOOD', 'MISS'] as const).map((g) => (
               <span key={g} className="flex items-center gap-1"><span className="size-1.5 rounded-full" style={{ background: GRADE_COLORS[g] }} />{stats.grades[g]}</span>

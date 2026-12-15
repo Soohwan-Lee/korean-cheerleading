@@ -137,7 +137,7 @@ export function Stage({ model, ids, timeRef, videoRef, videoSrc, flags, onPick, 
   };
 
   return (
-    <div ref={wrapRef} onClick={handleClick} className="relative size-full select-none overflow-hidden bg-[#07080b]" style={{ cursor: flags.editor ? 'crosshair' : 'default' }}>
+    <div ref={wrapRef} onClick={handleClick} className="relative size-full select-none overflow-hidden bg-stage" style={{ cursor: flags.editor ? 'crosshair' : 'default' }}>
       {videoSrc && (
         // eslint-disable-next-line jsx-a11y/media-has-caption
         <video ref={videoRef} src={videoSrc} playsInline preload="auto" onError={onVideoError} className="absolute inset-0 size-full object-contain" />

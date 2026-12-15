@@ -52,7 +52,7 @@ export function ResultCard({ model, ids, onReplay, onBest, onClose }: { model: A
         </div>
         <div className="mt-6 grid grid-cols-4 gap-2">
           {sub.map(([k, v]) => (
-            <div key={k} className="rounded-xl bg-white/4 p-3 text-center">
+            <div key={k} className="rounded-xl bg-subtle p-3 text-center">
               <div className="text-[11.5px] font-medium text-faint">{k}</div>
               <div className="mt-0.5 text-[20px] font-extrabold" style={{ color: scoreColor(v) }}>{v === null ? '–' : v.toFixed(0)}</div>
             </div>

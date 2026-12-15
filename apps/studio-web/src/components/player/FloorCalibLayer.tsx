@@ -178,7 +178,7 @@ export function FloorCalibLayer({ videoRef, sourceSize, points, stageW, stageD, 
         ))}
       </svg>
       {points.length < 4 && (
-        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-xl border border-accent/40 bg-bg/85 px-3 py-2 text-[12.5px] font-semibold text-[#d6d9ff] backdrop-blur" data-testid="floor-hint">
+        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-xl border border-accent/40 bg-bg/85 px-3 py-2 text-[12.5px] font-semibold text-accent-ink backdrop-blur" data-testid="floor-hint">
           무대 바닥의 모서리를 눌러 주세요 · {points.length + 1}/4 (순서는 상관없어요)
         </div>
       )}
@@ -187,7 +187,7 @@ export function FloorCalibLayer({ videoRef, sourceSize, points, stageW, stageD, 
           ref={loupeRef}
           width={LOUPE_PX}
           height={LOUPE_PX}
-          className="pointer-events-none absolute rounded-full border-2 border-[#F5C84B] shadow-[0_6px_24px_rgba(0,0,0,0.6)]"
+          className="pointer-events-none absolute rounded-full border-2 border-warn/40 shadow-[0_6px_24px_rgba(0,0,0,0.6)]"
           style={loupeStyle}
           data-testid="floor-loupe"
         />

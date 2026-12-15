@@ -60,7 +60,7 @@ export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onR
   const groups = groupIdSpansByMember(shownRows);
 
   return (
-    <section className="panel border-l-2 border-l-[#F5C84B] p-3.5" data-testid="id-uncertain">
+    <section className="panel border-l-2 border-l-warn p-3.5" data-testid="id-uncertain">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="text-[13px] font-bold">{rows.length > 0 ? `번호 확인 필요 · ${rows.length}곳` : '번호 확인'}</div>
@@ -81,7 +81,7 @@ export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onR
         </button>
       </div>
       {help && (
-        <p className="mt-2 rounded-lg border border-line2 bg-black/30 p-2.5 text-[12px] leading-relaxed text-muted" data-testid="id-uncertain-explain">
+        <p className="mt-2 rounded-lg border border-line2 bg-subtle p-2.5 text-[12px] leading-relaxed text-muted" data-testid="id-uncertain-explain">
           {ID_UNGRADED_TEXT}
         </p>
       )}
@@ -100,7 +100,7 @@ export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onR
                   {g.rows.map((r) => {
                     const done = isSpanExcluded(ids, r.memberId, r.t0, r.t1);
                     return (
-                      <li key={r.key} data-key={r.key} className={`panel-raised flex items-stretch transition-colors ${active.has(r.key) ? '!border-[#F5C84B]' : ''}`}>
+                      <li key={r.key} data-key={r.key} className={`panel-raised flex items-stretch transition-colors ${active.has(r.key) ? '!border-warn/40' : ''}`}>
                         <button
                           type="button"
                           onClick={() => onSeek(Math.max(0, r.t0 - 0.3))}
@@ -113,7 +113,7 @@ export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onR
                           <span className="min-w-0 flex-1">
                             <span className="flex flex-wrap items-baseline gap-x-2">
                               <span className="tabular-nums font-semibold">{span(r.t0, r.t1)}</span>
-                              <span className="text-[11.5px] font-semibold text-[#F5C84B]">{r.reasonLabel}</span>
+                              <span className="text-[11.5px] font-semibold text-warn">{r.reasonLabel}</span>
                             </span>
                             <span className="block text-faint">{r.reasonText}</span>
                           </span>

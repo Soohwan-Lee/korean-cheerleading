@@ -103,7 +103,7 @@ export function PhraseStrip(p: Props) {
                 <span className="rounded-md px-1.5 py-0.5 text-[11px] font-bold" style={{ background: `${color}2e`, color }}>
                   {SECTION_LABELS[bar.section].replace(/\(.*\)/, '')}
                 </span>
-                <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold ${kind.real ? 'bg-good/15 text-good' : 'bg-white/8 text-muted'}`}>{kind.text}</span>
+                <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold ${kind.real ? 'bg-good/15 text-good' : 'bg-hover text-muted'}`}>{kind.text}</span>
                 {bp && ORIGIN_TEXT[bp.origin] && <span className="text-[11px] font-semibold text-faint">{ORIGIN_TEXT[bp.origin]}</span>}
                 <span className="ml-auto text-[11px] tabular-nums text-faint">{clock(p.countTimes[i * BAR_COUNTS] ?? 0)}</span>
               </button>
@@ -118,9 +118,9 @@ export function PhraseStrip(p: Props) {
                         {bp.pick.span === 4 ? `${s.offset + 1}~${s.offset + s.beats}카운트 · ` : ''}
                         {sourceText(s)}
                       </span>
-                      {s.pick.flipped && <span className="shrink-0 rounded bg-white/8 px-1 text-[10.5px] font-semibold text-muted">반전</span>}
+                      {s.pick.flipped && <span className="shrink-0 rounded bg-hover px-1 text-[10.5px] font-semibold text-muted">반전</span>}
                       {s.level && <span className="shrink-0 rounded bg-great/15 px-1 text-[10.5px] font-bold text-great">레벨</span>}
-                      {s.weak.length > 0 && <span className="shrink-0 rounded bg-white/8 px-1 text-[10.5px] font-semibold text-muted">보정 {s.weak.length}</span>}
+                      {s.weak.length > 0 && <span className="shrink-0 rounded bg-hover px-1 text-[10.5px] font-semibold text-muted">보정 {s.weak.length}</span>}
                     </span>
                   ))
                 ) : (
@@ -162,7 +162,7 @@ function ComparePanel(p: Props) {
   const lib = useMemo(() => (p.library ? phraseLibOf(p.library) : null), [p.library]);
   const steps = p.library?.stepsPerBeat ?? 12;
   if (!bp || !lib || !p.real) {
-    return <div className="rounded-lg bg-white/4 px-3 py-4 text-[12.5px] text-muted">{bar + 1}번째 8카운트는 실제 구절이 아니라 비교할 원본이 없어요.</div>;
+    return <div className="rounded-lg bg-subtle px-3 py-4 text-[12.5px] text-muted">{bar + 1}번째 8카운트는 실제 구절이 아니라 비교할 원본이 없어요.</div>;
   }
   const cells = Array.from({ length: BAR_COUNTS }, (_, c) => {
     const slot = bp.slots.find((s) => c >= s.offset && c < s.offset + s.beats)!;
@@ -174,14 +174,14 @@ function ComparePanel(p: Props) {
     return { c, slot, source, generated, label: slot.labels[beat] };
   });
   return (
-    <div className="rounded-lg bg-white/4 px-3 py-2.5" data-testid="phrase-compare">
+    <div className="rounded-lg bg-subtle px-3 py-2.5" data-testid="phrase-compare">
       <div className="mb-1.5 flex flex-wrap items-center gap-x-4 text-[11.5px] font-semibold text-muted">
         <span>{bar + 1}번째 8카운트 · 박마다 위는 영상 속 실제 사람, 아래는 만들어진 실루엣</span>
         {bp.slots.some((s) => s.pick.flipped) && <span className="text-faint">좌우 반전된 구절이라 아래가 위의 거울상이에요</span>}
       </div>
       <div className="grid grid-cols-8 gap-1">
         {cells.map((cell) => (
-          <div key={cell.c} className="flex flex-col items-center rounded-lg bg-black/25 py-1">
+          <div key={cell.c} className="flex flex-col items-center rounded-lg bg-subtle py-1">
             <span className="text-[10.5px] font-bold text-faint">{cell.c + 1}</span>
             {cell.source ? <FrameFigure frame={cell.source} size={92} color="#8fa0b8" /> : <div style={{ height: 92 }} />}
             {cell.generated ? <FrameFigure frame={cell.generated} size={92} /> : <div style={{ height: 92 }} />}

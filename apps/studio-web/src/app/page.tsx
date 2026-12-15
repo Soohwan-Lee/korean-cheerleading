@@ -31,7 +31,7 @@ export default async function LibraryPage() {
       />
       {!onlyDemo && (
         <p className="mt-10 text-[12.5px] text-faint">
-          터미널에서 <code className="rounded bg-white/6 px-1.5 py-0.5 font-mono text-[12px] text-muted">uv run kc-analyze video &lt;video.mp4&gt;</code>로 분석해도 이 목록에 자동으로 추가돼요.{' '}
+          터미널에서 <code className="rounded bg-hover px-1.5 py-0.5 font-mono text-[12px] text-muted">uv run kc-analyze video &lt;video.mp4&gt;</code>로 분석해도 이 목록에 자동으로 추가돼요.{' '}
           <a href={DOCS} target="_blank" rel="noreferrer" className="text-accent hover:underline">자세한 설명</a>
         </p>
       )}
@@ -57,7 +57,7 @@ function HowTo() {
         <summary className="cursor-pointer font-semibold text-muted">터미널로 분석하고 싶어요 (선택)</summary>
         <p className="mt-2 leading-relaxed">
           저장소 폴더에서 아래 명령을 실행하면 같은 결과가 이 목록에 자동으로 추가돼요.
-          <code className="mt-2 block rounded-lg border border-line bg-bg px-3 py-2 font-mono text-[12px] text-[#c9ccff]">uv run kc-analyze video &lt;video.mp4&gt;</code>
+          <code className="mt-2 block rounded-lg border border-line bg-bg px-3 py-2 font-mono text-[12px] text-accent-ink">uv run kc-analyze video &lt;video.mp4&gt;</code>
         </p>
       </details>
     </section>
@@ -67,7 +67,7 @@ function HowTo() {
 function Step({ n, children }: { n: number; children: React.ReactNode }) {
   return (
     <li className="flex gap-3">
-      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-accent-soft text-[11px] font-bold text-[#c9ccff]">{n}</span>
+      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-accent-soft text-[11px] font-bold text-accent-ink">{n}</span>
       <div>{children}</div>
     </li>
   );

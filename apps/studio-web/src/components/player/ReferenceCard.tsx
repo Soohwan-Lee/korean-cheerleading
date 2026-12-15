@@ -71,7 +71,7 @@ export function ReferenceCard({
           <span className="text-[11px] text-faint">{open ? '접기' : r.source ? '' : '선택하기'}</span>
         </button>
         {r.source && (
-          <div className="flex rounded-full border border-line bg-white/3 p-0.5" role="group" aria-label="비교 기준">
+          <div className="flex rounded-full border border-line bg-subtle p-0.5" role="group" aria-label="비교 기준">
             {([['group', '그룹 기준'], ['ref', '기준 안무']] as const).map(([m, label]) => (
               <button
                 key={m}
@@ -97,7 +97,7 @@ export function ReferenceCard({
           <div className="grid gap-2">
             <select
               data-testid="ref-select"
-              className="h-8 w-full min-w-0 rounded-lg border border-line2 bg-white/4 px-2 text-[12.5px] text-fg"
+              className="h-8 w-full min-w-0 rounded-lg border border-line2 bg-subtle px-2 text-[12.5px] text-fg"
               value={r.source?.kind === 'clip' ? r.source.id : ''}
               onChange={(e) => e.target.value && r.chooseClip(e.target.value)}
               disabled={r.loading}
@@ -146,10 +146,10 @@ export function ReferenceCard({
           </div>
 
           {r.loading && <div className="text-muted">기준을 불러오는 중…</div>}
-          {r.error && <div className="rounded-lg border border-miss/40 bg-miss/10 px-3 py-2 text-[#ffb4bd]" role="alert">{r.error}</div>}
+          {r.error && <div className="rounded-lg border border-miss/40 bg-miss/10 px-3 py-2 text-miss" role="alert">{r.error}</div>}
 
           {r.source && (
-            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5 rounded-xl bg-white/4 p-3">
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2.5 rounded-xl bg-subtle p-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0 truncate text-[12.5px] font-bold" title={r.source.title}>
                   {r.source.kind === 'file' ? '만든 안무 · ' : ''}
@@ -177,7 +177,7 @@ export function ReferenceCard({
                       자동으로
                     </button>
                   </div>
-                  <div className={`rounded-lg px-2.5 py-2 text-[12px] leading-relaxed ${r.auto.confident ? 'bg-perfect/10 text-[#b9f3c9]' : 'bg-[#F5C84B]/12 text-[#ffe3a0]'}`} data-testid="ref-confidence">
+                  <div className={`rounded-lg px-2.5 py-2 text-[12px] leading-relaxed ${r.auto.confident ? 'bg-perfect/10 text-perfect' : 'bg-warn-soft text-warn'}`} data-testid="ref-confidence">
                     {r.auto.confident
                       ? `같은 안무로 보여요 · 8카운트 ${r.auto.blocks}개 중 ${pct(r.auto.blockHit)}가 맞아요 (우연히 맞는 정도 ${pct(r.auto.chance)})`
                       : `같은 안무로 보기 어려워요 · 맞는 8카운트 ${pct(r.auto.blockHit)} (우연 수준 ${pct(r.auto.chance)}). 기준이 다른 안무라면 점수가 낮게 나오는 게 정상이에요. 위치가 틀렸다면 위 버튼으로 맞춰 보세요.`}
@@ -193,7 +193,7 @@ export function ReferenceCard({
                 <div className="grid gap-1.5" data-testid="ref-summary">
                   <div className="grid grid-cols-4 gap-1.5 text-center">
                     {([['종합', cmp.analysis.summary.total, g.total], ['팔', cmp.analysis.summary.arm, g.arm], ['다리', cmp.analysis.summary.leg, g.leg], ['타이밍', cmp.analysis.summary.timing, g.timing]] as const).map(([k, v, gv]) => (
-                      <div key={k} className="rounded-lg bg-white/5 px-1 py-1.5">
+                      <div key={k} className="rounded-lg bg-subtle px-1 py-1.5">
                         <div className="text-[10.5px] text-faint">{k}</div>
                         <div className="text-[15px] font-extrabold tabular-nums">{num(v)}</div>
                         <div className="text-[10.5px] tabular-nums text-faint" title="같은 영상 속 다른 단원과 비교했을 때의 점수">그룹 기준 {num(gv)}</div>
@@ -223,20 +223,20 @@ export function ReferenceCard({
                 <div className="text-[12px] font-bold">8카운트별로 다른 점</div>
                 <div className="text-[11px] text-faint">눌러서 이동</div>
               </div>
-              {issuesBars.length === 0 && <div className="rounded-lg bg-white/4 px-3 py-2 text-muted">눈에 띄게 다른 8카운트가 없어요.</div>}
+              {issuesBars.length === 0 && <div className="rounded-lg bg-subtle px-3 py-2 text-muted">눈에 띄게 다른 8카운트가 없어요.</div>}
               {shownBars.map((b) => (
                 <button
                   key={b.bar}
                   type="button"
                   data-testid={`ref-bar-${b.bar + 1}`}
                   onClick={() => onSeek(b.t0)}
-                  className="rounded-lg bg-white/4 px-3 py-2 text-left transition-colors hover:bg-hover"
+                  className="rounded-lg bg-subtle px-3 py-2 text-left transition-colors hover:bg-hover"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold">{b.bar + 1}번째 8카운트</span>
                     <span className="text-[11px] tabular-nums text-faint">{b.mean !== null ? `${b.mean.toFixed(0)}점` : ''} · 다른 칸 {b.differs}/{b.windows}</span>
                   </div>
-                  <div className="mt-0.5 leading-relaxed text-[#ffc4cc]">{b.issues.join(' · ')}</div>
+                  <div className="mt-0.5 leading-relaxed text-miss">{b.issues.join(' · ')}</div>
                 </button>
               ))}
               {issuesBars.length > 8 && (

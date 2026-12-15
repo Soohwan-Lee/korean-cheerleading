@@ -40,12 +40,13 @@ the dark video / canvas.
 
 | Grade | ink (UI) | paint (canvas) |
 | --- | --- | --- |
-| PERFECT | `#1b7f56` | `#3fb987` |
-| GREAT | `#2f6fb0` | `#6aa6e0` |
-| GOOD | `#b0640f` | `#e2a04a` |
+| PERFECT | `#13795b` | `#34b38a` |
+| GREAT | `#64780f` | `#b3c54a` |
+| GOOD | `#b0640f` | `#e7a14b` |
 | MISS | `#c23b3b` | `#ec6a6a` |
 
-GREAT is a calm blue instead of the old yellow, which was unreadable on white.
+The four grades form one ordinal scale (green -> olive -> amber -> red) and stay clear of the accent
+blue. The old bright yellow GREAT was unreadable on white.
 
 Member colours (canvas and member dots, assigned by member order in the web app, 12 hues, mid
 lightness so they read on both the dark stage and white UI):
@@ -91,7 +92,7 @@ No uppercase eyebrows with letter-spacing; labels are plain Korean in 12px `fain
 | # | Stage | Acceptance check |
 | --- | --- | --- |
 | 0 | This spec and plan | committed before any styling change |
-| 1 | Tokens, type, base layout, nav; mechanical removal of dark-only colours so every page stays legible | every page renders light with no invisible text; nav is plain; no glow CSS left |
+| 1 | Tokens, type, base layout, nav; mechanical removal of dark-only class colours | every page renders on the light theme; nav is plain; no glow CSS left (canvas colours are fixed in their page stage) |
 | 2 | Library (`/`, `/analyze` index): header, upload launcher, guide, cards | cards are one level, thumbnails flat, scores readable, phone grid is one column without overflow |
 | 3 | Analyze player: header, stage overlays, transport, timeline, side panels, drawers, ID editor, floor calibration, reference compare, result dialog | no glow skeletons; side column reads as one list of sections; timeline legible on white |
 | 4 | Practice card (`/analyze/<clip>/member/<id>`) | one card per issue, silhouettes on a flat stage, prints cleanly |

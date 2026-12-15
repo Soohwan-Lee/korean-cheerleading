@@ -1,32 +1,40 @@
 @import 'tailwindcss';
 
+/* Design tokens: see DESIGN.md. Light theme only; the video stage stays dark. */
 @theme {
-  --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', 'Malgun Gothic', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
 
-  --color-bg: #0a0b0f;
-  --color-surface: #0f1117;
-  --color-raised: #151821;
-  --color-hover: #1b1f2a;
-  --color-line: rgba(255, 255, 255, 0.07);
-  --color-line2: rgba(255, 255, 255, 0.13);
-  --color-fg: #eceef4;
-  --color-muted: #9aa1b2;
-  --color-faint: #646b7d;
-  --color-accent: #7c83ff;
-  --color-accent-soft: rgba(124, 131, 255, 0.16);
+  --color-bg: #f7f7f8;
+  --color-surface: #ffffff;
+  --color-raised: #ffffff;
+  --color-subtle: #f1f1f3;
+  --color-hover: #ebebee;
+  --color-line: #e5e5e9;
+  --color-line2: #d4d4da;
+  --color-fg: #17171a;
+  --color-muted: #5b5b66;
+  --color-faint: #8b8b96;
+  --color-accent: #3451d1;
+  --color-accent-hover: #2b45b8;
+  --color-accent-soft: #eef1fc;
+  --color-accent-ink: #2a40a8;
+  --color-stage: #111113;
+  --color-warn: #a8670a;
+  --color-warn-soft: #fdf4e3;
 
-  --color-perfect: #3ccb7f;
-  --color-great: #f5d04a;
-  --color-good: #ff9a3d;
-  --color-miss: #ff5a5f;
+  /* grade "ink": text and marks on light surfaces (canvas paint lives in lib/overlay/grades.ts) */
+  --color-perfect: #13795b;
+  --color-great: #64780f;
+  --color-good: #b0640f;
+  --color-miss: #c23b3b;
 
-  --radius-panel: 14px;
-  --shadow-pop: 0 18px 50px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --radius-panel: 12px;
+  --shadow-pop: 0 12px 32px -8px rgba(17, 17, 19, 0.16), 0 0 0 1px rgba(17, 17, 19, 0.06);
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 html,
@@ -34,7 +42,7 @@ body {
   background: var(--color-bg);
   color: var(--color-fg);
   font-family: var(--font-sans);
-  font-feature-settings: 'tnum' 1, 'ss05' 0;
+  font-feature-settings: 'tnum' 1;
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -42,18 +50,22 @@ body {
 
 body {
   min-height: 100dvh;
-  background:
-    radial-gradient(1200px 500px at 70% -10%, rgba(124, 131, 255, 0.07), transparent 60%),
-    var(--color-bg);
+  font-size: 14px;
+  line-height: 1.55;
 }
 
 ::selection {
-  background: rgba(124, 131, 255, 0.35);
+  background: rgba(52, 81, 209, 0.18);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scrollbar-color: rgba(17, 17, 19, 0.18) transparent;
 }
 
 @layer components {
@@ -62,15 +74,17 @@ body {
     border: 1px solid var(--color-line);
     border-radius: var(--radius-panel);
   }
+  /* floating layers only: popovers, drawers, dialogs */
   .panel-raised {
-    background: var(--color-raised);
+    background: var(--color-surface);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-pop);
   }
-  .eyebrow {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
+  .eyebrow,
+  .label {
+    font-size: 12px;
+    font-weight: 500;
     color: var(--color-faint);
   }
   .chip {
@@ -78,10 +92,10 @@ body {
     align-items: center;
     gap: 6px;
     height: 28px;
-    padding: 0 11px;
-    border-radius: 999px;
-    border: 1px solid var(--color-line);
-    background: rgba(255, 255, 255, 0.03);
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--color-line2);
+    background: var(--color-surface);
     color: var(--color-muted);
     font-size: 12.5px;
     font-weight: 550;
@@ -89,13 +103,13 @@ body {
     transition: background 120ms, color 120ms, border-color 120ms;
   }
   button.chip:hover {
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--color-subtle);
     color: var(--color-fg);
   }
   .chip[data-on='true'] {
     background: var(--color-accent-soft);
-    border-color: rgba(124, 131, 255, 0.5);
-    color: #d6d9ff;
+    border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
+    color: var(--color-accent-ink);
   }
   .btn {
     display: inline-flex;
@@ -106,33 +120,90 @@ body {
     padding: 0 14px;
     border-radius: 10px;
     border: 1px solid var(--color-line2);
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--color-surface);
     color: var(--color-fg);
     font-size: 13.5px;
     font-weight: 600;
-    transition: background 120ms, border-color 120ms;
+    white-space: nowrap;
+    transition: background 120ms, border-color 120ms, color 120ms;
   }
   .btn:hover {
-    background: rgba(255, 255, 255, 0.09);
+    background: var(--color-subtle);
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
   .btn-primary {
     background: var(--color-accent);
-    border-color: transparent;
-    color: #0b0c14;
+    border-color: var(--color-accent);
+    color: #ffffff;
   }
   .btn-primary:hover {
-    background: #9298ff;
+    background: var(--color-accent-hover);
+  }
+  .btn-ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-muted);
+  }
+  .btn-ghost:hover {
+    color: var(--color-fg);
+  }
+  /* segmented control: <div class="seg"><button aria-pressed> */
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    gap: 2px;
+    border-radius: 8px;
+    background: var(--color-subtle);
+  }
+  .seg > button {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--color-muted);
+    white-space: nowrap;
+    transition: background 120ms, color 120ms;
+  }
+  .seg > button:hover {
+    color: var(--color-fg);
+  }
+  .seg > button[aria-pressed='true'] {
+    background: var(--color-surface);
+    color: var(--color-fg);
+    box-shadow: 0 0 0 1px var(--color-line2);
+  }
+  .field {
+    height: 36px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--color-line2);
+    background: var(--color-surface);
+    color: var(--color-fg);
+    font-size: 13.5px;
+  }
+  .field::placeholder {
+    color: var(--color-faint);
+  }
+  .field:focus {
+    outline: none;
+    border-color: var(--color-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 18%, transparent);
   }
   .kbd {
     display: inline-block;
     min-width: 20px;
-    padding: 1px 6px;
-    border-radius: 6px;
+    padding: 0 5px;
+    border-radius: 5px;
     border: 1px solid var(--color-line2);
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--color-surface);
     color: var(--color-muted);
     font-size: 11px;
     font-weight: 600;
+    line-height: 18px;
     text-align: center;
   }
 }
@@ -145,20 +216,42 @@ body {
     transform: translateX(300%);
   }
 }
-
 @keyframes pop {
-  0% { transform: scale(0.94); opacity: 0; }
-  100% { transform: scale(1); opacity: 1; }
+  0% {
+    transform: scale(0.98);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 @keyframes slide-in {
-  0% { transform: translateX(24px); opacity: 0; }
-  100% { transform: translateX(0); opacity: 1; }
+  0% {
+    transform: translateX(16px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(0);
+    opacity: 1;
+  }
 }
-.animate-pop { animation: pop 140ms ease-out both; }
-.animate-slide-in { animation: slide-in 180ms ease-out both; }
+.animate-pop {
+  animation: pop 120ms ease-out both;
+}
+.animate-slide-in {
+  animation: slide-in 160ms ease-out both;
+}
 
 .hatch {
-  background-image: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0 2px, transparent 2px 6px);
+  background-image: repeating-linear-gradient(135deg, rgba(17, 17, 19, 0.12) 0 2px, transparent 2px 6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pop,
+  .animate-slide-in {
+    animation: none;
+  }
 }
 
 /* Touch screens: buttons and chips big enough for a thumb */
@@ -172,34 +265,15 @@ body {
   }
 }
 
-/* Printed practice card (browser print -> PDF): light paper, no navigation, cards do not split across pages */
+/* Printed practice card (browser print -> PDF): no navigation, cards do not split across pages */
 @page {
   size: A4;
   margin: 12mm;
 }
 @media print {
-  :root {
-    color-scheme: light;
-    --color-bg: #ffffff;
-    --color-surface: #ffffff;
-    --color-raised: #f4f5f8;
-    --color-hover: #eceef3;
-    --color-line: rgba(0, 0, 0, 0.14);
-    --color-line2: rgba(0, 0, 0, 0.22);
-    --color-fg: #14161c;
-    --color-muted: #3c4252;
-    --color-faint: #5b6273;
-    --color-accent: #3f46d6;
-    --color-accent-soft: rgba(63, 70, 214, 0.1);
-    --color-perfect: #138a4f;
-    --color-great: #9a7400;
-    --color-good: #b85c00;
-    --color-miss: #c4272d;
-  }
   html,
   body {
     background: #ffffff !important;
-    color: #14161c !important;
   }
   body {
     min-height: 0;

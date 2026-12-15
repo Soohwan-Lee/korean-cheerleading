@@ -142,7 +142,7 @@ export function SegmentLoop({
 
   return (
     <div className="print:hidden">
-      <div ref={wrapRef} className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#07080b]">
+      <div ref={wrapRef} className="relative aspect-video w-full overflow-hidden rounded-xl bg-stage">
         {failed ? (
           <div className="grid size-full place-items-center px-4 text-center text-[12.5px] text-faint">영상을 불러오지 못했어요. 아래 실루엣으로 확인해 주세요.</div>
         ) : (

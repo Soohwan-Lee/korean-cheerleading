@@ -37,7 +37,7 @@ export function BuildMotionLibrary({ onDone, command }: { onDone: () => void; co
       {command && (
         <details className="text-[12px] text-faint">
           <summary className="cursor-pointer font-semibold text-muted">개발자용: 터미널로 만들기</summary>
-          <code className="mt-2 block whitespace-pre-wrap break-all rounded-lg border border-line2 bg-black/40 p-3 font-mono text-[12px] text-[#cfd3ff]">{command}</code>
+          <code className="mt-2 block whitespace-pre-wrap break-all rounded-lg border border-line2 bg-subtle p-3 font-mono text-[12px] text-accent-ink">{command}</code>
           <span className="mt-1 block">저장소 폴더에서 실행해요.</span>
         </details>
       )}

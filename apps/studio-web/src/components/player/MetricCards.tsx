@@ -9,7 +9,7 @@ import { gradeFromScore, scoreColor, withAlpha } from '@/lib/overlay/grades';
 function Bar({ value }: { value: number | null }) {
   const c = scoreColor(value);
   return (
-    <div className="h-1.5 overflow-hidden rounded-full bg-white/8">
+    <div className="h-1.5 overflow-hidden rounded-full bg-hover">
       <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${Math.max(0, Math.min(100, value ?? 0))}%`, background: `linear-gradient(90deg, ${withAlpha(c, 0.55)}, ${c})` }} />
     </div>
   );
@@ -94,7 +94,7 @@ function LimbOverlay({ people, kind, aspect }: { people: OverlayPerson[]; kind: 
       }
     }
   }, [people, kind, aspect]);
-  return <canvas ref={ref} style={{ width: 150, height: 96 }} className="mx-auto rounded-lg bg-black/25" />;
+  return <canvas ref={ref} style={{ width: 150, height: 96 }} className="mx-auto rounded-lg bg-subtle" />;
 }
 
 function TimingBar({ dots, band, meanErr }: { dots: { color: string; err: number; name: string }[]; band: number; meanErr: number | null }) {
@@ -102,13 +102,13 @@ function TimingBar({ dots, band, meanErr }: { dots: { color: string; err: number
   const x = (e: number) => ((Math.max(-R, Math.min(R, e)) + R) / (2 * R)) * 100;
   return (
     <div>
-      <div className="relative h-8 rounded-lg bg-black/25">
+      <div className="relative h-8 rounded-lg bg-subtle">
         <div className="absolute inset-y-1.5 rounded-md bg-perfect/18" style={{ left: `${x(-band)}%`, width: `${x(band) - x(-band)}%`, background: 'rgba(60,203,127,0.16)' }} />
         <div className="absolute inset-y-1 left-1/2 w-px bg-white/30" />
         {dots.map((d, i) => (
-          <span key={i} title={`${d.name} ${d.err >= 0 ? '+' : ''}${d.err.toFixed(2)}초`} className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-[#0f1117]" style={{ left: `${x(d.err)}%`, background: d.color }} />
+          <span key={i} title={`${d.name} ${d.err >= 0 ? '+' : ''}${d.err.toFixed(2)}초`} className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-surface" style={{ left: `${x(d.err)}%`, background: d.color }} />
         ))}
-        {meanErr !== null && <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 rounded bg-white/70" style={{ left: `${x(meanErr)}%` }} />}
+        {meanErr !== null && <span className="absolute inset-y-0 w-0.5 -translate-x-1/2 rounded bg-fg" style={{ left: `${x(meanErr)}%` }} />}
       </div>
       <div className="mt-1 flex justify-between text-[10.5px] font-medium text-faint">
         <span>← 빠름</span>

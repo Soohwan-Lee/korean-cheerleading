@@ -65,7 +65,7 @@ function Lock({ on }: { on: boolean }) {
 
 function LockButton({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
   return (
-    <button type="button" onClick={onClick} aria-pressed={on} title={label} className={`grid size-6 place-items-center rounded-md transition-colors ${on ? 'bg-great/20 text-great' : 'text-faint hover:bg-white/8 hover:text-fg'}`}>
+    <button type="button" onClick={onClick} aria-pressed={on} title={label} className={`grid size-6 place-items-center rounded-md transition-colors ${on ? 'bg-great/20 text-great' : 'text-faint hover:bg-hover hover:text-fg'}`}>
       <Lock on={on} />
     </button>
   );
@@ -160,13 +160,13 @@ export function Inspector(p: Props) {
         {sel ? (
           <div className="rounded-xl border border-line2 bg-raised p-3">
             <div className="mb-2.5 flex items-center gap-2">
-              <div className="flex rounded-lg bg-black/25 p-0.5 text-[12px] font-semibold">
+              <div className="flex rounded-lg bg-subtle p-0.5 text-[12px] font-semibold">
                 {(['upper', 'lower'] as const).map((track) => (
                   <button
                     key={track}
                     type="button"
                     onClick={() => p.onSelect({ ...sel, track })}
-                    className={`rounded-md px-2.5 py-1 transition-colors ${sel.track === track ? 'bg-accent text-[#0b0c14]' : 'text-muted hover:text-fg'}`}
+                    className={`rounded-md px-2.5 py-1 transition-colors ${sel.track === track ? 'bg-accent text-white' : 'text-muted hover:text-fg'}`}
                   >
                     {track === 'upper' ? '상체' : '하체'}
                   </button>
@@ -194,7 +194,7 @@ export function Inspector(p: Props) {
                         type="button"
                         onClick={() => p.onPose(p.bar, sel.count, pose)}
                         title={POSE_KINEMATICS_HINT[pose]}
-                        className="flex flex-col items-center rounded-lg border px-1 pb-1.5 pt-1 transition-colors hover:bg-white/8"
+                        className="flex flex-col items-center rounded-lg border px-1 pb-1.5 pt-1 transition-colors hover:bg-hover"
                         style={{
                           borderColor: active ? '#7c83ff' : 'rgba(255,255,255,0.07)',
                           background: active ? 'rgba(124,131,255,0.2)' : 'rgba(255,255,255,0.02)',
@@ -217,7 +217,7 @@ export function Inspector(p: Props) {
                       key={step}
                       type="button"
                       onClick={() => p.onStep(p.bar, sel.count, step)}
-                      className="rounded-lg border px-1 py-2.5 text-[12px] font-semibold transition-colors hover:bg-white/8"
+                      className="rounded-lg border px-1 py-2.5 text-[12px] font-semibold transition-colors hover:bg-hover"
                       style={{
                         borderColor: active ? '#7c83ff' : 'rgba(255,255,255,0.07)',
                         background: active ? 'rgba(124,131,255,0.2)' : 'rgba(255,255,255,0.02)',

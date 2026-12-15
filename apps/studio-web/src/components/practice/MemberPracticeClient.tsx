@@ -213,7 +213,7 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
 
       <header className="panel mb-4 p-4 sm:p-5 print:border-0 print:p-0">
         <div className="flex flex-wrap items-center gap-4">
-          <span className="grid size-12 place-items-center rounded-2xl text-[18px] font-black text-[#0b0c14]" style={{ background: member.color }}>{member.label}</span>
+          <span className="grid size-12 place-items-center rounded-2xl text-[18px] font-black text-white" style={{ background: member.color }}>{member.label}</span>
           <div className="min-w-[8.5rem] flex-1">
             <div className="eyebrow">연습 카드</div>
             <h1 className="truncate text-[24px] font-extrabold tracking-tight">{name}</h1>
@@ -228,7 +228,7 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
               </div>
               <div className="grid grid-cols-3 gap-2 text-center">
                 {([['팔', card.scores.arm], ['다리', card.scores.leg], ['박자', card.scores.timing]] as const).map(([label, v]) => (
-                  <div key={label} className="rounded-lg bg-white/4 px-3 py-1.5 print:bg-black/5">
+                  <div key={label} className="rounded-lg bg-subtle px-3 py-1.5 print:bg-black/5">
                     <div className="text-[10.5px] font-medium text-faint">{label}</div>
                     <div className="text-[16px] font-extrabold" style={{ color: scoreColor(v) }}>{v === null ? '–' : v.toFixed(0)}</div>
                   </div>
@@ -272,7 +272,7 @@ function Card({ clipId, memberId, bundle, baseModel, ref_, comparison, refModel,
 
       <details className="panel mt-5 p-4 print:hidden">
         <summary className="cursor-pointer text-[13px] font-bold">카톡에 붙여넣을 글 미리보기</summary>
-        <pre className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-black/25 p-3 text-[12.5px] leading-relaxed text-muted" data-testid="chat-text">{text}</pre>
+        <pre className="mt-3 whitespace-pre-wrap break-words rounded-lg bg-subtle p-3 text-[12.5px] leading-relaxed text-muted" data-testid="chat-text">{text}</pre>
       </details>
     </div>
   );
@@ -346,7 +346,7 @@ function IssueBlock({
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <div>
           <div className="flex items-center gap-2">
-            <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-[14px] font-black text-[#d6d9ff] print:bg-black/10 print:text-black">{issue.rank}</span>
+            <span className="grid size-7 place-items-center rounded-lg bg-accent-soft text-[14px] font-black text-accent-ink print:bg-black/10 print:text-black">{issue.rank}</span>
             <span className={`text-[12px] font-bold ${tone}`}>{kindLabel}</span>
             <span className="text-[12px] font-semibold text-muted">{issue.where}</span>
           </div>

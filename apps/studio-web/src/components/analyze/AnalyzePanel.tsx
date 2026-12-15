@@ -295,7 +295,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
             )}
             {upload && (
               <div className="flex flex-col gap-1.5" data-testid="analyze-upload">
-                <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+                <div className="h-1.5 overflow-hidden rounded-full bg-hover">
                   <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${upload.total ? Math.min(100, (upload.loaded / upload.total) * 100) : 0}%` }} />
                 </div>
                 <div className="flex justify-between text-[12px] text-muted">
@@ -307,7 +307,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
               </div>
             )}
             <div className="flex items-center gap-3">
-              <button type="button" className="btn btn-primary disabled:cursor-not-allowed disabled:border-line2 disabled:bg-white/6 disabled:text-faint disabled:shadow-none" disabled={!canStart} onClick={() => void start()} data-testid="analyze-start">
+              <button type="button" className="btn btn-primary disabled:cursor-not-allowed disabled:border-line2 disabled:bg-hover disabled:text-faint disabled:shadow-none" disabled={!canStart} onClick={() => void start()} data-testid="analyze-start">
                 분석 시작
               </button>
               <span className="text-[12px] text-faint">{canStart ? '분석은 한 번에 하나씩, 순서대로 진행돼요.' : upload ? '' : '먼저 위에서 영상을 고르세요.'}</span>
@@ -334,9 +334,9 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
 
 const STATE_DOT: Record<StageState, string> = {
   pending: 'border-line2 bg-transparent text-faint',
-  running: 'border-accent bg-accent-soft text-[#d6d9ff]',
+  running: 'border-accent bg-accent-soft text-accent-ink',
   done: 'border-perfect/60 bg-perfect/15 text-perfect',
-  skipped: 'border-line2 bg-white/5 text-faint',
+  skipped: 'border-line2 bg-subtle text-faint',
 };
 
 function stageDetail(job: AnalysisJobView, stage: StageId): string | null {
@@ -415,7 +415,7 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
             })}
           </ol>
           <div className="flex flex-col gap-1.5">
-            <div className="h-1.5 overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuenow={Math.round(fraction * 100)} aria-valuemin={0} aria-valuemax={100}>
+            <div className="h-1.5 overflow-hidden rounded-full bg-hover" role="progressbar" aria-valuenow={Math.round(fraction * 100)} aria-valuemin={0} aria-valuemax={100}>
               <div className="h-full rounded-full bg-accent transition-[width] duration-500" style={{ width: `${fraction * 100}%` }} />
             </div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-[12.5px]">
@@ -445,13 +445,13 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
             <div className="mt-1 text-muted">{job.error}</div>
             {errorLines.length > 0 && <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-all font-mono text-[11.5px] text-faint">{errorLines.join('\n')}</pre>}
           </div>
-          <details className="rounded-xl border border-line2 bg-black/40 p-4">
+          <details className="rounded-xl border border-line2 bg-subtle p-4">
             <summary className="mb-2 cursor-pointer text-[12px] font-semibold text-muted">개발자용: 터미널에서 직접 실행하기</summary>
             <div className="mb-2 flex items-center justify-between text-[11.5px] font-semibold text-faint">
               <span>저장소 폴더에서 실행해요</span>
               <button
                 type="button"
-                className="rounded-md px-2 py-0.5 text-muted hover:bg-white/8 hover:text-fg"
+                className="rounded-md px-2 py-0.5 text-muted hover:bg-hover hover:text-fg"
                 onClick={() =>
                   void navigator.clipboard?.writeText(job.command).then(() => {
                     setCopied(true);
@@ -462,7 +462,7 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
                 {copied ? '복사했어요' : '복사'}
               </button>
             </div>
-            <code className="block whitespace-pre-wrap break-all font-mono text-[12.5px] leading-relaxed text-[#cfd3ff]">{job.command}</code>
+            <code className="block whitespace-pre-wrap break-all font-mono text-[12.5px] leading-relaxed text-accent-ink">{job.command}</code>
           </details>
         </div>
       )}

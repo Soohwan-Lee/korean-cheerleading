@@ -220,7 +220,7 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                 <div key={i} className="absolute flex items-center gap-1.5 px-1.5" style={{ left: i * BAR_W, top: laneTop('formation'), height: 30, width: BAR_W }} title={FORMATION_LABELS[bar.formation]}>
                   {changed ? <FormationDots template={bar.formation} members={routine.members.length} /> : <span className="text-[10px] text-faint/60">유지</span>}
                   {changed && <span className="text-[10.5px] font-semibold text-muted">{FORMATION_SHORT[bar.formation]}</span>}
-                  {changed && i > 0 && bar.transitionCounts > 0 && <span className="rounded bg-white/6 px-1 text-[9.5px] font-semibold text-faint">{bar.transitionCounts}박 이동</span>}
+                  {changed && i > 0 && bar.transitionCounts > 0 && <span className="rounded bg-hover px-1 text-[9.5px] font-semibold text-faint">{bar.transitionCounts}박 이동</span>}
                 </div>
               );
             })}
@@ -231,7 +231,7 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
               return (
                 <div
                   key={`${run.start}-${run.key}`}
-                  className="absolute flex items-center overflow-hidden rounded-md bg-white/5 px-2 text-[10.5px] font-semibold text-muted"
+                  className="absolute flex items-center overflow-hidden rounded-md bg-subtle px-2 text-[10.5px] font-semibold text-muted"
                   style={{ left: run.start * BAR_W + 2, width: (run.end - run.start) * BAR_W - 4, top: laneTop('pattern') + 2, height: 20 }}
                   title={ROUTINE_PATTERN_LABELS[bar.pattern]}
                 >
@@ -254,7 +254,7 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                     type="button"
                     onClick={() => onSelect({ bar: i, count: c + 1, track: 'upper' })}
                     title={`${i + 1}번째 8카운트 ${c + 1}카운트 · ${ROUTINE_POSE_LABELS[pose]}${view ? ` · ${legsText(view.legs)} (실제 구절)` : ''}${locked ? ' (잠김)' : ''}`}
-                    className="absolute grid place-items-center rounded-md transition-colors hover:bg-white/8"
+                    className="absolute grid place-items-center rounded-md transition-colors hover:bg-hover"
                     style={{
                       left: i * BAR_W + c * CELL_W + 1,
                       top: laneTop('upper') + 2,
@@ -289,7 +289,7 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                     type="button"
                     onClick={() => onSelect({ bar: i, count: c + 1, track: 'lower' })}
                     title={`${c + 1}카운트 · ${view ? `${legsText(view.legs)} (실제 구절)` : STEP_SHORT[step]}${locked ? ' (잠김)' : ''}`}
-                    className="absolute grid place-items-center rounded text-[9px] font-semibold transition-colors hover:bg-white/10"
+                    className="absolute grid place-items-center rounded text-[9px] font-semibold transition-colors hover:bg-hover"
                     style={{
                       left: i * BAR_W + c * CELL_W + 1,
                       top: laneTop('lower') + 3,

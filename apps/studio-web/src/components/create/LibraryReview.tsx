@@ -107,7 +107,7 @@ function Card({ snippet, move, curation, focused, onFocus, onApprove, onReject, 
     >
       <div className="flex gap-2">
         <StillImage snippet={snippet} />
-        <div className="grid size-[176px] shrink-0 place-items-center overflow-hidden rounded-lg bg-black/40">
+        <div className="grid size-[176px] shrink-0 place-items-center overflow-hidden rounded-lg bg-subtle">
           <SnippetFigure snippet={snippet} frame={viewFraction(snippet) * (snippet.kp.length - 1)} />
         </div>
       </div>
@@ -470,7 +470,7 @@ export function LibraryReview() {
         <span className="text-[12.5px] text-muted">
           영상 속 실제 동작 {overall.total}개 중 승인 {overall.approved} · 제외 {overall.rejected} · 검수율 {reviewedPct}%
         </span>
-        <div className="h-1.5 w-40 overflow-hidden rounded-full bg-white/10" aria-hidden>
+        <div className="h-1.5 w-40 overflow-hidden rounded-full bg-hover" aria-hidden>
           <div className="h-full bg-perfect" style={{ width: `${overall.total ? (overall.approved / overall.total) * 100 : 0}%` }} />
         </div>
         <span className={`ml-auto text-[12px] font-semibold ${save === 'error' ? 'text-miss' : 'text-faint'}`} role="status">

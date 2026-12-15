@@ -24,7 +24,7 @@ interface Props {
 
 function Field({ label, value, onChange, testId }: { label: string; value: string; onChange: (v: string) => void; testId: string }) {
   return (
-    <label className="flex flex-1 items-center gap-2 rounded-xl border border-line2 bg-black/30 px-3 py-2 text-[12.5px]">
+    <label className="flex flex-1 items-center gap-2 rounded-xl border border-line2 bg-subtle px-3 py-2 text-[12.5px]">
       <span className="shrink-0 text-muted">{label}</span>
       <input
         inputMode="decimal"
@@ -53,7 +53,7 @@ export function FloorCalibPanel({ floor, points, stageW, stageD, wText, dText, r
   const state = floorState(floor);
   const current = state === 'calibrated' && floor ? floorSize(floor) : null;
   return (
-    <section className="panel border-l-2 border-l-[#F5C84B] p-3.5" data-testid="floor-panel">
+    <section className="panel border-l-2 border-l-warn p-3.5" data-testid="floor-panel">
       <div className="text-[13px] font-bold">무대 바닥 맞추기</div>
       <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[12.5px] leading-relaxed text-muted">
         <li>영상을 멈추고, 바닥 위 사각형의 네 모서리를 눌러 주세요. 무대 모서리나 테이프·바닥 무늬 모서리도 좋아요. 확대경으로 정확히 맞춰요.</li>
@@ -68,7 +68,7 @@ export function FloorCalibPanel({ floor, points, stageW, stageD, wText, dText, r
         {current ? `지금 보정: 가로 ${current.w.toFixed(1)}m × 세로 ${current.d.toFixed(1)}m` : state === 'approximate' ? '지금은 발 위치로 대략 추정한 바닥이에요 (거리가 정확하지 않아요).' : '아직 바닥 정보가 없어요.'}
       </div>
       {(problem || textProblem) && points.length > 0 && (
-        <p className="mt-2 text-[12.5px] leading-relaxed text-[#F5C84B]" role="status" data-testid="floor-problem">{textProblem ?? problem}</p>
+        <p className="mt-2 text-[12.5px] leading-relaxed text-warn" role="status" data-testid="floor-problem">{textProblem ?? problem}</p>
       )}
       {running && <p className="mt-2 text-[12.5px] text-muted" data-testid="floor-running">바닥을 반영해서 점수를 다시 계산하는 중이에요… {seconds}초</p>}
       <div className="mt-3 flex flex-wrap gap-2">

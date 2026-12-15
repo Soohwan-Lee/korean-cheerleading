@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseAnalysisV3, type AnalysisV3 } from '@kc/shared-domain';
+import { withMemberPalette } from '@/lib/overlay/grades';
 import {
   alignByCounts,
   compareToReference,
@@ -93,7 +94,7 @@ export function useReference(base: AnalysisV3, clipId: string): ReferenceApi {
           return r.json();
         })
         .then((j) => {
-          const a = parseAnalysisV3(j);
+          const a = withMemberPalette(parseAnalysisV3(j));
           setComparison(null);
           setAuto(null);
           setRefAnalysis(a);
@@ -115,7 +116,7 @@ export function useReference(base: AnalysisV3, clipId: string): ReferenceApi {
     file
       .text()
       .then((t) => {
-        const a = parseAnalysisV3(JSON.parse(t));
+        const a = withMemberPalette(parseAnalysisV3(JSON.parse(t)));
         setComparison(null);
         setAuto(null);
         setRefAnalysis(a);

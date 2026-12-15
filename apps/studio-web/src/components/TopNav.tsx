@@ -12,9 +12,9 @@ const ITEMS = [
 export function TopNav() {
   const pathname = usePathname();
   return (
-    <header className="sticky top-0 z-40 h-[52px] border-b border-line bg-bg/80 backdrop-blur-xl print:hidden">
-      <div className="mx-auto flex h-full max-w-[1680px] items-center gap-3 px-3 sm:gap-8 sm:px-5">
-        <Link href="/" className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+    <header className="sticky top-0 z-40 h-[52px] border-b border-line bg-surface print:hidden">
+      <div className="mx-auto flex h-full max-w-[1680px] items-center gap-2 px-3 sm:gap-6 sm:px-6">
+        <Link href="/" className="flex shrink-0 items-center gap-2 rounded-md" aria-label="KC Studio 홈">
           <svg viewBox="0 0 64 64" aria-hidden="true" className="size-6 shrink-0">
             <defs>
               <linearGradient id="kc-mark-g" x1="0" y1="0" x2="1" y2="1">
@@ -26,28 +26,29 @@ export function TopNav() {
             <path d="M15 18 L32 44 L49 18" fill="none" stroke="#fff" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
             <circle cx="32" cy="20" r="6" fill="#fff" />
           </svg>
-          <span className="whitespace-nowrap text-[14px] font-bold tracking-tight">
-            KC Studio <span className="ml-1 hidden font-medium text-faint lg:inline">응원단 안무 분석</span>
-          </span>
+          <span className="whitespace-nowrap text-[14.5px] font-bold tracking-[-0.01em]">KC Studio</span>
         </Link>
-        <nav className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+        <nav className="flex min-w-0 items-center gap-0.5" aria-label="주 메뉴">
           {ITEMS.map((item) => {
             const on = item.match(pathname);
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                data-on={on}
-                className="relative whitespace-nowrap rounded-lg px-2 py-1.5 text-[13px] font-semibold text-muted sm:px-3 sm:text-[13.5px] transition-colors hover:text-fg data-[on=true]:text-fg"
+                aria-current={on ? 'page' : undefined}
+                className={`whitespace-nowrap rounded-md px-2 py-1.5 text-[13.5px] font-medium transition-colors sm:px-3 ${on ? 'bg-subtle text-fg' : 'text-muted hover:text-fg'}`}
               >
                 {item.label}
-                {on && <span className="absolute inset-x-3 -bottom-[11px] h-[2px] rounded-full bg-accent" />}
               </Link>
             );
           })}
         </nav>
-        <div className="ml-auto flex items-center gap-3 text-[12px] text-faint">
-          <span className="hidden md:inline">로컬 전용 · 영상은 이 컴퓨터에서만 처리됩니다</span>
+        <div className="ml-auto hidden items-center gap-1.5 text-[12.5px] text-faint md:flex">
+          <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+            <rect x="3" y="7" width="10" height="7" rx="1.5" />
+            <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+          </svg>
+          영상은 이 컴퓨터에서만 처리돼요
         </div>
       </div>
     </header>

@@ -21,7 +21,7 @@ interface Props {
 }
 
 function Shell({ tone, children, testId, member }: { tone: 'ask' | 'info' | 'muted'; children: React.ReactNode; testId: string; member: string }) {
-  const edge = tone === 'ask' ? 'border-l-[#F5C84B]' : tone === 'info' ? 'border-l-accent' : 'border-l-line2';
+  const edge = tone === 'ask' ? 'border-l-warn' : tone === 'info' ? 'border-l-accent' : 'border-l-line2';
   return (
     <section className={`panel border-l-2 p-3.5 ${edge}`} data-testid={testId} data-member={member}>
       {children}
@@ -162,7 +162,7 @@ export function RoleExemptCards({ model, ids, reapply, focusId, onFocus, onSeek,
           <div className="text-[13px] font-bold text-miss">점수를 다시 계산하지 못했어요</div>
           <p className="mt-1 break-words text-[12.5px] leading-relaxed text-muted">{reapply.error}</p>
           <p className="mt-1 text-[12px] text-faint">선택은 저장돼 있어요. 다시 시도하거나 터미널에서 직접 실행할 수 있어요.</p>
-          {reapply.command && <code className="mt-2 block whitespace-pre-wrap break-all rounded-lg border border-line2 bg-black/40 p-2.5 font-mono text-[11.5px] text-[#cfd3ff]">{reapply.command}</code>}
+          {reapply.command && <code className="mt-2 block whitespace-pre-wrap break-all rounded-lg border border-line2 bg-subtle p-2.5 font-mono text-[11.5px] text-accent-ink">{reapply.command}</code>}
           <div className="mt-2.5 flex gap-2">
             <button type="button" className="btn !h-8 !px-3 !text-[12.5px]" onClick={onRetry}>다시 시도</button>
             <button type="button" className="btn !h-8 !px-3 !text-[12.5px]" onClick={onDismissError}>닫기</button>

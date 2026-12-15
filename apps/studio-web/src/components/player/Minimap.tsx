@@ -36,7 +36,7 @@ export function Minimap({ floor, people, targets, hud, focusId, onCalibrate }: P
   const placed = people.filter((p) => p.floor && !p.excluded);
   const pat = hud.patternLabel;
   return (
-    <div className="relative overflow-hidden rounded-xl border border-line bg-black/25">
+    <div className="relative overflow-hidden rounded-xl border border-line bg-subtle">
       {!floor && placed.length === 0 ? (
         <div className="grid h-32 place-items-center px-4 text-center text-[12px] text-faint">바닥 보정 정보가 없어 대형 지도를 그릴 수 없습니다</div>
       ) : (
