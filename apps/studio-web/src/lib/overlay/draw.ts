@@ -510,7 +510,8 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
   if (state.labels) {
     // Place name chips left-to-right; when two would overlap, lift the later one (crowded stages, 10-20 members).
     const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
-    const items = [...screen].sort((a, b) => a.top[0] - b.top[0]);
+    // Unassigned / excluded tracks only get a name chip while fixing IDs; otherwise they read as clutter.
+    const items = screen.filter((s) => s.p.isMember || state.editor).sort((a, b) => a.top[0] - b.top[0]);
     for (const sp of items) {
       const { p } = sp;
       const dim = dimOf(sp);
