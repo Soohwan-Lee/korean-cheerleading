@@ -5,33 +5,32 @@ import { scoreColor } from '@/lib/overlay/grades';
 import { cardSubtitle } from '@/lib/library-subtitle';
 import { DemoPoster } from './DemoPoster';
 
+/** One clip in the library: flat thumbnail, title and meta below, team score on the right. */
 export function LibraryCard({ entry }: { entry: LibraryEntry }) {
+  const subtitle = cardSubtitle(entry);
   return (
-    <Link href={`/analyze/${encodeURIComponent(entry.clipId)}`} className="panel group block overflow-hidden transition-all hover:-translate-y-0.5 hover:border-line2 hover:bg-raised">
-      <div className="relative aspect-video overflow-hidden bg-[#0d0f16]">
+    <Link href={`/analyze/${encodeURIComponent(entry.clipId)}`} className="group block rounded-xl focus-visible:outline-offset-4">
+      <div className="relative aspect-video overflow-hidden rounded-xl border border-line bg-stage">
         {entry.demo ? (
           <DemoPoster />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={`/api/library/${encodeURIComponent(entry.clipId)}/thumb`} alt="" className="size-full object-cover" loading="lazy" />
+          <img src={`/api/library/${encodeURIComponent(entry.clipId)}/thumb`} alt="" className="size-full object-cover transition-opacity group-hover:opacity-90" loading="lazy" />
         )}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
-        {entry.demo && <span className="chip absolute left-3 top-3 !h-6 border-accent/40 bg-accent-soft !text-[11px] text-accent-ink">합성 데모</span>}
-        {entry.duration !== null && <span className="absolute bottom-2.5 right-3 rounded-md bg-black/60 px-1.5 py-0.5 text-[11.5px] font-semibold text-fg/90 backdrop-blur">{formatTime(entry.duration, 0)}</span>}
+        {entry.demo && <span className="absolute left-2.5 top-2.5 rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-semibold text-fg">합성 데모</span>}
+        {entry.duration !== null && <span className="absolute bottom-2 right-2 rounded-md bg-stage/80 px-1.5 py-0.5 text-[11.5px] font-medium tabular-nums text-white">{formatTime(entry.duration, 0)}</span>}
       </div>
-      <div className="flex items-end justify-between gap-3 p-4">
+      <div className="mt-3 flex items-start justify-between gap-4 px-0.5">
         <div className="min-w-0">
-          <div className="truncate text-[15px] font-bold tracking-tight">{entry.song ?? entry.title}</div>
-          <div className="mt-1 truncate text-[12.5px] text-muted">
-            {cardSubtitle(entry)}
-          </div>
+          <div className="line-clamp-2 text-[14.5px] font-semibold leading-snug tracking-[-0.01em] group-hover:text-accent">{entry.song ?? entry.title}</div>
+          {subtitle && <div className="mt-1 truncate text-[12.5px] text-muted">{subtitle}</div>}
         </div>
-        <div className="shrink-0 text-right">
-          <div className="text-[26px] font-extrabold leading-none tracking-tight" style={{ color: scoreColor(entry.total) }}>
-            {entry.total !== null ? entry.total.toFixed(1) : '–'}
-            <span className="ml-0.5 text-[13px] font-bold opacity-70">%</span>
+        <div className="shrink-0 text-right" title="팀 싱크 (전체 평균)">
+          <div className="text-[20px] font-bold leading-none tracking-[-0.02em] tabular-nums" style={{ color: entry.total !== null ? scoreColor(entry.total) : undefined }}>
+            {entry.total !== null ? entry.total.toFixed(1) : <span className="text-faint">–</span>}
+            {entry.total !== null && <span className="ml-0.5 text-[12px] font-semibold">%</span>}
           </div>
-          <div className="mt-1 text-[11px] font-medium text-faint">팀 싱크</div>
+          <div className="mt-1 text-[11.5px] text-faint">팀 싱크</div>
         </div>
       </div>
     </Link>

@@ -195,20 +195,27 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
   return (
     <section className="mb-8" data-testid="analyze-launcher">
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className="btn btn-primary !h-10 !px-5 !text-[14px]" onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="analyze-toggle">
+        <button type="button" className={`btn ${open ? '' : 'btn-primary'} !h-10 !px-4`} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="analyze-toggle">
+          {!open && (
+            <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+              <path d="M8 3v10M3 8h10" />
+            </svg>
+          )}
           {open ? '닫기' : '영상 분석하기'}
         </button>
         {!open && <span className="text-[12.5px] text-faint">연습 영상을 올리면 이 컴퓨터에서 분석해 라이브러리에 추가해요.</span>}
-        {active && !open && <span className="chip !h-6 text-[11.5px]">분석 진행 중</span>}
+        {active && !open && (
+          <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-accent-ink">
+            <span className="size-1.5 animate-pulse rounded-full bg-accent" />
+            분석 진행 중
+          </span>
+        )}
       </div>
 
       {open && (
-        <div className="mt-4 grid gap-5 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)]">
+        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)]">
           <div className="panel flex flex-col gap-4 p-5" data-testid="analyze-form">
-            <div>
-              <div className="eyebrow mb-1.5">새 영상</div>
-              <h2 className="text-[17px] font-bold tracking-tight">분석할 영상을 고르세요</h2>
-            </div>
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em]">분석할 영상을 고르세요</h2>
 
             <div
               role="button"
@@ -225,7 +232,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
                 setDrag(false);
                 choose(e.dataTransfer.files[0] ?? null);
               }}
-              className={`grid cursor-pointer place-items-center rounded-xl border border-dashed px-4 py-8 text-center transition-colors ${drag ? 'border-accent bg-accent-soft' : 'border-line2 bg-white/[0.02] hover:bg-white/[0.05]'}`}
+              className={`grid cursor-pointer place-items-center rounded-xl border border-dashed px-4 py-8 text-center transition-colors ${drag ? 'border-accent bg-accent-soft' : 'border-line2 bg-bg hover:border-faint hover:bg-subtle'}`}
               data-testid="analyze-drop"
             >
               <input ref={input} type="file" accept={ACCEPT} className="hidden" data-testid="analyze-file" onChange={(e) => choose(e.target.files?.[0] ?? null)} />
@@ -236,7 +243,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
                 </div>
               ) : (
                 <div>
-                  <div className="text-[14px] font-semibold text-fg">영상 파일을 여기에 끌어다 놓거나 눌러서 고르세요</div>
+                  <div className="text-[14px] font-medium text-fg">영상 파일을 여기에 끌어다 놓거나 눌러서 고르세요</div>
                   <div className="mt-1 text-[12px] text-muted">mp4, mov, webm · 최대 {MAX_GB}GB · 삼각대, 무대 촬영본, 유튜브 클립 모두 가능</div>
                 </div>
               )}
@@ -246,7 +253,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
               <label className="flex flex-col gap-1.5 text-[12.5px] text-muted">
                 이 컴퓨터에 이미 있는 영상에서 고르기
                 <select
-                  className="h-9 rounded-lg border border-line2 bg-bg px-2 text-[13px] text-fg"
+                  className="field"
                   value={pick}
                   data-testid="analyze-corpus"
                   onChange={(e) => {
@@ -273,18 +280,18 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
             <div className="grid grid-cols-[1fr_96px] gap-3">
               <label className="flex flex-col gap-1.5 text-[12.5px] text-muted">
                 제목 (선택)
-                <input className="h-9 rounded-lg border border-line2 bg-bg px-3 text-[13px] text-fg placeholder:text-faint" placeholder="예: 정모션 21세기의 어떤 날" value={title} onChange={(e) => setTitle(e.target.value)} data-testid="analyze-title" />
+                <input className="field" placeholder="예: 정모션 21세기의 어떤 날" value={title} onChange={(e) => setTitle(e.target.value)} data-testid="analyze-title" />
               </label>
               <label className="flex flex-col gap-1.5 text-[12.5px] text-muted">
                 멤버 수
-                <input className="h-9 rounded-lg border border-line2 bg-bg px-3 text-[13px] text-fg placeholder:text-faint" inputMode="numeric" placeholder="자동" value={members} onChange={(e) => setMembers(e.target.value)} data-testid="analyze-members" />
+                <input className="field" inputMode="numeric" placeholder="자동" value={members} onChange={(e) => setMembers(e.target.value)} data-testid="analyze-members" />
               </label>
             </div>
             <details className="text-[12.5px] text-muted" open={clipId !== ''}>
-              <summary className="cursor-pointer font-semibold">고급 (저장 이름 정하기)</summary>
+              <summary className="cursor-pointer font-medium">고급 (저장 이름 정하기)</summary>
               <label className="mt-2 flex flex-col gap-1.5">
                 저장 이름 (영문·숫자·-만, 비우면 파일 이름으로 만들어요)
-                <input className="h-9 rounded-lg border border-line2 bg-bg px-3 font-mono text-[12.5px] text-fg placeholder:text-faint" placeholder="예: rehearsal-1213" value={clipId} onChange={(e) => setClipId(e.target.value)} data-testid="analyze-clipid" />
+                <input className="field font-mono !text-[12.5px]" placeholder="예: rehearsal-1213" value={clipId} onChange={(e) => setClipId(e.target.value)} data-testid="analyze-clipid" />
               </label>
             </details>
 
@@ -307,7 +314,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
               </div>
             )}
             <div className="flex items-center gap-3">
-              <button type="button" className="btn btn-primary disabled:cursor-not-allowed disabled:border-line2 disabled:bg-hover disabled:text-faint disabled:shadow-none" disabled={!canStart} onClick={() => void start()} data-testid="analyze-start">
+              <button type="button" className="btn btn-primary" disabled={!canStart} onClick={() => void start()} data-testid="analyze-start">
                 분석 시작
               </button>
               <span className="text-[12px] text-faint">{canStart ? '분석은 한 번에 하나씩, 순서대로 진행돼요.' : upload ? '' : '먼저 위에서 영상을 고르세요.'}</span>
@@ -316,8 +323,8 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
 
           <div className="flex flex-col gap-4" data-testid="analyze-jobs">
             {shown.length === 0 && (
-              <div className="panel p-5 text-[13px] leading-relaxed text-muted">
-                <div className="eyebrow mb-1.5">진행 상황</div>
+              <div className="rounded-xl border border-dashed border-line2 p-5 text-[13px] leading-relaxed text-muted">
+                <div className="mb-1.5 text-[13.5px] font-semibold text-fg">진행 상황</div>
                 분석을 시작하면 여기에 단계별 진행 상황이 나타나요. 페이지를 새로고침하거나 다른 화면으로 갔다 와도 분석은 계속돼요.
                 <p className="mt-2 text-faint">걸리는 시간은 이 컴퓨터에서 이전에 분석한 속도를 바탕으로 한 추정이에요. 보통 영상 길이의 2~4배 정도 걸려요.</p>
               </div>
@@ -375,7 +382,7 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <div className="eyebrow mb-1">{headline}</div>
-          <div className="truncate text-[16px] font-bold tracking-tight">{reapply ? `판정 다시 계산 · ${job.clipId}` : job.title}</div>
+          <div className="truncate text-[15px] font-semibold tracking-[-0.01em]">{reapply ? `판정 다시 계산 · ${job.clipId}` : job.title}</div>
           <div className="mt-0.5 truncate text-[12px] text-faint">
             {reapply ? '이미 분석된 영상의 점수만 다시 계산해요' : `${job.fileName}${job.durationSec ? ` · ${fmtDur(job.durationSec)}` : ''}`}
           </div>
@@ -407,7 +414,7 @@ function JobCard({ job, onCancel, onDismiss }: { job: AnalysisJobView; onCancel:
               const detail = stageDetail(job, stage);
               return (
                 <li key={stage} className="flex min-w-0 flex-col items-center gap-1 text-center" data-stage={stage} data-stage-state={state}>
-                  <span className={`grid size-6 place-items-center rounded-full border text-[11px] font-bold ${STATE_DOT[state]}`}>{state === 'done' ? '✓' : i + 1}</span>
+                  <span className={`grid size-6 place-items-center rounded-full border text-[11px] font-semibold ${STATE_DOT[state]}`}>{state === 'done' ? '✓' : i + 1}</span>
                   <span className={`text-[11.5px] leading-tight ${state === 'running' ? 'font-semibold text-fg' : state === 'pending' ? 'text-faint' : 'text-muted'}`}>{STAGE_LABEL[stage]}</span>
                   {detail && <span className="text-[10.5px] leading-tight text-faint">{detail}</span>}
                 </li>

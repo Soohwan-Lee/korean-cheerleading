@@ -33,28 +33,30 @@ export function FirstRunGuide() {
   if (shown === null) return null;
   if (!shown) {
     return (
-      <button type="button" className="mb-6 text-[12.5px] font-semibold text-accent hover:underline" onClick={() => set(true)} data-testid="guide-open">
-        처음이에요? 사용 순서 보기
-      </button>
+      <div className="-mt-4 mb-8">
+        <button type="button" className="text-[12.5px] font-medium text-accent hover:underline" onClick={() => set(true)} data-testid="guide-open">
+          처음이에요? 사용 순서 보기
+        </button>
+      </div>
     );
   }
   return (
-    <section className="panel mb-8 p-5" data-testid="first-run-guide" aria-label="처음이에요? 사용 순서">
+    <section className="panel mb-10 px-5 py-5 sm:px-6" data-testid="first-run-guide" aria-label="처음이에요? 사용 순서">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <div className="eyebrow mb-1.5">처음이에요?</div>
-          <h2 className="text-[17px] font-bold tracking-tight">영상 하나로 연습 카드까지, 4단계예요</h2>
+          <h2 className="text-[15px] font-semibold tracking-[-0.01em]">영상 하나로 연습 카드까지, 4단계예요</h2>
+          <p className="mt-0.5 text-[12.5px] text-faint">처음이라면 이 순서대로 해 보세요.</p>
         </div>
-        <button type="button" className="btn !h-8 shrink-0 !px-3 !text-[12.5px]" onClick={() => set(false)} data-testid="guide-close">
+        <button type="button" className="btn btn-ghost !h-8 shrink-0 !px-2.5 !text-[12.5px]" onClick={() => set(false)} data-testid="guide-close">
           알겠어요, 닫기
         </button>
       </div>
-      <ol className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <ol className="mt-5 grid gap-x-8 gap-y-5 sm:grid-cols-2 xl:grid-cols-4">
         {STEPS.map((s, i) => (
           <li key={s.title} className="flex gap-3">
-            <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-accent-soft text-[12px] font-bold text-accent-ink">{i + 1}</span>
+            <span className="mt-px grid size-6 shrink-0 place-items-center rounded-full bg-accent-soft text-[12px] font-semibold text-accent-ink">{i + 1}</span>
             <div>
-              <div className="text-[14px] font-bold">{s.title}</div>
+              <div className="text-[13.5px] font-semibold">{s.title}</div>
               <p className="mt-1 text-[13px] leading-relaxed text-muted">{s.body}</p>
             </div>
           </li>
