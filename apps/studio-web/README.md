@@ -1,6 +1,6 @@
 # apps/studio-web
 
-KC Studio v3 — Next.js 16 (App Router) + Tailwind CSS 4 dashboard for viewing `kc-analysis-v3` results over the real video.
+CheerSync studio (v3) — Next.js 16 (App Router) + Tailwind CSS 4 dashboard for viewing `kc-analysis-v3` results over the real video.
 
 ```bash
 npm run dev        # http://127.0.0.1:4173

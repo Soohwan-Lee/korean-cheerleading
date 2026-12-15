@@ -4,8 +4,8 @@ import './globals.css';
 import { TopNav } from '@/components/TopNav';
 
 export const metadata: Metadata = {
-  title: '칼각 Kalgak · 응원단 안무 분석',
-  applicationName: '칼각 Kalgak',
+  title: 'CheerSync · 응원단 안무 분석',
+  applicationName: 'CheerSync',
   description: '영상 한 편으로 보는 응원단 칼군무 일치율, 박자, 대형 분석',
 };
 

@@ -9,8 +9,8 @@ const ITEMS = [
   { href: '/create', label: '안무 만들기', match: (p: string) => p.startsWith('/create') },
 ];
 
-/** The 칼각 mark: one dancer mid-move, single colour (currentColor), drawn on a 32 px grid so it holds at 16 px. */
-export function KalgakMark({ className = 'size-5' }: { className?: string }) {
+/** The CheerSync mark: one dancer mid-move, single colour (currentColor), drawn on a 32 px grid so it holds at 16 px. */
+export function CheerSyncMark({ className = 'size-5' }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" aria-hidden="true" className={className}>
       <circle cx="17.5" cy="6" r="3.2" fill="currentColor" />
@@ -28,10 +28,9 @@ export function TopNav() {
   return (
     <header className={`sticky top-0 z-40 h-12 border-b border-line bg-bg print:hidden ${dark ? 'theme-dark' : ''}`}>
       <div className="flex h-full items-center gap-2 px-3 sm:gap-7 sm:px-5">
-        <Link href="/" className="flex shrink-0 items-center gap-2 rounded-md text-fg" aria-label="칼각 Kalgak 홈">
-          <KalgakMark className="size-[22px]" />
-          <span className="whitespace-nowrap text-[15px] font-[650] tracking-[-0.02em]">칼각</span>
-          <span className="hidden text-[11px] font-medium tracking-[0.06em] text-faint sm:inline">KALGAK</span>
+        <Link href="/" className="flex shrink-0 items-center gap-2 rounded-md text-fg" aria-label="CheerSync 홈">
+          <CheerSyncMark className="size-[22px]" />
+          <span className="whitespace-nowrap text-[15px] font-[650] tracking-[-0.025em]">CheerSync</span>
         </Link>
         <nav className="flex min-w-0 items-center gap-0.5 sm:gap-1" aria-label="주 메뉴">
           {ITEMS.map((item) => {

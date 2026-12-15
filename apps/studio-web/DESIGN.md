@@ -190,7 +190,11 @@ The verdict on round 2 was "still AI slop". Round 2 fixed *what* is shown. It ke
 8. **Big rounded-2xl video frame on a light page.** -> The video sits flush in a dark review room. The page is dark around the footage so the overlay and the footage read best.
 9. **Separate number circles, badges and soft-blue boxes** (practice "1 2 3" filled circles, accent-soft panels). -> Index numerals in the margin, as in an editorial list.
 10. **Tiny grey text walls** (legends, key hints, explanations). -> One legend line, set in the timeline gutter, and keyboard hints only in the tools menu.
-11. **Cartoon figures** (create page and practice card) are for later rounds. The player itself shows real video.
+11. **Cartoon figures** (skirts, hair, pom-poms on the create stage and practice card). -> One neutral, gender-neutral mannequin: grey capsule limbs with soft light, no clothing, hair or face. Member identity is only a thin colour ring (and optional number) at the feet.
+
+### Name and mark
+
+The product is **CheerSync** (Korean "치어싱크" only where Korean text is needed). The Latin wordmark is primary in the nav, the page title and the README. The mark is one original single-colour dancer mid-move, drawn on a 32 px grid so it holds at 16 px. No emoji artwork is used. The repository and package names do not change.
 
 ### Type and rhythm (player, dark)
 
@@ -210,7 +214,7 @@ The verdict on round 2 was "still AI slop". Round 2 fixed *what* is shown. It ke
 | fg / muted / faint | #ededf0 / #a0a0aa / #686872 | text |
 | grades | the canvas "paint" set (#34b38a, #b3c54a, #e7a14b, #ec6a6a) | data only |
 
-The library, create and practice pages stay light until their own round. The practice card prints on white.
+The analysis player and the composer (/create) are dark work rooms. The library and the practice card are light pages, and the practice card prints on white.
 
 ### New player layout
 
@@ -218,8 +222,8 @@ The library, create and practice pages stay light until their own round. The pra
  desktop (>= 1024)
 ┌ nav ─────────────────────────────────────────────────────────────────────┐
 ├─────────────────────────────────────────────────────┬────────────────────┤
-│ ‹  메인곡 "투혼가"                    점수 기준  보기 │ 팀 싱크             │
-│    D.ONE 2024 응원제 · 11명 · 3:21 · 162 BPM        │ 68.3 %              │
+│ ‹  샘플 곡                            점수 기준  보기 │ 팀 싱크             │
+│    샘플 영상 A · 11명 · 3:21 · 162 BPM              │ 68.3 %              │
 │                                                     │ 이번 박 그레이트 …  │
 │                                                     │─────────────────────│
 │                 video, edge to edge                 │ 연습할 곳            │
