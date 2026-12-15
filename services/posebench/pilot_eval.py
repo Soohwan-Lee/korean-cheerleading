@@ -546,7 +546,6 @@ def evaluate(S: dict, wid: str = "", model: str = "") -> dict:
                                           "higher": round(float(h[1]), 3), "forward": round(float(h[2]), 3),
                                           "outward": round(float(h[0] * out_sign), 3)})
     dev = deviations(mine_v, ref_v, habit)
-    S["_debug"] = {"dev": dev, "habit": habit, "mine": mine_v, "ref": ref_v}
 
     # --- tolerance bands from data, per body part: "ok" up to how much this team's same body part
     # usually differs on holds (never below an absolute floor scaled by the part's weight), "off" beyond
