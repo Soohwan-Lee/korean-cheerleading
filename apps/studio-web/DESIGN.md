@@ -83,6 +83,8 @@ No uppercase eyebrows with letter-spacing; labels are plain Korean in 12px `fain
 - `.side-stack` / `.side-group` hairline-separated sections inside one panel; `.side-section` 16/18px
   padding, `.side-attn` adds a 3px warn edge, `.side-title` 13.5px semibold. `.row-btn` full-width list row.
 - `.label` 12px `faint` caption. `.kbd` key hint.
+- `.switch` on/off track inside a `role="switch"` row (follows the row's `aria-checked`).
+- `.help-dot` 16px round `?` that explains a term in place (`title` + `aria-label`).
 - Focus: 2px accent outline offset 2px on every interactive element.
 
 ## Canvas

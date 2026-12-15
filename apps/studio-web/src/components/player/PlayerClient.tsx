@@ -32,6 +32,8 @@ import { ReferenceCard } from './ReferenceCard';
 import { useReference } from './useReference';
 import { Timeline } from './Timeline';
 import { KeyHints, Transport, type ToggleState } from './Transport';
+import { ToolsMenu, type ViewState } from './ToolsMenu';
+import { IdNotice, IdReviewSheet } from './ReviewSheet';
 import { useMetronome } from './useMetronome';
 import { useTransport } from './useTransport';
 
@@ -41,7 +43,6 @@ interface Loaded {
   hasVideo: boolean;
 }
 
-type Mode = 'coach' | 'detail';
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 async function fetchLoaded(clipId: string): Promise<Loaded> {
@@ -127,7 +128,8 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
   const [hasVideo, setHasVideo] = useState(initial.hasVideo);
   const [ids, setIds] = useState<IdsV1>(initial.ids);
   const [saveState, setSaveState] = useState<SaveState>('idle');
-  const [mode, setMode] = useState<Mode>('detail');
+  const [view, setView] = useState<ViewState>({ detail: false, big: false });
+  const [sheet, setSheet] = useState(false);
   const [toggles, setToggles] = useState<ToggleState>({ skeleton: true, labels: true, fx: true, memberColor: false, slow: false, loop: false, metronome: false, editor: false });
   const [focusId, setFocusId] = useState<string | null>(null);
   const [drawerId, setDrawerId] = useState<string | null>(null);
@@ -145,7 +147,9 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
     const q = new URLSearchParams(window.location.search);
     const t = Number(q.get('t'));
     if (q.get('t') !== null && Number.isFinite(t)) seek(t);
-    if (q.get('mode') === 'coach') setMode('coach');
+    if (q.get('mode') === 'coach') setView((v) => ({ ...v, big: true }));
+    if (q.get('mode') === 'detail') setView((v) => ({ ...v, detail: true }));
+    if (q.get('review') === '1') setSheet(true);
     const open = q.get('open');
     if (open && model.memberById.has(open)) setDrawerId(open);
     const focus = q.get('focus');
@@ -368,7 +372,8 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
   })();
 
   const practiceRef = reference.active && reference.source?.kind === 'clip' ? reference : null;
-  const coach = mode === 'coach';
+  const big = view.big;
+  const detail = view.detail;
   const showResult = ended && !playing && !resultDismissed;
   useEffect(() => {
     if (playing) setResultDismissed(false);
@@ -379,48 +384,56 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
     () => ({ skeleton: toggles.skeleton, labels: toggles.labels, fx: toggles.fx, colorMode: toggles.memberColor ? ('member' as const) : ('grade' as const), focusId, editor: toggles.editor, selectedId: pick?.person.id ?? null }),
     [toggles, focusId, pick],
   );
+  const points = focusPoints ?? teamPoints;
+  const marks = useMemo(() => points.map((p, i) => ({ t: p.t, n: i + 1 })), [points]);
+  const focusName = focusId ? nameOf(focusId) : null;
+  const showReference = detail || reference.active || !!reference.source;
+  const openSheet = useCallback(() => {
+    setDrawerId(null);
+    setSheet(true);
+  }, []);
+  const openDrawer = useCallback((id: string) => {
+    setSheet(false);
+    setDrawerId(id);
+  }, []);
+  const closeSheet = useCallback(() => setSheet(false), []);
 
   return (
-    <div className={`relative mx-auto flex max-w-[1920px] flex-col gap-4 p-3 sm:p-4 lg:grid lg:h-[calc(100dvh-52px)] lg:gap-5 lg:overflow-hidden lg:p-5 ${coach ? "lg:grid-cols-[minmax(0,1fr)_minmax(420px,460px)]" : "lg:grid-cols-[minmax(0,1fr)_minmax(380px,400px)]"}`}>
+    <div className={`relative mx-auto flex max-w-[1920px] flex-col gap-4 p-3 sm:p-4 lg:grid lg:h-[calc(100dvh-52px)] lg:gap-5 lg:overflow-hidden lg:p-5 ${big ? 'lg:grid-cols-[minmax(0,1fr)_minmax(420px,460px)]' : 'lg:grid-cols-[minmax(0,1fr)_minmax(360px,392px)]'}`}>
       {/* Left: header + stage + transport + timeline */}
       <div className="flex min-h-0 min-w-0 flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+        <div className="flex items-center justify-between gap-x-4 gap-y-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <Link href="/" className="grid size-8 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg" aria-label="라이브러리">
+            <Link href="/" className="grid size-8 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg" aria-label="라이브러리로">
               <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <path d="M10 3.5 5.5 8l4.5 4.5" />
               </svg>
             </Link>
             <div className="min-w-0">
               <h1 className="truncate text-[16px] font-semibold tracking-[-0.01em]">{title}</h1>
-              <div className="mt-0.5 flex items-center gap-1.5 text-[12.5px] tabular-nums text-muted">
-                <span>{a.audio.bpm.toFixed(1)} BPM</span>
-                <span className="text-faint">·</span>
+              <div className="mt-0.5 flex items-center gap-1.5 truncate text-[12.5px] tabular-nums text-muted">
                 <span>{a.members.length}명</span>
                 <span className="text-faint">·</span>
                 <span>{formatTime(duration, 0)}</span>
+                <span className="text-faint">·</span>
+                <span>{a.audio.bpm.toFixed(0)} BPM</span>
                 {!hasVideo && (
                   <>
                     <span className="text-faint">·</span>
-                    <span className="text-faint">영상 없음 · 합성 무대</span>
+                    <span className="text-faint" title="영상 파일이 없어 분석한 관절로 만든 무대를 보여줘요">영상 없음</span>
                   </>
                 )}
               </div>
             </div>
           </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-2 lg:shrink-0">
-            <ComparePill hud={hud} />
-            <button type="button" className="chip" onClick={() => document.getElementById('member-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' })} data-testid="to-member-list" title="멤버별 연습 카드로 이동해요">
-              연습 카드
-            </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {detail && (
+              <span className="hidden xl:inline-flex">
+                <ComparePill hud={hud} />
+              </span>
+            )}
             <InfoPopover model={model} />
-            <div className="seg" role="group" aria-label="화면 모드">
-              {(['coach', 'detail'] as const).map((m) => (
-                <button key={m} type="button" title={m === 'coach' ? '큰 글씨로 핵심만 보여줘요 (연습할 때)' : '모든 지표를 보여줘요'} onClick={() => setMode(m)} aria-pressed={mode === m}>
-                  {m === 'coach' ? '코치 모드' : '상세 모드'}
-                </button>
-              ))}
-            </div>
+            <ToolsMenu toggles={toggles} view={view} onToggle={toggleFlag} onView={setView} onCalibrate={hasVideo ? startCalib : undefined} />
           </div>
         </div>
 
@@ -448,8 +461,14 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
               />
             )}
             {toggles.editor && (
-              <div data-stage-ui className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-[12.5px] font-medium text-fg shadow-[var(--shadow-pop)]">
-                사람 번호 고치기 · 영상 속 사람을 눌러 멤버를 연결하거나 제외하세요
+              <div data-stage-ui className="absolute left-3 top-3 z-10 flex max-w-[calc(100%-24px)] items-center gap-3 rounded-lg bg-surface py-1.5 pl-3 pr-1.5 text-[12.5px] font-medium text-fg shadow-[var(--shadow-pop)]">
+                <span className="min-w-0">
+                  사람 번호 고치기
+                  <span className="hidden font-normal text-muted sm:inline"> · 영상 속 사람을 눌러 멤버를 연결하거나 빼요</span>
+                </span>
+                <button type="button" className="btn !h-7 shrink-0 !px-2.5 !text-[12px]" onClick={() => toggleFlag('editor')}>
+                  끝내기
+                </button>
               </div>
             )}
             {(stale || toggles.editor) && saveState !== 'idle' && (
@@ -516,42 +535,36 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           </Stage>
         </div>
 
-        <Transport
-          playing={playing}
-          time={time}
-          duration={duration}
-          count={hud.count}
-          toggles={toggles}
-          onToggle={toggleFlag}
-          onPlay={toggle}
-          coach={coach}
-        />
+        <Transport playing={playing} time={time} duration={duration} count={hud.count} toggles={toggles} onToggle={toggleFlag} onPlay={toggle} />
 
-        <div className="panel px-4 pb-3 pt-3.5">
-          <div className="mb-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-            <div className="flex items-baseline gap-2.5">
-              <span className="side-title">타임라인</span>
-              <span className="hidden text-[12px] text-faint sm:inline">반박자마다 한 칸 · 높이 = 점수 · 색 = 판정</span>
+        <div className="panel px-4 pb-3 pt-3.5" data-testid="timeline-panel">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+            <div className="flex min-w-0 items-baseline gap-2.5">
+              <span className="side-title">점수 흐름</span>
+              <span className="hidden truncate text-[12px] text-faint sm:inline">막대가 높을수록 잘 맞았어요 · 눌러서 그 장면으로</span>
             </div>
             <div className="flex items-center gap-3.5 text-[12px]">
               {(['PERFECT', 'GREAT', 'GOOD', 'MISS'] as const).map((g) => (
                 <span key={g} className="flex items-center gap-1.5">
                   <span className="size-2 rounded-full" style={{ background: GRADE_COLORS[g] }} />
-                  <span className="hidden text-muted lg:inline">{GRADE_LABELS_KO[g]}</span>
-                  <span className="font-semibold tabular-nums text-fg">{tallies[g]}</span>
+                  <span className="text-muted">{GRADE_LABELS_KO[g]}</span>
+                  {detail && <span className="font-semibold tabular-nums text-fg">{tallies[g]}</span>}
                 </span>
               ))}
-              <KeyHints />
             </div>
           </div>
-          <p className="mb-3 text-[12px] leading-snug text-faint" title="분석기가 곡을 소리 크기가 비슷한 8카운트끼리 묶어 A, B, C로 이름 붙였어요. 벌스·후렴 같은 뜻은 따로 알아내지 않아요. 같은 글자는 소리 크기가 비슷한 부분이에요. ★는 팀이 가장 잘 맞은 8카운트예요." data-testid="timeline-legend">
-            구간 A·B·C = 소리 크기가 비슷한 부분끼리 묶은 이름 · ★ = 가장 잘 맞은 8카운트
-          </p>
-          <Timeline model={model} timeRef={timeRef} duration={duration} onSeek={seekAndRelock} refDiff={refDiff} />
+          <p className="-mt-1 mb-2 text-[12px] text-faint sm:hidden">막대가 높을수록 잘 맞았어요 · 눌러서 그 장면으로</p>
+          {detail && (
+            <p className="mb-2 text-[12px] leading-snug text-faint" title="분석기가 곡을 소리 크기가 비슷한 8카운트끼리 묶어 A, B, C로 이름 붙였어요. 벌스·후렴 같은 뜻은 따로 알아내지 않아요. 같은 글자는 소리 크기가 비슷한 부분이에요. ★는 팀이 가장 잘 맞은 8카운트예요." data-testid="timeline-legend">
+              맨 윗줄 숫자 = 연습할 곳 · 구간 A·B·C = 소리 크기가 비슷한 부분끼리 묶은 이름 · 아랫줄 = 동작 패턴 · ★ = 가장 잘 맞은 8카운트
+            </p>
+          )}
+          <Timeline model={model} timeRef={timeRef} duration={duration} onSeek={seekAndRelock} refDiff={refDiff} simple={!detail} marks={marks} />
+          {detail && <KeyHints className="mt-2 hidden lg:flex" />}
         </div>
       </div>
 
-      {/* Right: HUD */}
+      {/* Right: result and what to practise */}
       <aside className="panel side-stack flex min-h-0 flex-col self-start lg:max-h-full lg:overflow-y-auto [&>*]:shrink-0">
         {calib && calibSize && (
           <FloorCalibPanel
@@ -571,25 +584,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
             onAuto={autoFloor}
           />
         )}
-        <TeamCard hud={hud} coach={coach} />
-
-        <section className="side-section">
-          <div className="flex items-center justify-between">
-            <div className="label">지금 안무</div>
-            {hud.section && <div className="text-[12px] tabular-nums text-faint">{hud.section.index + 1} / {hud.section.count} 구간</div>}
-          </div>
-          <div className="mt-1.5 flex items-center gap-3">
-            <div className="text-[17px] font-semibold tracking-[-0.01em]">{hud.section?.label ?? '구간 정보 없음'}</div>
-            {hud.section && (
-              <div className="h-1 flex-1 overflow-hidden rounded-full bg-hover">
-                <div className="h-full rounded-full bg-fg transition-[width] duration-200" style={{ width: `${hud.section.progress * 100}%` }} />
-              </div>
-            )}
-          </div>
-          <div className="mt-2 text-[12.5px] text-muted">
-            <span className="font-medium text-fg">다음</span> · {hud.next ? `${hud.next.label} · ${Math.max(1, Math.round(hud.next.inSec))}초 후` : '이 패턴이 끝까지 이어집니다'}
-          </div>
-        </section>
+        <TeamCard hud={hud} summary={a.summary} big={big} detail={detail} />
 
         <RoleExemptCards
           model={model}
@@ -602,35 +597,85 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           onRetry={reapply.request}
           onDismissError={reapply.clearError}
         />
-        <IdUncertainCard model={model} ids={ids} time={time} busy={reapply.state.running} onSeek={seekAndRelock} onExclude={(r) => void excludeSpan(r)} onRestore={(id) => void restoreSpan(id)} />
-        <ReferenceCard reference={reference} base={baseModel.analysis} clipId={clipId} onSeek={seekAndRelock} />
+        <IdNotice model={model} ids={ids} time={time} onOpen={openSheet} />
 
-        <PracticePoints model={model} ids={ids} points={focusPoints ?? teamPoints} onSeek={seekAndRelock} big={coach} />
+        <PracticePoints
+          model={model}
+          ids={ids}
+          points={points}
+          onSeek={seekAndRelock}
+          big={big}
+          title={focusName ? `${focusName} · 연습할 3가지` : '이번 영상에서 연습할 3가지'}
+          sub={focusName ? `${focusName}의 점수가 가장 낮았던 순간이에요. 누르면 그 장면으로 가요.` : undefined}
+          onReset={focusName ? () => setFocusId(null) : undefined}
+        />
 
-        {!coach && (
+        {detail && (
+          <section className="side-section" data-testid="now-section">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <span className="side-title">지금 구간</span>
+                <span className="help-dot" role="img" title="분석기가 곡을 소리 크기가 비슷한 8카운트끼리 묶어 A, B, C로 이름 붙였어요. 같은 글자는 비슷한 부분이에요." aria-label="구간 설명">?</span>
+              </div>
+              {hud.section && <div className="text-[12px] tabular-nums text-faint">{hud.section.index + 1} / {hud.section.count}</div>}
+            </div>
+            <div className="mt-1.5 flex items-center gap-3">
+              <div className="text-[17px] font-semibold tracking-[-0.01em]">{hud.section?.label ?? '구간 정보 없음'}</div>
+              {hud.section && (
+                <div className="h-1 flex-1 overflow-hidden rounded-full bg-hover">
+                  <div className="h-full rounded-full bg-fg transition-[width] duration-200" style={{ width: `${hud.section.progress * 100}%` }} />
+                </div>
+              )}
+            </div>
+            <div className="mt-2 text-[12.5px] text-muted">
+              <span className="font-medium text-fg">다음</span> · {hud.next ? `${hud.next.label} · ${Math.max(1, Math.round(hud.next.inSec))}초 후` : '이 패턴이 끝까지 이어집니다'}
+            </div>
+          </section>
+        )}
+        {detail && (
           <>
             <MetricCards hud={hud} model={model} people={scene.people} />
             <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} onCalibrate={hasVideo ? startCalib : undefined} />
           </>
         )}
-        <MemberList model={model} ids={ids} exempt={exempt} wi={wi} sortByScore={sortByScore} onSortChange={setSortByScore} focusId={focusId} onFocus={setFocusId} onOpen={setDrawerId} practiceHref={(id) => practiceHrefOf(clipId, id, practiceRef)} />
-        {coach && <FormationCard floor={a.floor} people={scene.people} targets={scene.targets} hud={hud} focusId={focusId} onCalibrate={hasVideo ? startCalib : undefined} />}
-
+        {showReference && <ReferenceCard reference={reference} base={baseModel.analysis} clipId={clipId} onSeek={seekAndRelock} />}
+        <MemberList model={model} ids={ids} exempt={exempt} wi={wi} sortByScore={sortByScore} onSortChange={setSortByScore} focusId={focusId} onFocus={setFocusId} onOpen={openDrawer} practiceHref={(id) => practiceHrefOf(clipId, id, practiceRef)} compact={!detail} />
+        {!detail && (
+          <div className="side-section !py-3">
+            <button type="button" className="text-[12.5px] font-medium text-accent hover:underline" onClick={() => setView((v) => ({ ...v, detail: true }))} data-testid="show-detail">
+              팔·다리·박자 점수, 대형, 기준 안무 비교 더 보기
+            </button>
+          </div>
+        )}
       </aside>
 
+      {sheet && (
+        <IdReviewSheet
+          model={model}
+          ids={ids}
+          onClose={closeSheet}
+          onEditor={() => {
+            if (!toggles.editor) toggleFlag('editor');
+            setSheet(false);
+          }}
+        >
+          <IdUncertainCard inSheet model={model} ids={ids} time={time} busy={reapply.state.running} onSeek={seekAndRelock} onExclude={(r) => void excludeSpan(r)} onRestore={(id) => void restoreSpan(id)} />
+        </IdReviewSheet>
+      )}
+
       {drawerId && (
-          <MemberDrawer
-            model={model}
-            ids={ids}
-            exempt={exempt}
-            memberId={drawerId}
-            time={time}
-            focusId={focusId}
-            onFocus={setFocusId}
-            onSeek={seekAndRelock}
-            onClose={() => setDrawerId(null)}
-            practiceHref={practiceHrefOf(clipId, drawerId, practiceRef)}
-          />
+        <MemberDrawer
+          model={model}
+          ids={ids}
+          exempt={exempt}
+          memberId={drawerId}
+          time={time}
+          focusId={focusId}
+          onFocus={setFocusId}
+          onSeek={seekAndRelock}
+          onClose={() => setDrawerId(null)}
+          practiceHref={practiceHrefOf(clipId, drawerId, practiceRef)}
+        />
       )}
     </div>
   );

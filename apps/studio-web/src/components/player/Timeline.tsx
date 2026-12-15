@@ -4,17 +4,32 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import type { AnalysisModel } from '@/lib/analysis/model';
 import { PATTERN_LABELS_KO, formatTime } from '@/lib/analysis/format';
 import { SECTION_LABELS_KO } from '@/lib/analysis/hud';
-import { GRADE_COLORS, withAlpha } from '@/lib/overlay/grades';
+import { GRADE_COLORS, GRADE_LABELS_KO, withAlpha } from '@/lib/overlay/grades';
 
 const FONT = "'Pretendard Variable', Pretendard, sans-serif";
+const H_MARKS = 18;
 const H_SECTION = 20;
 const H_BARS = 64;
 const H_LANE = 16;
 const H_TICKS = 18;
 const GAP = 4;
-export const TIMELINE_HEIGHT = H_SECTION + GAP + H_BARS + GAP + H_LANE + GAP + H_TICKS;
-/** with the "기준과 다름" lane (reference mode) */
-export const TIMELINE_HEIGHT_REF = TIMELINE_HEIGHT + H_LANE + GAP;
+
+/** Vertical layout of the lanes; the simple view keeps only the practice marks, the score bars and the 8-count ticks. */
+function lanes(simple: boolean, withRef: boolean) {
+  let y = 0;
+  const marksTop = y;
+  y += H_MARKS + GAP;
+  const sectionTop = simple ? -1 : y;
+  if (!simple) y += H_SECTION + GAP;
+  const barsTop = y;
+  y += H_BARS + GAP;
+  const laneTop = simple ? -1 : y;
+  if (!simple) y += H_LANE + GAP;
+  const diffTop = withRef ? y : -1;
+  if (withRef) y += H_LANE + GAP;
+  const ticksTop = y;
+  return { marksTop, sectionTop, barsTop, laneTop, diffTop, ticksTop, height: y + H_TICKS };
+}
 
 const PATTERN_FILL: Record<string, string> = {
   mirror: '#3F6CC9',
@@ -45,14 +60,19 @@ interface Props {
    * (no reference there). Adds the "기준과 다름" lane under the pattern lane.
    */
   refDiff?: Uint8Array | null;
+  /** simple view: no section / pattern lanes and no guide numbers */
+  simple?: boolean;
+  /** numbered markers (1, 2, 3 …) above the bars, matching the "연습할 곳" list */
+  marks?: { t: number; n: number }[];
 }
 
 function scoreHeight(v: number, floor: number): number {
   return Math.max(3, Math.min(1, Math.max(0, (v - floor) / (100 - floor))) * H_BARS);
 }
 
-export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: Props) {
-  const height = refDiff ? TIMELINE_HEIGHT_REF : TIMELINE_HEIGHT;
+export function Timeline({ model, timeRef, duration, onSeek, refDiff = null, simple = false, marks = [] }: Props) {
+  const L = useMemo(() => lanes(simple, !!refDiff), [simple, refDiff]);
+  const height = L.height;
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
@@ -98,27 +118,46 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
     ctx.clearRect(0, 0, width, height);
     const pps = width / duration;
     const X = (t: number) => t * pps;
-    const barsTop = H_SECTION + GAP;
-    const laneTop = barsTop + H_BARS + GAP;
-    const diffTop = laneTop + H_LANE + GAP;
-    const ticksTop = refDiff ? diffTop + H_LANE + GAP : laneTop + H_LANE + GAP;
+    const { marksTop, sectionTop, barsTop, laneTop, diffTop, ticksTop } = L;
 
-    // Sections
-    const secs = model.analysis.audio.sections ?? [];
+    // Sections (detail view)
+    const secs = sectionTop < 0 ? [] : model.analysis.audio.sections ?? [];
     secs.forEach((s, i) => {
       const x0 = X(s.start);
       const x1 = X(Math.min(s.end, duration));
       ctx.fillStyle = i % 2 ? C.wash : C.wash2;
       ctx.beginPath();
-      ctx.roundRect(x0 + 0.5, 0, Math.max(2, x1 - x0 - 1), H_SECTION, 5);
+      ctx.roundRect(x0 + 0.5, sectionTop, Math.max(2, x1 - x0 - 1), H_SECTION, 5);
       ctx.fill();
       ctx.font = `600 11px ${FONT}`;
       ctx.textBaseline = 'middle';
       ctx.fillStyle = C.muted;
       const avg = sectionAvg[i];
       const label = `${SECTION_LABELS_KO[s.label] ?? s.label}${avg !== null && x1 - x0 > 90 ? `  ${avg.toFixed(1)}%` : ''}`;
-      if (x1 - x0 > 34) ctx.fillText(label, x0 + 9, H_SECTION / 2 + 0.5);
+      if (x1 - x0 > 34) ctx.fillText(label, x0 + 9, sectionTop + H_SECTION / 2 + 0.5);
     });
+
+    // Practice marks: numbered dots above the bars
+    for (const m of marks) {
+      const cx = Math.min(width - 9, Math.max(9, X(m.t)));
+      const cy = marksTop + H_MARKS / 2;
+      ctx.strokeStyle = C.rule;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + 0.5, cy + 8);
+      ctx.lineTo(cx + 0.5, barsTop + H_BARS);
+      ctx.stroke();
+      ctx.fillStyle = C.fg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = `700 10.5px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(String(m.n), cx, cy + 0.5);
+      ctx.textAlign = 'left';
+    }
 
     // Guide lines
     ctx.save();
@@ -134,11 +173,11 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
       ctx.lineTo(width, y);
       ctx.stroke();
       ctx.fillStyle = C.faint;
-      ctx.fillText(String(v), 3, y - 1);
+      if (!simple) ctx.fillText(String(v), 3, y - 1);
     }
     ctx.restore();
 
-    if (model.scoreFloor > 0) {
+    if (model.scoreFloor > 0 && !simple) {
       ctx.font = `500 10px ${FONT}`;
       ctx.textBaseline = 'bottom';
       ctx.fillStyle = C.faint;
@@ -174,8 +213,8 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
       }
     });
 
-    // Pattern lane (hatched where nothing was judged)
-    let i = 0;
+    // Pattern lane (hatched where nothing was judged), detail view only
+    let i = laneTop < 0 ? model.windows.length : 0;
     while (i < model.windows.length) {
       const w = model.windows[i];
       const excluded = w.team.total === null;
@@ -285,7 +324,7 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
       ctx.fillStyle = 'rgba(17,17,19,0.03)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(x0 + 0.5, barsTop - 2, x1 - x0 - 1, H_BARS + GAP + H_LANE + 4, 5);
+      ctx.roundRect(x0 + 0.5, barsTop - 2, x1 - x0 - 1, H_BARS + 4 + (laneTop < 0 ? 0 : GAP + H_LANE), 5);
       ctx.fill();
       ctx.stroke();
       ctx.font = `600 11px ${FONT}`;
@@ -294,7 +333,7 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
       const label = x1 - x0 > 110 ? '★ 가장 잘 맞은 8카운트' : '★';
       ctx.fillText(label, x0 + 22, ticksTop + 11);
     }
-  }, [model, width, duration, sectionAvg, refDiff, height]);
+  }, [model, width, duration, sectionAvg, refDiff, height, L, simple, marks]);
 
   // Playhead + dimmed future follow the clock without re-rendering React.
   useEffect(() => {
@@ -327,7 +366,7 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
     const w = i >= 0 ? model.windows[i] : null;
     return {
       time: formatTime(hover.t),
-      line: w ? `${w.bar + 1}마디 ${w.count}카운트 · ${w.team.total !== null ? `${w.team.total.toFixed(1)}%` : '판정 제외'}${w.team.grade ? ` · ${w.team.grade}` : ''}` : null,
+      line: w ? `${w.bar + 1}마디 ${w.count}카운트 · ${w.team.total !== null ? `${w.team.total.toFixed(1)}%` : '판정 제외'}${w.team.grade ? ` · ${GRADE_LABELS_KO[w.team.grade]}` : ''}` : null,
       color: w?.team.grade ? GRADE_COLORS[w.team.grade] : C.faint,
     };
   }, [hover, model]);

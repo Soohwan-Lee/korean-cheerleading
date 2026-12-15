@@ -40,10 +40,12 @@ interface ListProps {
   onOpen: (id: string) => void;
   /** link to the member's practice card; absent = no link */
   practiceHref?: (id: string) => string;
+  /** simple view: one button per member (the drawer has the practice card and highlight) */
+  compact?: boolean;
 }
 
 /** Slot order by default (left -> right on stage); score ordering is opt-in so newcomers are not ranked in public. */
-export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, focusId, onFocus, onOpen, practiceHref }: ListProps) {
+export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, focusId, onFocus, onOpen, practiceHref, compact = false }: ListProps) {
   const rows = model.members.map((m) => {
     const series = model.liveMember.get(m.id);
     const v = wi >= 0 && series ? series[Math.min(wi, series.length - 1)] : Number.NaN;
@@ -54,11 +56,13 @@ export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, 
     <section className="side-section scroll-mt-4" id="member-list">
       <div className="mb-1 flex items-center justify-between gap-3">
         <div className="side-title">멤버별 보기</div>
-        <button type="button" className="chip !h-6 !px-2 !text-[11.5px]" data-on={sortByScore} onClick={() => onSortChange(!sortByScore)}>
-          {sortByScore ? '점수순' : '무대 위치순'}
-        </button>
+        {!compact && (
+          <button type="button" className="chip !h-6 !px-2 !text-[11.5px]" data-on={sortByScore} onClick={() => onSortChange(!sortByScore)}>
+            {sortByScore ? '점수순' : '무대 위치순'}
+          </button>
+        )}
       </div>
-      <p className="mb-2.5 text-[12px] leading-snug text-faint">이름을 누르면 자세히, &quot;연습 카드&quot;는 보낼 수 있는 카드예요</p>
+      <p className="mb-2.5 text-[12px] leading-snug text-faint">{compact ? '누르면 그 멤버의 점수와 연습 카드를 볼 수 있어요' : '이름을 누르면 자세히 · 연습 카드는 단원에게 보낼 한 장 요약'}</p>
       <ul className="-mx-2 space-y-px">
         {ordered.map(({ member, score: rawScore }) => {
           const tagged = exempt.has(member.id);
@@ -78,14 +82,19 @@ export function MemberList({ model, ids, exempt, wi, sortByScore, onSortChange, 
                   {score === null ? '–' : score.toFixed(0)}
                 </span>
               </button>
-              {practiceHref && !tagged && (
+              {practiceHref && !tagged && !compact && (
                 <Link href={practiceHref(member.id)} className="shrink-0 rounded-md px-1.5 py-1 text-[12px] font-medium text-accent hover:bg-accent-soft" data-testid="member-practice-link">
                   연습 카드
                 </Link>
               )}
-              <button type="button" title="이 멤버만 강조" onClick={() => onFocus(focusId === member.id ? null : member.id)} className={`grid size-6 place-items-center rounded-md text-faint transition-colors hover:text-fg ${focusId === member.id ? '!text-accent' : ''}`}>
+              {!compact && <button type="button" title="이 멤버만 강조" onClick={() => onFocus(focusId === member.id ? null : member.id)} className={`grid size-6 place-items-center rounded-md text-faint transition-colors hover:text-fg ${focusId === member.id ? '!text-accent' : ''}`}>
                 <EyeIcon on={focusId === member.id} />
-              </button>
+              </button>}
+              {compact && (
+                <svg viewBox="0 0 16 16" className="size-3.5 shrink-0 text-faint" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="m6 3.5 4.5 4.5L6 12.5" />
+                </svg>
+              )}
             </div>
           </li>
           );
@@ -232,35 +241,50 @@ export function PracticePoints({
   points,
   onSeek,
   big,
+  title = '이번 영상에서 연습할 3가지',
+  sub = '팀 점수가 가장 낮았던 순간이에요. 누르면 그 장면으로 가요.',
+  onReset,
 }: {
   model: AnalysisModel;
   ids: IdsV1;
   points: { t: number; bar: number; count: number; total: number; memberId: string | null; detail?: string }[];
   onSeek: (t: number) => void;
   big?: boolean;
+  title?: string;
+  sub?: string;
+  /** shown while the list follows one member: back to the team list */
+  onReset?: () => void;
 }) {
   return (
-    <section className="side-section">
-      <div className="mb-1.5 flex items-baseline justify-between gap-3">
-        <div className="side-title">연습 포인트</div>
-        <div className="text-[12px] text-faint">눌러서 해당 구간으로 이동</div>
+    <section className="side-section" data-testid="practice-points">
+      <div className="flex items-baseline justify-between gap-3">
+        <div className={`side-title ${big ? '!text-[16px]' : ''}`}>{title}</div>
+        {onReset && (
+          <button type="button" className="shrink-0 text-[12px] font-medium text-accent hover:underline" onClick={onReset}>
+            팀 전체 보기
+          </button>
+        )}
       </div>
+      <p className="mb-2 mt-0.5 text-[12px] text-faint">{sub}</p>
       <div className="-mx-2.5 divide-y divide-line">
         {points.length === 0 && <div className="py-3 text-center text-[12.5px] text-faint">판정된 구간이 없습니다</div>}
-        {points.map((p) => {
+        {points.map((p, i) => {
           const m = p.memberId ? model.memberById.get(p.memberId) : null;
           return (
-            <button key={p.t} type="button" onClick={() => onSeek(Math.max(0, p.t - 0.5))} className="row-btn !px-2.5 !py-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <span className={`font-medium ${big ? 'text-[16px]' : 'text-[13.5px]'}`}>{formatBarCount(p.bar, p.count)}</span>
-                <span className="text-[12.5px] font-semibold tabular-nums" style={{ color: scoreColor(p.total) }}>{p.total.toFixed(0)}점</span>
-              </div>
-              {(m || p.detail) && (
-                <div className={`mt-1 flex items-center gap-1.5 leading-snug text-muted ${big ? 'text-[14px]' : 'text-[12.5px]'}`}>
-                  {m && <span className="size-2 shrink-0 rounded-full" style={{ background: m.color }} />}
-                  <span className="truncate">{[m ? memberName(m, ids) : null, p.detail].filter(Boolean).join(' · ')}</span>
-                </div>
-              )}
+            <button key={p.t} type="button" onClick={() => onSeek(Math.max(0, p.t - 0.5))} className="row-btn flex !items-start gap-3 !px-2.5 !py-2.5" data-testid="practice-point">
+              <span className={`mt-px grid shrink-0 place-items-center rounded-full bg-fg font-bold text-white ${big ? 'size-6 text-[12.5px]' : 'size-5 text-[11px]'}`}>{i + 1}</span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center justify-between gap-3">
+                  <span className={`font-medium ${big ? 'text-[16px]' : 'text-[13.5px]'}`}>{formatBarCount(p.bar, p.count)}</span>
+                  <span className="text-[12.5px] font-semibold tabular-nums" style={{ color: scoreColor(p.total) }}>{p.total.toFixed(0)}점</span>
+                </span>
+                {(m || p.detail) && (
+                  <span className={`mt-1 flex items-center gap-1.5 leading-snug text-muted ${big ? 'text-[14px]' : 'text-[12.5px]'}`}>
+                    {m && <span className="size-2 shrink-0 rounded-full" style={{ background: m.color }} />}
+                    <span className="line-clamp-2">{[m ? memberName(m, ids) : null, p.detail].filter(Boolean).join(' · ')}</span>
+                  </span>
+                )}
+              </span>
             </button>
           );
         })}

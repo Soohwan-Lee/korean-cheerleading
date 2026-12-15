@@ -25,13 +25,14 @@ export function InfoPopover({ model }: { model: AnalysisModel }) {
   ];
   return (
     <div ref={ref} className="relative">
-      <button type="button" className="chip" data-on={open} onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+      <button type="button" className={`btn !h-8 !px-3 !text-[13px] max-sm:!px-2 ${open ? '!bg-subtle' : ''}`} onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label="점수 기준" data-testid="score-info">
         <svg viewBox="0 0 20 20" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><circle cx="10" cy="10" r="8" /><path d="M10 9v5M10 6.3v.1" /></svg>
-        판정 기준
+        <span className="max-sm:sr-only">점수 기준</span>
       </button>
       {open && (
         <div className="panel-raised animate-pop absolute right-0 top-full z-40 mt-2 w-[340px] p-4 max-sm:fixed max-sm:inset-x-3 max-sm:top-16 max-sm:mt-0 max-sm:w-auto">
-          <div className="text-[13.5px] font-semibold">판정 기준 <span className="font-normal text-faint">· 반박자마다 판정</span></div>
+          <div className="text-[13.5px] font-semibold">점수 기준 <span className="font-normal text-faint">· 반박자마다 매겨요</span></div>
+          <p className="mt-1.5 text-[12px] leading-relaxed text-muted">멤버마다 팔·다리 각도와 박자가 팀과 얼마나 다른지 재서, 차이가 아래 값 안이면 그 등급을 받아요.</p>
           <table className="mt-3 w-full text-[12.5px]">
             <thead>
               <tr className="text-faint">

@@ -15,7 +15,9 @@ function span(t0: number, t1: number): string {
  * "ID 확인 필요": time spans where the analyzer is not sure a member label belongs to the right person
  * (`events.idUncertain`). Jump-to-time per row; the (?) explains what is and is not graded there.
  */
-export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onRestore }: {
+export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onRestore, inSheet = false }: {
+  /** shown inside the review side sheet: no warn edge, the full list is not height-capped */
+  inSheet?: boolean;
   model: AnalysisModel;
   ids: IdsV1;
   time: number;
@@ -60,14 +62,18 @@ export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onR
   const groups = groupIdSpansByMember(shownRows);
 
   return (
-    <section className="side-section side-attn" data-testid="id-uncertain">
+    <section className={inSheet ? 'py-1' : 'side-section side-attn'} data-testid="id-uncertain">
       <div className="flex items-start justify-between gap-2">
+        {inSheet ? (
+          <div className="pt-1 text-[12.5px] text-muted">{rows.length > 0 ? (showAll ? `전체 ${rows.length}곳` : `가장 헷갈리는 ${top.length}곳부터 보여드려요`) : '더 확인할 구간이 없어요.'}</div>
+        ) : (
         <div className="min-w-0">
-          <div className="side-title">{rows.length > 0 ? `번호 확인 필요 · ${rows.length}곳` : '번호 확인'}</div>
+          <div className="side-title">{rows.length > 0 ? `번호가 헷갈린 곳 ${rows.length}곳` : '번호 확인'}</div>
           <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
             {rows.length > 0 ? `${members}명의 번호가 다른 사람과 바뀌었을 수 있는 구간이에요. 영상에서는 점선으로 흐리게 보여요.` : '더 확인할 구간이 없어요.'}
           </p>
         </div>
+        )}
         <button
           type="button"
           className="grid size-6 shrink-0 place-items-center rounded-full border border-line2 text-[11.5px] font-semibold text-muted transition-colors hover:bg-hover hover:text-fg"
@@ -87,8 +93,8 @@ export function IdUncertainCard({ model, ids, time, busy, onSeek, onExclude, onR
       )}
       {rows.length > 0 && (
         <div className="mt-2.5">
-          {!showAll && <div className="mb-2 text-[12px] text-faint">가장 헷갈리는 {top.length}곳부터 보여드려요</div>}
-          <div ref={listRef} className={`relative space-y-3 ${showAll ? 'max-h-[320px] overflow-y-auto pr-1' : ''}`} data-testid="id-uncertain-list">
+          {!showAll && !inSheet && <div className="mb-2 text-[12px] text-faint">가장 헷갈리는 {top.length}곳부터 보여드려요</div>}
+          <div ref={listRef} className={`relative space-y-3 ${showAll && !inSheet ? 'max-h-[320px] overflow-y-auto pr-1' : ''}`} data-testid="id-uncertain-list">
             {groups.map((g) => (
               <div key={g.memberId} data-group={g.memberId}>
                 <div className="mb-1 flex items-center gap-1.5 text-[12.5px] font-medium">

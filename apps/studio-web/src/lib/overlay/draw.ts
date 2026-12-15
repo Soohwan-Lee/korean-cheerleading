@@ -526,11 +526,11 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
         dot = null;
       } else if (abstain) {
         parts = [{ text: p.name, color: INK }, { text: abstainLabel(abstain), color: CHECK, weight: 500 }];
-        if (doubt) parts.push({ text: 'ID 확인 필요', color: CHECK, weight: 500 });
+        if (doubt) parts.push({ text: '번호 확인', color: CHECK, weight: 500 });
       } else {
         parts = [{ text: p.name, color: INK }];
         if (p.live !== null) parts.push({ text: `${p.live.toFixed(0)}%`, color: scorePaint(p.live) });
-        if (doubt) parts.push({ text: 'ID 확인 필요', color: CHECK, weight: 500 });
+        if (doubt) parts.push({ text: '번호 확인', color: CHECK, weight: 500 });
       }
       const { w, h } = measurePill(ctx, parts, dot, fontPx);
       let y = baseY;
