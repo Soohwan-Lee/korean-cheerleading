@@ -147,3 +147,16 @@ create library 36 / 353.
 | R2-3 | Library + analyze index: one primary action, clear empty state, thumbnail fallback (a missing or failed thumbnail shows a neutral placeholder, not a black box) | 5-second test passes on an empty and a full library |
 | R2-4 | Practice card + create library: align with the same patterns (header, one primary action, helper text) | practice card stays as clear as before; review page has one obvious next step |
 | R2-5 | README screenshots, if the UI changed visibly (UI-only, camera frames hidden) | no camera frames in committed images |
+
+### Round 2 result
+
+Visible controls in `<main>`, before -> after: fold (top inside the first screen) / seen (hit-tested visible) / page.
+
+| Page | 1440 | 390 |
+| --- | --- | --- |
+| Player (`?t=63`) | fold 25 -> 15, seen 23 -> 15, page 64 -> 20 | fold 14 -> 5, seen 14 -> 5, page 64 -> 20 |
+| Create | fold 118 -> 61, seen 64 -> 39, page 407 -> 61 | seen 12 -> 11, page 30 -> 27 |
+| Library / analyze index | unchanged / +1 (new-analysis action) | unchanged / +1 |
+| Motion review | fold 36 -> 35 (per-clip grid kept) | unchanged |
+
+The "black thumbnails" were lazy images not yet loaded in a full-page capture (plus a stale dev server returning 500); unloaded and failed thumbnails now show a light placeholder. Not checked: the create layout between 1024 and 1279 px, and real source stills on the review page (the corpus videos are not on this machine, so the route answers 404).

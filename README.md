@@ -17,7 +17,7 @@
 
 <br>
 
-<img src="docs/screenshots/ui-player.png" width="880" alt="KC Studio analysis player: stick-figure overlay with per-member scores and floor distances, a half-beat timeline, the team score and ID-check list">
+<img src="docs/screenshots/ui-player.png" width="880" alt="KC Studio analysis player: stick-figure overlay with floor distances, the team score, three numbered practice points, a one-line ID-check notice and a score timeline">
 
 <sub>The analysis player (the UI is in Korean). Screenshots in this repository show stick-figure overlays on a blank stage, silhouettes or plain UI, never camera frames.</sub>
 
@@ -39,7 +39,7 @@ A cheerleading routine is judged on whether everyone hits the same pose on the s
 
 ## Features
 
-**Coaching player** (above). Skeleton and judgement overlay, a half-beat timeline with the best 8-count marked, practice points, and "ID check needed" spans where a number may have jumped to another person (one click to say "not this person"). Four clicks on the stage floor turn pixel positions into metres for the formation score, and members who obviously do a different role (a soloist) are suggested for exclusion and need a human yes.
+**Coaching player** (above). Skeleton and judgement overlay, a half-beat timeline with the best 8-count marked, practice points, and "ID check" spans where a number may have jumped to another person, gathered in one notice that opens the full list (one click to say "not this person"). By default it shows only the video, the team score, three practice points and the timeline; overlays, playback options and the ID editor sit in one tools menu. Four clicks on the stage floor turn pixel positions into metres for the formation score, and members who obviously do a different role (a soloist) are suggested for exclusion and need a human yes.
 
 <table>
 <tr>

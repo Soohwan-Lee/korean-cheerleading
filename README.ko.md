@@ -14,13 +14,13 @@
 | --- | --- | --- |
 | `/` 라이브러리 | 분석된 영상 목록, 웹에서 영상 올려 분석 시작(진행률·취소·재시작 후 복구) | `apps/studio-web/src/app/page.tsx`, `lib/server/analysis-*.ts` |
 | `/analyze/<clipId>` 분석 플레이어 | 영상 위 스켈레톤·판정 오버레이, 반박자 타임라인, 8카운트별 점수, 연습 포인트, 대형 미니맵, 멤버별 상세 | `components/player/*` |
-| 〃 ID·역할 확인 | 사람 지정/제외/합치기, "ID 확인 필요" 구간, 역할 제외 제안 확인, 바닥 4점 보정 | `IdEditor`, `IdUncertainCard`, `RoleExemptCards`, `FloorCalibLayer` |
+| 〃 ID·역할 확인 | 사람 지정/제외/합치기, "번호가 헷갈린 곳" 알림과 목록, 역할 제외 제안 확인, 바닥 4점 보정 | `IdEditor`, `IdUncertainCard`, `RoleExemptCards`, `FloorCalibLayer` |
 | 〃 기준 안무와 비교 | 다른 분석 영상 또는 `/create` 가 내보낸 안무를 기준으로 박자에 맞춰 겹쳐 비교 (그룹 기준 / 기준 안무 전환) | `packages/kc-eval/src/reference`, `ReferenceCard` |
 | `/create` 안무 만들기 | 곡 → 박자 격자 → 8카운트별 실제 구절 배정 → 실루엣 재생 → 8카운트표(.md)·기준 안무(JSON) 내보내기 | `components/create/*`, `packages/kc-gen` |
 | `/create/library` 동작 조각 검수 | 모션 라이브러리의 조각을 승인/반려/라벨 수정 | `motion-curation.json` (로컬) |
 
 <p align="center">
-  <img src="docs/screenshots/ui-player.png" alt="분석 플레이어: 빈 무대 위의 관절 선과 멤버별 점수, 반박자 타임라인, 팀 싱크, 번호 확인 목록" width="880"><br>
+  <img src="docs/screenshots/ui-player.png" alt="분석 플레이어: 빈 무대 위의 관절 선, 팀 싱크, 번호 붙은 연습할 3가지, 번호 확인 알림 한 줄, 점수 흐름 타임라인" width="880"><br>
   <sub>분석 플레이어 (영상 대신 빈 무대 위 관절 선만 보이는 화면입니다. 실제 영상 화면은 저장소에 싣지 않았습니다)</sub>
 </p>
 
