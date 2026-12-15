@@ -58,6 +58,7 @@ import { barInfos, countViews, flipOverride, keepFixed, nextCandidate, pinnedOf,
 import { barLabel } from '@/lib/create/grid';
 import { useAudioClock } from '@/lib/create/useAudioClock';
 import { BeatsJob } from './BeatsJob';
+import { ExportMenu, Setting, Step, StepArrow } from './CreateBar';
 import { Inspector } from './Inspector';
 import { PhraseStrip } from './PhraseStrip';
 import { SilhouetteStage } from './SilhouetteStage';
@@ -155,6 +156,9 @@ export function CreateClient() {
   const [numbers, setNumbers] = useState(false);
   const [topView, setTopView] = useState(true);
   const [metronome, setMetronome] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+  // the multi-lane timeline (audio, section, formation, pattern, upper, lower) is opt-in; the 8-count cards are the default
+  const [lanes, setLanes] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   // phones get a view-only mode: play, the 8-count cards and the exports; editing lives on a big screen
   const [viewOnly, setViewOnly] = useState(false);
@@ -162,6 +166,8 @@ export function CreateClient() {
     const mq = window.matchMedia('(max-width: 1023px)');
     const apply = () => setViewOnly(mq.matches);
     apply();
+    // the small top-view map would cover most of a phone-sized stage: start with it off there
+    if (mq.matches) setTopView(false);
     mq.addEventListener('change', apply);
     return () => mq.removeEventListener('change', apply);
   }, []);
@@ -210,8 +216,11 @@ export function CreateClient() {
   }, []);
 
   useEffect(() => {
-    const raw = new URLSearchParams(window.location.search).get('t');
+    const q = new URLSearchParams(window.location.search);
+    const raw = q.get('t');
     if (raw !== null && Number.isFinite(Number(raw))) pendingSeek.current = Number(raw);
+    if (q.get('advanced') === '1') setAdvanced(true);
+    if (q.get('lanes') === '1') setLanes(true);
     void loadSongs();
   }, [loadSongs]);
 
@@ -482,6 +491,14 @@ export function CreateClient() {
     download(`${song?.title ?? 'routine'}-reference.kc-analysis-v3.json`, JSON.stringify(doc), 'application/json');
   };
 
+  // a new variation of the same song and settings: new seed, fixed 8-counts and locked counts stay
+  const newSeed = () => {
+    const next = `kc-${Math.floor(Math.random() * 9000 + 1000)}`;
+    setSeedInput(next);
+    setSeed(next);
+    setPhraseOverrides((o) => keepFixed(o));
+  };
+
   const upload = async (file: File) => {
     const form = new FormData();
     form.set('file', file);
@@ -544,120 +561,183 @@ export function CreateClient() {
     <div className="mx-auto flex w-full max-w-[1680px] flex-col gap-4 px-4 pb-8 pt-4 sm:px-5">
       <audio ref={audioRef} preload="auto" className="hidden" />
 
-      {/* toolbar */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(songs ?? []).map((s) => (
-            <button key={s.songId} type="button" className="chip !h-9 !px-3.5 !text-[13.5px]" data-on={s.songId === songId} onClick={() => setSongId(s.songId)}>
-              <svg viewBox="0 0 16 16" className="size-3.5 opacity-70" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M6 12.5V3.5l7-1.5v9" />
-                <circle cx="4.5" cy="12.5" r="1.6" />
-                <circle cx="11.5" cy="11" r="1.6" />
-              </svg>
-              {s.title}
-              {!s.hasBeats && <span className="size-1.5 rounded-full bg-warn" title="박자 분석 필요" />}
-            </button>
-          ))}
-          <input
-            ref={fileInput}
-            type="file"
-            accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void upload(f);
-              e.target.value = '';
-            }}
-          />
+      <input
+        ref={fileInput}
+        type="file"
+        accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void upload(f);
+          e.target.value = '';
+        }}
+      />
+
+      {/* the three steps: song -> members and level -> make; everything else is under 고급 설정 */}
+      <section className="panel flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3" aria-label="안무 만들기 순서" data-testid="create-steps">
+        <Step n={1} label="노래" done={!!song}>
+          {songs && songs.length > 0 ? (
+            <select className="field !h-9 w-[200px] max-w-full !text-[13.5px] font-medium" value={songId ?? ''} onChange={(e) => setSongId(e.target.value)} aria-label="노래 고르기" data-testid="song-select">
+              {songs.map((s) => (
+                <option key={s.songId} value={s.songId}>
+                  {s.title}
+                  {s.hasBeats ? '' : ' · 박자 분석 필요'}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="text-[13px] text-faint">{songs === null ? '불러오는 중…' : '아직 없어요'}</span>
+          )}
           {!viewOnly && (
-            <button type="button" className="btn btn-ghost !h-9 !px-2.5" onClick={() => fileInput.current?.click()}>
+            <button type="button" className="btn btn-ghost !h-9 !px-3" onClick={() => fileInput.current?.click()} title="mp3 같은 음악 파일을 올리면 박자와 8카운트를 찾아 줘요">
               <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden>
                 <path d="M8 3v10M3 8h10" />
               </svg>
               노래 올리기
             </button>
           )}
+        </Step>
+        {!viewOnly && (
+          <>
+            <StepArrow />
+            <Step n={2} label="인원·난이도" done={!!song}>
+              <Stepper value={memberCount} min={MIN_MEMBERS} max={MAX_MEMBERS} onChange={setMemberCount} suffix="명" />
+              <div className="seg [&>button]:!h-8" role="group" aria-label="난이도" title="입문은 기본 자세 위주, 숙련은 빠른 전환과 어려운 동작이 섞여요">
+                {(['beginner', 'advanced'] as const).map((d) => (
+                  <button key={d} type="button" onClick={() => setDifficulty(d)} aria-pressed={difficulty === d}>
+                    {d === 'beginner' ? '입문' : '숙련'}
+                  </button>
+                ))}
+              </div>
+            </Step>
+            <StepArrow />
+            <Step n={3} label="만들기" done={!!routine}>
+              <button type="button" className="btn btn-primary" disabled={!routine} onClick={newSeed} title="같은 노래·인원으로 다른 안무를 만들어요. 고정한 8카운트와 잠근 칸은 그대로예요." data-testid="make">
+                <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M16.5 10a6.5 6.5 0 1 1-2-4.7" />
+                  <path d="M16.5 3.5v3.3h-3.3" />
+                </svg>
+                {routine ? '다른 안무 만들기' : '안무 만들기'}
+              </button>
+              {routine && <span className="text-[12.5px] text-muted">{routine.bars.length}개 8카운트 완성</span>}
+            </Step>
+          </>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          {!viewOnly && (
+            <button type="button" className="btn btn-ghost !px-2.5" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)} data-testid="advanced-toggle">
+              고급 설정
+              <svg viewBox="0 0 16 16" className={`size-3.5 transition-transform ${advanced ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="m4 6 4 4 4-4" />
+              </svg>
+            </button>
+          )}
+          <ExportMenu disabled={!routine} onSheet={exportSheet} onReference={exportReference} />
         </div>
         {viewOnly && (
           <p className="w-full text-[12.5px] leading-relaxed text-faint" data-testid="view-only-note">
-            폰에서는 보기 전용이에요. 재생하고, 8카운트별 동작을 보고, 표를 받을 수 있어요. 안무를 고치거나 새로 만드는 건 큰 화면에서 해 주세요.
+            폰에서는 보기 전용이에요. 재생하고 8카운트별 동작을 보고, 표를 받을 수 있어요. 고치거나 새로 만드는 건 큰 화면에서 해 주세요.
           </p>
         )}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {!viewOnly && (
-            <>
-          <Stepper value={memberCount} min={MIN_MEMBERS} max={MAX_MEMBERS} onChange={setMemberCount} suffix="명" />
-          <div className="seg [&>button]:!h-8" title="동작 난이도">
-            {(['beginner', 'advanced'] as const).map((d) => (
-              <button key={d} type="button" onClick={() => setDifficulty(d)} aria-pressed={difficulty === d}>
-                {d === 'beginner' ? '입문' : '숙련'}
-              </button>
-            ))}
-          </div>
-          <div className="seg [&>button]:!h-8" title="같은 동작을 하는 사람들이 얼마나 똑같이 움직이는지. 칼군무는 같은 실제 동작을 함께 쓰고, 느슨은 사람마다 자기 동작을 써요.">
-            {(['tight', 'mid', 'loose'] as const).map((d) => (
-              <button key={d} type="button" onClick={() => setLooseness(d)} aria-pressed={looseness === d}>
-                {LOOSENESS_LABEL[d]}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="chip !h-9 !px-3"
-            data-on={allowLevel}
-            aria-pressed={allowLevel}
-            onClick={() => setAllowLevel((v) => !v)}
-            title="무릎 꿇기·웅크리기·다리 들기가 들어간 실제 동작도 쓸 수 있게 해요. 쓰이면 해당 8카운트 카드에 ‘레벨’이라고 표시돼요."
-          >
-            레벨 동작 허용
-          </button>
-          <form
-            className="flex items-center gap-1.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setSeed(seedInput.trim() || 'kc');
-            }}
-          >
-            <label className="flex h-9 items-center gap-2 rounded-[10px] border border-line2 bg-surface pl-3 pr-1 text-[12.5px] text-faint focus-within:border-accent" title="같은 번호와 설정이면 같은 안무가 나와요. 번호를 바꾸면 다른 안무가 나와요.">
-              안무 번호
-              <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="h-7 w-[96px] rounded-md bg-transparent px-1 text-[13px] font-medium tabular-nums text-fg outline-none" aria-label="안무 번호" />
-            </label>
-            <button
-              type="submit"
-              className="btn"
-              onClick={() => setPhraseOverrides((o) => keepFixed(o))}
-              title="같은 번호와 설정이면 같은 안무가 나와요. 잠근 칸과 ‘고정’한 8카운트는 그대로 둡니다."
-            >
-              전체 다시 만들기
+      </section>
+
+      {advanced && !viewOnly && (
+        <section className="panel grid gap-x-8 gap-y-5 px-5 py-4 md:grid-cols-2 xl:grid-cols-3" aria-label="고급 설정" data-testid="advanced">
+          <Setting title="동작 맞춤" hint="같은 동작을 하는 사람들이 얼마나 똑같이 움직일지예요. 칼군무는 같은 실제 동작을 함께 써요.">
+            <div className="seg [&>button]:!h-8" role="group" aria-label="동작 맞춤">
+              {(['tight', 'mid', 'loose'] as const).map((d) => (
+                <button key={d} type="button" onClick={() => setLooseness(d)} aria-pressed={looseness === d}>
+                  {LOOSENESS_LABEL[d]}
+                </button>
+              ))}
+            </div>
+          </Setting>
+          <Setting title="레벨 동작" hint="무릎 꿇기·웅크리기·다리 들기가 들어간 실제 동작도 써요. 쓰이면 8카운트 카드에 ‘레벨’로 표시돼요.">
+            <button type="button" role="switch" aria-checked={allowLevel} onClick={() => setAllowLevel((v) => !v)} className="flex items-center gap-2.5 text-[13px] font-medium text-fg">
+              <span className="switch" aria-hidden />
+              {allowLevel ? '쓰는 중' : '안 써요'}
             </button>
-            <button
-              type="button"
-              className="btn !px-2.5"
-              title="새 번호로 다시 만들기"
-              aria-label="새 번호로 다시 만들기"
-              onClick={() => {
-                const next = `kc-${Math.floor(Math.random() * 9000 + 1000)}`;
-                setSeedInput(next);
-                setSeed(next);
+          </Setting>
+          <Setting title="안무 번호" hint="같은 번호와 설정이면 같은 안무가 나와요. 잠근 칸과 고정한 8카운트는 그대로 둬요.">
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setSeed(seedInput.trim() || 'kc');
                 setPhraseOverrides((o) => keepFixed(o));
               }}
             >
-              <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M16.5 10a6.5 6.5 0 1 1-2-4.7" />
-                <path d="M16.5 3.5v3.3h-3.3" />
-              </svg>
+              <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="field !h-8 w-[120px] !text-[13px] tabular-nums" aria-label="안무 번호" />
+              <button type="submit" className="btn !h-8 !text-[12.5px]">
+                이 번호로 다시 만들기
+              </button>
+            </form>
+          </Setting>
+          <Setting title="1카운트 위치" hint="들리는 ‘하나’가 화면의 1과 다르면 한 박씩 옮겨요. 저장되고 안무가 새 박자에 맞춰 다시 만들어져요.">
+            <span className="flex items-center overflow-hidden rounded-lg border border-line2 bg-surface text-[12.5px] font-medium">
+              <button type="button" className="h-8 px-2.5 hover:bg-hover disabled:opacity-30" disabled={!audioGrid || estimated || savingOffset} onClick={() => void shiftCountOne(-1)} aria-label="1카운트를 한 박 앞으로">
+                ◀
+              </button>
+              <span className="px-1.5 text-muted">한 박씩</span>
+              <button type="button" className="h-8 px-2.5 hover:bg-hover disabled:opacity-30" disabled={!audioGrid || estimated || savingOffset} onClick={() => void shiftCountOne(1)} aria-label="1카운트를 한 박 뒤로">
+                ▶
+              </button>
+            </span>
+            {audioGrid &&
+              (estimated ? (
+                <span className="tag bg-warn-soft text-warn" title="브라우저에서 간단히 추정한 박자예요. 정확한 분석은 박자 분석을 실행하세요.">임시 추정 박자</span>
+              ) : (
+                <span className="tag bg-subtle text-muted" title="beat-this 박자 분석 결과(beats.json)">
+                  <i className="bg-perfect" />
+                  분석 박자 · {bpmText}
+                </span>
+              ))}
+          </Setting>
+          <Setting title="무대에 함께 보기" hint="실루엣 위에 관절 선(COCO-17)이나 멤버 번호를 겹쳐 봐요.">
+            <button type="button" className="chip" data-on={skeleton} aria-pressed={skeleton} onClick={() => setSkeleton((v) => !v)}>
+              관절 선
             </button>
-          </form>
-            </>
-          )}
-          <button type="button" className="btn" onClick={exportSheet} disabled={!routine} title="연습할 때 나눠 줄 8카운트별 동작표를 내려받아요">
-            8카운트표 받기
-          </button>
-          <button type="button" className="btn" onClick={exportReference} disabled={!routine} title="만든 안무를 파일로 저장해요. 분석 화면의 “기준 안무와 비교”에서 이 파일을 불러오면, 같은 박자에 맞춰 단원별로 비교해요.">
-            기준 안무 파일 받기
-          </button>
-        </div>
-      </div>
+            <button type="button" className="chip" data-on={numbers} aria-pressed={numbers} onClick={() => setNumbers((v) => !v)}>
+              멤버 번호
+            </button>
+          </Setting>
+          <Setting title="사용한 동작 데이터" hint="실루엣은 분석한 영상 속 실제 사람의 동작으로 그려요.">
+            {motion.status === 'ready' ? (
+              <>
+                <span
+                  className="tag bg-subtle text-muted"
+                  title={
+                    motion.provisional
+                      ? `임시 모션 라이브러리: 분석된 영상 ${motion.library.sources.length}개에서 박자마다 잘라 모은 실제 사람 동작이에요. 자동 라벨이라 틀린 동작이 섞였을 수 있어요.`
+                      : `분석기가 만든 모션 라이브러리(영상 ${motion.library.sources.length}개)`
+                  }
+                >
+                  <i style={{ background: motion.provisional ? '#b0640f' : '#13795b' }} />
+                  {motion.provisional ? '임시 라이브러리' : '모션 라이브러리'} · 영상 {motion.library.sources.length}개
+                </span>
+                {plan && realization && (
+                  <span
+                    className="tag bg-subtle text-muted"
+                    title={`영상 속 사람이 실제로 춘 8카운트/4카운트 구절을 그대로 이어 붙였어요. 칸 기준 ${Math.round((100 * realization.stats.phraseCounts) / Math.max(1, realization.stats.counts))}%가 실제 구절이고, 나머지는 자세별 동작이에요.`}
+                  >
+                    실제 구절 {plan.stats.phrase8Bars + plan.stats.phrase4Bars}/{plan.stats.bars}
+                  </span>
+                )}
+                {realization && realization.stats.substituted > 0 && (
+                  <span className="tag bg-warn-soft text-warn" title="라이브러리에 그 자세(또는 좌우 반전)가 없어 가장 가까운 동작으로 대신 보여준 칸이에요.">
+                    대체 동작 {realization.stats.substituted}칸
+                  </span>
+                )}
+                <Link href="/create/library" className="text-[12.5px] font-medium text-accent hover:underline" title="영상 속 동작 조각을 보고 틀린 것을 제외하거나 바로잡아요 (검수 결과는 이 컴퓨터에만 저장돼요)">
+                  동작 검수하기{motion.curated ? ' ✓' : ''}
+                </Link>
+              </>
+            ) : (
+              <span className="text-[12.5px] text-faint">{motion.status === 'loading' ? '불러오는 중…' : '아직 없어요'}</span>
+            )}
+          </Setting>
+        </section>
+      )}
 
       {song && grid.status === 'missing' && (
         <BeatsJob key={song.songId} songId={song.songId} title={song.title} onReady={reloadBeats} canEstimate={!!decoded} onEstimate={estimate} flash={flash} />
@@ -670,16 +750,16 @@ export function CreateClient() {
         </div>
       )}
       {songs !== null && songs.length === 0 && (
-        <div className="mx-auto w-full max-w-[560px] rounded-2xl border border-dashed border-line2 px-8 py-10 text-center">
-          <h2 className="text-[19px] font-semibold">아직 노래가 없어요</h2>
-          <p className="mt-2 text-[14px] text-muted">{viewOnly ? '노래는 큰 화면에서 올릴 수 있어요. 올려 둔 노래가 생기면 여기서 볼 수 있어요.' : 'mp3 파일을 올리면 박자와 8카운트를 찾아 줘요.'}</p>
+        <div className="mx-auto mt-6 w-full max-w-[560px] rounded-2xl border border-dashed border-line2 px-8 py-12 text-center" data-testid="create-empty">
+          <h2 className="text-[19px] font-semibold">먼저 노래를 올려 주세요</h2>
+          <p className="mx-auto mt-2 max-w-[420px] text-[14px] leading-relaxed text-muted">{viewOnly ? '노래는 큰 화면에서 올릴 수 있어요. 올려 둔 노래가 생기면 여기서 볼 수 있어요.' : 'mp3 같은 음악 파일을 올리면 박자와 8카운트를 찾고, 실제 응원단 동작을 이어 붙여 안무를 만들어 줘요.'}</p>
           {!viewOnly && <button type="button" className="btn btn-primary mt-4" onClick={() => fileInput.current?.click()}>노래 올리기</button>}
         </div>
       )}
 
-      {grid.status !== 'missing' && grid.status !== 'error' && (
+      {grid.status !== 'missing' && grid.status !== 'error' && !(songs !== null && songs.length === 0) && (
         <>
-          <div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]" style={{ height: 'clamp(430px, calc(100dvh - 408px), 760px)' }}>
+          <div className="grid h-[clamp(300px,82vw,560px)] min-h-0 gap-4 lg:h-[clamp(430px,calc(100dvh-420px),760px)] xl:grid-cols-[minmax(0,1fr)_380px]">
             <div className="relative min-h-0 overflow-hidden rounded-2xl bg-stage">
               <SilhouetteStage
                 real={realization}
@@ -732,46 +812,8 @@ export function CreateClient() {
                 </div>
               )}
 
-              {/* data provenance + overlays */}
-              <div className="absolute right-4 top-3 hidden max-w-[60%] flex-wrap items-center justify-end gap-1.5 sm:flex">
-                {motion.status === 'ready' && (
-                  <span
-                    className="tag bg-white/10 text-white/75"
-                    title={
-                      motion.provisional
-                        ? `임시 모션 라이브러리: 분석된 영상 ${motion.library.sources.length}개에서 박자마다 잘라 모은 실제 사람 동작이에요. 자동 라벨이라 틀린 동작이 섞였을 수 있어요.`
-                        : `분석기가 만든 모션 라이브러리(영상 ${motion.library.sources.length}개)`
-                    }
-                  >
-                    <i style={{ background: motion.provisional ? '#E7A14B' : '#34B38A' }} />
-                    {motion.provisional ? '임시 라이브러리' : '모션 라이브러리'} · 영상 {motion.library.sources.length}개
-                  </span>
-                )}
-                {motion.status === 'ready' && (
-                  <Link href="/create/library" className="tag bg-white/10 text-white/75 underline-offset-2 hover:bg-white/15 hover:text-white" title="영상 속 동작 조각을 보고 틀린 것을 제외하거나 바로잡아요 (검수 결과는 이 컴퓨터에만 저장돼요)">
-                    동작 검수{motion.curated ? ' ✓' : ''}
-                  </Link>
-                )}
-                {plan && realization && (
-                  <span
-                    className="tag bg-white/10 text-white/75"
-                    title={`영상 속 사람이 실제로 춘 8카운트/4카운트 구절을 그대로 이어 붙였어요. 칸 기준 ${Math.round((100 * realization.stats.phraseCounts) / Math.max(1, realization.stats.counts))}%가 실제 구절이고, 나머지는 자세별 동작이에요.`}
-                  >
-                    <i style={{ background: plan.stats.phrase8Bars + plan.stats.phrase4Bars > 0 ? '#34B38A' : '#E7A14B' }} />
-                    실제 구절 {plan.stats.phrase8Bars + plan.stats.phrase4Bars}/{plan.stats.bars}
-                  </span>
-                )}
-                {realization && realization.stats.substituted > 0 && (
-                  <span className="tag bg-white/10 text-[#E7A14B]" title="라이브러리에 그 자세(또는 좌우 반전)가 없어 가장 가까운 동작으로 대신 보여준 칸이에요.">
-                    대체 동작 {realization.stats.substituted}칸
-                  </span>
-                )}
-              </div>
               <div className="absolute bottom-3 right-4 flex gap-1.5">
-                <button type="button" className="chip chip-dark" data-on={topView} onClick={() => setTopView((v) => !v)} title="위에서 본 대형">대형도</button>
-                <button type="button" className="chip chip-dark" data-on={skeleton} onClick={() => setSkeleton((v) => !v)} title="COCO-17 스켈레톤 겹쳐 보기">스켈레톤</button>
-                <button type="button" className="chip chip-dark" data-on={numbers} onClick={() => setNumbers((v) => !v)}>번호</button>
-                <button type="button" className="chip chip-dark" data-on={metronome} onClick={() => setMetronome((v) => !v)} title="분석된 박자에 맞춰 클릭음을 냅니다. 1카운트는 높은 소리예요.">메트로놈</button>
+                <button type="button" className="chip chip-dark" data-on={topView} aria-pressed={topView} onClick={() => setTopView((v) => !v)} title="왼쪽 위에 위에서 본 대형을 작게 보여줘요">대형도</button>
               </div>
               {toast && <div className="animate-pop absolute bottom-14 left-1/2 -translate-x-1/2 rounded-lg bg-surface px-4 py-2 text-[13px] font-medium text-fg shadow-[var(--shadow-pop)]">{toast}</div>}
             </div>
@@ -813,7 +855,7 @@ export function CreateClient() {
 
           {/* transport */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <button type="button" onClick={clockApi.toggle} disabled={!audioGrid} aria-label={playing ? '일시정지' : '재생'} title="재생 / 일시정지 (Space)" className="grid size-10 place-items-center rounded-full bg-fg text-white transition-colors hover:bg-[#2c2c31] disabled:opacity-40">
+            <button type="button" onClick={clockApi.toggle} disabled={!audioGrid} aria-label={playing ? '일시정지' : '재생'} title="재생 / 일시정지 (Space)" className="grid size-10 place-items-center rounded-full bg-fg text-white transition-colors hover:bg-[#2c2c31] disabled:opacity-40" data-testid="create-play">
               {playing ? (
                 <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor"><rect x="4.5" y="3.5" width="4" height="13" rx="1.2" /><rect x="11.5" y="3.5" width="4" height="13" rx="1.2" /></svg>
               ) : (
@@ -834,36 +876,20 @@ export function CreateClient() {
               value={Math.min(time, duration || 0)}
               onChange={(e) => clockApi.seek(Number(e.target.value))}
               aria-label="재생 위치"
-              className="h-1 min-w-[220px] flex-1 accent-[var(--color-accent)]"
+              className="h-1 min-w-[200px] flex-1 accent-[var(--color-accent)]"
             />
-            <div className="flex items-center gap-1.5">
+            <div className="seg" role="group" aria-label="재생 속도">
               {[0.5, 0.75, 1].map((r) => (
-                <button key={r} type="button" className="chip" data-on={rate === r} onClick={() => clockApi.setRate(r)}>
+                <button key={r} type="button" aria-pressed={rate === r} onClick={() => clockApi.setRate(r)}>
                   {r}×
                 </button>
               ))}
             </div>
-            {audioGrid && (
-              <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
-                <span className="font-semibold tabular-nums text-fg">{bpmText}</span>
-                <span className="hidden 2xl:inline">· {blocks.length}개 8카운트 · {clock(blocks[0]?.start ?? 0)} 시작</span>
-                {estimated ? (
-                  <span className="tag bg-warn-soft text-warn" title="브라우저에서 간단히 추정한 박자예요. 정확한 분석은 박자 분석을 실행하세요.">임시 추정</span>
-                ) : (
-                  <span className="tag bg-subtle text-muted" title="beat-this 박자 분석 결과(beats.json)"><i className="bg-perfect" />분석 박자</span>
-                )}
-                {!viewOnly && <span className="flex items-center overflow-hidden rounded-lg border border-line2 bg-surface text-[12px] font-medium" title="들리는 “하나”가 화면의 1과 다르면 한 박씩 옮겨요. 저장되고 안무가 새 박자에 맞춰 다시 만들어져요.">
-                  <button type="button" className="h-7 px-2 hover:bg-hover disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(-1)}>◀</button>
-                  <span className="px-1 text-faint">1카운트 위치</span>
-                  <button type="button" className="h-7 px-2 hover:bg-hover disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(1)}>▶</button>
-                </span>}
-              </div>
-            )}
-            <div className="hidden text-[11.5px] text-faint xl:block">
-              <span className="kbd">Space</span> 재생 <span className="kbd ml-2">←</span>
-              <span className="kbd">→</span> 카운트 이동 <span className="kbd ml-1">Shift</span> 8카운트
-              {lockedCountTotal(locks) > 0 && <span className="ml-3 font-medium text-warn">잠금 {lockedCountTotal(locks)}곳</span>}
-            </div>
+            <button type="button" className="chip" data-on={metronome} aria-pressed={metronome} onClick={() => setMetronome((v) => !v)} title="분석된 박자에 맞춰 클릭음을 내요. 1카운트는 높은 소리예요.">
+              박자 소리
+            </button>
+            {audioGrid && <span className="text-[12.5px] font-medium tabular-nums text-muted">{bpmText}</span>}
+            {lockedCountTotal(locks) > 0 && <span className="text-[12.5px] font-medium text-warn">잠금 {lockedCountTotal(locks)}곳</span>}
           </div>
 
           {shownRoutine && model && (
@@ -878,6 +904,8 @@ export function CreateClient() {
               currentBar={Math.min(Math.max(0, current.bar), shownRoutine.bars.length - 1)}
               compare={compare}
               onToggleCompare={() => setCompare((v) => !v)}
+              lanes={lanes}
+              onToggleLanes={viewOnly ? undefined : () => setLanes((v) => !v)}
               onSeekBar={(bar) => {
                 setSelection(null);
                 clockApi.seek(countTimes[bar * BAR_COUNTS]);
@@ -890,7 +918,7 @@ export function CreateClient() {
             />
           )}
 
-          {routine && model && viewOnly ? null : routine && model ? (
+          {routine && model && (viewOnly || !lanes) ? null : routine && model ? (
             <Timeline
               routine={shownRoutine ?? routine}
               model={model}

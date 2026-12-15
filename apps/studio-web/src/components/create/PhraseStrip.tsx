@@ -28,6 +28,9 @@ interface Props {
   onRevert: (bar: number) => void;
   /** view-only (phone): the 8-count cards without the edit buttons */
   readOnly?: boolean;
+  /** whether the detailed multi-lane timeline is shown under the cards */
+  lanes?: boolean;
+  onToggleLanes?: () => void;
 }
 
 const ORIGIN_TEXT = { auto: '', pinned: '직접 고름', motif: '앞 후렴 반복' } as const;
@@ -66,15 +69,22 @@ export function PhraseStrip(p: Props) {
 
   return (
     <section className="panel flex flex-col gap-3 px-4 py-3.5" aria-label="8카운트별 실제 동작">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="side-title">8카운트별 동작</h2>
         <span className="text-[12.5px] text-faint" data-testid="phrase-summary">
-          실제 사람 동작 {realBars}/{total}개 8카운트
+          카드를 누르면 그 8카운트로 가요 · 실제 사람 동작 {realBars}/{total}개
           {p.plan && p.plan.stats.distinctMoves > 0 ? ` · 서로 다른 구절 ${p.plan.stats.distinctMoves}개` : ''}
         </span>
-        <button type="button" className="chip ml-auto" data-on={p.compare} onClick={p.onToggleCompare} title="지금 8카운트의 원본(영상 속 사람)과 만들어진 실루엣을 박마다 나란히 봐요">
-          원본과 나란히
-        </button>
+        <div className="ml-auto flex items-center gap-1.5">
+          <button type="button" className="chip" data-on={p.compare} aria-pressed={p.compare} onClick={p.onToggleCompare} title="지금 8카운트의 원본(영상 속 사람)과 만들어진 실루엣을 박마다 나란히 봐요">
+            원본과 나란히
+          </button>
+          {p.onToggleLanes && (
+            <button type="button" className="chip" data-on={p.lanes} aria-pressed={p.lanes} onClick={p.onToggleLanes} title="음원·구간·대형·패턴·상체·하체를 줄마다 나눠 보는 자세한 타임라인" data-testid="lanes-toggle">
+              자세한 타임라인
+            </button>
+          )}
+        </div>
       </div>
 
       <div ref={scroller} className="flex gap-2 overflow-x-auto pb-1.5" data-testid="phrase-strip">
@@ -95,9 +105,9 @@ export function PhraseStrip(p: Props) {
               data-testid="phrase-card"
               data-bar={i}
               data-real={kind.real}
-              className={`flex w-[268px] shrink-0 flex-col gap-1.5 rounded-xl border px-3 py-2.5 transition-colors ${active ? 'border-accent bg-accent-soft/40' : 'border-line bg-surface'}`}
+              className={`flex w-[248px] shrink-0 flex-col gap-1.5 rounded-xl border px-3 py-2.5 transition-colors ${active ? 'border-accent bg-accent-soft/40' : 'border-line bg-surface hover:border-line2'}`}
             >
-              <button type="button" onClick={() => p.onSeekBar(i)} className="flex items-center gap-2 text-left" title="이 8카운트로 이동">
+              <button type="button" onClick={() => p.onSeekBar(i)} className="flex items-center gap-2 text-left" title="이 8카운트로 이동" data-testid="phrase-seek">
                 <span className="text-[15px] font-semibold tabular-nums">{i + 1}</span>
                 <span className="tag !h-5 !px-1.5 bg-subtle text-muted">
                   <i style={{ background: color }} />
@@ -107,9 +117,11 @@ export function PhraseStrip(p: Props) {
                 {bp && ORIGIN_TEXT[bp.origin] && <span className="text-[11.5px] text-faint">{ORIGIN_TEXT[bp.origin]}</span>}
                 <span className="ml-auto text-[11.5px] tabular-nums text-faint">{clock(p.countTimes[i * BAR_COUNTS] ?? 0)}</span>
               </button>
-              <div className="min-h-[34px] text-[13px] font-medium leading-snug text-fg" title={labels.map((l) => l).join(' → ')}>
+              {/* mouse convenience: the header button above is the keyboard target */}
+              <div onClick={() => p.onSeekBar(i)} className="min-h-[34px] cursor-pointer text-[13px] font-medium leading-snug text-fg" title={labels.map((l) => l).join(' → ')}>
                 {runLengthLabel(labels)}
               </div>
+              {active && (
               <div className="flex min-h-[30px] flex-col gap-0.5 text-[11.5px] leading-tight text-faint">
                 {bp ? (
                   bp.slots.map((s: PhraseSlot) => (
@@ -127,7 +139,8 @@ export function PhraseStrip(p: Props) {
                   <span>{p.blocked.has(i) ? '직접 편집한 8카운트예요 · 실제 구절 대신 고른 자세를 써요' : '이 8카운트에 쓸 실제 구절이 없어 자세별 동작을 이어 붙였어요'}</span>
                 )}
               </div>
-              {!p.readOnly && (
+              )}
+              {!p.readOnly && active && (
               <div className="mt-auto flex gap-1.5">
                 {!bp && p.blocked.has(i) ? (
                   <button type="button" className="btn !h-8 flex-1 !px-2 !text-[12.5px]" onClick={() => p.onRevert(i)} title="직접 고친 칸을 지우고 실제 구절로 되돌려요" data-testid="revert-direct">

@@ -111,12 +111,12 @@ export function Inspector(p: Props) {
         <div>
           <div className="label mb-2 flex items-center justify-between">
             <span className="font-medium text-muted">8카운트 동작</span>
-            <span>칸을 눌러 편집 · 노란 점 = 잠김</span>
+            <span>칸을 누르면 동작을 바꿀 수 있어요</span>
           </div>
           {p.kind === 'real' && (
             <div className="mb-2.5 rounded-lg bg-subtle px-3 py-2 text-[12px] leading-snug text-muted" data-testid="bar-kind" data-kind="real">
               <span className="inline-flex items-center gap-1.5 font-semibold text-fg"><span className="size-1.5 rounded-full bg-perfect" />실제 구절</span> {p.source ? <span className="text-faint">· {p.source}</span> : null}
-              <div className="mt-1 text-[12px] text-muted">칸을 고치면 이 8카운트가 <b className="font-semibold text-fg">직접 편집</b>으로 바뀌어요. 지금 모양을 그대로 복사한 뒤 고친 칸만 달라져요.</div>
+              <div className="mt-1 text-[12px] text-muted">영상 속 사람이 실제로 춘 8카운트예요. 칸을 고치면 고친 칸만 달라져요.</div>
             </div>
           )}
           {p.kind === 'direct' && (
@@ -231,12 +231,21 @@ export function Inspector(p: Props) {
           </div>
         ) : (
           <div className="rounded-lg border border-dashed border-line2 px-3 py-3 text-[12.5px] leading-relaxed text-faint">
-            위 카운트 칸이나 타임라인의 동작을 눌러 포즈를 바꿔보세요. 직접 고친 칸은 잠겨서 다시 만들기에서도 그대로 남아요.
+            고친 칸은 잠겨서(노란 점) 다시 만들어도 그대로 남아요.
           </div>
         )}
 
-        {/* pattern / formation */}
-        <div className="space-y-3">
+        {/* pattern / formation: tucked away, most people only change moves */}
+        <details className="group rounded-lg border border-line" data-testid="pattern-formation">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5 text-[12.5px] font-medium text-muted hover:text-fg">
+            <span>
+              팀 패턴·대형 바꾸기 <span className="font-normal text-faint">· 지금 {PATTERN_SHORT[spec.pattern]} · {FORMATION_LABELS[spec.formation]}</span>
+            </span>
+            <svg viewBox="0 0 16 16" className="size-3.5 transition-transform group-open:rotate-180" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="m4 6 4 4 4-4" />
+            </svg>
+          </summary>
+        <div className="space-y-3 border-t border-line px-3 pb-3 pt-2.5">
           <div>
             <div className="label mb-1.5 flex items-center justify-between">
               <span className="font-medium text-muted">팀 패턴</span>
@@ -264,6 +273,7 @@ export function Inspector(p: Props) {
             </div>
           </div>
         </div>
+        </details>
 
         {p.warnings.length > 0 && (
           <div className="rounded-lg bg-warn-soft p-3 text-[12.5px] leading-relaxed text-warn">
@@ -278,7 +288,7 @@ export function Inspector(p: Props) {
       </div>
 
       <div className="flex items-center gap-2 border-t border-line p-3">
-        <button type="button" className="btn btn-primary flex-1" onClick={() => p.onRegenerate(p.bar)} disabled={locks.bar}>
+        <button type="button" className="btn flex-1" onClick={() => p.onRegenerate(p.bar)} disabled={locks.bar} title="이 8카운트만 다른 동작으로 바꿔요">
           {locks.bar ? '전체 잠김' : '이 8카운트 다시 만들기'}
         </button>
       </div>
