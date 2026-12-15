@@ -10,6 +10,11 @@ Leg states come from rules. A pose token = (left arm state, right arm state, leg
 mirrors folded into one token + a side flag. Count tokens add the motion type (hit / hold / flow), and
 each bar's 8 count tokens form a phrase; repeated (or mirrored) phrases are grouped.
 
+v2 adds what happens BETWEEN landings: each arm's path from the previous landing (stay, direct, punch,
+circle, roll, via; see motion_units) and the feet's step in the count (plant, tap, step out, close,
+step, kick, knee up, jump; kneel / squat / lunge come from the leg pose). The report lists the
+transition types between arm positions and the most common step patterns over 2 and 4 counts.
+
 Outputs in <work_root>/moves/: vocab.json, arm_states.jpg, pose_tokens.jpg (crops from the videos,
 private like the videos themselves).
 """
@@ -25,6 +30,7 @@ from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial.distance import squareform
 
 from clips import media_root, work_root
+from motion_units import arm_dirs, classify_path, foot_tracks, step_in_count
 from pilot_eval import angle, load_session, members_from_tracks, unit
 
 ARM_LINK_DEG = 25.0  # average-linkage cut: same scale as the evaluation's ok band for arms
@@ -119,6 +125,10 @@ LEG_KO = {"stand": "서기", "kneel": "무릎 꿇기", "heel kick": "한 발 뒤
 # ---------------------------------------------------------------- data
 
 
+def name_of_pos(positions: list[dict], k: int) -> str:
+    return next(p["name"] for p in positions if p["id"] == k)
+
+
 def load_sources() -> list[tuple[str, str, str, int | None]]:
     path = work_root() / "moves" / "sources.tsv"
     rows = []
@@ -157,17 +167,36 @@ def main() -> None:
         k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"])
         sessions.append({"wid": wid, "S": S, "k2": k2})
         si = len(sessions) - 1
+        bi = S["beat_idx"]
+        feet = [foot_tracks(k2[:, m], S["k3"][:, m], S["fps"]) for m in range(S["M"])]
+        adirs = [{a: arm_dirs(S["k3"][:, m], a) for a in "LR"} for m in range(S["M"])]
         for i in np.where(S["beats_in"])[0]:
-            f = int(S["beat_idx"][i])
+            f = int(bi[i])
             c = S["counts"][i]
             for m in range(S["M"]):
                 d = S["dirs"][m]
                 if any(np.isnan(d[n][f]).any() for n in ("L upper arm", "L forearm", "R upper arm", "R forearm")):
                     continue
+                legs = leg_state(d, f)
+                # the motion INTO this landing: arm paths and the feet over the previous count
+                paths, step = {}, {"step": "unknown"}
+                if i > 0:
+                    f0 = int(bi[i - 1])
+                    for a in "LR":
+                        r = classify_path(adirs[m][a][f0:f + 1])
+                        paths[a] = r["kind"] if r else None
+                        if r and r["kind"] in ("circle", "roll"):
+                            paths[a + "_sweep"] = r["front_sweep_deg"]
+                    step = step_in_count(feet[m], f0, f)
+                step_name = step["step"]
+                if legs in ("kneel", "squat", "lunge") and step_name not in ("jump",):
+                    step_name = legs  # going down / staying down reads as the leg pose, not a knee lift
                 samples.append({"s": si, "m": m, "i": int(i), "f": f, "bar": int(c["bar"]), "count": int(c["count"]),
                                 "t": float(S["beats"][i]), "L": arm_vec(d, "L", f), "R": arm_vec(d, "R", f),
-                                "legs": leg_state(d, f), "hit": bool(np.isfinite(S["offsets"][i, m])),
-                                "hold_group": bool(S["is_hold"][i])})
+                                "legs": legs, "hit": bool(np.isfinite(S["offsets"][i, m])),
+                                "hold_group": bool(S["is_hold"][i]), "path_L": paths.get("L"), "path_R": paths.get("R"),
+                                "sweep_L": paths.get("L_sweep"), "sweep_R": paths.get("R_sweep"),
+                                "step": step_name, "step_foot": step.get("foot")})
     print(f"{len(samples)} member-counts from {len(sessions)} clips")
 
     # --- per-arm states: cluster every arm sample (both sides in one alphabet)
@@ -308,7 +337,37 @@ def main() -> None:
         seqs.append({"clip": sessions[si]["wid"], "member": m + 1,
                      "counts": [{"i": s["i"], "t": round(s["t"], 3), "bar": s["bar"], "count": s["count"], "frame": s["f"],
                                  "token": tok_ids[s["tok"]], "arms_LR": [s["Lp"], s["Rp"]], "variants_LR": [s["Ls"], s["Rs"]], "legs": s["legs"],
-                                 "motion": s["motion"]} for s in seq]})
+                                 "motion": s["motion"], "path_LR": [s["path_L"], s["path_R"]],
+                                 "step": s["step"], "step_foot": s["step_foot"]} for s in seq]})
+
+    # --- v2: connecting motions between arm positions, and steps
+    trans: Counter = Counter()
+    for seq in by_member.values():
+        for a, b in zip(seq[:-1], seq[1:]):
+            if b["i"] != a["i"] + 1:
+                continue
+            for side in "LR":
+                kind = b[f"path_{side}"]
+                if kind:
+                    trans[(a[f"{side}p"], b[f"{side}p"], kind)] += 1
+    path_counts = Counter(s[f"path_{a}"] for s in samples for a in "LR" if s[f"path_{a}"])
+    by_pair = defaultdict(Counter)
+    for (x, y, kind), n in trans.items():
+        by_pair[(x, y)][kind] += n
+    transitions = []
+    for (x, y), kinds in sorted(by_pair.items(), key=lambda kv: -sum(kv[1].values()))[:60]:
+        transitions.append({"from": x, "to": y, "from_name": name_of_pos(positions, x), "to_name": name_of_pos(positions, y),
+                            "n": int(sum(kinds.values())), "kinds": dict(kinds.most_common())})
+    step_counts = Counter(s["step"] for s in samples)
+    pat2, pat4 = Counter(), Counter()
+    for seq in by_member.values():
+        st = [(s["i"], s["step"]) for s in seq]
+        for k in range(len(st) - 1):
+            if st[k + 1][0] == st[k][0] + 1 and "unknown" not in (st[k][1], st[k + 1][1]):
+                pat2[(st[k][1], st[k + 1][1])] += 1
+        for k in range(len(st) - 3):
+            if st[k + 3][0] == st[k][0] + 3 and all(x[1] != "unknown" for x in st[k:k + 4]):
+                pat4[tuple(x[1] for x in st[k:k + 4])] += 1
 
     cover = np.cumsum([t["n"] for t in tokens]) / len(samples)
     report = {"samples": len(samples), "clips": [s["wid"] for s in sessions],
@@ -316,7 +375,11 @@ def main() -> None:
               "motion": dict(Counter(s["motion"] for s in samples)),
               "pose_tokens": tokens, "token_coverage": {"top10": round(float(cover[min(9, len(cover) - 1)]), 3),
                                                          "top30": round(float(cover[min(29, len(cover) - 1)]), 3)},
-              "phrases": phrases, "sequences": seqs}
+              "phrases": phrases, "sequences": seqs,
+              "arm_paths": dict(path_counts.most_common()), "transitions": transitions,
+              "steps": dict(step_counts.most_common()),
+              "step_patterns_2": [{"steps": list(k), "n": n} for k, n in pat2.most_common(20)],
+              "step_patterns_4": [{"steps": list(k), "n": n} for k, n in pat4.most_common(20)]}
     for st in states:
         st.pop("medoid_sample")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -330,6 +393,12 @@ def main() -> None:
         print(f"  arm {st['id']:2d} n={st['n']:4d} spread {st['spread_deg']:4.1f}  {st['name']}  / {st['name_ko']}")
     for t in tokens[:15]:
         print(f"  token {t['id']:2d} n={t['n']:4d} {t['cheer_name'] or '':20s} {t['name_ko']}")
+    print("arm paths into landings:", report["arm_paths"])
+    print("steps:", report["steps"])
+    print("2-count step patterns:", [(" > ".join(p["steps"]), p["n"]) for p in report["step_patterns_2"][:8]])
+    print("4-count step patterns:", [(" > ".join(p["steps"]), p["n"]) for p in report["step_patterns_4"][:6]])
+    for t in transitions[:10]:
+        print(f"  {t['from_name']} -> {t['to_name']}: {t['n']} {t['kinds']}")
     rep = [p for p in phrases if len(p["occurrences"]) > 1]
     print(f"phrases: {len(phrases)} distinct 8-counts, {len(rep)} repeated; biggest: "
           + ", ".join(str(len(p['occurrences'])) for p in rep[:8]))
