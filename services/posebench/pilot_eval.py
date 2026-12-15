@@ -37,6 +37,8 @@ GROUP = {"upper arm": "arms", "forearm": "arms", "hand": "hands", "thigh": "legs
 # Tolerance multipliers relative to the arm band: arms define the cheer shape; hands are small and
 # noisier; legs move less and matter less on most counts.
 TOL = {"arms": 1.0, "hands": 1.6, "legs": 1.4}
+LINK_DEG = 30.0  # mean arm-segment angle under which two members count as doing the same pose
+DIFFERENT_DEG = 45.0  # a pair this far apart under every relation is doing different choreography (e.g. a lead part)
 
 
 def unit(v: np.ndarray) -> np.ndarray:
@@ -116,7 +118,7 @@ def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids
         xs.append(np.nanmedian([(boxes[tids[c]][f][0] + boxes[tids[c]][f][2]) / 2
                                 for c in s["cols"] for f in boxes[tids[c]]]))
     order = np.argsort(xs)  # number members left to right as seen by the camera
-    return out[:, order], len(spans)
+    return out[:, order], len(spans), [spans[i]["cols"] for i in order]
 
 
 # ---------------------------------------------------------------- timing
@@ -168,7 +170,7 @@ def main() -> None:
     for fi, f in enumerate(tr["frames"]):
         for r in f["boxes"]:
             boxes[int(r[5])][fi] = r
-    k3, M = members_from_tracks(z["kp3d"], boxes, tids, n_members)
+    k3, M, member_cols = members_from_tracks(z["kp3d"], boxes, tids, n_members)
 
     an = json.loads(open(analysis_path, encoding="utf-8").read())
     beats = np.array(an["audio"]["beats"], float)
@@ -192,8 +194,18 @@ def main() -> None:
     still = np.concatenate(still) if still else np.array([])
     noise = float(np.median(still) * 1.4826 / np.sqrt(2)) if len(still) else float("nan")
 
-    # --- per-count sample index (pose at the beat, i.e. where hits land)
-    beat_idx = np.clip(np.round((beats - t0) * fps).astype(int), 0, len(t) - 1)
+    # --- hit timing per member, then sample poses where the group actually lands (beat + group offset):
+    # comparing at the bare beat time catches arms mid-snap whenever the whole team hits a little late
+    offsets = np.stack([hit_offsets(speeds[m], t, beats, beat_s) for m in range(M)], axis=1)  # (B, M)
+    with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
+        __import__("warnings").simplefilter("ignore", RuntimeWarning)
+        group_off = np.nanmedian(offsets, axis=1)
+    land = beats + np.clip(np.nan_to_num(group_off), -0.4 * beat_s, 0.4 * beat_s)
+    beat_idx = np.clip(np.round((land - t0) * fps).astype(int), 0, len(t) - 1)
+    # holds: the group's hands are (nearly) still at the landing frame -> grade angles; otherwise only timing
+    gspeed = np.nanmedian(np.stack(speeds, axis=1), axis=1)
+    hold_thr = float(np.nanpercentile(gspeed, 40))
+    is_hold = gspeed[beat_idx] <= hold_thr
     bars: dict[int, list[int]] = {}
     for i, c in enumerate(counts):
         if beats_in[i]:
@@ -219,53 +231,109 @@ def main() -> None:
                     cand[f"b +{lag} count"] = pose_dist(dirs[a], dirs[b], fi[ok], fi[ok] + int(round(lag * beat_s * fps)))
                     cand[f"a +{lag} count"] = pose_dist(dirs[b], dirs[a], fi[ok], fi[ok] + int(round(lag * beat_s * fps)))
             best = min(cand, key=lambda k: cand[k] if not np.isnan(cand[k]) else 1e9)
+            residual = cand[best]
+            if residual > DIFFERENT_DEG:
+                best = "different"
             relations.append({"bar": bar, "a": a + 1, "b": b + 1, "relation": best,
-                              "residual_deg": round(cand[best], 1),
+                              "residual_deg": round(residual, 1),
                               "same_deg": round(cand["same"], 1), "mirror_deg": round(cand["mirror"], 1)})
 
-    # --- deviation from the relation-aligned group at each count (same or mirror only for now)
+    # --- who should match whom, per count. Groups change inside an 8-count (kneel/stand levels,
+    # alternating members, a lead part), so at every hold the members are linked when their arm
+    # poses agree (directly or mirrored) and each member is graded against its own group:
+    #   one group                       -> unison, everyone graded against everyone
+    #   a majority group + 1 outlier    -> the outlier is graded against the majority (likely a mistake)
+    #   several groups of >= 2          -> an intended pattern (levels, alternating, halves); graded inside groups
+    #   otherwise                       -> unclear, not graded
+    arm_names = [n for n in SEGMENTS if GROUP[n.split(" ", 1)[1]] == "arms"]
     dev = {n: np.full((len(beats), M), np.nan) for n in SEGMENTS}
-    for i in np.where(beats_in)[0]:
+    pattern: dict[int, str] = {}
+    groups_at: dict[int, list[list[int]]] = {}
+    for i in np.where(beats_in & is_hold)[0]:
         f = beat_idx[i]
-        bar = int(counts[i]["bar"])
-        rel = {(r["a"] - 1, r["b"] - 1): r["relation"] for r in relations if r["bar"] == bar}
-        for m in range(M):
+        D = np.full((M, M), np.inf)
+        use_mirror = np.zeros((M, M), bool)
+        for a, b in combinations(range(M), 2):
+            ds = np.nanmean([angle(dirs[a][n][f], dirs[b][n][f]) for n in arm_names])
+            dm = np.nanmean([angle(dirs[a][n][f], mdirs[b][n][f]) for n in arm_names])
+            D[a, b] = D[b, a] = min(ds, dm)
+            use_mirror[a, b] = use_mirror[b, a] = dm < ds
+        # single-link components at LINK_DEG
+        comp = list(range(M))
+        for a, b in combinations(range(M), 2):
+            if D[a, b] < LINK_DEG:
+                ca, cb = comp[a], comp[b]
+                comp = [ca if c == cb else c for c in comp]
+        groups = sorted(([m for m in range(M) if comp[m] == c] for c in set(comp)), key=len, reverse=True)
+        groups_at[i] = groups
+        big = groups[0]
+        if len(groups) == 1:
+            pattern[i] = "unison"
+            grade = {m: [o for o in big if o != m] for m in range(M)}
+        elif len(big) >= M - 1 and M >= 3:
+            out = [m for m in range(M) if m not in big]
+            pattern[i] = f"outlier {','.join(str(m + 1) for m in out)}"
+            grade = {m: [o for o in big if o != m] for m in range(M)}
+        elif all(len(g) >= 2 for g in groups):
+            pattern[i] = "groups " + " | ".join(",".join(str(m + 1) for m in g) for g in groups)
+            grade = {m: [o for o in g if o != m] for g in groups for m in g}
+        else:
+            pattern[i] = "unclear"
+            grade = {}
+        for m, others in grade.items():
+            if not others:
+                continue
             for n in SEGMENTS:
-                others = []
-                for o in range(M):
-                    if o == m:
-                        continue
-                    r = rel.get((min(m, o), max(m, o)), "same")
-                    if r == "same":
-                        others.append(dirs[o][n][f])
-                    elif r == "mirror":
-                        others.append(mdirs[o][n][f])
-                if len(others) >= 2:
-                    ref = unit(np.nanmedian(np.array(others), axis=0))
-                    dev[n][i, m] = angle(dirs[m][n][f], ref)
+                vs = [mdirs[o][n][f] if use_mirror[m, o] else dirs[o][n][f] for o in others]
+                ref = unit(np.nanmedian(np.array(vs), axis=0))
+                dev[n][i, m] = angle(dirs[m][n][f], ref)
 
-    # --- tolerance bands from data: the team's typical arm spread and the noise floor
-    arm_dev = np.concatenate([dev[n][beats_in].ravel() for n in SEGMENTS if GROUP[n.split(" ", 1)[1]] == "arms"])
-    arm_dev = arm_dev[~np.isnan(arm_dev)]
-    typical = float(np.percentile(arm_dev, 50)) if len(arm_dev) else float("nan")
-    ok_band = max(10.0, 3 * noise, typical)  # inside: counts as matching
-    off_band = max(20.0, 2 * ok_band)        # beyond: clearly a different arm position
-    bands = {g: (ok_band * k, off_band * k) for g, k in TOL.items()}
+    # --- tolerance bands from data, per body part: "ok" up to how much this team's same body part
+    # usually differs on holds (never below an absolute floor scaled by the part's weight), "off" beyond
+    # twice that. A part is flagged relative to the team's own consistency, not against a fixed 1 deg.
+    kinds = sorted({n.split(" ", 1)[1] for n in SEGMENTS})
+    bands, typical_by_kind = {}, {}
+    for kind in kinds:
+        v = np.concatenate([dev[n][beats_in & is_hold].ravel() for n in SEGMENTS if n.endswith(kind)])
+        v = v[~np.isnan(v)]
+        typ = float(np.median(v)) if len(v) else float("nan")
+        floor = 10.0 * TOL[GROUP[kind]]
+        # a count is graded on its worst body part, so the per-part bands sit in the tail of the
+        # team's distribution: ok up to the 75th percentile, off beyond the 95th
+        p75, p95 = (np.percentile(v, [75, 95]) if len(v) else (np.nan, np.nan))
+        ok_b = max(floor, 3 * noise, float(p75))
+        bands[kind] = (ok_b, max(2 * floor, float(p95), 1.5 * ok_b))
+        typical_by_kind[kind] = typ
+    typical = float(np.nanmean([typical_by_kind["upper arm"], typical_by_kind["forearm"]]))
 
-    # --- hit timing per member
-    offsets = np.stack([hit_offsets(speeds[m], t, beats, beat_s) for m in range(M)], axis=1)  # (B, M)
-    group_off = np.nanmedian(offsets, axis=1)
+    hold_list = list(np.where(beats_in & is_hold)[0])
+    nxt = {a: b for a, b in zip(hold_list, hold_list[1:])}
+    prv = {b: a for a, b in zip(hold_list, hold_list[1:])}
+
+    def status(n: str, v: float, i: int, m: int) -> int:
+        """0 ok, 1 slight, 2 off. 'Off' needs the same part to be off on a neighbouring hold too
+        (a single-count spike is more likely estimation error than a real mistake)."""
+        lo, hi = bands[n.split(" ", 1)[1]]
+        if v <= lo:
+            return 0
+        if v <= hi:
+            return 1
+        neigh = [dev[n][j, m] for j in (prv.get(i), nxt.get(i)) if j is not None]
+        return 2 if any(x > hi for x in neigh if not np.isnan(x)) else 1
+
 
     report = {"window": wid, "model": model, "members": M, "fps": fps, "beat_s": round(beat_s, 4),
-              "bpm": round(60 / beat_s, 1), "noise_deg": round(noise, 2), "typical_arm_dev_deg": round(typical, 1),
+              "bpm": round(60 / beat_s, 1), "hold_counts": int((beats_in & is_hold).sum()), "counts": int(beats_in.sum()), "noise_deg": round(noise, 2), "typical_arm_dev_deg": round(typical, 1),
               "bands_deg": {g: [round(a, 1), round(b, 1)] for g, (a, b) in bands.items()},
-              "members_summary": [], "per_count": [], "relations": relations}
+              "typical_deg": {k: round(v, 1) for k, v in typical_by_kind.items()},
+              "members_summary": [], "per_count": [], "relations": relations,
+              "member_track_cols": [[int(c) for c in cols] for cols in member_cols]}
     for m in range(M):
         segs = {}
         for n in SEGMENTS:
             v = dev[n][beats_in, m]
             v = v[~np.isnan(v)]
-            lo, hi = bands[GROUP[n.split(" ", 1)[1]]]
+            lo, hi = bands[n.split(" ", 1)[1]]
             segs[n] = {"median_deg": round(float(np.median(v)), 1) if len(v) else None,
                        "off_counts": int((v > hi).sum()), "slight_counts": int(((v > lo) & (v <= hi)).sum()),
                        "graded_counts": int(len(v))}
@@ -281,18 +349,28 @@ def main() -> None:
             "segments": segs,
         })
     for i in np.where(beats_in)[0]:
-        row = {"t": round(float(beats[i]), 3), "bar": counts[i]["bar"], "count": counts[i]["count"],
+        row = {"t": round(float(beats[i]), 3), "bar": counts[i]["bar"], "count": counts[i]["count"], "hold": bool(is_hold[i]), "pattern": pattern.get(i),
                "hit_ms": [None if np.isnan(x) else round(float(x) * 1000) for x in offsets[i]],
-               "arm_dev_deg": []}
+               "status": [], "worst": []}
         for m in range(M):
-            v = [dev[n][i, m] for n in SEGMENTS if GROUP[n.split(" ", 1)[1]] == "arms"]
-            row["arm_dev_deg"].append(None if np.all(np.isnan(v)) else round(float(np.nanmax(v)), 1))
+            graded = [(status(n, dev[n][i, m], i, m), dev[n][i, m], n) for n in SEGMENTS
+                      if GROUP[n.split(" ", 1)[1]] != "legs" and not np.isnan(dev[n][i, m])]
+            if not graded:
+                row["status"].append(None)
+                row["worst"].append(None)
+                continue
+            s, v, n = max(graded)
+            row["status"].append(s)
+            row["worst"].append(f"{n} {v:.0f}deg" if s else None)
         report["per_count"].append(row)
     (d / f"eval_{model}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
 
     # --- console summary
     print(f"{wid} {model}: {M} members, {60 / beat_s:.1f} BPM, noise {noise:.1f} deg, "
-          f"typical arm deviation {typical:.1f} deg -> arm bands ok<={bands['arms'][0]:.0f} off>{bands['arms'][1]:.0f}")
+          f"typical arm deviation {typical:.1f} deg; bands " + ", ".join(f"{k} {a:.0f}/{b:.0f}" for k, (a, b) in bands.items()))
+    st = [s for r in report["per_count"] if r["hold"] for s in r["status"] if s is not None]
+    print(f"hold counts {report['hold_counts']}/{report['counts']}; member-counts ok {st.count(0)}, "
+          f"slight {st.count(1)}, off {st.count(2)}")
     rel_counts: dict[str, int] = {}
     for r in relations:
         rel_counts[r["relation"]] = rel_counts.get(r["relation"], 0) + 1
