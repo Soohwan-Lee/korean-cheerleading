@@ -37,6 +37,8 @@ GROUP = {"upper arm": "arms", "forearm": "arms", "hand": "hands", "thigh": "legs
 # Tolerance multipliers relative to the arm band: arms define the cheer shape; hands are small and
 # noisier; legs move less and matter less on most counts.
 TOL = {"arms": 1.0, "hands": 1.6, "legs": 1.4}
+OCCLUDED_SHARE = 0.4  # share of a member's box covered by a dancer in front -> occluded, not graded
+OWN_PART_SHARE = 0.3  # outside the majority on more than this share of holds -> own part (lead), not graded on angles
 LINK_DEG = 30.0  # mean arm-segment angle under which two members count as doing the same pose
 DIFFERENT_DEG = 45.0  # a pair this far apart under every relation is doing different choreography (e.g. a lead part)
 
@@ -86,25 +88,32 @@ def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids
         spans.append({"cols": [j], "frames": set(fr), "first": fr[0], "last": fr[-1],
                       "start_box": boxes[t][fr[0]], "end_box": boxes[t][fr[-1]]})
     spans.sort(key=lambda s: -len(s["frames"]))
-    merged = True
-    while merged:
-        merged = False
+    # Greedy global stitching: always join the closest (end of one fragment -> start of a later one)
+    # pair first. Dancers hidden behind others in a formation change reappear several seconds later,
+    # so long gaps are allowed, with a reach that grows with the gap (up to 2.5 body heights).
+    while True:
+        best = None
         for a, b in combinations(range(len(spans)), 2):
             A, B = spans[a], spans[b]
             if len(A["frames"] & B["frames"]) > 2:
                 continue
             first, second = (A, B) if A["last"] < B["first"] else (B, A)
-            if second["first"] - first["last"] > 45:  # > 3 s apart: do not guess
+            gap = second["first"] - first["last"]
+            if gap > 20 * 15:  # > 20 s apart: do not guess
                 continue
             e, s = np.array(first["end_box"][:4]), np.array(second["start_box"][:4])
             h = max(e[3] - e[1], s[3] - s[1])
-            if np.linalg.norm((e[:2] + e[2:]) / 2 - (s[:2] + s[2:]) / 2) < 0.8 * h:
-                first["cols"] += second["cols"]
-                first["frames"] |= second["frames"]
-                first["last"], first["end_box"] = second["last"], second["end_box"]
-                spans.pop(spans.index(second))
-                merged = True
-                break
+            dist = np.linalg.norm((e[:2] + e[2:]) / 2 - (s[:2] + s[2:]) / 2) / h
+            reach = min(0.8 + gap / 60.0, 2.5)
+            if dist < reach and (best is None or dist < best[0]):
+                best = (dist, first, second)
+        if best is None:
+            break
+        _, first, second = best
+        first["cols"] += second["cols"]
+        first["frames"] |= second["frames"]
+        first["last"], first["end_box"] = second["last"], second["end_box"]
+        spans.remove(second)
     if n_members is None:
         counts = np.bincount([f for s in spans for f in s["frames"]], minlength=F)
         n_members = int(np.median(counts[counts > 0]))
@@ -171,6 +180,27 @@ def main() -> None:
         for r in f["boxes"]:
             boxes[int(r[5])][fi] = r
     k3, M, member_cols = members_from_tracks(z["kp3d"], boxes, tids, n_members)
+    # Visibility (simple P3): a member whose box is mostly covered by another dancer's box is being
+    # occluded; the 3D model still returns a full body there, but it is a guess, so it is not graded.
+    occluded = np.zeros((k3.shape[0], M), bool)
+    for fi in range(k3.shape[0]):
+        frame_boxes = [boxes[tid][fi] for tid in tids if fi in boxes[tid]]
+        for m, cols in enumerate(member_cols):
+            mine = [boxes[tids[c]][fi] for c in cols if fi in boxes[tids[c]]]
+            if not mine:
+                continue
+            x1, y1, x2, y2 = mine[0][:4]
+            area = max((x2 - x1) * (y2 - y1), 1e-6)
+            for b in frame_boxes:
+                if b is mine[0]:
+                    continue
+                iw = max(0.0, min(x2, b[2]) - max(x1, b[0]))
+                ih = max(0.0, min(y2, b[3]) - max(y1, b[1]))
+                # only count it when the other dancer is in front (lower feet = closer to the camera)
+                if iw * ih / area > OCCLUDED_SHARE and b[3] >= y2:
+                    occluded[fi, m] = True
+                    break
+    k3[occluded] = np.nan
 
     an = json.loads(open(analysis_path, encoding="utf-8").read())
     beats = np.array(an["audio"]["beats"], float)
@@ -246,47 +276,71 @@ def main() -> None:
     #   several groups of >= 2          -> an intended pattern (levels, alternating, halves); graded inside groups
     #   otherwise                       -> unclear, not graded
     arm_names = [n for n in SEGMENTS if GROUP[n.split(" ", 1)[1]] == "arms"]
-    dev = {n: np.full((len(beats), M), np.nan) for n in SEGMENTS}
-    pattern: dict[int, str] = {}
-    groups_at: dict[int, list[list[int]]] = {}
-    for i in np.where(beats_in & is_hold)[0]:
-        f = beat_idx[i]
-        D = np.full((M, M), np.inf)
-        use_mirror = np.zeros((M, M), bool)
-        for a, b in combinations(range(M), 2):
-            ds = np.nanmean([angle(dirs[a][n][f], dirs[b][n][f]) for n in arm_names])
-            dm = np.nanmean([angle(dirs[a][n][f], mdirs[b][n][f]) for n in arm_names])
-            D[a, b] = D[b, a] = min(ds, dm)
-            use_mirror[a, b] = use_mirror[b, a] = dm < ds
-        # single-link components at LINK_DEG
-        comp = list(range(M))
-        for a, b in combinations(range(M), 2):
-            if D[a, b] < LINK_DEG:
-                ca, cb = comp[a], comp[b]
-                comp = [ca if c == cb else c for c in comp]
-        groups = sorted(([m for m in range(M) if comp[m] == c] for c in set(comp)), key=len, reverse=True)
-        groups_at[i] = groups
-        big = groups[0]
-        if len(groups) == 1:
-            pattern[i] = "unison"
-            grade = {m: [o for o in big if o != m] for m in range(M)}
-        elif len(big) >= M - 1 and M >= 3:
-            out = [m for m in range(M) if m not in big]
-            pattern[i] = f"outlier {','.join(str(m + 1) for m in out)}"
-            grade = {m: [o for o in big if o != m] for m in range(M)}
-        elif all(len(g) >= 2 for g in groups):
-            pattern[i] = "groups " + " | ".join(",".join(str(m + 1) for m in g) for g in groups)
-            grade = {m: [o for o in g if o != m] for g in groups for m in g}
-        else:
-            pattern[i] = "unclear"
-            grade = {}
-        for m, others in grade.items():
-            if not others:
+
+    def group_and_grade(members: list[int]):
+        dev = {n: np.full((len(beats), M), np.nan) for n in SEGMENTS}
+        pattern: dict[int, str] = {}
+        outside = np.zeros(M)
+        seen = np.zeros(M)
+        for i in np.where(beats_in & is_hold)[0]:
+            f = beat_idx[i]
+            # only members actually seen (not missing / occluded) at this count take part
+            active = [m for m in members if not np.isnan(dirs[m]["L upper arm"][f]).any()
+                      and not np.isnan(dirs[m]["R upper arm"][f]).any()]
+            A = len(active)
+            if A < 2:
                 continue
-            for n in SEGMENTS:
-                vs = [mdirs[o][n][f] if use_mirror[m, o] else dirs[o][n][f] for o in others]
-                ref = unit(np.nanmedian(np.array(vs), axis=0))
-                dev[n][i, m] = angle(dirs[m][n][f], ref)
+            seen[active] += 1
+            D = np.full((M, M), np.inf)
+            use_mirror = np.zeros((M, M), bool)
+            for a, b in combinations(active, 2):
+                ds = np.nanmean([angle(dirs[a][n][f], dirs[b][n][f]) for n in arm_names])
+                dm = np.nanmean([angle(dirs[a][n][f], mdirs[b][n][f]) for n in arm_names])
+                D[a, b] = D[b, a] = min(ds, dm)
+                use_mirror[a, b] = use_mirror[b, a] = dm < ds
+            comp = {m: m for m in active}  # single-link components at LINK_DEG
+            for a, b in combinations(active, 2):
+                if D[a, b] < LINK_DEG:
+                    ca, cb = comp[a], comp[b]
+                    comp = {m: (ca if c == cb else c) for m, c in comp.items()}
+            groups = sorted(([m for m in active if comp[m] == c] for c in set(comp.values())), key=len, reverse=True)
+            big = groups[0]
+            for m in active:
+                if m not in big:
+                    outside[m] += 1
+            if len(groups) == 1:
+                pattern[i] = "unison"
+                grade = {m: [o for o in big if o != m] for m in active}
+            elif len(big) >= A - 1 and A >= 3:
+                out = [m for m in active if m not in big]
+                pattern[i] = f"outlier {','.join(str(m + 1) for m in out)}"
+                grade = {m: [o for o in big if o != m] for m in active}
+            elif all(len(g) >= 2 for g in groups):
+                pattern[i] = "groups " + " | ".join(",".join(str(m + 1) for m in g) for g in groups)
+                grade = {m: [o for o in g if o != m] for g in groups for m in g}
+            else:
+                pattern[i] = "unclear"
+                grade = {}
+            for m, others in grade.items():
+                if not others:
+                    continue
+                for n in SEGMENTS:
+                    vs = [mdirs[o][n][f] if use_mirror[m, o] else dirs[o][n][f] for o in others]
+                    ref = unit(np.nanmedian(np.array(vs), axis=0))
+                    dev[n][i, m] = angle(dirs[m][n][f], ref)
+        return dev, pattern, outside / np.maximum(seen, 1)
+
+    # pass 1 with everyone; a member outside the majority on many holds has their own part
+    # (a lead / captain role): exempt them from angle grading and regroup the rest (timing still graded)
+    dev, pattern, outside = group_and_grade(list(range(M)))
+    n_holds = max(1, int((beats_in & is_hold).sum()))
+    share = outside  # already a share of the holds where each member was seen
+    top = int(np.argmax(share))
+    rest = np.delete(share, top)
+    # only one clear standout: above the share limit and well above everyone else
+    exempt = [top] if M >= 4 and share[top] > OWN_PART_SHARE and share[top] > 1.5 * float(np.median(rest)) else []
+    if exempt:
+        dev, pattern, _ = group_and_grade([m for m in range(M) if m not in exempt])
 
     # --- tolerance bands from data, per body part: "ok" up to how much this team's same body part
     # usually differs on holds (never below an absolute floor scaled by the part's weight), "off" beyond
@@ -327,7 +381,10 @@ def main() -> None:
               "bands_deg": {g: [round(a, 1), round(b, 1)] for g, (a, b) in bands.items()},
               "typical_deg": {k: round(v, 1) for k, v in typical_by_kind.items()},
               "members_summary": [], "per_count": [], "relations": relations,
-              "member_track_cols": [[int(c) for c in cols] for cols in member_cols]}
+              "member_track_cols": [[int(c) for c in cols] for cols in member_cols],
+              "own_part_members": [m + 1 for m in exempt],
+              "occluded_share": [round(float(x), 3) for x in occluded.mean(axis=0)],
+              "outside_share": [round(float(x), 3) for x in outside]}
     for m in range(M):
         segs = {}
         for n in SEGMENTS:
