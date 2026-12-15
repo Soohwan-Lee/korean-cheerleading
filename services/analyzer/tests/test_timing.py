@@ -80,12 +80,27 @@ def test_warp_beats_keeps_first_beat():
     assert w[0] == b[0] and abs((w[1] - w[0]) / (b[1] - b[0]) - 1.06) < 1e-9
 
 
-LIB = Path(os.environ.get("KC_MEDIA_ROOT", Path.home() / "Desktop" / "KC-local")) / "library"
+MEDIA = Path(os.environ.get("KC_MEDIA_ROOT", Path.home() / "Desktop" / "KC-local"))
+LIB = MEDIA / "library"
 
 
-@pytest.mark.skipif(not (LIB / "85lm83M1ydM" / "analysis.json").exists(), reason="local corpus analysis not available")
+def private_clip_id(alias: str) -> str:
+    """Real clip id of a public alias (`clip-NN`) from the private, untracked corpus/private/aliases.tsv."""
+    f = MEDIA / "corpus" / "private" / "aliases.tsv"
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").splitlines()[1:]:
+            cols = line.split("\t")
+            if len(cols) > 1 and cols[0] == alias:
+                return cols[1]
+    return alias
+
+
+JILPUNG_CLIP = private_clip_id("clip-54")  # a fixed-camera stage performance of a fast action song, real audio
+
+
+@pytest.mark.skipif(not (LIB / JILPUNG_CLIP / "analysis.json").exists(), reason="local corpus analysis not available")
 def test_real_jilpung_clip_true_grid_wins():
-    a = json.loads((LIB / "85lm83M1ydM" / "analysis.json").read_text())
+    a = json.loads((LIB / JILPUNG_CLIP / "analysis.json").read_text(encoding="utf-8"))
     if not str(a["pipeline"].get("beats")).startswith("beat_this"):
         pytest.skip("clip has no real audio beats")
     t = np.array([s["t"] for s in a["events"]["stopPoints"]])

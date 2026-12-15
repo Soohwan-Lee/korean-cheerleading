@@ -9,8 +9,8 @@ Conventions: times in **seconds** (float, video timeline); image coords **normal
   "schema": "kc-analysis-v3",
   "createdAt": "2026-12-12T12:00:00Z",
   "source": {
-    "videoFile": "NeSFp4C3Hf4.mp4",          // basename only (relative to media root)
-    "title": "KAIST ELKA — 그대 그리고 나",   // optional display title
+    "videoFile": "clip-81.mp4",          // basename only (relative to media root)
+    "title": "Club A — 응원가 1",   // optional display title
     "width": 1920, "height": 1080, "fps": 29.97, "duration": 130.2,
     "analysisFps": 15                          // rate at which frames[] are sampled
   },
@@ -162,7 +162,7 @@ Normalization: COCO-17 keypoints, root = hip midpoint at (0,0), y **up**, unit =
   "schema": "kc-motion-lib-v1",
   "createdAt": "2026-12-13T00:00:00Z",
   "stepsPerBeat": 12,
-  "sources": [ { "clipId": "UJlXXOm4xeg", "title": "성균관대 킹고 — 질풍가도", "bpm": 158.2 } ],
+  "sources": [ { "clipId": "clip-36", "title": "Club B — 질풍가도", "bpm": 158.2 } ],
   "moves": [
     { "id": "dagger-hold",                    // stable slug
       "label": "대거",                         // Korean display name (16-pose vocabulary when matched, else "동작 7")
@@ -171,8 +171,8 @@ Normalization: COCO-17 keypoints, root = hip midpoint at (0,0), y **up**, unit =
       "beats": 1,                             // length in beats (1 for count moves, 8 for phrases)
       "mirrorOf": "dagger-hold-m",            // id of the L↔R mirrored move, or null
       "snippets": [
-        { "id": "UJlXXOm4xeg:m2:41.33",
-          "clipId": "UJlXXOm4xeg", "member": "m2", "t0": 41.33, "t1": 41.71,
+        { "id": "clip-36:m2:41.33",
+          "clipId": "clip-36", "member": "m2", "t0": 41.33, "t1": 41.71,
           "quality": 0.86,                    // 0..1 (confidence, smoothness, agreement with other members)
           "snapAt": 0.25,                     // fraction of the snippet where the snap lands (0..1), null for steps
           "approved": true,                   // optional (additive): a human approved it (kc-motion-curation-v1); samplers prefer approved snippets
@@ -191,10 +191,10 @@ Analyzer notes (A8, `kc-analyze motionlib`, `services/analyzer/src/kc_analyzer/m
 - Mined 8-/4-count phrases (A8b): windows cut from count 1 (8-count) and counts 1, 5 (4-count) **whatever they contain** (labels are metadata, not a filter), `kind: "phrase"` with `beats` 8 or 4 (`--literal-phrase-kinds` writes `"phrase8"`/`"phrase4"` instead; the shared-domain parser accepts both spellings and reads them as `kind: "phrase"`, b34f536), `pose: null`, id `phrase<N>-<clip>-<member>-<beat>` of the best snippet, `label` = run-length pose names ("T 자세×2 → 하이 V"), `snapAt` of the first beat, snippet id `clip:member:beat+Nb`. Gates: every beat passes the same frontal-geometry/confidence gates as a hold except at most 2 of 8 (1 of 4) weak beats (listed in `weakBeats`, 0-based); windows overlapping an id-uncertain span are dropped; windows with no pose change (`changes == 0`) are not mined (they are holds); a window needs another member doing the same thing on the same counts (`agree >= 1`, per-beat arm distance <= 30 deg, mirror allowed) or quality >= 0.85. Near-identical windows (mean per-beat arm distance <= 18 deg and compatible legs) are variants of one move (<= 3 snippets); at most 60 moves per length, ranked by agreement, number of changes and quality; left/right-swapped twins link through `mirrorOf`.
 - Lower body (A8b): every one-beat snippet has `legs` in `stand | step-L | step-R | wide | kneel | crouch | lift-L | lift-R | null` (null = knee/ankle confidence too low; L/R = viewer-left/right). Hold moves of a pose keep stand/step/wide/unknown; kneel / crouch / lift snippets live in their own `pose: null` hold moves `kneel-hold`, `crouch-hold`, `leg-lift-L-hold`, `leg-lift-R-hold` (the arm pose stays in `labels: [pose]`; lift-L and lift-R are each other's `mirrorOf`). Existing consumers that cast by `move.pose` (kc-gen `realizeRoutine`) therefore never see them. Classes come from hip-knee-ankle geometry relative to the member's standing leg length; thresholds are hand-set on synthetic sheets, not validated.
 - Tutorials (A7b, additive, ignored by the current TS parser): clips whose `kind` in the corpus `manifest.json` is `tutorial` get `source: "tutorial"` on every snippet and `kind: "tutorial"` on their `sources[]` entry. A tutorial instructor is authoritative: a mined 8-/4-count window needs no unison partner (`agree` may be 0) but must reach quality >= 0.75 (`--manifest` overrides the manifest path; default `$KC_MEDIA_ROOT/corpus/manifest.json`). Tutorials mine into a move budget of their own (20 per length) so performance phrases with unison do not outrank them. Lower body: stand/step/wide additionally need a mean hip-to-ankle drop >= 1.33 torso, otherwise the snippet is `crouch` (4a80006).
-- `events.tempoCheck` (A7b, additive, optional; `{n, R1, R2, suggest: "double" | null, suggestedBpm}`): suggest-only half-time check from the lock of the stop points to the beat grid (R1) and to its 2x harmonic (R2). The beat grid is never changed. `suggest` fires only when bpm < 100, n >= 200, R2 >= 0.25 and R2 >= 1.5 x R1; thresholds were set after the fact on 24 clips with one positive (O1N-fCEH2FY), so it is a prompt to listen, not a finding.
+- `events.tempoCheck` (A7b, additive, optional; `{n, R1, R2, suggest: "double" | null, suggestedBpm}`): suggest-only half-time check from the lock of the stop points to the beat grid (R1) and to its 2x harmonic (R2). The beat grid is never changed. `suggest` fires only when bpm < 100, n >= 200, R2 >= 0.25 and R2 >= 1.5 x R1; thresholds were set after the fact on 24 clips with one positive (clip-64), so it is a prompt to listen, not a finding.
 - Approximate formation (A6, additive, ignored by the current TS parser): with an `auto-feet` floor the analyzer now fills `team.formation` in windows that have >= 4 identity-trusted members with a 2-30 m lateral spread, and sets `team.formationApprox: true` there (and `summary.formationApprox: true` when any window has it). The score then looks only at left-right symmetry and spacing (depth is ignored because auto-floor depth is unreliable) and is **not part of `team.total` / `summary.total`**. With `manual-4pt` nothing changes: full 2D formation, counted in the total, no flag. UI should label an `formationApprox` number as 대략 추정 and not compare it across clips; transition windows still carry their route score in `formation`, so `summary.formation` mixes both.
 - Additive snippet fields (kept by the TS parser since b34f536; all optional): `labels` (per-beat pose id or null), `legs` (dominant class; "mixed" for phrases), `legsByBeat` (phrases), `changes` (adjacent beats whose arms differ by >= 25 deg), `agree`, `weakBeats`.
-- Trust filters (new vs the provisional builder): person-frames with `idConfidence < 0.5` are treated as missing; windows overlapping `events.idUncertain` or a window tagged `id-uncertain` are dropped; members with a `confirmed` `events.roleExempt` are skipped. Only clips with a measured beat grid are mined; a re-encode of the same video file is deduped (the longer analysed span wins; e.g. `85lm-30fps`).
+- Trust filters (new vs the provisional builder): person-frames with `idConfidence < 0.5` are treated as missing; windows overlapping `events.idUncertain` or a window tagged `id-uncertain` are dropped; members with a `confirmed` `events.roleExempt` are skipped. Only clips with a measured beat grid are mined; a re-encode of the same video file is deduped (the longer analysed span wins; e.g. `clip-54-30fps`).
 - `transitions` count consecutive 1-beat hold labels per member (only between moves present in the library).
 - Curation (`kc-motion-curation-v1`) is applied at build time with the semantics above; a present-but-invalid file aborts with `[error]` (exit 2). `approved` snippets bypass the label-distance and leave-one-out filters only: identity, quality and geometry filters still apply to them (the report lists how many approved snippets those dropped).
 
@@ -209,13 +209,13 @@ Why: pose labels are auto-derived from keypoints, and a systematic estimator err
   "schema": "kc-motion-curation-v1",
   "updatedAt": "2026-12-13T02:00:00.000Z",
   "snippets": {                               // key = BASE snippet id (a mirrored "~m" id maps to its base id)
-    "C9er8zlV03g:m11:31.76": { "status": "approved", "label": "hands-on-hips" },   // relabel: really this pose
-    "j6ErVC36jiM:m15:45.08": { "status": "rejected" },
-    "-a1BDL2Jjsw:m3:15.76":  { "status": "approved" }                              // verified as labelled
+    "clip-66:m11:31.76": { "status": "approved", "label": "hands-on-hips" },   // relabel: really this pose
+    "clip-84:m15:45.08": { "status": "rejected" },
+    "clip-17:m3:15.76":  { "status": "approved" }                              // verified as labelled
   },
   "rules": [                                   // bulk rules for systematic errors
-    { "type": "exclude-member", "clipId": "C9er8zlV03g", "member": "m11", "note": "optional" },
-    { "type": "exclude-clip",   "clipId": "85lm-30fps" }
+    { "type": "exclude-member", "clipId": "clip-66", "member": "m11", "note": "optional" },
+    { "type": "exclude-clip",   "clipId": "clip-54-30fps" }
   ]
 }
 ```

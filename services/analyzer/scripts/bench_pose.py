@@ -3,6 +3,12 @@ per-person top-down crop refinement, feature-level Flip TTA, provider speed, and
 
 Usage:
     uv run --project services/analyzer python services/analyzer/scripts/bench_pose.py
+
+The benchmark spans are private (which clips were used is not published). They live in
+``<KC_MEDIA_ROOT>/bench/bench_pose_segments.tsv``, tab-separated ``key  clip_id  start_s  end_s  fps``;
+lines starting with ``#`` are ignored. Required keys: ``focal`` (a span where member m5 turns front/back,
+scored by ``eval_m5_focal``) and ``fps-compare`` (span of the 15 vs 30 FPS comparison; its clip needs
+``library/<clip_id>/audio.json``; fps column unused). Every other row is an extra benchmark segment.
 """
 
 from __future__ import annotations
@@ -28,6 +34,9 @@ from rtmlib.tools.pose_estimation.post_processings import get_simcc_maximum, pos
 from rtmlib.tools.pose_estimation.pre_processings import bbox_xyxy2cs, top_down_affine  # noqa: E402
 
 COCO_LR_PAIRS = [(1, 2), (3, 4), (5, 6), (7, 8), (9, 10), (11, 12), (13, 14), (15, 16)]
+
+FOCAL = "focal"  # segment key whose member m5 front/back turn is scored
+FPS_COMPARE = "fps-compare"  # span key of the 15 vs 30 FPS comparison
 
 FAST_SPECS = {
     "rtmpose-m": (
@@ -283,7 +292,7 @@ def collect_frames(clip_id: str, start: float, end: float, fps: float):
 
 def summarize_result(name: str, prov: str, fps_val, res_by_seg: dict, m5_times: list[float], confs=None):
     agg = [eval_segment(res_by_seg[k], 15.0) for k in res_by_seg]
-    m5 = eval_m5_focal(res_by_seg["85lm_m5"], m5_times)
+    m5 = eval_m5_focal(res_by_seg[FOCAL], m5_times)
     pf = sum(a["personFrames"] for a in agg)
     row = {
         "name": name,
@@ -304,8 +313,8 @@ def summarize_result(name: str, prov: str, fps_val, res_by_seg: dict, m5_times: 
 
 
 def run_topdown(model, kind: str, cache_imgs: dict, base_boxes: dict, keys: list[str], flip_tta: bool):
-    img0 = cache_imgs["85lm_m5"][0][1]
-    b0 = base_boxes["85lm_m5"][0][0]["box"]
+    img0 = cache_imgs[FOCAL][0][1]
+    b0 = base_boxes[FOCAL][0][0]["box"]
     refine_one_bbox(model, kind, img0, None, b0, flip_tta=False)
     td_all = {}
     confs = []
@@ -327,13 +336,25 @@ def run_topdown(model, kind: str, cache_imgs: dict, base_boxes: dict, keys: list
     return td_all, confs, time.time() - t0, n_fr
 
 
+def load_segments() -> tuple[dict[str, tuple[str, float, float, float]], tuple[str, float, float]]:
+    """(segments by key, fps-compare span) from the private list described in the module docstring."""
+    path = media_root() / "bench" / "bench_pose_segments.tsv"
+    if not path.exists():
+        raise SystemExit(f"missing {path}: list benchmark spans there (key, clip_id, start_s, end_s, fps)")
+    segments: dict[str, tuple[str, float, float, float]] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        key, clip, start, end, fps = line.split("\t")[:5]
+        segments[key] = (clip, float(start), float(end), float(fps))
+    if FOCAL not in segments or FPS_COMPARE not in segments:
+        raise SystemExit(f"{path} needs rows '{FOCAL}' and '{FPS_COMPARE}'")
+    clip, start, end, _ = segments.pop(FPS_COMPARE)
+    return segments, (clip, start, end)
+
+
 def main() -> None:
-    segments = {
-        "85lm_m5": ("85lm83M1ydM", 88.5, 92.5, 15.0),
-        "NeSF": ("NeSFp4C3Hf4", 20.0, 26.0, 15.0),
-        "CVdP": ("CVdP0_X7ME4", 30.0, 36.0, 15.0),
-        "QU1i": ("QU1iMEgDoXc", 20.0, 26.0, 15.0),
-    }
+    segments, (cmp_clip, cmp_start, cmp_end) = load_segments()
     cache_imgs = {k: collect_frames(*v) for k, v in segments.items()}
     print("[bench] loaded frames:", {k: len(v) for k, v in cache_imgs.items()}, flush=True)
 
@@ -348,7 +369,7 @@ def main() -> None:
         ]
         n_fr += len(frs)
     wall_m = time.time() - t0
-    m5_t = [t for t, _ in cache_imgs["85lm_m5"]]
+    m5_t = [t for t, _ in cache_imgs[FOCAL]]
     results = [summarize_result("rtmo-m (baseline)", rtmo_m.provider, round(n_fr / wall_m, 2), base_boxes, m5_t)]
     print(f"[bench] rtmo-m: {n_fr/wall_m:.2f} fps  m5={results[-1]['m5']['frontCorrect']}/13 rev={results[-1]['m5']['reversals']} flips={results[-1]['flips']} wide={results[-1]['wideFlips']}", flush=True)
 
@@ -383,10 +404,10 @@ def main() -> None:
             td_preds[label] = td_all
             print(f"[bench] {label}: {nf/wall:.2f} fps  m5={row['m5']['frontCorrect']}/{row['m5']['n']} rev={row['m5']['reversals']} flips={row['flips']} wide={row['wideFlips']}", flush=True)
 
-    # ViTPose family on focal subset: 85lm_m5 (60f) + 30f each of NeSF/CVdP/QU1i (150f total, ~1350 crops)
-    sub_imgs = {k: (cache_imgs[k] if k == "85lm_m5" else cache_imgs[k][:30]) for k in all_keys}
-    sub_boxes = {k: (base_boxes[k] if k == "85lm_m5" else base_boxes[k][:30]) for k in all_keys}
-    vit_results = [summarize_result(n, "", None, {k: (td_preds[n][k] if k == "85lm_m5" else td_preds[n][k][:30]) for k in all_keys}, m5_t)
+    # ViTPose family on focal subset: the whole focal segment + the first 30 frames of every other segment
+    sub_imgs = {k: (cache_imgs[k] if k == FOCAL else cache_imgs[k][:30]) for k in all_keys}
+    sub_boxes = {k: (base_boxes[k] if k == FOCAL else base_boxes[k][:30]) for k in all_keys}
+    vit_results = [summarize_result(n, "", None, {k: (td_preds[n][k] if k == FOCAL else td_preds[n][k][:30]) for k in all_keys}, m5_t)
                    for n in ("rtmo-m", "+rtmpose-l (TTA)", "+rtmpose-x (TTA)")]
     for td_name, (cls, url, inp, dev) in VIT_SPECS.items():
         model = cls(url, model_input_size=inp, backend="onnxruntime", device=dev)
@@ -399,14 +420,14 @@ def main() -> None:
             vit_results.append(row)
             print(f"[bench-sub] {label}: {nf/wall:.2f} fps  m5={row['m5']['frontCorrect']}/{row['m5']['n']} rev={row['m5']['reversals']} flips={row['flips']} wide={row['wideFlips']}", flush=True)
 
-    # 15 FPS vs 30 FPS comparison on 85lm83M1ydM (85.0..95.0s) using winning fast model (rtmpose-l TTA)
+    # 15 FPS vs 30 FPS comparison on the fps-compare span using winning fast model (rtmpose-l TTA)
     fps_cmp = {}
     rm_l_cls, rm_l_url, rm_l_inp, rm_l_dev = FAST_SPECS["rtmpose-l"]
     rm_l = rm_l_cls(rm_l_url, model_input_size=rm_l_inp, backend="onnxruntime", device=rm_l_dev)
-    beats_85 = np.array(json.loads((media_root() / "library/85lm83M1ydM/audio.json").read_text())["block"]["beats"])
-    beats_seg = beats_85[(beats_85 >= 85.0) & (beats_85 <= 95.0)]
+    cmp_beats = np.array(json.loads((media_root() / "library" / cmp_clip / "audio.json").read_text())["block"]["beats"])
+    beats_seg = cmp_beats[(cmp_beats >= cmp_start) & (cmp_beats <= cmp_end)]
     for fps_val in (15.0, 30.0):
-        frs = collect_frames("85lm83M1ydM", 85.0, 95.0, fps_val)
+        frs = collect_frames(cmp_clip, cmp_start, cmp_end, fps_val)
         ts = [t for t, _ in frs]
         t0 = time.time()
         fdets = []

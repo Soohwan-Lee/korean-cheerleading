@@ -56,7 +56,7 @@ ROLE_RATIO = 2.5      # ... and at least this many times the median share of the
 def role_suggestions(rows: list[dict]) -> dict[str, dict]:
     """Members that are persistently far from the group, judged from a first pass, with the evidence.
 
-    Examples: the soloist of NeSFp4C3Hf4 (different costume/choreography, 120-145 deg 'errors') -- but a
+    Examples: the soloist of clip-81 (different costume/choreography, 120-145 deg 'errors') -- but a
     struggling junior looks the same, so this is only a SUGGESTION: the member stays graded unless the user
     confirms (`ids.json` roleExempt). A member qualifies when the share of windows with worst arm error >
     60 deg (or left out of the main same-move cluster) is >= 25 % and >= 2.5x the median of the other

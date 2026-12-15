@@ -36,7 +36,7 @@ export interface LowerLoop {
   steps: readonly [RoutineStep, RoutineStep, RoutineStep, RoutineStep];
 }
 
-export type RoutinePresetId = "elka-5-front" | "wave-showcase" | "standard-32";
+export type RoutinePresetId = "front-5" | "wave-showcase" | "standard-32";
 
 export interface RoutinePresetConfig {
   id: RoutinePresetId;
@@ -189,10 +189,10 @@ export const CHEER_LOWER_LOOPS: readonly LowerLoop[] = [
 ];
 
 export const ROUTINE_PRESETS: Record<RoutinePresetId, RoutinePresetConfig> = {
-  "elka-5-front": {
-    id: "elka-5-front",
-    label: "ELKA 5인 정면 (32카운트)",
-    title: "ELKA 스타일 5인 군무 32카운트",
+  "front-5": {
+    id: "front-5",
+    label: "5인 정면 (32카운트)",
+    title: "5인 정면 군무 32카운트",
     bpm: 128,
     members: ["좌2", "좌1", "센터", "우1", "우2"],
     sections: ["verse", "pre-chorus", "chorus", "chorus"],

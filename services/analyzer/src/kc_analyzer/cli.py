@@ -14,7 +14,7 @@ def _add_video(sub) -> None:
     v = sub.add_parser("video", help="analyze a video end-to-end into $KC_MEDIA_ROOT/library/<clipId>/")
     v.add_argument("path", type=Path)
     v.add_argument("--clip-id", help="default: file stem")
-    v.add_argument("--title", help='display title, e.g. "KAIST ELKA — 그대 그리고 나"')
+    v.add_argument("--title", help='display title, e.g. "Club A — Song B"')
     v.add_argument("--fps", type=float, default=15.0, help="analysis sampling rate (default 15)")
     v.add_argument("--members", type=int, help="number of performers (default: estimated)")
     v.add_argument("--start", type=float, help="analyze from this second")

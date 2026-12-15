@@ -20,16 +20,16 @@ Model weights download on first use into the user cache: RTMO `m` (~89 MB; `l` ~
 
 ```sh
 # one video -> $KC_MEDIA_ROOT/library/<clipId>/{video.mp4,audio.wav,poses.raw.json,analysis.json,thumb.jpg,run.json}
-uv run kc-analyze video ~/Desktop/KC-local/samples/NeSFp4C3Hf4.mp4 \
-    --clip-id NeSFp4C3Hf4 --title "KAIST ELKA — 그대 그리고 나" [--members 5] [--start 10 --end 70] [--fps 15]
+uv run kc-analyze video ~/Desktop/KC-local/samples/sample-a.mp4 \
+    --clip-id sample-a --title "Club A — Song B" [--members 5] [--start 10 --end 70] [--fps 15]
 
 # stage by stage re-runs: cached stages are reused, --force redoes them
-uv run kc-analyze reapply NeSFp4C3Hf4            # re-apply ids.json overrides + recompute judgements (no pose)
-uv run kc-analyze reapply NeSFp4C3Hf4 --floor=x0,y0,x1,y1,x2,y2,x3,y3 --stage-w 8 --stage-d 4.5   # manual floor (near-left, near-right, far-right, far-left); --floor= or --floor=auto returns to the automatic floor; saved in run.json
+uv run kc-analyze reapply sample-a               # re-apply ids.json overrides + recompute judgements (no pose)
+uv run kc-analyze reapply sample-a --floor=x0,y0,x1,y1,x2,y2,x3,y3 --stage-w 8 --stage-d 4.5   # manual floor (near-left, near-right, far-right, far-left); --floor= or --floor=auto returns to the automatic floor; saved in run.json
 uv run kc-analyze audio song.mp3 --out beats.json # beats / downbeats / 8-count grid / sections only
-uv run kc-analyze debug NeSFp4C3Hf4 -n 6          # skeleton + id overlay frames -> $KC_MEDIA_ROOT/debug/<clipId>/ (+ timing null test)
-uv run kc-analyze nulltest 85lm83M1ydM            # true beat grid vs +-1/4-beat and +-6 %-tempo grids (timing validity)
-uv run kc-analyze calibrate 2yP0YdrRn5w           # arm-angle noise floor per noise-reduction option (skilled-unison clips)
+uv run kc-analyze debug sample-a -n 6             # skeleton + id overlay frames -> $KC_MEDIA_ROOT/debug/<clipId>/ (+ timing null test)
+uv run kc-analyze nulltest sample-a               # true beat grid vs +-1/4-beat and +-6 %-tempo grids (timing validity)
+uv run kc-analyze calibrate sample-b              # arm-angle noise floor per noise-reduction option (skilled-unison clips)
 uv run kc-analyze motionlib [clipId ...] [--sheet s.png] [--phrase-sheet p.png] [--report r.md]   # kc-motion-lib-v1 real-motion library (holds + leg classes + mined 8-/4-count phrases) -> $KC_MEDIA_ROOT/motion-library.json (honours motion-curation.json)
 uv run kc-analyze batch ~/Desktop/KC-local/corpus/manifest.json   # kind=performance; resumable (skips clips with analysis.json), keeps going on failure,
                                                                   # writes library/batch-summary.{md,json}; --force / --kind all / --only=id1,id2 (use '=' for ids starting with '-')

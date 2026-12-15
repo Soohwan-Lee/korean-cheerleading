@@ -14,8 +14,8 @@ import type { AudioAnalysisResult } from "../../shared-domain/src/index.ts";
 
 test("generates deterministic 4-bar routines for all presets and passes audit", () => {
   for (const preset of Object.keys(ROUTINE_PRESETS) as RoutinePresetId[]) {
-    const routineA = generateRoutine({ seed: "elka-2026", preset });
-    const routineB = generateRoutine({ seed: "elka-2026", preset });
+    const routineA = generateRoutine({ seed: "seed-2026", preset });
+    const routineB = generateRoutine({ seed: "seed-2026", preset });
     assert.deepEqual(routineA, routineB);
     assert.equal(routineA.bars.length, 4);
 
@@ -29,7 +29,7 @@ test("generates deterministic 4-bar routines for all presets and passes audit", 
 });
 
 test("chorus bars share an identical motif phrase and preserve canon tail continuity", () => {
-  const routine = generateRoutine({ seed: "chorus-sync", preset: "elka-5-front" });
+  const routine = generateRoutine({ seed: "chorus-sync", preset: "front-5" });
   assert.equal(routine.bars[2].motifId, "M1");
   assert.equal(routine.bars[3].motifId, "M1");
   assert.deepEqual(routine.bars[2].upper, routine.bars[3].upper);
@@ -39,7 +39,7 @@ test("chorus bars share an identical motif phrase and preserve canon tail contin
 });
 
 test("regenerating a bar honors count/pattern/formation locks and syncs linked motifs", () => {
-  const original = generateRoutine({ seed: "regen-test", preset: "elka-5-front" });
+  const original = generateRoutine({ seed: "regen-test", preset: "front-5" });
   const lockedChorus = regenerateRoutineBar(original, 2, {
     seed: "new-hook",
     locks: {
@@ -89,9 +89,9 @@ test("auditRoutine detects unsafe transitions, jump budget violations, and sight
 });
 
 test("exportRoutineSheet includes all bars, section/formation info, and canon tail markers", () => {
-  const routine = generateRoutine({ seed: "sheet-test", preset: "elka-5-front" });
+  const routine = generateRoutine({ seed: "sheet-test", preset: "front-5" });
   const sheet = exportRoutineSheet(routine);
-  assert.match(sheet, /ELKA 스타일 5인 군무 32카운트/);
+  assert.match(sheet, /5인 정면 군무 32카운트/);
   assert.match(sheet, /4마디 \(32카운트\)/);
   assert.match(sheet, /## 1마디/);
   assert.match(sheet, /## 4마디/);
@@ -135,7 +135,7 @@ test("includes empirical bent-elbow set phrases and exports all 16 pose labels",
   assert.ok(CHEER_SET_PHRASES.some((p) => p.poses.includes("bow-arrow-left")));
   assert.ok(CHEER_SET_PHRASES.some((p) => p.poses.includes("k-left")));
 
-  const routine = generateRoutine({ seed: "sixteen-test", preset: "elka-5-front" });
+  const routine = generateRoutine({ seed: "sixteen-test", preset: "front-5" });
   routine.bars[0].upper = [
     "dagger",
     "broken-t",

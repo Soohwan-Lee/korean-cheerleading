@@ -1,6 +1,6 @@
 # Reference system: "AI돌분석가" 칼군무 일치율 shorts
 
-Source: public YouTube shorts (e.g. `uVOKvWdH_xw`, `JbVyeRGzYk4`, `xQXZHWoc6Ls`, `4Q44081Ja1E`), analysed 2026-12-12 from downloaded frames + video descriptions. Frames are not stored in this repo.
+Source: public YouTube shorts (e.g. `ref-01`, `ref-02`, `ref-03`, `ref-04`), analysed 2026-12-12 from downloaded frames + video descriptions. Frames are not stored in this repo.
 
 ## Scoring (stated in the video descriptions — reliable)
 
@@ -38,7 +38,7 @@ Source: public YouTube shorts (e.g. `uVOKvWdH_xw`, `JbVyeRGzYk4`, `xQXZHWoc6Ls`,
 3. No corrective feedback. We produce per-member drill cards ("count 5: right arm 18° low; snap 0.12 s late").
 4. Cheer specifics: snap onset vs hold angle, pompom tip height, wave lag decomposition, formation path vs arrival, 8-count teaching sheet.
 
-## Full-length 16:9 version (`Ow0nmT7SEHE`, 1920×1080, 24 fps, 2:58, 8 members)
+## Full-length 16:9 version (`ref-05`, 1920×1080, 24 fps, 2:58, 8 members)
 
 Same engine, desktop dashboard layout — **this is the closest template for our desktop analysis player**:
 

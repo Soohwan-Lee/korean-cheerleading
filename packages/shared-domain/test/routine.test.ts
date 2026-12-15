@@ -22,7 +22,7 @@ import {
 } from '../src/index.ts';
 
 const sampleRoutine: Routine = {
-  title: 'ELKA 테스트 루틴',
+  title: '테스트 루틴',
   bpm: 120,
   members: ['지민', '서연', '하은', '민지', '수빈'],
   bars: [

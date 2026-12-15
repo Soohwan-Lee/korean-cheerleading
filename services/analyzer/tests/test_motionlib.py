@@ -19,7 +19,7 @@ ROUTINE_TS = Path(__file__).resolve().parents[3] / "packages" / "shared-domain" 
 # ---------------------------------------------------------------- pose table parity with the TS source of truth
 @pytest.mark.skipif(not ROUTINE_TS.exists(), reason="shared-domain source not in this checkout")
 def test_pose_table_matches_shared_domain():
-    src = ROUTINE_TS.read_text()
+    src = ROUTINE_TS.read_text(encoding="utf-8")
     poses = re.search(r"export const ROUTINE_POSES = \[(.*?)\] as const", src, re.S).group(1)
     assert tuple(re.findall(r"'([^']+)'", poses)) == ROUTINE_POSES
     table = re.search(r"export const POSE_ARM_ANGLES[^=]*= \{(.*?)\n\};", src, re.S).group(1)

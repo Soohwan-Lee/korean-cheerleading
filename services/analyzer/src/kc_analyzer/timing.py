@@ -77,7 +77,7 @@ def tempo_check(t: np.ndarray, beats: np.ndarray, bpm: float | None) -> dict | N
     """Suggest-only half-time check. R1 / R2 = lock of the stop points to the beat grid / to its 2x harmonic (stops on beats
     AND half-beats). A grid at half the true tempo has R2 >> R1. Never changes the grid: it only reports numbers and, when
     the rule fires, `suggest: "double"`. The thresholds were set on the 24-clip corpus after the fact (one positive,
-    O1N-fCEH2FY; the other low-BPM clips had R2/R1 <= 0.5), so treat a suggestion as a prompt to listen, not as a finding."""
+    clip-64; the other low-BPM clips had R2/R1 <= 0.5), so treat a suggestion as a prompt to listen, not as a finding."""
     t = np.asarray(t, float)
     if len(beats) < 3 or bpm is None:
         return None

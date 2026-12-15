@@ -136,5 +136,5 @@ def test_writer_clean_no_nan_and_strict_json():
 def test_library_split_title():
     from kc_analyzer.library import split_title
 
-    assert split_title("KAIST ELKA — 그대 그리고 나") == ("KAIST ELKA", "그대 그리고 나")
+    assert split_title("Club A — Song B") == ("Club A", "Song B")
     assert split_title("Only school") == ("Only school", "")

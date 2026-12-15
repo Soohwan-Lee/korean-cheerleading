@@ -16,7 +16,7 @@ v2 (`a5d5650`) is roughly a 20% prototype:
 ## Quality bar (reference systems)
 
 1. **"AI돌분석가" K-pop 칼군무 shorts** (analysis notes: `docs/rebuild/reference-aidol.md`). Leave-one-out joint-angle agreement per half-beat → PERFECT/GREAT/GOOD/MISS; 25% arm / 25% leg / 25% timing (stop-points vs beat grid) / 25% formation (homography floor map); per-member live %, judgement-colored glow skeleton, combo, best 8-count, formation mini-map, "all-members overlay" limb cards. This is the **minimum** bar.
-2. Reference video `Ow0nmT7SEHE` (user-supplied, notes appended to the same file).
+2. Reference video `ref-05` (user-supplied, notes appended to the same file).
 3. **Go beyond for cheerleading:** role-aware sync (mirror / canon / level / wave), snap-onset vs hold-angle separation, wave timing decomposition (order / spacing / total lag), formation path vs arrival, pompom-height aware arm targets, abstention on occlusion, 8-count teaching sheets, drill cards.
 
 ## Target architecture

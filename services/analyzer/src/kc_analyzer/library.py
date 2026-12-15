@@ -53,7 +53,7 @@ def load_ids(clip: Path) -> dict | None:
 
 
 def split_title(title: str | None) -> tuple[str, str]:
-    """'KAIST ELKA — 그대 그리고 나' -> (school, song)."""
+    """'Club A — Song B' -> (school, song)."""
     if not title:
         return "", ""
     for sep in (" — ", " - ", " – "):

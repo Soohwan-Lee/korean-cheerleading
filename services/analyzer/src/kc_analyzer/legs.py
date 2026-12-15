@@ -65,7 +65,7 @@ def classify(hold: np.ndarray, ref: float = DEFAULT_LEG_REF) -> str | None:
         return "lift-L"
     if lift < -LIFT:
         return "lift-R"
-    if -(a_l[1] + a_r[1]) / 2 < STAND_MIN_DROP:  # j6ErVC36jiM crouched members read as `stand` against a clip-level ref (web W5 measured crouch 1.15, stand 1.57)
+    if -(a_l[1] + a_r[1]) / 2 < STAND_MIN_DROP:  # clip-84 crouched members read as `stand` against a clip-level ref (web W5 measured crouch 1.15, stand 1.57)
         return "crouch"
     if sep > WIDE_SEP:
         return "wide"
