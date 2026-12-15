@@ -195,7 +195,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
   return (
     <section className="mb-8" data-testid="analyze-launcher">
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className={`btn ${open ? '' : 'btn-primary'} !h-10 !px-4`} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="analyze-toggle">
+        <button type="button" className={`btn ${open ? '' : 'btn-primary'} !h-9 !px-3.5`} onClick={() => setOpen((o) => !o)} aria-expanded={open} data-testid="analyze-toggle">
           {!open && (
             <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
               <path d="M8 3v10M3 8h10" />
@@ -203,7 +203,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
           )}
           {open ? '닫기' : '영상 분석하기'}
         </button>
-        {!open && <span className="text-[12.5px] text-faint">연습 영상을 올리면 이 컴퓨터에서 분석해 라이브러리에 추가해요.</span>}
+        {!open && <span className="text-[12.5px] text-faint">연습 영상을 올리면 이 컴퓨터에서 분석해 여기에 추가해요.</span>}
         {active && !open && (
           <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-accent-ink">
             <span className="size-1.5 animate-pulse rounded-full bg-accent" />

@@ -166,13 +166,15 @@ body {
     opacity: 0.5;
     cursor: not-allowed;
   }
+  /* monochrome primary (DESIGN.md round 3): black on light, white on dark; accent is for focus and selection */
   .btn-primary {
-    background: var(--color-accent);
-    border-color: var(--color-accent);
+    background: var(--color-fg);
+    border-color: var(--color-fg);
     color: #ffffff;
   }
   .btn-primary:hover {
-    background: var(--color-accent-hover);
+    background: #2c2c31;
+    border-color: #2c2c31;
   }
   .btn-ghost {
     border-color: transparent;

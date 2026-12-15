@@ -24,10 +24,10 @@ export function LibraryGrid({ items, extra, label }: { items: GridItem[]; extra?
   return (
     <section>
       {(label || searchable) && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          {label && <h2 className="text-[13px] font-medium text-muted">{q.trim() ? `${shown.length} / ${items.length}개` : label}</h2>}
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+          {label && <h2 className="text-[12.5px] font-[550] tabular-nums text-muted">{q.trim() ? `${shown.length} / ${items.length}개` : label}</h2>}
           {searchable && (
-            <div className="relative w-full sm:w-72">
+            <div className="relative w-full sm:w-64">
               <svg viewBox="0 0 16 16" className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-faint" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
                 <circle cx="7" cy="7" r="4.5" />
                 <path d="m10.5 10.5 3 3" strokeLinecap="round" />
@@ -38,14 +38,14 @@ export function LibraryGrid({ items, extra, label }: { items: GridItem[]; extra?
                 onChange={(e) => setQ(e.target.value)}
                 placeholder="제목·학교·곡 이름으로 찾기"
                 aria-label="영상 찾기"
-                className="field w-full !pl-8"
+                className="field !h-8 w-full !pl-8 !text-[13px]"
                 data-testid="library-search"
               />
             </div>
           )}
         </div>
       )}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(288px,100%),1fr))] gap-x-5 gap-y-6">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(280px,100%),1fr))] gap-x-6 gap-y-8">
         {shown.map((i) => (
           <div key={i.id} className="contents">
             {i.node}
