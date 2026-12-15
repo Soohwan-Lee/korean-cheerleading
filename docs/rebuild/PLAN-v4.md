@@ -44,7 +44,7 @@ SyncUp (Zhou, Xu, Yatani) is the baseline, not the boundary: it compares each me
 
 ## Stage G — generation (after E1-E2)
 
-Not LLM-only and no paid API. Learn the cheer grammar from data, realise with real motion:
+Not LLM-only and no paid API. Learn the cheer grammar from data, realise with real motion (detailed steps in `PLAN-gen.md`):
 
 1. **Move vocabulary:** segment the 3D pose stream on the beat grid into count-level units, cluster, fold left/right mirrors into one token + flag, label clusters with club names for moves (high V, T, punch, clasp, ...). This also serves evaluation (move-level feedback).
 2. **Sequence model:** baseline n-gram / grammar, then a small Transformer over move tokens conditioned on beats, song section and a group-relation template (unison / mirror / canon / level); trained on the local corpus on the A6000, constrained decoding for symmetry and 8-count closure. LLMs only optional for naming/explaining.
