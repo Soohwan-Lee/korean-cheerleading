@@ -95,6 +95,24 @@ def window_metrics(kp: np.ndarray, h: np.ndarray) -> dict:
                 med = np.median(L)
                 if med > 1e-3:
                     cvs.append(float(np.median(np.abs(L - med)) / med))
+    # unison spread: per frame, median absolute deviation across members of the four arm segment angles
+    # (image plane, degrees). Real member differences are the same for every model, so a lower spread means
+    # less estimation error. Frames need >= 4 members with confident arms.
+    spread: list[float] = []
+    segs = [(5, 7), (7, 9), (6, 8), (8, 10)]
+    for fi in range(F):
+        cols = np.where(present[fi])[0]
+        angs = []
+        for t in cols:
+            s = sc[fi, t]
+            if all(s[a] >= THR and s[b] >= THR for a, b in segs):
+                v = [kp[fi, t, b, :2] - kp[fi, t, a, :2] for a, b in segs]
+                angs.append([np.degrees(np.arctan2(x[1], x[0])) for x in v])
+        if len(angs) >= 4:
+            A = np.array(angs)
+            med = np.median(A, axis=0)
+            dev = np.abs((A - med + 180) % 360 - 180)
+            spread.append(float(np.median(dev)))
     body = sc[present][:, BODY13]
     hand = sc[present][:, HAND]
     hand_ok = float(np.mean(np.all(hand >= THR, axis=1))) * 100 if not np.isnan(hand).all() else float("nan")
@@ -103,6 +121,7 @@ def window_metrics(kp: np.ndarray, h: np.ndarray) -> dict:
         "jit": jit, "cvs": cvs,
         "drop": float(np.mean(np.nan_to_num(body, nan=0.0) < THR)) * 100,
         "hand": hand_ok,
+        "spread": spread,
     }
 
 
@@ -110,7 +129,7 @@ def main() -> None:
     models = sys.argv[1:] or ["rtmpose-l-tta", "rtmw-x", "vitpose-h", "sapiens2-1b"]
     rows, perwin = {}, {}
     for m in models:
-        agg = {"pf": 0, "swaps": 0, "blinks": 0, "jit": [], "cvs": [], "drop": [], "hand": [], "crops": 0, "sec": 0.0}
+        agg = {"spread": [], "pf": 0, "swaps": 0, "blinks": 0, "jit": [], "cvs": [], "drop": [], "hand": [], "crops": 0, "sec": 0.0}
         for clip, s, e, _ in WINDOWS:
             wid = window_id(clip, s, e)
             f = work_root() / wid / f"pose_{m}.npz"
@@ -123,11 +142,13 @@ def main() -> None:
                 "swap_per_1k": round(1000 * r["swaps"] / max(r["pf"], 1), 2),
                 "blink_per_1k": round(1000 * r["blinks"] / max(r["pf"], 1), 2),
                 "drop_pct": round(r["drop"], 2),
+                "unison_spread_deg": round(float(np.median(r["spread"])), 2) if r["spread"] else None,
             }
             for k in ("pf", "swaps", "blinks"):
                 agg[k] += r[k]
             agg["jit"] += r["jit"]
             agg["cvs"] += r["cvs"]
+            agg["spread"] += r["spread"]
             agg["drop"].append(r["drop"] * r["pf"])
             agg["hand"].append((r["hand"], r["pf"]))
             agg["crops"] += r["pf"]
@@ -141,11 +162,12 @@ def main() -> None:
             "blink_per_1k": round(1000 * agg["blinks"] / agg["pf"], 2),
             "wrist_jitter_med": round(float(np.median(agg["jit"])), 4) if agg["jit"] else None,
             "bone_cv_med": round(float(np.median(agg["cvs"])), 4) if agg["cvs"] else None,
+            "unison_spread_deg": round(float(np.median(agg["spread"])), 2) if agg["spread"] else None,
             "drop_pct": round(sum(agg["drop"]) / agg["pf"], 2),
             "hand_ok_pct": round(sum(v * w for v, w in hv) / sum(w for _, w in hv), 1) if hv else None,
             "crops_per_s": round(agg["crops"] / max(agg["sec"], 1e-6), 1),
         }
-    cols = ["person_frames", "swap_per_1k", "blink_per_1k", "wrist_jitter_med", "bone_cv_med", "drop_pct", "hand_ok_pct", "crops_per_s"]
+    cols = ["person_frames", "swap_per_1k", "blink_per_1k", "wrist_jitter_med", "bone_cv_med", "unison_spread_deg", "drop_pct", "hand_ok_pct", "crops_per_s"]
     print("| model | " + " | ".join(cols) + " |")
     print("|---" * (len(cols) + 1) + "|")
     for m, r in rows.items():
