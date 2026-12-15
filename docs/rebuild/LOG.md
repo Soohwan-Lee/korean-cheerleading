@@ -4,6 +4,83 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 
 Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are not named; the alias-to-video list stays in the private local folder (`KC-local/corpus/private/aliases.tsv`), never in this repo. The local library folders still use the original video ids.
 
+## 2026-12-16 · v4 pilots E1-E2, G1-G4 · evaluation prototype, move vocabulary, first generated routine (services/posebench)
+
+Data: two pilot clips, frontal fixed camera, action songs, few members: clip-36 (129 s, 4 members) and clip-37 (172 s, 5 members). SAM 3D Body body mode + stabiliser, 15 fps. Beats from the analyzer.
+
+**Evaluation (`pilot_eval.py`, `render_eval.py`)**
+
+How it works:
+- Poses are sampled where the group lands (beat + group offset).
+- Only holds are graded on angles; moving counts are graded on timing only.
+- Per hold, members are linked when their arm poses agree, directly or mirrored. Each count is then labelled unison / majority + outlier / intended groups (levels, alternating) / unclear, and each member is graded inside its own group.
+- Bands come from the team's own spread per body part: ok <= p75, off > p95, with absolute floors.
+- "Off" also needs the same part off on a neighbouring hold. A count is graded as a whole.
+
+Added after clip-37:
+- Global greedy stitching of track fragments, so dancers hidden behind the lead are re-joined.
+- Box-overlap occlusion: an occluded member is not graded.
+- Detection of a member with their own part (lead), who is exempt from angle grading.
+
+| clip | holds / counts | ok | slight | off | patterns (holds) |
+|---|---|---|---|---|---|
+| clip-36 | 198 / 306 | 560 | 141 | 27 | unison 147, outlier 26, groups 7, unclear 16 |
+| clip-37 | 164 / 352 | 344 | 76 | 41 | lead auto-exempt; unison 133, unclear 8 (was 82 before stitching/occlusion) |
+
+Timing: medians are 24-61 ms before or after the beat. Spread vs the group is 73-93 ms, limited by 15 fps.
+
+Checked by eye on ~16 flagged moments: most "off" flags are visible differences (arm height, a straight vs bent arm, a member standing during a kneel). Unconfirmed: kick sections where a deliberate stagger is possible.
+
+Not validated against human labels yet.
+
+**Move vocabulary (`moves.py`)**
+
+From 2,634 member-counts:
+- 47 arm clusters, grouped into 17 named arm positions by geometric rules. The largest are hand on hip, high diagonal, low diagonal, up, hand to head, side, across the chest and dagger.
+- Leg rules: stand, kneel, heel kick, squat, lunge, leg lift. Heel kick was split from kneel after looking at crops.
+- 349 pose tokens with left-right mirrors folded. The top 10 cover 36% of counts, the top 30 cover 58%.
+- Cheer names found: Hands on hips, High V, Touchdown, Low V, T, Arms down.
+
+Contact sheets with real crops: the clusters look coherent. Some hand-at-head poses were misnamed "across the chest" until the hand-height rule was added.
+
+Structure:
+- 72% of consecutive counts change pose.
+- 4-count halves repeat in only 12 of 81 bars.
+- Exact 8-count repeats are rare apart from intro/outro.
+
+So generation works count by count with light phrase rules.
+
+**Generation (`generate.py`, `avatar.py`)**
+
+How it works:
+- Interpolated trigram over oriented poses with mirror augmentation; only observed transitions are allowed.
+- Repeated song sections reuse their bars.
+- Each count is a real member-count clip, time-warped so it lands on the beat, with a blended join.
+- The group shares one plan with a ~20 ms timing spread per member.
+- Rendering: the MHR body mesh driven by the dancers' estimated pose parameters on the median estimated body, offscreen OpenGL.
+
+Demo on clip-100's song, which is not in the training data (8 bars, 5 members):
+- 41% of generated 4-grams occur in the training sequences.
+- Hold share 0.11, against 0.27 in the data.
+- Mean join gap 0.29 torso lengths.
+
+Known limits:
+- Front-facing only (turns are removed).
+- Vertex-space join blends can briefly shorten a limb.
+- No formation travel yet.
+
+**Found**
+- The analyzer's beat grid can switch between half and double tempo inside a song; seen on clip-100. The generator now puts counts on one level, but the analyzer itself still needs the fix.
+- `kc-analyze audio` wrote non-UTF-8 JSON on Windows (fixed).
+
+**Next**
+- SAM 3D on clip-100 / clip-101 (running), then re-run the vocabulary on 4 clips.
+- Fix the beat octave switch in the analyzer.
+- 30 fps for timing.
+- Hold-share and relation templates (mirror / levels / wave) in the generator.
+- Show the evaluation per member (body-map score sheet) in the studio.
+- Club-member validation.
+
 ## 2026-12-15 · v4 P1 · pose-model comparison (services/posebench)
 
 What: six pose models on the same YOLOX-x HumanArt boxes + ByteTrack tracks, 6 hard windows (clip-54 36-46 s genuine back turn, clip-54 85-95 s, clip-66 30-45 s gym crowd, clip-70 40-55 s stage, clip-73 60-75 s small dancers outdoors, clip-58 60-75 s stage turns), 15 fps, 10,859 person-frames per model. Label-free metrics (`metrics.py`); "+stab" = offline stabiliser (`stabilize.py`: 3D yaw-spike rejection, Hampel, gap fill <= 0.4 s, Savitzky-Golay 5/2).

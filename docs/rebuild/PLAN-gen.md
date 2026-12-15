@@ -1,6 +1,6 @@
 # Generation plan (Stage G) — basic moves from 3D, then routines that look like people
 
-Status: plan (2026-12-15). Implemented steps are marked **done** with the commit and their check in `LOG.md`.
+Status (2026-12-16): G1-G4 baseline implemented on two pilot clips (`moves.py`, `generate.py`, `avatar.py`; results in `LOG.md`). Still to do: learned G2, relation templates, formation travel, browser mesh, G5.
 
 ## What we have to learn from
 
