@@ -33,7 +33,18 @@ SEGMENTS = {
     "R thigh": (R_HIP, R_KNE), "R shin": (R_KNE, R_ANK),
 }
 MIRROR = {k: (k.replace("L ", "R ") if k.startswith("L ") else k.replace("R ", "L ")) for k in SEGMENTS}
-GROUP = {"upper arm": "arms", "forearm": "arms", "hand": "hands", "thigh": "legs", "shin": "legs"}
+GROUP = {"upper arm": "arms", "forearm": "arms", "hand": "hands", "thigh": "legs", "shin": "legs", "arm plane": "arms"}
+# Arm plane: how far the whole arm (shoulder -> hand) is in front of (+) or behind (-) the body's frontal
+# plane. Graded only on counts where the group holds that arm in the plane (side, diagonals, up, T, V):
+# there a member whose arm drifts forward/back shrinks the shape seen from the audience.
+PLANE = ["L arm plane", "R arm plane"]
+GRADED = list(SEGMENTS) + PLANE
+HABIT_MIN_BARS = 3  # ... seen in at least this many different 8-counts
+HABIT_MIN_COUNTS = 6  # counts of one shape needed before a member's consistent offset counts as a habit
+HABIT_REPORT_DEG = 10.0  # habits at least this large are reported
+ARM_SLIGHT = 1.25  # one arm (mean of upper arm + forearm, relative to their ok bands) past this -> slight
+PLANE_GROUP_MAX_DEG = 20.0  # the group's own arm depth must be within this for the count to be a plane shape
+FLOOR_DEG = {"arm plane": 15.0}  # depth is noisier from one camera than the in-plane direction
 # Tolerance multipliers relative to the arm band: arms define the cheer shape; hands are small and
 # noisier; legs move less and matter less on most counts.
 TOL = {"arms": 1.0, "hands": 1.6, "legs": 1.4}
@@ -132,6 +143,43 @@ def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids
 
 # ---------------------------------------------------------------- timing
 
+BONES = {"L upper arm": (5, 7), "R upper arm": (6, 8), "L forearm": (7, 9), "R forearm": (8, 10),
+         "L thigh": (11, 13), "R thigh": (12, 14), "L shin": (13, 15), "R shin": (14, 16)}
+BONE_TOL = 0.25  # a bone more than 25% longer / shorter than the person's own median length: bad estimate
+KNEE_FORWARD_DEG = 25.0  # the shin bent this far to the FRONT of the thigh line: knees do not bend that way
+
+
+def plausibility(k3m: np.ndarray) -> dict:
+    """Per frame: is this 3D estimate of one person anatomically possible? Two checks a body cannot fail:
+    bone lengths stay the person's own (a limb does not stretch or shrink), and a knee bends only
+    backwards. Frames that fail are estimation errors: they are not graded rather than called mistakes."""
+    T_ = len(k3m)
+    bad = np.zeros(T_, bool)
+    why = np.full(T_, "", dtype=object)
+    for name, (a, b) in BONES.items():
+        L = np.linalg.norm(k3m[:, b] - k3m[:, a], axis=-1)
+        med = np.nanmedian(L) if np.isfinite(L).any() else np.nan
+        off = np.abs(L / med - 1) > BONE_TOL
+        off &= np.isfinite(L)
+        why[off & ~bad] = f"{name} length"
+        bad |= off
+    R = body_frame(k3m)
+    for side, (h, kn, an) in {"L": (11, 13, 15), "R": (12, 14, 16)}.items():
+        th = k3m[:, kn] - k3m[:, h]
+        sh = k3m[:, an] - k3m[:, kn]
+        thu = th / (np.linalg.norm(th, axis=-1, keepdims=True) + 1e-9)
+        # the knee's own front: perpendicular to the thigh in the body's side-view plane (forward when
+        # standing, up when the thigh is lifted forward)
+        n = np.cross(thu, R[:, 0])
+        n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-9
+        shu = sh / (np.linalg.norm(sh, axis=-1, keepdims=True) + 1e-9)
+        front = np.degrees(np.arcsin(np.clip(np.sum(shu * n, -1), -1, 1)))
+        off = (front > KNEE_FORWARD_DEG) & np.isfinite(front)
+        why[off & ~bad] = f"{side} knee bends forward"
+        bad |= off
+    return {"ok": ~bad, "why": why}
+
+
 def wrist_speed(k3: np.ndarray, fps: float) -> np.ndarray:
     """Hand speed in torso lengths per second, both wrists, body frame (independent of travel)."""
     R = body_frame(k3)
@@ -207,8 +255,15 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
                     occluded[fi, m] = True
                     break
     k3[occluded] = np.nan
+    S = {"d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols, "tids": tids,
+         "boxes": boxes, "occluded": occluded, "audio": load_audio(audio_path)}
+    return derive(S)
 
-    audio = load_audio(audio_path)
+
+def derive(S: dict) -> dict:
+    """Everything measured from the members' 3D poses S["k3"] on the beat grid. Call again after changing
+    k3 (the self-test plants known errors this way)."""
+    t, t0, fps, k3, M, audio = S["t"], S["t0"], S["fps"], S["k3"], S["M"], S["audio"]
     beats = np.array(audio["beats"], float)
     counts = audio["counts"]
     beat_s = float(np.median(np.diff(beats)))
@@ -217,6 +272,7 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     dirs = [segment_dirs(k3[:, m]) for m in range(M)]
     mdirs = [mirrored(x) for x in dirs]
     speeds = [wrist_speed(k3[:, m], fps) for m in range(M)]
+    plaus = [plausibility(k3[:, m]) for m in range(M)]
 
     # --- noise floor: frame-to-frame direction change while the hands are still (holds)
     still = []
@@ -236,22 +292,25 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
         __import__("warnings").simplefilter("ignore", RuntimeWarning)
         group_off = np.nanmedian(offsets, axis=1)
+        # the group's lateness against the beat is steady over a few counts: a rolling median over
+        # +-3 counts keeps one member's sudden movement from moving everyone's grading moment
+        gw = np.array([np.nanmedian(offsets[max(0, b - 3):b + 4]) if np.isfinite(offsets[max(0, b - 3):b + 4]).any()
+                       else np.nan for b in range(len(group_off))])
+        group_off = np.where(np.isfinite(gw), gw, group_off)
     land = beats + np.clip(np.nan_to_num(group_off), -0.4 * beat_s, 0.4 * beat_s)
     beat_idx = np.clip(np.round((land - t0) * fps).astype(int), 0, len(t) - 1)
     # holds: the group's hands are (nearly) still at the landing frame -> grade angles; otherwise only timing
     gspeed = np.nanmedian(np.stack(speeds, axis=1), axis=1)
     hold_thr = float(np.nanpercentile(gspeed, 40))
     is_hold = gspeed[beat_idx] <= hold_thr
-    return {"d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols, "tids": tids, "boxes": boxes,
-            "occluded": occluded, "audio": audio, "beats": beats, "counts": counts, "beat_s": beat_s,
-            "beats_in": beats_in, "dirs": dirs, "mdirs": mdirs, "speeds": speeds, "noise": noise,
-            "offsets": offsets, "group_off": group_off, "beat_idx": beat_idx, "is_hold": is_hold}
+    S.update({"beats": beats, "counts": counts, "beat_s": beat_s, "beats_in": beats_in, "dirs": dirs, "mdirs": mdirs,
+              "speeds": speeds, "plausible": [p_["ok"] for p_ in plaus], "plaus": plaus, "noise": noise, "offsets": offsets, "group_off": group_off, "beat_idx": beat_idx,
+              "is_hold": is_hold})
+    return S
 
 
-def main() -> None:
-    wid, model, analysis_path = sys.argv[1:4]
-    n_members = int(sys.argv[4]) if len(sys.argv) > 4 else None
-    S = load_session(wid, model, analysis_path, n_members)
+def evaluate(S: dict, wid: str = "", model: str = "") -> dict:
+    """Relation-aware sync, hit timing and hold quality for one session -> report dict."""
     d, t, fps, M, member_cols, occluded = S["d"], S["t"], S["fps"], S["M"], S["member_cols"], S["occluded"]
     beats, counts, beat_s, beats_in = S["beats"], S["counts"], S["beat_s"], S["beats_in"]
     dirs, mdirs, noise = S["dirs"], S["mdirs"], S["noise"]
@@ -268,6 +327,37 @@ def main() -> None:
 
     # --- relation discovery per 8-count bar
     relations = []
+
+    # --- timing vs the group per 8-count: lag of the member's motion-speed curve against the median
+    # curve of the other members (cross-correlation, sub-frame peak). Uses the whole movement, not one
+    # stop point per count, so it resolves steady lateness well below the frame interval.
+    speeds = S["speeds"]
+    max_lag = int(round(0.5 * beat_s * fps))
+    lag_ms = np.full((len(bars), M), np.nan)
+    for bi, (bar, idxs) in enumerate(sorted(bars.items())):
+        f0, f1 = int(beat_idx[idxs[0]]) - max_lag, int(beat_idx[idxs[-1]]) + max_lag
+        if f0 < max_lag or f1 + max_lag >= len(t):
+            continue
+        for m in range(M):
+            others = [speeds[o][f0 - max_lag:f1 + max_lag + 1] for o in range(M) if o != m]
+            if not others:
+                continue
+            with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
+                __import__("warnings").simplefilter("ignore", RuntimeWarning)
+                ref = np.nanmedian(np.stack(others), axis=0)
+            mine = speeds[m][f0:f1 + 1]
+            if np.isnan(mine).mean() > 0.2 or np.isnan(ref).mean() > 0.2:
+                continue
+            mine = np.nan_to_num(mine - np.nanmean(mine))
+            ref = np.nan_to_num(ref - np.nanmean(ref))
+            # positive lag: the member's curve matches the others' curve shifted later (member is late)
+            cc = np.array([np.dot(mine, ref[max_lag - L:max_lag - L + len(mine)]) for L in range(-max_lag, max_lag + 1)])
+            k = int(np.argmax(cc))
+            frac = 0.0
+            if 0 < k < len(cc) - 1:
+                den = cc[k - 1] - 2 * cc[k] + cc[k + 1]
+                frac = 0.5 * (cc[k - 1] - cc[k + 1]) / den if den < 0 else 0.0
+            lag_ms[bi, m] = (k - max_lag + float(np.clip(frac, -0.5, 0.5))) / fps * 1000
     for bar, idxs in sorted(bars.items()):
         if len(idxs) < 6:
             continue
@@ -297,57 +387,112 @@ def main() -> None:
     #   otherwise                       -> unclear, not graded
     arm_names = [n for n in SEGMENTS if GROUP[n.split(" ", 1)[1]] == "arms"]
 
+    wrong_side = np.zeros((len(beats), M), bool)
+
+    mine_v = {n: np.full((len(beats), M, 3), np.nan) for n in SEGMENTS}
+    ref_v = {n: np.full((len(beats), M, 3), np.nan) for n in SEGMENTS}
+
+    def deviations(mine, ref, habit):
+        """Angle of each member's segment from its group reference, after removing the member's habit
+        (its consistent offset for that segment in that kind of shape) when one is given; plus the arm
+        plane (forward / back) deviation on counts where the group holds that arm in the body plane."""
+        out = {n: np.full((len(beats), M), np.nan) for n in GRADED}
+        for n in SEGMENTS:
+            v = mine[n]
+            if habit is not None:
+                v = unit(v - habit[n])
+            out[n] = angle(v, ref[n])
+            mine_c[n] = v
+        for side in "LR":
+            a_m = mine_c[f"{side} upper arm"] + mine_c[f"{side} forearm"]
+            a_r = ref[f"{side} upper arm"] + ref[f"{side} forearm"]
+            d_m = np.degrees(np.arcsin(np.clip(a_m[..., 2] / (np.linalg.norm(a_m, axis=-1) + 1e-9), -1, 1)))
+            d_r = np.degrees(np.arcsin(np.clip(a_r[..., 2] / (np.linalg.norm(a_r, axis=-1) + 1e-9), -1, 1)))
+            out[f"{side} arm plane"] = np.where(np.abs(d_r) <= PLANE_GROUP_MAX_DEG, np.abs(d_m - d_r), np.nan)
+        return out
+
+    mine_c: dict = {}
+
     def group_and_grade(members: list[int]):
-        dev = {n: np.full((len(beats), M), np.nan) for n in SEGMENTS}
+        for n in SEGMENTS:
+            mine_v[n][:] = np.nan
+            ref_v[n][:] = np.nan
         pattern: dict[int, str] = {}
         outside = np.zeros(M)
         seen = np.zeros(M)
+        wrong_side[:] = False
         for i in np.where(beats_in & is_hold)[0]:
             f = beat_idx[i]
             # only members actually seen (not missing / occluded) at this count take part
             active = [m for m in members if not np.isnan(dirs[m]["L upper arm"][f]).any()
-                      and not np.isnan(dirs[m]["R upper arm"][f]).any()]
+                      and not np.isnan(dirs[m]["R upper arm"][f]).any() and S["plausible"][m][f]]
             A = len(active)
             if A < 2:
                 continue
             seen[active] += 1
-            D = np.full((M, M), np.inf)
-            use_mirror = np.zeros((M, M), bool)
+            # members are linked only when they do the SAME pose (not the mirror image): a member doing the
+            # move on the wrong side must not pass as "same". Mirror images are handled after grouping.
+            Ds = np.full((M, M), np.inf)
+            Dm = np.full((M, M), np.inf)
             for a, b in combinations(active, 2):
-                ds = np.nanmean([angle(dirs[a][n][f], dirs[b][n][f]) for n in arm_names])
-                dm = np.nanmean([angle(dirs[a][n][f], mdirs[b][n][f]) for n in arm_names])
-                D[a, b] = D[b, a] = min(ds, dm)
-                use_mirror[a, b] = use_mirror[b, a] = dm < ds
+                Ds[a, b] = Ds[b, a] = np.nanmean([angle(dirs[a][n][f], dirs[b][n][f]) for n in arm_names])
+                Dm[a, b] = Dm[b, a] = np.nanmean([angle(dirs[a][n][f], mdirs[b][n][f]) for n in arm_names])
             comp = {m: m for m in active}  # single-link components at LINK_DEG
             for a, b in combinations(active, 2):
-                if D[a, b] < LINK_DEG:
+                if Ds[a, b] < LINK_DEG:
                     ca, cb = comp[a], comp[b]
                     comp = {m: (ca if c == cb else c) for m, c in comp.items()}
             groups = sorted(([m for m in active if comp[m] == c] for c in set(comp.values())), key=len, reverse=True)
             big = groups[0]
+
+            def gd(G, H, Dx):
+                return float(np.mean([Dx[a, b] for a in G for b in H]))
+            # a lone member whose pose is the mirror image of the majority's: the move on the wrong side
+            mirror_single = [g[0] for g in groups[1:] if len(g) == 1 and len(big) >= 2 and A >= 3
+                             and gd(g, big, Dm) < LINK_DEG]
+            for m in mirror_single:
+                wrong_side[i, m] = True
+            groups = [g for g in groups if not (len(g) == 1 and g[0] in mirror_single)]
             for m in active:
                 if m not in big:
                     outside[m] += 1
+            use_mirror = {m: m in mirror_single for m in active}
+            tag = (" / wrong side " + ",".join(str(m + 1) for m in mirror_single)) if mirror_single else ""
             if len(groups) == 1:
-                pattern[i] = "unison"
+                pattern[i] = "unison" + tag
                 grade = {m: [o for o in big if o != m] for m in active}
-            elif len(big) >= A - 1 and A >= 3:
-                out = [m for m in active if m not in big]
-                pattern[i] = f"outlier {','.join(str(m + 1) for m in out)}"
+            elif len(big) + len(mirror_single) >= A - 1 and A >= 3:
+                out = [m for m in active if m not in big and m not in mirror_single]
+                pattern[i] = f"outlier {','.join(str(m + 1) for m in out)}" + tag
                 grade = {m: [o for o in big if o != m] for m in active}
             elif all(len(g) >= 2 for g in groups):
-                pattern[i] = "groups " + " | ".join(",".join(str(m + 1) for m in g) for g in groups)
+                mir = len(groups) == 2 and gd(groups[0], groups[1], Dm) < LINK_DEG
+                pattern[i] = ("mirror groups " if mir else "groups ") + " | ".join(",".join(str(m + 1) for m in g) for g in groups) + tag
                 grade = {m: [o for o in g if o != m] for g in groups for m in g}
+                grade.update({m: list(big) for m in mirror_single})
             else:
                 pattern[i] = "unclear"
                 grade = {}
             for m, others in grade.items():
                 if not others:
                     continue
+                # robust reference, per body segment: one wrong member must not drag the reference the
+                # others are graded against. 3+ others: leave out the one furthest from the consensus of
+                # everyone. 2 others: the median of the three (the member included), so whoever differs
+                # from the other two stands out and the two who agree stay close to it.
+                mine_dir = {n: (mdirs[m][n][f] if use_mirror.get(m) else dirs[m][n][f]) for n in SEGMENTS}
                 for n in SEGMENTS:
-                    vs = [mdirs[o][n][f] if use_mirror[m, o] else dirs[o][n][f] for o in others]
-                    ref = unit(np.nanmedian(np.array(vs), axis=0))
-                    dev[n][i, m] = angle(dirs[m][n][f], ref)
+                    vs = [dirs[o][n][f] for o in others]
+                    if len(others) >= 3:
+                        cons = unit(np.nanmedian(np.array(vs + [mine_dir[n]]), axis=0))
+                        far = int(np.argmax([np.nan_to_num(angle(v, cons)) for v in vs]))
+                        vs = vs[:far] + vs[far + 1:]
+                    elif len(others) == 2:
+                        vs = vs + [mine_dir[n]]
+                    ref_v[n][i, m] = unit(np.nanmedian(np.array(vs), axis=0))
+                    mine_v[n][i, m] = mdirs[m][n][f] if use_mirror.get(m) else dirs[m][n][f]
+        dev = deviations(mine_v, ref_v, None)
+        return dev, pattern, outside / np.maximum(seen, 1)
         return dev, pattern, outside / np.maximum(seen, 1)
 
     # pass 1 with everyone; a member outside the majority on many holds has their own part
@@ -362,16 +507,57 @@ def main() -> None:
     if exempt:
         dev, pattern, _ = group_and_grade([m for m in range(M) if m not in exempt])
 
+    # --- habits: a member's consistent offset for a segment in a kind of shape (same elevation band and
+    # heading of the group reference) is reported once as a habit and removed before grading single
+    # counts, so a count is flagged for what differs from the member's own usual way of doing the shape
+    # (one-off mistakes), and 3D estimation bias specific to one person does not flag every count.
+    def shape_bin(r: np.ndarray, side: str) -> np.ndarray:
+        el = np.degrees(np.arcsin(np.clip(r[..., 1], -1, 1)))
+        eb = np.digitize(el, [-55, -20, 20, 55])
+        out_ = -r[..., 0] if side == "R" else r[..., 0]
+        hb = np.where(np.abs(out_) >= np.abs(r[..., 2]), np.where(out_ >= 0, 0, 1), np.where(r[..., 2] >= 0, 2, 3))
+        return eb * 4 + hb
+    habit = {n: np.zeros((len(beats), M, 3)) for n in SEGMENTS}
+    habits_report = []
+    for n in SEGMENTS:
+        side = n[0]
+        bins = shape_bin(ref_v[n], side)
+        for m in range(M):
+            for b in np.unique(bins[:, m][~np.isnan(ref_v[n][:, m, 0])]):
+                sel = (bins[:, m] == b) & ~np.isnan(ref_v[n][:, m, 0]) & ~np.isnan(mine_v[n][:, m, 0])
+                if sel.sum() < HABIT_MIN_COUNTS:
+                    continue
+                # a habit shows up in several 8-counts: each bar votes once (its own median), so a few
+                # counts of one long mistaken hold cannot pass as a habit
+                diff = mine_v[n][:, m] - ref_v[n][:, m]
+                by_bar: dict[int, list[int]] = {}
+                for j in np.where(sel)[0]:
+                    by_bar.setdefault(int(S["counts"][j]["bar"]), []).append(j)
+                if len(by_bar) < HABIT_MIN_BARS:
+                    continue
+                h = np.median([np.median(diff[js], axis=0) for js in by_bar.values()], axis=0)
+                habit[n][sel, m] = h
+                r0 = unit(np.mean(ref_v[n][sel, m], axis=0))
+                size = float(angle(unit(r0 + h), r0))
+                if size >= HABIT_REPORT_DEG and GROUP[n.split(" ", 1)[1]] != "legs":
+                    out_sign = -1 if side == "R" else 1
+                    habits_report.append({"member": m + 1, "segment": n, "counts": int(sel.sum()), "deg": round(size, 1),
+                                          "shape": {"elevation_band": int(b // 4), "heading": ["out", "in", "front", "back"][int(b % 4)]},
+                                          "higher": round(float(h[1]), 3), "forward": round(float(h[2]), 3),
+                                          "outward": round(float(h[0] * out_sign), 3)})
+    dev = deviations(mine_v, ref_v, habit)
+    S["_debug"] = {"dev": dev, "habit": habit, "mine": mine_v, "ref": ref_v}
+
     # --- tolerance bands from data, per body part: "ok" up to how much this team's same body part
     # usually differs on holds (never below an absolute floor scaled by the part's weight), "off" beyond
     # twice that. A part is flagged relative to the team's own consistency, not against a fixed 1 deg.
-    kinds = sorted({n.split(" ", 1)[1] for n in SEGMENTS})
+    kinds = sorted({n.split(" ", 1)[1] for n in GRADED})
     bands, typical_by_kind = {}, {}
     for kind in kinds:
-        v = np.concatenate([dev[n][beats_in & is_hold].ravel() for n in SEGMENTS if n.endswith(kind)])
+        v = np.concatenate([dev[n][beats_in & is_hold].ravel() for n in GRADED if n.endswith(kind)])
         v = v[~np.isnan(v)]
         typ = float(np.median(v)) if len(v) else float("nan")
-        floor = 10.0 * TOL[GROUP[kind]]
+        floor = FLOOR_DEG.get(kind, 10.0 * TOL[GROUP[kind]])
         # a count is graded on its worst body part, so the per-part bands sit in the tail of the
         # team's distribution: ok up to the 75th percentile, off beyond the 95th
         p75, p95 = (np.percentile(v, [75, 95]) if len(v) else (np.nan, np.nan))
@@ -404,17 +590,27 @@ def main() -> None:
               "member_track_cols": [[int(c) for c in cols] for cols in member_cols],
               "own_part_members": [m + 1 for m in exempt],
               "occluded_share": [round(float(x), 3) for x in occluded.mean(axis=0)],
-              "outside_share": [round(float(x), 3) for x in outside]}
+              "outside_share": [round(float(x), 3) for x in outside],
+              "habits": sorted(habits_report, key=lambda h: -h["deg"]),
+              "implausible_share": [round(float(1 - np.mean(S["plausible"][m][S["beat_idx"][beats_in & is_hold]])), 3)
+                                    for m in range(M)],
+              "implausible_reasons": {str(m + 1): {k: int(v) for k, v in zip(*np.unique(
+                  S["plaus"][m]["why"][S["beat_idx"][beats_in & is_hold]][~S["plausible"][m][S["beat_idx"][beats_in & is_hold]]],
+                  return_counts=True))} for m in range(M)}}
     for m in range(M):
         segs = {}
-        for n in SEGMENTS:
+        for n in GRADED:
             v = dev[n][beats_in, m]
             v = v[~np.isnan(v)]
             lo, hi = bands[n.split(" ", 1)[1]]
             segs[n] = {"median_deg": round(float(np.median(v)), 1) if len(v) else None,
                        "off_counts": int((v > hi).sum()), "slight_counts": int(((v > lo) & (v <= hi)).sum()),
                        "graded_counts": int(len(v))}
-        o = offsets[:, m] - group_off
+        # vs group: against the median of the OTHER members (including oneself halves a lone late member)
+        with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
+            __import__("warnings").simplefilter("ignore", RuntimeWarning)
+            others_med = np.nanmedian(np.delete(offsets, m, axis=1), axis=1) if M > 1 else group_off
+        o = offsets[:, m] - others_med
         o_beat = offsets[:, m]
         report["members_summary"].append({
             "member": m + 1,
@@ -424,13 +620,16 @@ def main() -> None:
             "vs_group_ms": {"median": round(float(np.nanmedian(o)) * 1000, 0) if np.isfinite(o).any() else None,
                             "spread": round(float(np.nanstd(o)) * 1000, 0) if np.isfinite(o).any() else None},
             "segments": segs,
+            "lag_vs_group_ms": {"median": round(float(np.nanmedian(lag_ms[:, m])), 0) if np.isfinite(lag_ms[:, m]).any() else None,
+                                "spread": round(float(np.nanstd(lag_ms[:, m])), 0) if np.isfinite(lag_ms[:, m]).any() else None,
+                                "per_bar": [None if np.isnan(x) else round(float(x)) for x in lag_ms[:, m]]},
         })
     for i in np.where(beats_in)[0]:
         row = {"t": round(float(beats[i]), 3), "bar": counts[i]["bar"], "count": counts[i]["count"], "hold": bool(is_hold[i]), "pattern": pattern.get(i),
                "hit_ms": [None if np.isnan(x) else round(float(x) * 1000) for x in offsets[i]],
                "status": [], "worst": []}
         for m in range(M):
-            graded = [(status(n, dev[n][i, m], i, m), dev[n][i, m], n) for n in SEGMENTS
+            graded = [(status(n, dev[n][i, m], i, m), dev[n][i, m], n) for n in GRADED
                       if GROUP[n.split(" ", 1)[1]] != "legs" and not np.isnan(dev[n][i, m])]
             if not graded:
                 row["status"].append(None)
@@ -443,21 +642,50 @@ def main() -> None:
             #            upper-arm / forearm deviations relative to their ok bands) is past ok
             #   ok     - otherwise
             s_max, v, n = max(graded)
-            arm_rel = [dev[k][i, m] / bands[k.split(" ", 1)[1]][0] for k in SEGMENTS
-                       if k.split(" ", 1)[1] in ("upper arm", "forearm") and not np.isnan(dev[k][i, m])]
+            # per arm (a one-arm mistake must not be diluted by the other, correct arm)
+            arm_rel = []
+            for side in "LR":
+                r_ = [dev[k][i, m] / bands[k.split(" ", 1)[1]][0] for k in (f"{side} upper arm", f"{side} forearm")
+                      if not np.isnan(dev[k][i, m])]
+                if r_:
+                    arm_rel.append(float(np.mean(r_)))
+                pv = dev[f"{side} arm plane"][i, m]
+                if not np.isnan(pv):
+                    arm_rel.append(float(pv / bands["arm plane"][0]))
             s = 2 if s_max == 2 else 1 if (s_max == 1 and v > bands[n.split(" ", 1)[1]][1]) or \
-                (arm_rel and float(np.mean(arm_rel)) > 1.0) else 0
+                (arm_rel and max(arm_rel) > ARM_SLIGHT) else 0
             if s == 1 and not (v > bands[n.split(" ", 1)[1]][1]):
                 n, v = max(((k, dev[k][i, m]) for k in SEGMENTS if k.split(" ", 1)[1] in ("upper arm", "forearm")
                             and not np.isnan(dev[k][i, m])), key=lambda kv: kv[1] / bands[kv[0].split(" ", 1)[1]][0])
+            if wrong_side[i, m]:
+                neigh = [wrong_side[j, m] for j in (prv.get(i), nxt.get(i)) if j is not None]
+                s, n, v = max(s, 2 if any(neigh) else 1), "wrong side (mirror)", 0.0
+                row["status"].append(s)
+                row["worst"].append(n)
+                continue
             row["status"].append(s)
             row["worst"].append(f"{n} {v:.0f}deg" if s else None)
         report["per_count"].append(row)
-    (d / f"eval_{model}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
+    return report
 
-    # --- console summary
-    print(f"{wid} {model}: {M} members, {60 / beat_s:.1f} BPM, noise {noise:.1f} deg, "
-          f"typical arm deviation {typical:.1f} deg; bands " + ", ".join(f"{k} {a:.0f}/{b:.0f}" for k, (a, b) in bands.items()))
+
+def main() -> None:
+    wid, model, analysis_path = sys.argv[1:4]
+    n_members = int(sys.argv[4]) if len(sys.argv) > 4 else None
+    S = load_session(wid, model, analysis_path, n_members)
+    report = evaluate(S, wid, model)
+    # technique between landings (arm circles): needs the image keypoints of the fixed frontal camera
+    from technique import circle_events  # local import: technique builds on this module
+    z2 = np.load(S["d"] / f"pose_{model}.npz")
+    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"])
+    if S.get("occluded") is not None:
+        k2[S["occluded"]] = np.nan
+    report["technique"] = {"arm_circles": circle_events(S, k2)}
+    (S["d"] / f"eval_{model}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    relations = report["relations"]
+    print(f"{wid} {model}: {report['members']} members, {report['bpm']:.1f} BPM, noise {report['noise_deg']:.1f} deg, "
+          f"typical arm deviation {report['typical_arm_dev_deg']:.1f} deg; bands "
+          + ", ".join(f"{k} {a:.0f}/{b:.0f}" for k, (a, b) in report["bands_deg"].items()))
     st = [s for r in report["per_count"] if r["hold"] for s in r["status"] if s is not None]
     print(f"hold counts {report['hold_counts']}/{report['counts']}; member-counts ok {st.count(0)}, "
           f"slight {st.count(1)}, off {st.count(2)}")
@@ -465,9 +693,16 @@ def main() -> None:
     for r in relations:
         rel_counts[r["relation"]] = rel_counts.get(r["relation"], 0) + 1
     print("relations (pair x bar):", rel_counts)
+    print("implausible 3D at graded holds (not graded):", report["implausible_share"], report["implausible_reasons"])
+    ev = report["technique"]["arm_circles"]
+    fl = [(e["t_start"], r["member"], f) for e in ev for r in e["members"] for f in r["flags"]]
+    print(f"arm circles: {len(ev)} group circles, {len(fl)} member flags", fl[:8])
+    for h in report["habits"][:6]:
+        print(f"  habit: member {h['member']} {h['segment']} {h['deg']} deg over {h['counts']} counts "
+              f"(higher {h['higher']:+.2f}, forward {h['forward']:+.2f}, outward {h['outward']:+.2f})")
     for s in report["members_summary"]:
         worst = sorted(s["segments"].items(), key=lambda kv: -kv[1]["off_counts"])[:2]
-        print(f"  member {s['member']}: hits {s['hits']}, vs beat {s['vs_beat_ms']}, vs group {s['vs_group_ms']}, "
+        print(f"  member {s['member']}: hits {s['hits']}, vs beat {s['vs_beat_ms']}, vs group {s['vs_group_ms']}, lag {s['lag_vs_group_ms']['median']} ms, "
               f"most off: " + ", ".join(f"{k} {v['off_counts']}/{v['graded_counts']}" for k, v in worst))
 
 
