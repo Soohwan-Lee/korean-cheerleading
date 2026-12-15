@@ -1,3 +1,5 @@
+<img src="docs/mark.svg" width="56" alt="KC Studio 로고">
+
 # KC Studio — 한국 대학 응원단 스튜디오
 
 [English](README.md) · **한국어**
@@ -18,23 +20,29 @@
 | `/create/library` 동작 조각 검수 | 모션 라이브러리의 조각을 승인/반려/라벨 수정 | `motion-curation.json` (로컬) |
 
 <p align="center">
-  <img src="docs/screenshots/v3-analyze-demo.png" alt="분석 플레이어: 합성 데모 데이터 위의 스켈레톤, 타임라인, 연습 포인트" width="880"><br>
-  <sub>분석 플레이어 (합성 데모 데이터; 실제 영상 화면은 저장소에 싣지 않았습니다)</sub>
+  <img src="docs/screenshots/ui-player.png" alt="분석 플레이어: 빈 무대 위의 관절 선과 멤버별 점수, 반박자 타임라인, 팀 싱크, 번호 확인 목록" width="880"><br>
+  <sub>분석 플레이어 (영상 대신 빈 무대 위 관절 선만 보이는 화면입니다. 실제 영상 화면은 저장소에 싣지 않았습니다)</sub>
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/v3-create-w4-page.png" alt="안무 만들기: 8카운트별 실제 구절 카드와 원본과 나란히 보는 실루엣" width="880"><br>
-  <sub>안무 만들기: 8카운트마다 실제 구절(출처 클립·멤버·시각)을 배정하고, 아래에서 원본 동작과 만든 동작의 실루엣을 나란히 봅니다</sub>
+  <img src="docs/screenshots/ui-create.png" alt="안무 만들기: 실루엣 무대, 8카운트 편집 패널, 8카운트별 실제 구절 카드" width="880"><br>
+  <sub>안무 만들기: 8카운트마다 실제 구절(출처 클립·멤버·시각)을 배정하고 실루엣으로 재생합니다. 오른쪽에서 카운트별로 고칠 수 있습니다</sub>
 </p>
 
 <p align="center">
-  <img src="docs/rebuild/w8-reference-injected-arm.png" alt="기준 안무와 비교: 타임라인의 기준과 다름 레인과 8카운트별 차이" width="880"><br>
-  <sub>기준 안무와 비교 (검증용으로 기준의 왼팔을 11~14번째 8카운트에서 45° 돌린 경우: 그 구간만 "왼팔 높이 +36° (더 높음)" 등으로 표시됩니다. 영상은 숨기고 스켈레톤만 캡처)</sub>
+  <img src="docs/screenshots/ui-reference.png" alt="기준 안무와 비교: 타임라인의 기준과 다름 레인과 기준 카드" width="880"><br>
+  <sub>기준 안무와 비교 (관계없는 영상을 기준으로 고른 경우: "같은 안무로 보기 어려워요 · 맞는 8카운트 9 % (우연 수준 6 %)"라고 알려 줍니다)</sub>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/ui-practice-card.png" alt="멤버별 연습 카드: 점수, 순위별 연습 포인트, 나란히 보는 실루엣" width="640">
+  <img src="docs/screenshots/ui-phone-practice.png" alt="폰 화면의 연습 카드" width="200"><br>
+  <sub>멤버별 연습 카드 (왼쪽: 데스크톱, 오른쪽: 폰 화면). 인쇄하거나 카톡용 글로 복사할 수 있습니다</sub>
 </p>
 
 ## 빠른 시작
 
-필요한 것: Node.js 22.18+, [uv](https://docs.astral.sh/uv/), `ffmpeg`/`ffprobe`(PATH), Python 3.12(uv가 관리). macOS(Apple Silicon)에서 개발·측정했습니다. Windows는 경로·환경변수를 OS 중립으로 썼지만 돌려 본 적이 없습니다.
+필요한 것: Node.js 22.18+, [uv](https://docs.astral.sh/uv/), `ffmpeg`/`ffprobe`(PATH), Python 3.12(uv가 관리). 분석기는 macOS(Apple Silicon)에서만 개발·측정했습니다. 웹 앱은 Windows 11에서도 테스트·타입 검사·빌드·개발 서버를 돌려 봤고, 분석기는 Windows에서 돌려 본 적이 없습니다.
 
 ```sh
 npm install                                  # 저장소 루트: 웹 + 패키지 (npm workspaces)
@@ -138,11 +146,11 @@ flowchart LR
 
 ## 검증된 수치
 
-아래는 이 저장소의 코드로 실제로 재서 로그에 남긴 값만 적었습니다(날짜는 모두 2026-12-13 작업분). "사람 심사와 일치한다"는 뜻이 아닙니다.
+아래는 이 저장소의 코드로 실제로 재서 로그에 남긴 값만 적었습니다(따로 적지 않으면 2026-12-13 작업분). "사람 심사와 일치한다"는 뜻이 아닙니다.
 
 | 무엇 | 값 | 출처 (LOG.md 항목) |
 | --- | --- | --- |
-| 자동 테스트 | Node `npm test` 261개, Python `pytest` 138개 통과(2026-12-13, 작업 트리). 깨끗한 clone + 빈 `KC_MEDIA_ROOT`에서도 통과했고(당시 Node 258 + 1개 건너뜀, pytest 125 + 1개 건너뜀: 로컬 데이터가 없을 때 건너뜀) 이후 테스트가 늘었습니다 | P1 점검 |
+| 자동 테스트 | Node `npm test` 263개 통과 + 1개 건너뜀(2026-12-15 디자인 개편, Windows 11), Python `pytest` 138개 통과(2026-12-13, 작업 트리). 깨끗한 clone + 빈 `KC_MEDIA_ROOT`에서도 통과했고(당시 Node 258 + 1개 건너뜀, pytest 125 + 1개 건너뜀: 로컬 데이터가 없을 때 건너뜀) 이후 테스트가 늘었습니다 | P1 점검, 디자인 개편 |
 | 박자 격자가 동작과 맞는지 (질풍가도 `85lm83M1ydM`, 정지점 1332개) | 진짜 격자 R=0.303 (p≈1e-53), 템포 ×0.94/×1.06 격자는 R=0.046/0.022. 틀린 템포의 타이밍 점수는 43.2/39.0점으로 우연 수준(39.3) | A1 + A2 |
 | 타이밍 잠금 | 5개 클립에서 박자 단위 R 0.15–0.36, 반박자 단위 R 0.04–0.13. 클립 2개(`AA_L3ujlRN4`, `j6ErVC36jiM`)는 잠금이 없어 타이밍을 `null` 로 둠 | A1 + A2 |
 | 템포 추정 버그 수정 | 박 슬롯이 ~90박마다 미끄러지던 오류를 고쳐 `UJlXXOm4xeg` 156.9, `85lm83M1ydM` 157.0, `C9er8zlV03g` 165.0 BPM. 선형 적합 뒤 박 잔차 sd 11–17 ms | A1 + A2 |
@@ -162,7 +170,7 @@ flowchart LR
 - **기준 비교**: 라이브러리에 실제로 같은 안무인 영상이 없어서(같은 곡 다른 학교 버전뿐), 같은 안무 기준의 일치율은 아직 없습니다. 정수 카운트로만 맞추고, 편곡이 다르면 수동 오프셋이 필요하며, 다리 열이 가장 불안정합니다. 기준 영상의 좌우 반전 옵션은 실제 데이터로 시험하지 못했습니다.
 - **생성**: 규칙 기반 구절 배정이고 사용자(안무가·단원) 평가를 받지 않았습니다. 직접 써 본 첫 반응은 "아직 쓸 만하지 않다"였고, 그래서 생성 작업은 멈춘 상태입니다. 라이브러리가 작아서(곡 하나에 서로 다른 구절 11–13개) 구절 대부분이 1–3개 포즈 변화이거나 한 자세를 오래 유지하는 동작이고, 단조 페널티 이후에도 8카운트의 약 30 %가 그렇습니다. 자세 이름은 팔 각도만으로 붙인 자동 라벨이라 틀릴 수 있습니다(검수 화면은 그래서 있습니다).
 - **연구 목표**: 이 프로젝트는 UIST/CHI 수준의 HCI 연구를 목표로 하지만, 이 저장소에는 사용자 연구 결과가 없습니다. 위 수치는 시스템 동작 확인이지 연구 성과가 아닙니다.
-- **개발 환경**: macOS에서만 돌려 봤습니다. 영상·음원·가중치는 저장소 밖이며, 곡과 영상의 저작권 처리는 사용자 몫입니다.
+- **개발 환경**: 분석기는 macOS에서만 돌려 봤습니다(웹 앱은 Windows 11에서도 확인). 영상·음원·가중치는 저장소 밖이며, 곡과 영상의 저작권 처리는 사용자 몫입니다.
 
 ## 저장소 구조
 
@@ -173,7 +181,7 @@ packages/kc-eval/     pose-label 평가, routine 평가, reference/ 기준 비�
 packages/kc-gen/      루틴 생성, 구절 배정·실현, 8카운트표, 기준 안무 내보내기
 services/analyzer/    Python 3.12 + uv: RTMO · ByteTrack · 식별 · 바닥 · Beat This! · 판정 · 모션 라이브러리 (kc-analyze)
 docs/rebuild/         CONTRACT, PLAN, BACKLOG, LOG, 코퍼스 목록, 스택 조사
-docs/screenshots/     v3 화면 (합성 데모 / 실루엣 / 영상 숨김 캡처만)
+docs/screenshots/     화면 캡처 (빈 무대 위 관절 선 / 실루엣 / 영상 숨김만)
 ```
 
 

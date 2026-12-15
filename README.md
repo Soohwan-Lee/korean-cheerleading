@@ -6,20 +6,20 @@
 
 **Beat-level sync coaching for Korean university cheerleading clubs, from one rehearsal video, entirely on your own machine.**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
-![Tests](https://img.shields.io/badge/tests-261%20node%20%2B%20138%20python%20passing-16a34a)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3451d1)](LICENSE)
+![Tests](https://img.shields.io/badge/tests-263%20node%20%2B%20138%20python%20passing-13795b)
 ![Platform](https://img.shields.io/badge/platform-macOS%20(Apple%20Silicon)-111827?logo=apple)
 ![Node](https://img.shields.io/badge/node-%E2%89%A522.18-339933?logo=nodedotjs&logoColor=white)
 ![Python](https://img.shields.io/badge/python-3.12-3776ab?logo=python&logoColor=white)
-![Status](https://img.shields.io/badge/status-research%20prototype-f59e0b)
+![Status](https://img.shields.io/badge/status-research%20prototype-a8670a)
 
 [Features](#features) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Results so far](#results-so-far) · [Limitations](#limitations) · [Status](#project-status) · [한국어](README.ko.md)
 
 <br>
 
-<img src="docs/screenshots/v3-analyze-demo.png" width="880" alt="KC Studio analysis player on synthetic demo data: skeleton overlay with per-member scores, formation distances, beat timeline and practice points">
+<img src="docs/screenshots/ui-player.png" width="880" alt="KC Studio analysis player: stick-figure overlay with per-member scores and floor distances, a half-beat timeline, the team score and ID-check list">
 
-<sub>The analysis player on synthetic demo data (the UI is in Korean). Real-clip screenshots in this repository show stick-figure overlays on a blank background, never camera frames.</sub>
+<sub>The analysis player (the UI is in Korean). Screenshots in this repository show stick-figure overlays on a blank stage, silhouettes or plain UI, never camera frames.</sub>
 
 </div>
 
@@ -39,35 +39,27 @@ A cheerleading routine is judged on whether everyone hits the same pose on the s
 
 ## Features
 
+**Coaching player** (above). Skeleton and judgement overlay, a half-beat timeline with the best 8-count marked, practice points, and "ID check needed" spans where a number may have jumped to another person (one click to say "not this person"). Four clicks on the stage floor turn pixel positions into metres for the formation score, and members who obviously do a different role (a soloist) are suggested for exclusion and need a human yes.
+
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/screenshots/v3-analyze-w9-idunc-stage.png" alt="Analysis player with an ID check card and a beat timeline"><br>
-<b>Coaching player.</b> Skeleton and judgement overlay, half-beat timeline, practice points, and "ID check needed" spans where a number may have jumped to another person (dotted in the video, one click to say "not this person").
+<img src="docs/screenshots/ui-reference.png" alt="Reference comparison: a lane on the timeline marks where the clip differs from the chosen reference"><br>
+<b>Reference comparison.</b> Align a clip to another clip or an exported routine by whole counts and see, per 8-count, what differs. Shown: an unrelated clip picked as reference; the tool says the two do not look like the same choreography (9 % of 8-counts match, 6 % by chance).
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/v3-analyze-w7-calibrate.png" alt="Four-point stage floor calibration over a video of twelve dancers"><br>
-<b>Floor calibration and role review.</b> Four clicks on the stage floor turn pixel positions into metres for the formation score; members who obviously do a different role (a soloist) are suggested for exclusion and need a human yes.
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-<img src="docs/rebuild/w8-reference-injected-arm.png" alt="Reference comparison with a lane showing where the clip differs from the reference"><br>
-<b>Reference comparison.</b> Align a clip to another clip or an exported routine by whole counts and see, per 8-count, what differs. Shown: a reference whose left arm was rotated 45 deg in bars 11 to 14 for validation; only those bars light up.
-</td>
-<td width="50%" valign="top">
-<img src="docs/screenshots/readme-practice-card.png" alt="Per-member practice card with the top issue, a repeat-play viewer and side-by-side silhouettes"><br>
-<b>Per-member practice card.</b> The top three issues by frequency times severity, a slow-motion loop, and the member's pose next to the other members' typical pose. Printable, with a text version for a group chat.
+<img src="docs/screenshots/ui-practice-card.png" alt="Per-member practice card with the score breakdown, ranked issues and side-by-side silhouettes"><br>
+<b>Per-member practice card.</b> The top issues by frequency times severity, a slow-motion loop (when the video is on this machine), and the member's pose next to the other members' typical pose. Printable, with a text version for a group chat.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/screenshots/g1-create-page.png" alt="Routine builder with eight silhouette dancers and a strip of 8-count phrase cards"><br>
-<b>Routine builder (experimental).</b> A song's beat grid, a real mined phrase per 8-count with its source clip and time, silhouette playback, and an 8-count sheet export.
+<img src="docs/screenshots/ui-create.png" alt="Routine builder with eight silhouette dancers, an 8-count inspector and a strip of phrase cards"><br>
+<b>Routine builder (experimental).</b> A song's beat grid, a real mined phrase per 8-count with its source clip and time, silhouette playback, per-count editing and an 8-count sheet export. A review page lets you approve, reject or relabel the mined snippets; decisions stay on your machine.
 </td>
-<td width="50%" valign="top">
-<img src="docs/screenshots/v3-create-w3c-review.png" alt="Motion snippet review screen with approve and reject buttons"><br>
-<b>Motion snippet review.</b> Approve, reject or relabel the mined pose snippets before they enter the library. Keyboard-driven; decisions are stored only on your machine.
+<td width="50%" valign="top" align="center">
+<img src="docs/screenshots/ui-phone-practice.png" width="260" alt="The practice card on a phone-sized screen"><br>
+<b>On a phone.</b> Practice cards and the player work at phone width; the routine builder is view-only there.
 </td>
 </tr>
 </table>
@@ -78,11 +70,11 @@ The web app and the analyser never import each other. The only contract between 
 
 ```mermaid
 flowchart LR
-  classDef src fill:#334155,stroke:#94a3b8,color:#f8fafc
-  classDef py fill:#4338ca,stroke:#a5b4fc,color:#eef2ff
-  classDef file fill:#0f766e,stroke:#5eead4,color:#f0fdfa
-  classDef web fill:#be123c,stroke:#fda4af,color:#fff1f2
-  classDef exp fill:#475569,stroke:#cbd5e1,color:#f8fafc,stroke-dasharray:4 3
+  classDef src fill:#ffffff,stroke:#8b8b96,color:#17171a
+  classDef py fill:#f1f1f3,stroke:#5b5b66,color:#17171a
+  classDef file fill:#ffffff,stroke:#d4d4da,color:#17171a
+  classDef web fill:#eef1fc,stroke:#3451d1,color:#17171a
+  classDef exp fill:#ffffff,stroke:#8b8b96,color:#5b5b66,stroke-dasharray:4 3
 
   V([Rehearsal video]):::src --> AN
   S([Song]):::src --> AN
@@ -101,15 +93,15 @@ flowchart LR
   L -.-> G["Routine builder<br/>experimental"]:::exp
   G -.->|"exported routine"| R
 
-  style WEB fill:none,stroke:#94a3b8,stroke-dasharray:6 4
+  style WEB fill:none,stroke:#d4d4da,stroke-dasharray:6 4
 ```
 
 **Analyser pipeline** (`services/analyzer`). Pose and tracking output is cached (`poses.raw.json`), and `kc-analyze reapply` re-runs identity, floor and judgement without running pose estimation again.
 
 ```mermaid
 flowchart LR
-  classDef step fill:#4338ca,stroke:#a5b4fc,color:#eef2ff
-  classDef out fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+  classDef step fill:#f1f1f3,stroke:#5b5b66,color:#17171a
+  classDef out fill:#ffffff,stroke:#d4d4da,color:#17171a
 
   A["Ingest"]:::step --> B["Beats"]:::step
   A --> C["Pose"]:::step
@@ -141,8 +133,8 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  classDef step fill:#475569,stroke:#cbd5e1,color:#f8fafc
-  classDef out fill:#0f766e,stroke:#5eead4,color:#f0fdfa
+  classDef step fill:#f1f1f3,stroke:#5b5b66,color:#17171a
+  classDef out fill:#ffffff,stroke:#d4d4da,color:#17171a
 
   CO([Corpus clips]) -->|"kc-analyze batch"| AJ[("analysis.json x N")]:::out
   AJ -->|"kc-analyze motionlib"| ML[("motion-library.json")]:::out
@@ -161,7 +153,7 @@ The library holds one-beat holds, leg classes (stand, wide, step, kneel, crouch,
 
 ## Quick start
 
-Requirements: Node.js 22.18+, [uv](https://docs.astral.sh/uv/), `ffmpeg` and `ffprobe` on `PATH`. Developed and measured on macOS (Apple Silicon) only; paths and environment variables are OS-neutral but Windows has never been run.
+Requirements: Node.js 22.18+, [uv](https://docs.astral.sh/uv/), `ffmpeg` and `ffprobe` on `PATH`. The analyser was developed and measured on macOS (Apple Silicon) only. The web app's tests, typecheck, build and dev server have also been run on Windows 11; the analyser has not.
 
 ```sh
 npm install                                    # web app + TypeScript packages
@@ -188,11 +180,11 @@ npm run typecheck && npm run build
 
 ## Results so far
 
-Only values measured with this repository's code and written to [`docs/rebuild/LOG.md`](docs/rebuild/LOG.md) are listed (all 2026-12-13). They show that the system behaves as designed. **They are not agreement with human judges, which has never been measured.**
+Only values measured with this repository's code and written to [`docs/rebuild/LOG.md`](docs/rebuild/LOG.md) are listed (2026-12-13 unless noted). They show that the system behaves as designed. **They are not agreement with human judges, which has never been measured.**
 
 | What | Value | Source in LOG |
 | --- | --- | --- |
-| Automated tests | Node 261 and Python 138 pass in the working tree. A clean clone with an empty `KC_MEDIA_ROOT` also passed (then Node 258 + 1 skipped, Python 125 + 1 skipped; those skip without local data) | P1 audit, G1 |
+| Automated tests | Node 263 pass + 1 skipped (2026-12-15, design overhaul, Windows 11); Python 138 pass (2026-12-13). A clean clone with an empty `KC_MEDIA_ROOT` also passed (then Node 258 + 1 skipped, Python 125 + 1 skipped; those skip without local data) | P1 audit, G1, design overhaul |
 | Beat grid really matches the movement (`85lm83M1ydM`, 1332 stop points) | True grid R = 0.303 (p ~ 1e-53); grids at x0.94 / x1.06 tempo R = 0.046 / 0.022; their timing scores 43.2 / 39.0 sit at chance (39.3) | A1 + A2 |
 | Timing lock | Per-beat R 0.15 to 0.36 on 5 clips, half-beat R 0.04 to 0.13. Two clips (`AA_L3ujlRN4`, `j6ErVC36jiM`) have no lock, so timing is `null` there | A1 + A2 |
 | Tempo bug fixed | Beat slots had slipped about every 90 beats; now `UJlXXOm4xeg` 156.9, `85lm83M1ydM` 157.0, `C9er8zlV03g` 165.0 BPM, beat residual sd 11 to 17 ms after a linear fit | A1 + A2 |
@@ -213,7 +205,7 @@ Only values measured with this repository's code and written to [`docs/rebuild/L
 - **Reference comparison** has no same-choreography agreement number yet, because no clip in the library shares a choreography with another. It aligns whole counts only, leg columns are the least reliable, and the mirrored-reference option has not been tried on real data.
 - **Generation is not usable yet** (see below): rule-based, small library (about 11 to 13 distinct phrases per song), pose names are automatic labels from arm angles, about 30 % of 8-counts are still mostly one held pose, and it has never been user-tested.
 - **No research result yet.** The project aims at HCI venues (UIST / CHI) but this repository contains no user study.
-- **macOS only** has been run. Copyright of songs and videos you analyse is your responsibility.
+- **The analyser has only been run on macOS** (the web app also on Windows 11). Copyright of songs and videos you analyse is your responsibility.
 
 ## Project status
 

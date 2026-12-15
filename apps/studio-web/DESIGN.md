@@ -78,6 +78,10 @@ No uppercase eyebrows with letter-spacing; labels are plain Korean in 12px `fain
 - `.chip` 28px toggle, radius 6px; `data-on=true` -> `accent-soft` + `accent-ink`.
 - `.seg` segmented control: `subtle` track, white selected segment with a 1px line.
 - `.field` text input / select: 36px, white, 1px `line2`, accent focus ring.
+- `.chip-dark` chip variant for controls on the dark stage (white when on).
+- `.tag` 22px status label; an optional `<i>` child is a 6px colour dot.
+- `.side-stack` / `.side-group` hairline-separated sections inside one panel; `.side-section` 16/18px
+  padding, `.side-attn` adds a 3px warn edge, `.side-title` 13.5px semibold. `.row-btn` full-width list row.
 - `.label` 12px `faint` caption. `.kbd` key hint.
 - Focus: 2px accent outline offset 2px on every interactive element.
 
