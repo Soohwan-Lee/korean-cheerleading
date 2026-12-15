@@ -180,10 +180,18 @@ export async function findVideoFile(clipId: string): Promise<string | null> {
   } catch {
     // fall through to defaults
   }
+  const named = candidates[0];
   candidates.push(...VIDEO_FALLBACKS);
   for (const name of candidates) {
     const file = path.join(dir, name);
     if (path.dirname(file) === dir && (await exists(file))) return file;
+  }
+  // analysed elsewhere: the source video may still sit in `$KC_MEDIA_ROOT/corpus` under its own name
+  const corpus = path.join(mediaRoot(), 'corpus');
+  for (const name of [named, ...['.mp4', '.mov', '.webm', '.mkv', '.m4v'].map((ext) => `${clipId}${ext}`)]) {
+    if (!name) continue;
+    const file = path.join(corpus, name);
+    if (path.dirname(file) === corpus && (await exists(file))) return file;
   }
   return null;
 }
