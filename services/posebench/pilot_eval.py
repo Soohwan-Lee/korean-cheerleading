@@ -416,7 +416,20 @@ def main() -> None:
                 row["status"].append(None)
                 row["worst"].append(None)
                 continue
-            s, v, n = max(graded)
+            # A count is graded as a whole, not by its single worst part (with six arm parts each
+            # judged at the team's 75th percentile, almost every count would trip one):
+            #   off    - some part is past the off line here and on a neighbouring hold
+            #   slight - some part is past the off line once, or the arm as a whole (mean of the
+            #            upper-arm / forearm deviations relative to their ok bands) is past ok
+            #   ok     - otherwise
+            s_max, v, n = max(graded)
+            arm_rel = [dev[k][i, m] / bands[k.split(" ", 1)[1]][0] for k in SEGMENTS
+                       if k.split(" ", 1)[1] in ("upper arm", "forearm") and not np.isnan(dev[k][i, m])]
+            s = 2 if s_max == 2 else 1 if (s_max == 1 and v > bands[n.split(" ", 1)[1]][1]) or \
+                (arm_rel and float(np.mean(arm_rel)) > 1.0) else 0
+            if s == 1 and not (v > bands[n.split(" ", 1)[1]][1]):
+                n, v = max(((k, dev[k][i, m]) for k in SEGMENTS if k.split(" ", 1)[1] in ("upper arm", "forearm")
+                            and not np.isnan(dev[k][i, m])), key=lambda kv: kv[1] / bands[kv[0].split(" ", 1)[1]][0])
             row["status"].append(s)
             row["worst"].append(f"{n} {v:.0f}deg" if s else None)
         report["per_count"].append(row)
