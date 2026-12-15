@@ -47,7 +47,7 @@ def _nulltest(clip_id: str) -> None:
     from .config import media_root
     from .timing import format_null_test, null_test
 
-    an = json.loads((library_dir(clip_id) / "analysis.json").read_text())
+    an = json.loads((library_dir(clip_id) / "analysis.json").read_text(encoding="utf-8"))
     if not str(an["pipeline"].get("beats", "")).startswith("beat_this") and an["pipeline"].get("beats") != "manual":
         print(f"[nulltest] {clip_id}: beats are {an['pipeline'].get('beats')} (not from audio), nothing to validate")
         return
@@ -56,8 +56,8 @@ def _nulltest(clip_id: str) -> None:
     text = format_null_test(res, f"{clip_id} ({an['audio']['bpm']} BPM, {len(t)} stops)")
     out = media_root() / "debug" / clip_id
     out.mkdir(parents=True, exist_ok=True)
-    (out / "nulltest.md").write_text(text + "\n")
-    (out / "nulltest.json").write_text(json.dumps(res, indent=1, default=float))
+    (out / "nulltest.md").write_text(text + "\n", encoding="utf-8")
+    (out / "nulltest.json").write_text(json.dumps(res, indent=1, default=float), encoding="utf-8")
     print(text)
 
 
@@ -86,7 +86,7 @@ def _batch(args) -> int:
     from .config import media_root
     from .pipeline import Params, run_video
 
-    entries = json.loads(args.manifest.read_text())
+    entries = json.loads(args.manifest.read_text(encoding="utf-8"))
     only = set(args.only.split(",")) if args.only else None
     selected, problem = select_batch(entries, only, args.kind)
     if problem:
@@ -114,7 +114,7 @@ def _batch(args) -> int:
                 row["status"] = f"FAILED: {exc}"
             row["seconds"] = round(time.time() - t0, 1)
         if out.exists():
-            a = json.loads(out.read_text())
+            a = json.loads(out.read_text(encoding="utf-8"))
             s_ = a["summary"]
             row.update(members=len(a["members"]), duration=a["source"]["duration"], bpm=a["audio"]["bpm"], beats=a["pipeline"].get("beats"),
                        total=s_["total"], arm=s_["arm"], leg=s_["leg"], timing=s_["timing"], grades=s_["gradeCounts"])
@@ -129,8 +129,8 @@ def _batch(args) -> int:
     print(table)
     lib = media_root() / "library"
     lib.mkdir(parents=True, exist_ok=True)
-    (lib / "batch-summary.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1))
-    (lib / "batch-summary.md").write_text(table + "\n")
+    (lib / "batch-summary.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+    (lib / "batch-summary.md").write_text(table + "\n", encoding="utf-8")
     return 1 if any(r["status"].startswith("FAILED") for r in rows) else 0
 
 
@@ -240,14 +240,14 @@ def _dispatch(args) -> int:
             res = audio.analyze_audio(wav, count_offset=args.count_offset)
         res.pop("_meta", None)
         out = args.out or args.path.with_name("beats.json")
-        out.write_text(json.dumps(res, ensure_ascii=False, indent=1))
+        out.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"bpm={res['bpm']} beats={len(res['beats'])} downbeats={len(res['downbeats'])} countOffset={res['countOffset']} -> {out}")
     elif args.cmd == "debug":
         from . import debug
         from .config import media_root
 
         clip = library_dir(args.clip_id)
-        an = json.loads((clip / "analysis.json").read_text())
+        an = json.loads((clip / "analysis.json").read_text(encoding="utf-8"))
         out = media_root() / "debug" / args.clip_id
         paths = debug.render_debug(clip / "video.mp4", an, out, times=args.times, n=args.n)
         sheet = debug.contact_sheet(paths, out / "sheet.jpg")
@@ -261,15 +261,15 @@ def _dispatch(args) -> int:
         text, _ = report(args.clip_id)
         print(text)
         if args.out:
-            args.out.write_text(text + "\n")
+            args.out.write_text(text + "\n", encoding="utf-8")
     elif args.cmd == "nulltest":
         for cid in args.clip_id:
             _nulltest(cid)
     elif args.cmd == "compare-video":
         from .compare_video import render_side_by_side
 
-        left = json.loads(args.left_analysis.read_text())
-        right = json.loads(args.right_analysis.read_text())
+        left = json.loads(args.left_analysis.read_text(encoding="utf-8"))
+        right = json.loads(args.right_analysis.read_text(encoding="utf-8"))
         res = render_side_by_side(
             args.video,
             left,
@@ -286,10 +286,10 @@ def _dispatch(args) -> int:
     elif args.cmd == "reconstruct":
         from .reconstruct import reconstruct_bar
 
-        an = json.loads(args.analysis.read_text())
+        an = json.loads(args.analysis.read_text(encoding="utf-8"))
         counts_ov = None
         if args.audio_json:
-            au = json.loads(args.audio_json.read_text())
+            au = json.loads(args.audio_json.read_text(encoding="utf-8"))
             counts_ov = au.get("block", au).get("counts")
         res = reconstruct_bar(
             args.video,
@@ -320,16 +320,16 @@ def _motionlib(args) -> int:
     kinds = {}
     for mp in (args.manifest, root / "corpus" / "manifest.json"):  # manifest kinds mark tutorial clips (source:"tutorial")
         if mp and mp.exists():
-            kinds = {e["id"]: e["kind"] for e in json.loads(mp.read_text()) if e.get("kind")}
+            kinds = {e["id"]: e["kind"] for e in json.loads(mp.read_text(encoding="utf-8")) if e.get("kind")}
             break
     opt = motionlib.Options(clip_kinds=kinds, per_move=args.per_move, phrases=() if args.no_phrases else (2,), mined=() if args.no_phrases else (4, 8),
                             max_phrase_moves=args.phrase_moves, literal_phrase_kinds=args.literal_phrase_kinds, unknown_legs=args.unknown_legs)
     lib, rep = motionlib.build(clips, opt, curation)
     out = args.out or root / "motion-library.json"
-    out.write_text(json.dumps(lib, ensure_ascii=False, separators=(",", ":")))
+    out.write_text(json.dumps(lib, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     text = motionlib.format_report(rep, skipped)
     if args.report:
-        args.report.write_text(text + "\n")
+        args.report.write_text(text + "\n", encoding="utf-8")
     if args.sheet:
         motionsheet.write(lib, args.sheet)
     if args.phrase_sheet:

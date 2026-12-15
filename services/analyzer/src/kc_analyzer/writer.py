@@ -66,5 +66,5 @@ def assemble(*, source: dict, pipeline: dict, audio: dict, members: list[dict], 
 
 def write_json(path: Path, doc: dict) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     tmp.replace(path)

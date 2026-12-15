@@ -38,11 +38,11 @@ def link_video(src: Path, clip: Path, copy: bool = False) -> Path:
 def read_json(path: Path, default=None):
     if not path.exists():
         return default
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def write_json_compact(path: Path, obj) -> None:
-    path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
+    path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
 def load_ids(clip: Path) -> dict | None:
@@ -79,7 +79,7 @@ def update_index(clip_id: str, analysis: dict) -> None:
     index = [e for e in index if e.get("clipId") != clip_id] + [entry]
     index.sort(key=lambda e: e["clipId"])
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(index, ensure_ascii=False, indent=1))
+    path.write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def write_thumb(video: Path, out: Path, t: float, width: int = 480) -> None:

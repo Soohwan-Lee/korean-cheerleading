@@ -198,7 +198,7 @@ def load_curation(path: Path | None) -> Curation | None:
     if path is None or not path.exists():
         return None
     try:
-        raw = json.loads(path.read_text())
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path}: invalid JSON ({exc})") from exc
     if not isinstance(raw, dict) or raw.get("schema") != CURATION_SCHEMA:
@@ -279,7 +279,7 @@ def pick_clips(clip_ids: list[str], root: Path | None = None) -> tuple[list[tupl
         if not p.exists():
             skipped[cid] = "no analysis.json"
             continue
-        a = json.loads(p.read_text())
+        a = json.loads(p.read_text(encoding="utf-8"))
         if not clip_ok(a):
             skipped[cid] = "no measured beat grid"
             continue

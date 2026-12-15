@@ -81,7 +81,7 @@ def stage_audio(p: Params, clip: Path, meta: dict, force: bool) -> tuple[dict | 
     """Returns (audio block or None, source tag, info). None => derive from motion later."""
     cache = clip / "audio.json"
     if cache.exists() and not force:
-        c = json.loads(cache.read_text())
+        c = json.loads(cache.read_text(encoding="utf-8"))
         if c["source"].startswith("beat_this") and len(c["block"].get("beats", [])) >= 4:
             bpm = audio_mod.robust_bpm(np.asarray(c["block"]["beats"], float))  # cheap, keeps old caches current
             if bpm:
@@ -119,7 +119,7 @@ def stage_audio(p: Params, clip: Path, meta: dict, force: bool) -> tuple[dict | 
                 s["start"], s["end"] = round(s["start"] + offset, 3), round(s["end"] + offset, 3)
         block = res
         log(f"[audio] bpm={block['bpm']} beats={len(block['beats'])} countOffset={block['countOffset']} device={info['device']}")
-    cache.write_text(json.dumps({"block": block, "source": src_tag, "info": info}, ensure_ascii=False))
+    cache.write_text(json.dumps({"block": block, "source": src_tag, "info": info}, ensure_ascii=False), encoding="utf-8")
     if not _usable_grid(block):
         log(NO_BEAT_MSG)
         return None, "motion-derived", {}
@@ -268,7 +268,7 @@ def finish(p: Params, clip: Path, meta: dict, raw: dict, t_all: float) -> dict:
         library.write_thumb(clip / "video.mp4", thumb, (start + end) / 2)
     library.update_index(p.clip_id, doc)
     (clip / "run.json").write_text(json.dumps({"params": asdict(p), "identity": idn.info, "timing": raw["timing"],
-                                                "wallSec": round(time.time() - t_all, 1)}, ensure_ascii=False, indent=1, default=str))
+                                                "wallSec": round(time.time() - t_all, 1)}, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     log(f"[done] {clip / 'analysis.json'}  ({(clip / 'analysis.json').stat().st_size / 1e6:.2f} MB, {time.time() - t_all:.1f}s)")
     return doc
 
@@ -293,7 +293,7 @@ def load_for_analysis(clip_id: str):
     times = [f["t"] for f in raw["frames"]]
     idn = identity.resolve(raw, fps, members=None, overrides=library.load_ids(clip))
     series = motion.build_series(idn.frames, times, [m["id"] for m in idn.members], fps, meta["width"], meta["height"])
-    c = json.loads((clip / "audio.json").read_text())
+    c = json.loads((clip / "audio.json").read_text(encoding="utf-8"))
     block = c["block"]
     if c["source"].startswith("beat_this"):
         bpm = audio_mod.robust_bpm(np.asarray(block["beats"], float))
