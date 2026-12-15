@@ -4,6 +4,30 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 
 Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are not named; the alias-to-video list stays in the private local folder (`KC-local/corpus/private/aliases.tsv`), never in this repo. The local library folders still use the original video ids.
 
+## 2026-12-15 · v4 P1 · pose-model comparison (services/posebench)
+
+What: six pose models on the same YOLOX-x HumanArt boxes + ByteTrack tracks, 6 hard windows (clip-54 36-46 s genuine back turn, clip-54 85-95 s, clip-66 30-45 s gym crowd, clip-70 40-55 s stage, clip-73 60-75 s small dancers outdoors, clip-58 60-75 s stage turns), 15 fps, 10,859 person-frames per model. Label-free metrics (`metrics.py`); "+stab" = offline stabiliser (`stabilize.py`: 3D yaw-spike rejection, Hampel, gap fill <= 0.4 s, Savitzky-Golay 5/2).
+
+| model | L/R swaps /1k | orientation blinks /1k | wrist jitter | bone CV | unison spread (deg) | crops/s |
+|---|---|---|---|---|---|---|
+| rtmpose-l + flip TTA (v3) | 51.75 | 17.87 | 0.151 | 0.087 | 19.09 | 80.2 |
+| RTMW-x | 53.41 | 21.18 | 0.172 | 0.100 | 22.21 | 73.7 |
+| RTMW3D-x | 74.22 | 32.51 | 0.163 | 0.096 | 20.32 | 48.3 |
+| ViTPose++-H | 43.37 | 13.91 | 0.156 | 0.083 | 20.19 | 53.8 |
+| Sapiens2-1B (flip TTA) | 37.39 | 28.46 | 0.152 | 0.086 | 18.00 | 2.4 |
+| **SAM 3D Body** | **11.33** | **4.05** | 0.154 | **0.074** | 19.76 | 1.9 |
+| rtmpose-l + stab | 7.37 | 4.24 | 0.128 | 0.090 | 19.28 | |
+| ViTPose++-H + stab | 3.59 | 3.22 | 0.128 | 0.083 | 18.99 | |
+| **SAM 3D Body + stab** | **1.47** | **1.66** | 0.128 | **0.077** | **17.91** | |
+
+Caveats: swaps/blinks after "+stab" are partly circular (the stabiliser removes exactly those events), so the post-stab comparison rests on unison spread and the review videos; 2D models' unison spread skips low-score joints while SAM 3D Body always reports every joint (common-joint comparison still to do). crops/s were measured with other jobs on the same GPU.
+
+Review: blind 2x2 videos (`render.py`) per window, kept locally. On the clip-54 back turn (41 s) the v3 model flips left/right on two of seven dancers; both SAM 3D Body variants keep all seven consistent.
+
+Speed (P4, first measurement): `inference_type="body"` (body decoder only) 4.7 vs 1.3 crops/s for the full model on the same frames (another job on the GPU), body keypoints within 0.13 px median; bf16 autocast over the whole model fails inside the TorchScript MHR; wrapping only the backbone forward in autocast changed neither speed nor output (0.00 px), so it most likely did not take effect; not pursued yet. New runner `sam3d-body-fast`, which also stores the MHR parameters for later avatar playback.
+
+Decision: SAM 3D Body (+ stabiliser) becomes the v4 pose model. Next: pilot runs on two frontal 4-5 member clips (clip-36, clip-37), then visibility (P3) and analyzer integration (P5).
+
 ## 2026-12-15 · UI · studio-web design overhaul (light theme, flat canvas, new mark)
 
 - **What changed (style only; routes, APIs, data flow and Korean copy kept, except the team card's "{n} COMBO" now reads "{n}연속 퍼펙트"):** plan and tokens in `apps/studio-web/DESIGN.md`; light tokens, one accent (`#3451d1`), Pretendard, borders instead of shadows; grade colours split into ink (UI) and paint (canvas) with a calm green-olive-amber-red scale; a 12-hue member palette applied by member order on the client (`withMemberPalette`; the analyzer's colours in `analysis.json` and kc-gen's reference export are unchanged). Canvas: glow passes, spotlight gradients and colour rings removed (solid strokes with a thin dark outline). Pages redone one at a time: library + analyze index, player (one side column of hairline sections, light timeline, drawer, result card, popovers, ID editor, floor calibration, reference card), practice card (light figure panels, prints on white), `/create` (flat stage, light inspector/phrase cards/timeline, fewer overlays on phones), `/create/library` (stacks on narrow screens instead of overflowing), new flat mark (`docs/mark.svg`, `src/app/icon.svg`, nav). READMEs: new UI-only screenshots `docs/screenshots/ui-{player,reference,practice-card,create,phone-practice}.png` (every img/video hidden; stage shows stick figures on a blank floor or silhouettes), neutral mermaid colours.
