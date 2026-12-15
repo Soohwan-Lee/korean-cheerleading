@@ -17,11 +17,22 @@ export const TIMELINE_HEIGHT = H_SECTION + GAP + H_BARS + GAP + H_LANE + GAP + H
 export const TIMELINE_HEIGHT_REF = TIMELINE_HEIGHT + H_LANE + GAP;
 
 const PATTERN_FILL: Record<string, string> = {
-  mirror: '#4F8CFF',
-  wave: '#B28CFF',
-  canon: '#E2C08D',
-  level: '#2DD4D4',
-  transition: '#FF7AC6',
+  mirror: '#3F6CC9',
+  wave: '#7A57C6',
+  canon: '#A8693A',
+  level: '#1F8FA3',
+  transition: '#C2558B',
+};
+
+// light-surface canvas colours (see DESIGN.md tokens)
+const C = {
+  fg: '#17171a',
+  muted: '#5b5b66',
+  faint: '#8b8b96',
+  wash: 'rgba(17,17,19,0.045)',
+  wash2: 'rgba(17,17,19,0.075)',
+  rule: 'rgba(17,17,19,0.12)',
+  hatch: 'rgba(17,17,19,0.16)',
 };
 
 interface Props {
@@ -97,13 +108,13 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
     secs.forEach((s, i) => {
       const x0 = X(s.start);
       const x1 = X(Math.min(s.end, duration));
-      ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.08)';
+      ctx.fillStyle = i % 2 ? C.wash : C.wash2;
       ctx.beginPath();
       ctx.roundRect(x0 + 0.5, 0, Math.max(2, x1 - x0 - 1), H_SECTION, 5);
       ctx.fill();
       ctx.font = `600 11px ${FONT}`;
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#B4BACB';
+      ctx.fillStyle = C.muted;
       const avg = sectionAvg[i];
       const label = `${SECTION_LABELS_KO[s.label] ?? s.label}${avg !== null && x1 - x0 > 90 ? `  ${avg.toFixed(1)}%` : ''}`;
       if (x1 - x0 > 34) ctx.fillText(label, x0 + 9, H_SECTION / 2 + 0.5);
@@ -117,12 +128,12 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
     ctx.textBaseline = 'bottom';
     for (const v of [90, 75].filter((x) => x > model.scoreFloor + 4)) {
       const y = barsTop + H_BARS - scoreHeight(v, model.scoreFloor);
-      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.strokeStyle = C.rule;
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
       ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.32)';
+      ctx.fillStyle = C.faint;
       ctx.fillText(String(v), 3, y - 1);
     }
     ctx.restore();
@@ -130,7 +141,7 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
     if (model.scoreFloor > 0) {
       ctx.font = `500 10px ${FONT}`;
       ctx.textBaseline = 'bottom';
-      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.fillStyle = C.faint;
       ctx.fillText(String(model.scoreFloor), 3, barsTop + H_BARS);
     }
 
@@ -140,7 +151,7 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
       const x = X(w.t0);
       const bw = Math.max(1, X(w.t1) - X(w.t0) - gap);
       if (w.team.total === null || !w.team.grade) {
-        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillStyle = C.wash2;
         ctx.fillRect(x, barsTop + H_BARS - 5, bw, 5);
         return;
       }
@@ -151,7 +162,7 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
       else ctx.rect(x, barsTop + H_BARS - h, bw, h);
       ctx.fill();
       if (model.combo[i] > 0 && model.combo[i] % 10 === 0) {
-        ctx.fillStyle = '#fff';
+        ctx.fillStyle = C.fg;
         ctx.beginPath();
         const cx = x + bw / 2;
         const cy = barsTop + H_BARS - h - 5;
@@ -174,13 +185,13 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
       const x0 = X(w.t0);
       const x1 = X(model.windows[j].t1);
       if (key === 'x') {
-        ctx.fillStyle = 'rgba(255,255,255,0.05)';
+        ctx.fillStyle = C.wash;
         ctx.fillRect(x0, laneTop, x1 - x0, H_LANE);
         ctx.save();
         ctx.beginPath();
         ctx.rect(x0, laneTop, x1 - x0, H_LANE);
         ctx.clip();
-        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        ctx.strokeStyle = C.hatch;
         ctx.lineWidth = 1;
         for (let hx = x0 - H_LANE; hx < x1; hx += 5) {
           ctx.beginPath();
@@ -190,14 +201,14 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
         }
         ctx.restore();
       } else if (key === 'unison') {
-        ctx.fillStyle = 'rgba(255,255,255,0.05)';
+        ctx.fillStyle = C.wash;
         ctx.beginPath();
         ctx.roundRect(x0, laneTop, x1 - x0, H_LANE, 4);
         ctx.fill();
       } else {
-        const c = PATTERN_FILL[key] ?? '#9AA1B2';
-        ctx.fillStyle = withAlpha(c, 0.28);
-        ctx.strokeStyle = withAlpha(c, 0.8);
+        const c = PATTERN_FILL[key] ?? C.faint;
+        ctx.fillStyle = withAlpha(c, 0.12);
+        ctx.strokeStyle = withAlpha(c, 0.5);
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.roundRect(x0 + 0.5, laneTop + 0.5, x1 - x0 - 1, H_LANE - 1, 4);
@@ -215,7 +226,7 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
 
     // "기준과 다름" lane (reference mode): red where the members differ from the reference, hatched where it has no beat
     if (refDiff) {
-      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.fillStyle = C.wash;
       ctx.beginPath();
       ctx.roundRect(0, diffTop, width, H_LANE, 4);
       ctx.fill();
@@ -224,13 +235,13 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
         const x = X(w.t0);
         const bw = Math.max(1, X(w.t1) - x - gap);
         if (v === 1) {
-          ctx.fillStyle = 'rgba(255,92,122,0.78)';
+          ctx.fillStyle = withAlpha(GRADE_COLORS.MISS, 0.8);
           ctx.fillRect(x, diffTop + 1, bw, H_LANE - 2);
         } else if (v === 2) {
-          ctx.fillStyle = 'rgba(255,255,255,0.10)';
+          ctx.fillStyle = C.wash2;
           ctx.fillRect(x, diffTop + 5, bw, H_LANE - 10);
         } else if (v === 0) {
-          ctx.fillStyle = 'rgba(80,220,140,0.28)';
+          ctx.fillStyle = withAlpha(GRADE_COLORS.PERFECT, 0.25);
           ctx.fillRect(x, diffTop + 6, bw, H_LANE - 12);
         }
       });
@@ -238,11 +249,11 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
       ctx.textBaseline = 'middle';
       const label = '기준과 다름';
       const tw = ctx.measureText(label).width;
-      ctx.fillStyle = 'rgba(14,16,22,0.78)';
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
       ctx.beginPath();
       ctx.roundRect(3, diffTop + 1.5, tw + 10, H_LANE - 3, 4);
       ctx.fill();
-      ctx.fillStyle = '#ff9aae';
+      ctx.fillStyle = GRADE_COLORS.MISS;
       ctx.fillText(label, 8, diffTop + H_LANE / 2 + 0.5);
     }
 
@@ -253,14 +264,14 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
     ctx.textBaseline = 'middle';
     for (const b of model.bars) {
       const x = X(b.t0);
-      ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+      ctx.strokeStyle = C.rule;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x + 0.5, ticksTop);
       ctx.lineTo(x + 0.5, ticksTop + 6);
       ctx.stroke();
       if (b.bar % every === 0 && barPx * every > 14) {
-        ctx.fillStyle = '#8B92A5';
+        ctx.fillStyle = C.faint;
         ctx.fillText(String(b.bar + 1), x + 4, ticksTop + 11);
       }
     }
@@ -270,15 +281,15 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
     if (best) {
       const x0 = X(best.t0);
       const x1 = X(best.t1);
-      ctx.strokeStyle = '#F5D04A';
-      ctx.fillStyle = 'rgba(245,208,74,0.07)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = C.faint;
+      ctx.fillStyle = 'rgba(17,17,19,0.03)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.roundRect(x0 + 0.5, barsTop - 2, x1 - x0 - 1, H_BARS + GAP + H_LANE + 4, 5);
       ctx.fill();
       ctx.stroke();
-      ctx.font = `700 11px ${FONT}`;
-      ctx.fillStyle = '#F5D04A';
+      ctx.font = `600 11px ${FONT}`;
+      ctx.fillStyle = C.fg;
       ctx.textBaseline = 'middle';
       const label = x1 - x0 > 110 ? '★ 가장 잘 맞은 8카운트' : '★';
       ctx.fillText(label, x0 + 22, ticksTop + 11);
@@ -317,7 +328,7 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
     return {
       time: formatTime(hover.t),
       line: w ? `${w.bar + 1}마디 ${w.count}카운트 · ${w.team.total !== null ? `${w.team.total.toFixed(1)}%` : '판정 제외'}${w.team.grade ? ` · ${w.team.grade}` : ''}` : null,
-      color: w?.team.grade ? GRADE_COLORS[w.team.grade] : '#9AA1B2',
+      color: w?.team.grade ? GRADE_COLORS[w.team.grade] : C.faint,
     };
   }, [hover, model]);
 
@@ -341,17 +352,17 @@ export function Timeline({ model, timeRef, duration, onSeek, refDiff = null }: P
       onPointerLeave={() => setHover(null)}
     >
       <canvas ref={canvasRef} className="absolute inset-0" style={{ width, height }} />
-      <div ref={futureRef} className="pointer-events-none absolute top-0 bg-bg/30" style={{ height: height - H_TICKS }} />
+      <div ref={futureRef} className="pointer-events-none absolute top-0 bg-surface/40" style={{ height: height - H_TICKS }} />
       <div ref={headRef} className="pointer-events-none absolute left-0 top-0" style={{ height }}>
-        <div className="absolute -left-px h-full w-[2px] rounded-full bg-white shadow-[0_0_10px_2px_rgba(255,255,255,0.55)]" />
-        <div className="absolute -left-[5px] -top-1 size-[10px] rotate-45 rounded-[2px] bg-white" />
+        <div className="absolute -left-px h-full w-[2px] rounded-full bg-fg" />
+        <div className="absolute -left-[5px] -top-1 size-[10px] rotate-45 rounded-[2px] bg-fg" />
       </div>
       {hover && tooltip && (
         <div
-          className="pointer-events-none absolute bottom-full z-10 mb-2 -translate-x-1/2 whitespace-nowrap rounded-lg border border-line2 bg-raised px-2.5 py-1.5 text-[11.5px] shadow-[var(--shadow-pop)]"
+          className="pointer-events-none absolute bottom-full z-10 mb-2 -translate-x-1/2 whitespace-nowrap rounded-md border border-line bg-surface px-2.5 py-1.5 text-[11.5px] shadow-[var(--shadow-pop)]"
           style={{ left: Math.min(Math.max(hover.x, 70), Math.max(70, width - 70)) }}
         >
-          <span className="font-bold text-fg">{tooltip.time}</span>
+          <span className="font-semibold tabular-nums text-fg">{tooltip.time}</span>
           {tooltip.line && (
             <span className="ml-2" style={{ color: tooltip.color }}>
               {tooltip.line}

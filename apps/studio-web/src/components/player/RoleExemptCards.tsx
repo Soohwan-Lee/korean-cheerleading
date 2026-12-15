@@ -21,9 +21,9 @@ interface Props {
 }
 
 function Shell({ tone, children, testId, member }: { tone: 'ask' | 'info' | 'muted'; children: React.ReactNode; testId: string; member: string }) {
-  const edge = tone === 'ask' ? 'border-l-warn' : tone === 'info' ? 'border-l-accent' : 'border-l-line2';
+  const edge = tone === 'ask' ? 'side-attn' : '';
   return (
-    <section className={`panel border-l-2 p-3.5 ${edge}`} data-testid={testId} data-member={member}>
+    <section className={`side-section ${edge}`} data-testid={testId} data-member={member}>
       {children}
     </section>
   );
@@ -63,7 +63,7 @@ export function RoleExemptCards({ model, ids, reapply, focusId, onFocus, onSeek,
   };
 
   return (
-    <div className="flex flex-col gap-2.5" data-testid="role-exempt">
+    <div className="side-group" data-testid="role-exempt">
       {cards.map((card) => {
         const name = nameOf(card.member);
         const evidence = evidenceText(card.entry);
@@ -71,16 +71,16 @@ export function RoleExemptCards({ model, ids, reapply, focusId, onFocus, onSeek,
           const examples = previewOf === card.member ? exampleWindows(model, card.member) : [];
           return (
             <Shell key={card.member} tone="ask" testId="role-card-suggested" member={card.member}>
-              <div className="text-[13px] font-bold">{withJosa(name, '은/는')} 다른 단원과 동작이 자주 달라요</div>
+              <div className="side-title">{withJosa(name, '은/는')} 다른 단원과 동작이 자주 달라요</div>
               <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
                 {evidence ? `(${evidence}) ` : ''}솔로이거나 다른 역할이면 평가에서 뺄까요? 아직 점수에는 그대로 들어가 있어요.
               </p>
               {examples.length > 0 && (
-                <div className="mt-2.5 space-y-1.5" data-testid="role-examples">
-                  <div className="text-[11.5px] text-faint">영상에서 {withJosa(name, '이/가')} 강조돼요 · 눌러서 이 순간으로 이동</div>
+                <div className="mt-2.5" data-testid="role-examples">
+                  <div className="mb-1 text-[12px] text-faint">영상에서 {withJosa(name, '이/가')} 강조돼요 · 눌러서 이 순간으로 이동</div>
                   {examples.map((e) => (
-                    <button key={e.t} type="button" onClick={() => onSeek(Math.max(0, e.t - 0.5))} className="panel-raised flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-[12.5px] transition-colors hover:border-line2 hover:bg-hover">
-                      <span className="font-semibold">{e.where}</span>
+                    <button key={e.t} type="button" onClick={() => onSeek(Math.max(0, e.t - 0.5))} className="row-btn flex items-center justify-between gap-3 text-[12.5px]">
+                      <span className="font-medium">{e.where}</span>
                       <span className="truncate text-muted">{e.detail}</span>
                     </button>
                   ))}
@@ -107,7 +107,7 @@ export function RoleExemptCards({ model, ids, reapply, focusId, onFocus, onSeek,
             <Shell key={card.member} tone="info" testId="role-card-confirmed" member={card.member}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-[13px] font-bold">{withJosa(name, '은/는')} 평가에서 뺐어요</div>
+                  <div className="side-title">{withJosa(name, '은/는')} 평가에서 뺐어요</div>
                   <p className="mt-1 text-[12.5px] leading-relaxed text-muted">
                     {pending ? (reapply.running ? `점수를 다시 계산하는 중이에요… ${secs}초` : '선택은 저장됐지만 점수에는 아직 반영되지 않았어요.') : '역할이 달라서 판정과 팀 점수에 넣지 않아요. 멤버 목록에는 그대로 있어요.'}
                   </p>
@@ -158,11 +158,11 @@ export function RoleExemptCards({ model, ids, reapply, focusId, onFocus, onSeek,
         );
       })}
       {reapply.error && (
-        <section className="panel border-l-2 border-l-miss p-3.5" role="alert" data-testid="role-error">
-          <div className="text-[13px] font-bold text-miss">점수를 다시 계산하지 못했어요</div>
+        <section className="side-section shadow-[inset_3px_0_0_var(--color-miss)]" role="alert" data-testid="role-error">
+          <div className="text-[13.5px] font-semibold text-miss">점수를 다시 계산하지 못했어요</div>
           <p className="mt-1 break-words text-[12.5px] leading-relaxed text-muted">{reapply.error}</p>
           <p className="mt-1 text-[12px] text-faint">선택은 저장돼 있어요. 다시 시도하거나 터미널에서 직접 실행할 수 있어요.</p>
-          {reapply.command && <code className="mt-2 block whitespace-pre-wrap break-all rounded-lg border border-line2 bg-subtle p-2.5 font-mono text-[11.5px] text-accent-ink">{reapply.command}</code>}
+          {reapply.command && <code className="mt-2 block whitespace-pre-wrap break-all rounded-lg bg-subtle p-2.5 font-mono text-[11.5px] text-fg">{reapply.command}</code>}
           <div className="mt-2.5 flex gap-2">
             <button type="button" className="btn !h-8 !px-3 !text-[12.5px]" onClick={onRetry}>다시 시도</button>
             <button type="button" className="btn !h-8 !px-3 !text-[12.5px]" onClick={onDismissError}>닫기</button>
@@ -170,7 +170,7 @@ export function RoleExemptCards({ model, ids, reapply, focusId, onFocus, onSeek,
         </section>
       )}
       {reapply.running && cards.every((c) => c.applied) && (
-        <div className="px-1 text-[12px] text-faint" data-testid="role-busy">점수를 다시 계산하는 중이에요… {secs}초</div>
+        <div className="side-section !py-3 text-[12px] text-faint" data-testid="role-busy">점수를 다시 계산하는 중이에요… {secs}초</div>
       )}
     </div>
   );

@@ -158,27 +158,27 @@ export function FloorCalibLayer({ videoRef, sourceSize, points, stageW, stageD, 
             <line
               key={i}
               x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]}
-              stroke={l.kind === 'edge' ? '#F5C84B' : l.kind === 'centre' ? '#7C83FF' : 'rgba(255,255,255,0.5)'}
+              stroke={l.kind === 'edge' ? '#F0B35A' : l.kind === 'centre' ? '#F4F4F6' : 'rgba(255,255,255,0.5)'}
               strokeWidth={l.kind === 'edge' ? 2 : 1.2}
               strokeDasharray={l.kind === 'metre' ? '4 4' : undefined}
             />
           );
         })}
         {points.length > 1 && grid.length === 0 && (
-          <polyline points={screen.map((s) => s.join(',')).join(' ')} fill="none" stroke="#F5C84B" strokeWidth={1.6} strokeDasharray="5 4" />
+          <polyline points={screen.map((s) => s.join(',')).join(' ')} fill="none" stroke="#F0B35A" strokeWidth={1.6} strokeDasharray="5 4" />
         )}
         {screen.map((s, i) => (
           <g key={i}>
-            <circle cx={s[0]} cy={s[1]} r={9} fill="rgba(7,8,11,0.5)" stroke="#F5C84B" strokeWidth={2} />
-            <circle cx={s[0]} cy={s[1]} r={1.8} fill="#F5C84B" />
-            <text x={s[0] + 13} y={s[1] - 11} fontSize={12} fontWeight={700} fill="#F5C84B" stroke="rgba(7,8,11,0.85)" strokeWidth={3} paintOrder="stroke">
+            <circle cx={s[0]} cy={s[1]} r={9} fill="rgba(7,8,11,0.5)" stroke="#F0B35A" strokeWidth={2} />
+            <circle cx={s[0]} cy={s[1]} r={1.8} fill="#F0B35A" />
+            <text x={s[0] + 13} y={s[1] - 11} fontSize={12} fontWeight={700} fill="#F0B35A" stroke="rgba(7,8,11,0.85)" strokeWidth={3} paintOrder="stroke">
               {label(points[i], i)}
             </text>
           </g>
         ))}
       </svg>
       {points.length < 4 && (
-        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-xl border border-accent/40 bg-bg/85 px-3 py-2 text-[12.5px] font-semibold text-accent-ink backdrop-blur" data-testid="floor-hint">
+        <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-lg bg-surface px-3 py-2 text-[12.5px] font-medium text-fg shadow-[var(--shadow-pop)]" data-testid="floor-hint">
           무대 바닥의 모서리를 눌러 주세요 · {points.length + 1}/4 (순서는 상관없어요)
         </div>
       )}
@@ -187,7 +187,7 @@ export function FloorCalibLayer({ videoRef, sourceSize, points, stageW, stageD, 
           ref={loupeRef}
           width={LOUPE_PX}
           height={LOUPE_PX}
-          className="pointer-events-none absolute rounded-full border-2 border-warn/40 shadow-[0_6px_24px_rgba(0,0,0,0.6)]"
+          className="pointer-events-none absolute rounded-full border-2 border-white shadow-[var(--shadow-pop)]"
           style={loupeStyle}
           data-testid="floor-loupe"
         />

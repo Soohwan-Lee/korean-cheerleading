@@ -28,23 +28,27 @@ export function IdEditor({ model, ids, person, x, y, bounds, onMerge, onRename, 
   const left = Math.max(8, Math.min(bounds.w - W - 8, x + 14));
   const top = Math.max(8, Math.min(bounds.h - 330, y - 20));
   return (
-    <div data-stage-ui className="animate-pop absolute z-30 rounded-2xl border border-line2 bg-raised p-4 shadow-[var(--shadow-pop)]" style={{ left, top, width: W }} onClick={(e) => e.stopPropagation()}>
+    <div data-stage-ui className="panel-raised animate-pop absolute z-30 p-4" style={{ left, top, width: W }} onClick={(e) => e.stopPropagation()}>
       <div className="flex items-start justify-between">
         <div>
-          <div className="eyebrow">사람 번호 고치기</div>
-          <div className="mt-1 flex items-center gap-2 text-[15px] font-bold">
+          <div className="label">사람 번호 고치기</div>
+          <div className="mt-1 flex items-center gap-2 text-[15px] font-semibold">
             {member && <span className="size-2.5 rounded-full" style={{ background: member.color }} />}
             {member ? memberName(member, ids) : `${person.rawId} · 미배정`}
           </div>
         </div>
-        <button type="button" onClick={onClose} className="text-faint hover:text-fg" aria-label="닫기">✕</button>
+        <button type="button" onClick={onClose} className="grid size-7 place-items-center rounded-md text-faint hover:bg-hover hover:text-fg" aria-label="닫기">
+          <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+            <path d="m4 4 8 8M12 4l-8 8" />
+          </svg>
+        </button>
       </div>
 
       <div className="mt-4 space-y-3">
         <label className="block">
-          <span className="mb-1 block text-[11.5px] font-semibold text-muted">{isTracklet(person.rawId) && !member ? '어느 멤버인가요?' : '다른 멤버와 합치기'}</span>
+          <span className="mb-1 block text-[12px] font-medium text-muted">{isTracklet(person.rawId) && !member ? '어느 멤버인가요?' : '다른 멤버와 합치기'}</span>
           <select
-            className="h-9 w-full rounded-lg border border-line2 bg-bg px-2.5 text-[13px] outline-none focus:border-accent"
+            className="field w-full"
             value=""
             onChange={(e) => e.target.value && onMerge(person.rawId, e.target.value)}
           >
@@ -57,9 +61,9 @@ export function IdEditor({ model, ids, person, x, y, bounds, onMerge, onRename, 
 
         {member && (
           <label className="block">
-            <span className="mb-1 block text-[11.5px] font-semibold text-muted">이름 바꾸기</span>
+            <span className="mb-1 block text-[12px] font-medium text-muted">이름 바꾸기</span>
             <div className="flex gap-1.5">
-              <input className="h-9 min-w-0 flex-1 rounded-lg border border-line2 bg-bg px-2.5 text-[13px] outline-none focus:border-accent" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') onRename(member.id, name); }} placeholder="예: 지민" />
+              <input className="field min-w-0 flex-1" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') onRename(member.id, name); }} placeholder="예: 지민" />
               <button type="button" className="btn !h-9 !px-3" onClick={() => onRename(member.id, name)}>저장</button>
             </div>
           </label>

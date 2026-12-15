@@ -381,15 +381,19 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
   );
 
   return (
-    <div className={`relative mx-auto flex max-w-[1920px] flex-col gap-4 p-3 lg:grid lg:h-[calc(100dvh-52px)] lg:overflow-hidden lg:p-4 ${coach ? "lg:grid-cols-[minmax(0,1fr)_minmax(420px,480px)]" : "lg:grid-cols-[minmax(0,1fr)_minmax(380px,420px)]"}`}>
+    <div className={`relative mx-auto flex max-w-[1920px] flex-col gap-4 p-3 sm:p-4 lg:grid lg:h-[calc(100dvh-52px)] lg:gap-5 lg:overflow-hidden lg:p-5 ${coach ? "lg:grid-cols-[minmax(0,1fr)_minmax(420px,460px)]" : "lg:grid-cols-[minmax(0,1fr)_minmax(380px,400px)]"}`}>
       {/* Left: header + stage + transport + timeline */}
       <div className="flex min-h-0 min-w-0 flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1">
-          <div className="flex min-w-0 items-center gap-3">
-            <Link href="/" className="grid size-8 shrink-0 place-items-center rounded-lg text-muted hover:bg-hover hover:text-fg" aria-label="라이브러리">←</Link>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Link href="/" className="grid size-8 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-hover hover:text-fg" aria-label="라이브러리">
+              <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M10 3.5 5.5 8l4.5 4.5" />
+              </svg>
+            </Link>
             <div className="min-w-0">
-              <h1 className="truncate text-[17px] font-extrabold tracking-tight">{title}</h1>
-              <div className="mt-0.5 flex items-center gap-2 text-[12px] text-muted">
+              <h1 className="truncate text-[16px] font-semibold tracking-[-0.01em]">{title}</h1>
+              <div className="mt-0.5 flex items-center gap-1.5 text-[12.5px] tabular-nums text-muted">
                 <span>{a.audio.bpm.toFixed(1)} BPM</span>
                 <span className="text-faint">·</span>
                 <span>{a.members.length}명</span>
@@ -398,7 +402,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
                 {!hasVideo && (
                   <>
                     <span className="text-faint">·</span>
-                    <span className="text-warn">영상 없음 · 합성 무대</span>
+                    <span className="text-faint">영상 없음 · 합성 무대</span>
                   </>
                 )}
               </div>
@@ -410,9 +414,9 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
               연습 카드
             </button>
             <InfoPopover model={model} />
-            <div className="flex rounded-full border border-line bg-subtle p-0.5" role="group" aria-label="화면 모드">
+            <div className="seg" role="group" aria-label="화면 모드">
               {(['coach', 'detail'] as const).map((m) => (
-                <button key={m} type="button" title={m === 'coach' ? '큰 글씨로 핵심만 보여줘요 (연습할 때)' : '모든 지표를 보여줘요'} onClick={() => setMode(m)} aria-pressed={mode === m} className={`h-6 rounded-full px-3 text-[12px] font-bold transition-colors ${mode === m ? 'bg-fg text-bg' : 'text-muted hover:text-fg'}`}>
+                <button key={m} type="button" title={m === 'coach' ? '큰 글씨로 핵심만 보여줘요 (연습할 때)' : '모든 지표를 보여줘요'} onClick={() => setMode(m)} aria-pressed={mode === m}>
                   {m === 'coach' ? '코치 모드' : '상세 모드'}
                 </button>
               ))}
@@ -420,7 +424,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           </div>
         </div>
 
-        <div ref={stageWrapRef} className="panel relative aspect-video w-full flex-none overflow-hidden !rounded-2xl lg:aspect-auto lg:min-h-[240px] lg:flex-1">
+        <div ref={stageWrapRef} className="relative aspect-video w-full flex-none overflow-hidden rounded-2xl bg-stage lg:aspect-auto lg:min-h-[240px] lg:flex-1">
           <Stage
             model={model}
             ids={ids}
@@ -444,12 +448,12 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
               />
             )}
             {toggles.editor && (
-              <div data-stage-ui className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-xl border border-accent/40 bg-bg/80 px-3 py-2 text-[12.5px] font-semibold text-accent-ink backdrop-blur">
+              <div data-stage-ui className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-[12.5px] font-medium text-fg shadow-[var(--shadow-pop)]">
                 사람 번호 고치기 · 영상 속 사람을 눌러 멤버를 연결하거나 제외하세요
               </div>
             )}
             {(stale || toggles.editor) && saveState !== 'idle' && (
-              <div data-stage-ui className="absolute bottom-3 left-3 z-10 max-w-[70%] rounded-xl border border-line2 bg-bg/85 px-3 py-2 text-[12px] leading-snug text-muted backdrop-blur">
+              <div data-stage-ui className="absolute bottom-3 left-3 z-10 max-w-[70%] rounded-lg bg-surface px-3 py-2 text-[12px] leading-snug text-muted shadow-[var(--shadow-pop)]">
                 {saveState === 'saving' ? '저장 중…' : saveState === 'error' ? '저장하지 못했습니다' : '저장됨'}
                 {stale && saveState !== 'saving' && (
                   <span className="ml-2 font-semibold text-warn">
@@ -523,24 +527,24 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
           coach={coach}
         />
 
-        <div className="panel !rounded-2xl px-4 pb-3 pt-3">
-          <div className="mb-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 text-[12px]">
-              <span className="font-bold text-fg">타임라인</span>
-              <span className="text-faint">반박자마다 한 칸 · 높이 = 점수 · 색 = 판정</span>
+        <div className="panel px-4 pb-3 pt-3.5">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+            <div className="flex items-baseline gap-2.5">
+              <span className="side-title">타임라인</span>
+              <span className="hidden text-[12px] text-faint sm:inline">반박자마다 한 칸 · 높이 = 점수 · 색 = 판정</span>
             </div>
-            <div className="flex items-center gap-3 text-[12px] font-bold">
+            <div className="flex items-center gap-3.5 text-[12px]">
               {(['PERFECT', 'GREAT', 'GOOD', 'MISS'] as const).map((g) => (
-                <span key={g} className="flex items-center gap-1.5" style={{ color: GRADE_COLORS[g] }}>
-                  <span className="size-2 rounded-[3px]" style={{ background: GRADE_COLORS[g] }} />
-                  <span className="tabular-nums">{tallies[g]}</span>
-                  <span className="hidden font-semibold opacity-60 lg:inline">{GRADE_LABELS_KO[g]}</span>
+                <span key={g} className="flex items-center gap-1.5">
+                  <span className="size-2 rounded-full" style={{ background: GRADE_COLORS[g] }} />
+                  <span className="hidden text-muted lg:inline">{GRADE_LABELS_KO[g]}</span>
+                  <span className="font-semibold tabular-nums text-fg">{tallies[g]}</span>
                 </span>
               ))}
               <KeyHints />
             </div>
           </div>
-          <p className="mb-2 text-[11.5px] leading-snug text-faint" title="분석기가 곡을 소리 크기가 비슷한 8카운트끼리 묶어 A, B, C로 이름 붙였어요. 벌스·후렴 같은 뜻은 따로 알아내지 않아요. 같은 글자는 소리 크기가 비슷한 부분이에요. ★는 팀이 가장 잘 맞은 8카운트예요." data-testid="timeline-legend">
+          <p className="mb-3 text-[12px] leading-snug text-faint" title="분석기가 곡을 소리 크기가 비슷한 8카운트끼리 묶어 A, B, C로 이름 붙였어요. 벌스·후렴 같은 뜻은 따로 알아내지 않아요. 같은 글자는 소리 크기가 비슷한 부분이에요. ★는 팀이 가장 잘 맞은 8카운트예요." data-testid="timeline-legend">
             구간 A·B·C = 소리 크기가 비슷한 부분끼리 묶은 이름 · ★ = 가장 잘 맞은 8카운트
           </p>
           <Timeline model={model} timeRef={timeRef} duration={duration} onSeek={seekAndRelock} refDiff={refDiff} />
@@ -548,7 +552,7 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
       </div>
 
       {/* Right: HUD */}
-      <aside className="flex min-h-0 flex-col gap-3 lg:-mr-1 lg:overflow-y-auto lg:pr-1 [&>*]:shrink-0">
+      <aside className="panel side-stack flex min-h-0 flex-col self-start lg:max-h-full lg:overflow-y-auto [&>*]:shrink-0">
         {calib && calibSize && (
           <FloorCalibPanel
             floor={a.floor}
@@ -567,6 +571,26 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
             onAuto={autoFloor}
           />
         )}
+        <TeamCard hud={hud} coach={coach} />
+
+        <section className="side-section">
+          <div className="flex items-center justify-between">
+            <div className="label">지금 안무</div>
+            {hud.section && <div className="text-[12px] tabular-nums text-faint">{hud.section.index + 1} / {hud.section.count} 구간</div>}
+          </div>
+          <div className="mt-1.5 flex items-center gap-3">
+            <div className="text-[17px] font-semibold tracking-[-0.01em]">{hud.section?.label ?? '구간 정보 없음'}</div>
+            {hud.section && (
+              <div className="h-1 flex-1 overflow-hidden rounded-full bg-hover">
+                <div className="h-full rounded-full bg-fg transition-[width] duration-200" style={{ width: `${hud.section.progress * 100}%` }} />
+              </div>
+            )}
+          </div>
+          <div className="mt-2 text-[12.5px] text-muted">
+            <span className="font-medium text-fg">다음</span> · {hud.next ? `${hud.next.label} · ${Math.max(1, Math.round(hud.next.inSec))}초 후` : '이 패턴이 끝까지 이어집니다'}
+          </div>
+        </section>
+
         <RoleExemptCards
           model={model}
           ids={ids}
@@ -580,26 +604,6 @@ function Player({ clipId, initial, onReload }: { clipId: string; initial: Loaded
         />
         <IdUncertainCard model={model} ids={ids} time={time} busy={reapply.state.running} onSeek={seekAndRelock} onExclude={(r) => void excludeSpan(r)} onRestore={(id) => void restoreSpan(id)} />
         <ReferenceCard reference={reference} base={baseModel.analysis} clipId={clipId} onSeek={seekAndRelock} />
-        <TeamCard hud={hud} coach={coach} />
-
-        <section className="panel p-3.5">
-          <div className="flex items-center justify-between">
-            <div className="text-[12.5px] font-bold">지금 안무</div>
-            {hud.section && <div className="text-[11.5px] font-semibold text-muted">{hud.section.index + 1} / {hud.section.count} 구간</div>}
-          </div>
-          <div className="mt-2 flex items-center gap-3">
-            <div className="text-[20px] font-extrabold tracking-tight">{hud.section?.label ?? '구간 정보 없음'}</div>
-            {hud.section && (
-              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-hover">
-                <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${hud.section.progress * 100}%` }} />
-              </div>
-            )}
-          </div>
-          <div className="mt-2.5 flex items-center gap-2 rounded-lg bg-subtle px-3 py-2 text-[12.5px]">
-            <span className="font-bold text-accent">다음 ▶</span>
-            <span className="text-muted">{hud.next ? `${hud.next.label} · ${Math.max(1, Math.round(hud.next.inSec))}초 후` : '이 패턴이 끝까지 이어집니다'}</span>
-          </div>
-        </section>
 
         <PracticePoints model={model} ids={ids} points={focusPoints ?? teamPoints} onSeek={seekAndRelock} big={coach} />
 

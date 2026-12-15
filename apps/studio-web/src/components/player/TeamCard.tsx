@@ -5,19 +5,21 @@ import { formatBarCount } from '@/lib/analysis/format';
 import { GRADE_COLORS, GRADE_LABELS_KO, scoreColor } from '@/lib/overlay/grades';
 import { useAnimatedNumber } from './useAnimatedNumber';
 
-const TONE: Record<string, string> = {
-  same: 'border-accent/40 bg-accent-soft text-accent-ink',
-  mirror: 'border-[#4F8CFF]/45 bg-[#4F8CFF]/15 text-[#bcd3ff]',
-  shift: 'border-[#B28CFF]/45 bg-[#B28CFF]/15 text-[#dccbff]',
-  route: 'border-[#FF7AC6]/45 bg-[#FF7AC6]/15 text-[#ffc4e6]',
-  excluded: 'border-line2 bg-subtle text-muted',
-  ref: 'border-warn/40 bg-warn-soft text-warn',
+// what the comparison is against right now: neutral chip, a coloured dot says which kind
+const TONE: Record<string, { box: string; dot: string }> = {
+  same: { box: 'border-line2 bg-surface text-fg', dot: '#13795B' },
+  mirror: { box: 'border-line2 bg-surface text-fg', dot: '#3F6CC9' },
+  shift: { box: 'border-line2 bg-surface text-fg', dot: '#7A57C6' },
+  route: { box: 'border-line2 bg-surface text-fg', dot: '#C2558B' },
+  excluded: { box: 'border-line bg-subtle text-muted', dot: '#8B8B96' },
+  ref: { box: 'border-warn/30 bg-warn-soft text-warn', dot: '#A8670A' },
 };
 
 export function ComparePill({ hud }: { hud: Hud }) {
+  const tone = TONE[hud.compare.tone] ?? TONE.excluded;
   return (
-    <span className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-semibold ${TONE[hud.compare.tone]}`}>
-      <span className="size-1.5 rounded-full bg-current opacity-80" />
+    <span className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12.5px] font-medium ${tone.box}`}>
+      <span className="size-1.5 rounded-full" style={{ background: tone.dot }} />
       {hud.compare.text}
     </span>
   );
@@ -28,35 +30,25 @@ export function TeamCard({ hud, coach }: { hud: Hud; coach: boolean }) {
   const color = scoreColor(shown);
   const grade = hud.grade;
   return (
-    <section className="panel relative overflow-hidden p-5">
-      <div
-        className="pointer-events-none absolute -right-16 -top-20 size-56 rounded-full opacity-25 blur-3xl transition-colors duration-300"
-        style={{ background: grade ? GRADE_COLORS[grade] : '#7c83ff' }}
-      />
-      <div className="relative flex items-center justify-between">
-        <div className="eyebrow">팀 싱크</div>
-        <div className="text-[12px] font-semibold text-muted">{hud.count ? formatBarCount(hud.count.bar, hud.count.count) : '재생 전'}</div>
+    <section className="side-section">
+      <div className="flex items-center justify-between">
+        <div className="label">팀 싱크</div>
+        <div className="text-[12px] tabular-nums text-faint">{hud.count ? formatBarCount(hud.count.bar, hud.count.count) : '재생 전'}</div>
       </div>
-      <div className="relative mt-2 flex items-end gap-4">
-        <div className={`font-black leading-[0.9] tracking-tighter ${coach ? 'text-[84px]' : 'text-[64px]'}`} style={{ color }}>
-          {shown === null ? <span className={`font-bold tracking-tight text-faint ${coach ? 'text-[30px]' : 'text-[24px]'}`}>아직 없음</span> : shown.toFixed(1)}
-          {shown !== null && <span className={`ml-1 font-extrabold opacity-60 ${coach ? 'text-[32px]' : 'text-[24px]'}`}>%</span>}
+      <div className="mt-1 flex items-end justify-between gap-4">
+        <div className={`font-bold leading-none tracking-[-0.035em] tabular-nums ${coach ? 'text-[72px]' : 'text-[56px]'}`} style={{ color: shown === null ? undefined : color }}>
+          {shown === null ? <span className={`font-semibold tracking-[-0.02em] text-faint ${coach ? 'text-[28px]' : 'text-[22px]'}`}>아직 없음</span> : shown.toFixed(1)}
+          {shown !== null && <span className={`ml-1 font-semibold ${coach ? 'text-[28px]' : 'text-[22px]'}`}>%</span>}
         </div>
-        <div className="mb-1.5 flex flex-col items-start gap-1.5">
-          <div className="text-[10.5px] font-semibold tracking-wide text-faint">이번 박 판정</div>
-          <div className="text-[19px] font-extrabold leading-none tracking-tight" style={{ color: grade ? GRADE_COLORS[grade] : '#646b7d' }}>
-            {grade ?? '–'}
-            <span className="ml-1.5 text-[12px] font-semibold opacity-60">{grade ? GRADE_LABELS_KO[grade] : ''}</span>
+        <div className="mb-1 text-right">
+          <div className="text-[11.5px] text-faint">이번 박 판정</div>
+          <div className="mt-1 text-[15px] font-semibold leading-none tracking-[-0.01em]" style={{ color: grade ? GRADE_COLORS[grade] : undefined }}>
+            {grade ? GRADE_LABELS_KO[grade] : <span className="text-faint">–</span>}
           </div>
-          {hud.combo >= 2 && (
-            <div className="rounded-md bg-perfect/15 px-2 py-0.5 text-[11.5px] font-extrabold tracking-wide text-perfect">{hud.combo} COMBO</div>
-          )}
+          {hud.combo >= 2 && <div className="mt-1.5 text-[11.5px] font-semibold tabular-nums text-perfect">{hud.combo}연속 퍼펙트</div>}
         </div>
       </div>
-      <div className="relative mt-4 flex flex-wrap items-center gap-2">
-        <ComparePill hud={hud} />
-      </div>
-      <div className="relative mt-3 truncate text-[13px] text-muted">{hud.line}</div>
+      <div className="mt-3 truncate text-[12.5px] text-muted">{hud.line}</div>
     </section>
   );
 }

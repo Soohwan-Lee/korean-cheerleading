@@ -39,27 +39,27 @@ export function Transport({ playing, time, duration, count, toggles, onToggle, o
     </button>
   );
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1">
-      <div className="flex items-center gap-3">
-        <button type="button" onClick={onPlay} title="재생 / 일시정지 (Space)" aria-label={playing ? '일시정지' : '재생'} className="grid size-10 place-items-center rounded-full bg-fg text-bg transition-transform hover:scale-105 active:scale-95">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex items-center gap-3 pr-1">
+        <button type="button" onClick={onPlay} title="재생 / 일시정지 (Space)" aria-label={playing ? '일시정지' : '재생'} className="grid size-10 place-items-center rounded-full bg-fg text-white transition-colors hover:bg-[#2c2c31]">
           <Icon playing={playing} />
         </button>
         <div className="leading-tight">
-          <div className="text-[15px] font-bold tabular-nums">
-            {formatTime(time)} <span className="font-medium text-faint">/ {formatTime(duration)}</span>
+          <div className="text-[15px] font-semibold tabular-nums">
+            {formatTime(time)} <span className="font-normal text-faint">/ {formatTime(duration)}</span>
           </div>
-          <div className="text-[11.5px] font-medium text-muted">{count ? formatBarCount(count.bar, count.count) : '박자 시작 전'}</div>
+          <div className="mt-0.5 text-[12px] text-muted">{count ? formatBarCount(count.bar, count.count) : '박자 시작 전'}</div>
         </div>
       </div>
-      {!coach && <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-0.5 hidden text-[11px] font-semibold text-faint 2xl:inline">표시</span>
+      {!coach && <div className="flex flex-wrap items-center gap-1.5 border-line sm:border-l sm:pl-3">
+        <span className="mr-0.5 hidden text-[12px] text-faint 2xl:inline">표시</span>
         {chip('skeleton', '관절 선', '영상 위에 분석된 관절(뼈대)을 선으로 그려요')}
         {chip('labels', '이름·점수', '사람 머리 위에 이름과 점수를 보여줘요')}
         {chip('fx', '바닥 효과', '발 밑에 판정 색 원을 그려요')}
         {chip('memberColor', '멤버 색상', '켜면 판정색 대신 멤버 고유색으로 표시')}
       </div>}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-0.5 hidden text-[11px] font-semibold text-faint 2xl:inline">재생</span>
+      <div className="flex flex-wrap items-center gap-1.5 border-line sm:border-l sm:pl-3">
+        <span className="mr-0.5 hidden text-[12px] text-faint 2xl:inline">재생</span>
         {chip('slow', '0.5배속', '절반 속도로 재생해요')}
         {chip('loop', '8카운트 반복', '현재 8카운트를 반복 재생')}
         {chip('metronome', '박자 소리', '분석된 박자에 맞춰 소리를 내요')}
@@ -71,7 +71,7 @@ export function Transport({ playing, time, duration, count, toggles, onToggle, o
 
 export function KeyHints() {
   return (
-    <div className="hidden items-center gap-3 text-[11px] text-faint xl:flex">
+    <div className="hidden items-center gap-3 border-l border-line pl-3.5 text-[11.5px] text-faint xl:flex">
       <span><span className="kbd">Space</span> 재생</span>
       <span><span className="kbd">←</span><span className="kbd ml-1">→</span> 카운트 이동</span>
       <span><span className="kbd">,</span><span className="kbd ml-1">.</span> 프레임</span>

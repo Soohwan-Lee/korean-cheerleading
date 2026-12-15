@@ -1,6 +1,6 @@
 import type { AbstainReason, Grade, Keypoint, LimbKey, MemberJudgement } from '@kc/shared-domain';
 import { applyHomography, type Homography } from '@kc/shared-domain';
-import { GRADE_PAINT as GRADE_COLORS, NEUTRAL_LIMB, scorePaint as scoreColor, withAlpha } from './grades.ts';
+import { GRADE_PAINT, NEUTRAL_LIMB, scorePaint, withAlpha } from './grades.ts';
 import { isIdUncertain } from '../analysis/id-uncertain.ts';
 import { toScreen, type Box, type Rect } from './geometry.ts';
 
@@ -66,6 +66,13 @@ export interface OverlayState {
 
 const FONT = "'Pretendard Variable', Pretendard, -apple-system, 'Apple SD Gothic Neo', sans-serif";
 
+// Overlay chrome on the dark video: white annotations, near-black label chips, one amber for "check this".
+const INK = '#F4F4F6';
+const INK_SOFT = 'rgba(244,244,246,0.62)';
+const CHIP_BG = 'rgba(17,17,19,0.82)';
+const CHECK = '#F0B35A';
+const STAGE_BG = '#111113';
+
 // COCO-17 bones grouped by limb so each can take its own judgement colour.
 const LIMB_BONES: Record<LimbKey, [number, number][]> = {
   lArm: [[5, 7], [7, 9]],
@@ -118,15 +125,15 @@ function limbColor(sp: ScreenPerson, limb: LimbKey, mode: ColorMode): string {
   const { p } = sp;
   const g: Grade | null | undefined = p.judgement?.limbs[limb];
   if (!p.isMember || !p.judgement || p.judgement.abstain) return NEUTRAL_LIMB;
-  if (mode === 'member') return g === 'MISS' ? GRADE_COLORS.MISS : p.color ?? NEUTRAL_LIMB;
-  return g ? GRADE_COLORS[g] : GRADE_COLORS.PERFECT;
+  if (mode === 'member') return g === 'MISS' ? GRADE_PAINT.MISS : p.color ?? NEUTRAL_LIMB;
+  return g ? GRADE_PAINT[g] : GRADE_PAINT.PERFECT;
 }
 
 function torsoColor(sp: ScreenPerson, mode: ColorMode): string {
   const { p } = sp;
   if (!p.isMember || !p.judgement || p.judgement.abstain) return NEUTRAL_LIMB;
   if (mode === 'member') return p.color ?? NEUTRAL_LIMB;
-  return p.judgement.grade ? GRADE_COLORS[p.judgement.grade] : GRADE_COLORS.PERFECT;
+  return p.judgement.grade ? GRADE_PAINT[p.judgement.grade] : GRADE_PAINT.PERFECT;
 }
 
 function strokeBones(ctx: CanvasRenderingContext2D, sp: ScreenPerson, bones: [number, number][], color: string, lw: number, alpha: number) {
@@ -134,11 +141,11 @@ function strokeBones(ctx: CanvasRenderingContext2D, sp: ScreenPerson, bones: [nu
   if (!segs.length) return;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // dark outline keeps thin limbs readable on bright footage
+  // thin dark outline keeps light limbs readable on bright footage (an edge, not a glow)
   ctx.save();
-  ctx.globalAlpha = alpha * 0.55;
-  ctx.strokeStyle = 'rgba(4,5,9,0.9)';
-  ctx.lineWidth = lw + 4;
+  ctx.globalAlpha = alpha * 0.5;
+  ctx.strokeStyle = STAGE_BG;
+  ctx.lineWidth = lw + 2.5;
   ctx.beginPath();
   for (const [a, b] of segs) {
     ctx.moveTo(...(sp.pts[a] as [number, number]));
@@ -146,21 +153,7 @@ function strokeBones(ctx: CanvasRenderingContext2D, sp: ScreenPerson, bones: [nu
   }
   ctx.stroke();
   ctx.restore();
-  // glow pass
-  ctx.save();
-  ctx.globalAlpha = alpha * 0.9;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = lw * 2.4;
-  ctx.strokeStyle = withAlpha(color, 0.55);
-  ctx.lineWidth = lw * 1.5;
-  ctx.beginPath();
-  for (const [a, b] of segs) {
-    ctx.moveTo(...(sp.pts[a] as [number, number]));
-    ctx.lineTo(...(sp.pts[b] as [number, number]));
-  }
-  ctx.stroke();
-  ctx.restore();
-  // core pass
+  // solid stroke
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.strokeStyle = color;
@@ -174,20 +167,19 @@ function strokeBones(ctx: CanvasRenderingContext2D, sp: ScreenPerson, bones: [nu
   ctx.restore();
 }
 
-function drawFloorGlow(ctx: CanvasRenderingContext2D, sp: ScreenPerson, color: string, alpha: number) {
-  const rx = sp.heightPx * 0.24;
+/** Flat floor ring under a member's feet. */
+function drawFloorRing(ctx: CanvasRenderingContext2D, sp: ScreenPerson, color: string, alpha: number) {
+  const rx = sp.heightPx * 0.2;
   const ry = rx * 0.3;
   ctx.save();
-  ctx.translate(sp.feet[0], sp.feet[1] + ry * 0.2);
-  ctx.scale(1, ry / rx);
-  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-  g.addColorStop(0, withAlpha(color, 0.65 * alpha));
-  g.addColorStop(0.55, withAlpha(color, 0.22 * alpha));
-  g.addColorStop(1, withAlpha(color, 0));
-  ctx.fillStyle = g;
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = withAlpha(color, 0.18);
+  ctx.strokeStyle = withAlpha(color, 0.9);
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.arc(0, 0, rx, 0, Math.PI * 2);
+  ctx.ellipse(sp.feet[0], sp.feet[1] + ry * 0.2, rx, ry, 0, 0, Math.PI * 2);
   ctx.fill();
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -213,13 +205,10 @@ function pill(ctx: CanvasRenderingContext2D, x: number, y: number, parts: PillPa
   const { w, h, padX, gap, widths, dotW } = measurePill(ctx, parts, dot, fontPx);
   const left = x - w / 2;
   const top = y - h;
-  ctx.fillStyle = 'rgba(10,11,15,0.78)';
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.lineWidth = 1;
+  ctx.fillStyle = CHIP_BG;
   ctx.beginPath();
-  ctx.roundRect(left, top, w, h, h / 2);
+  ctx.roundRect(left, top, w, h, Math.min(6, h / 2));
   ctx.fill();
-  ctx.stroke();
   let cx = left + padX;
   if (dot) {
     ctx.fillStyle = dot;
@@ -249,25 +238,16 @@ function dashedLine(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: n
   ctx.restore();
 }
 
-/** Dark synthetic stage used when a clip has no video. */
+/** Flat dark synthetic stage used when a clip has no video: one colour and a faint floor grid. */
 export function drawStage(ctx: CanvasRenderingContext2D, state: OverlayState) {
   const { rect } = state;
   ctx.save();
-  const bg = ctx.createLinearGradient(0, 0, 0, state.height);
-  bg.addColorStop(0, '#0d0f16');
-  bg.addColorStop(0.55, '#10131c');
-  bg.addColorStop(1, '#161a25');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, state.width, state.height);
-  const spot = ctx.createRadialGradient(rect.x + rect.w / 2, rect.y + rect.h * 0.78, 0, rect.x + rect.w / 2, rect.y + rect.h * 0.78, rect.w * 0.6);
-  spot.addColorStop(0, 'rgba(124,131,255,0.14)');
-  spot.addColorStop(1, 'rgba(124,131,255,0)');
-  ctx.fillStyle = spot;
+  ctx.fillStyle = STAGE_BG;
   ctx.fillRect(0, 0, state.width, state.height);
   const h = state.homography;
   if (h) {
     const inv = (x: number, y: number) => applyHomography(h, x, y);
-    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.09)';
     ctx.lineWidth = 1;
     for (let x = -4; x <= 4; x++) {
       const a = inv(x, 0);
@@ -330,10 +310,8 @@ function drawWave(ctx: CanvasRenderingContext2D, state: OverlayState, byId: Map<
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.shadowColor = '#7C83FF';
-  ctx.shadowBlur = 12;
-  ctx.strokeStyle = 'rgba(160,166,255,0.9)';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = INK_SOFT;
+  ctx.lineWidth = 2;
   ctx.setLineDash([8, 6]);
   ctx.beginPath();
   pts.forEach((pt, i) => {
@@ -345,7 +323,6 @@ function drawWave(ctx: CanvasRenderingContext2D, state: OverlayState, byId: Map<
   });
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.shadowBlur = 0;
   // arrow heads at segment midpoints
   for (let i = 1; i < pts.length; i++) {
     const [x0, y0] = pts[i - 1];
@@ -356,7 +333,7 @@ function drawWave(ctx: CanvasRenderingContext2D, state: OverlayState, byId: Map<
     ctx.save();
     ctx.translate(mx, my);
     ctx.rotate(ang);
-    ctx.fillStyle = 'rgba(190,195,255,0.95)';
+    ctx.fillStyle = INK;
     ctx.beginPath();
     ctx.moveTo(7, 0);
     ctx.lineTo(-5, -5);
@@ -369,14 +346,14 @@ function drawWave(ctx: CanvasRenderingContext2D, state: OverlayState, byId: Map<
   nodes.forEach(({ sp, lag }, i) => {
     const active = state.t >= wave.t0 + lag - 0.05 && state.t <= wave.t0 + lag + 0.3;
     const [x, y] = pts[i];
-    ctx.fillStyle = active ? '#7C83FF' : 'rgba(18,20,30,0.88)';
-    ctx.strokeStyle = active ? '#fff' : 'rgba(190,195,255,0.7)';
-    ctx.lineWidth = active ? 2 : 1.5;
+    ctx.fillStyle = active ? INK : CHIP_BG;
+    ctx.strokeStyle = active ? INK : INK_SOFT;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.arc(x, y, 10, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = active ? STAGE_BG : INK;
     ctx.font = `700 11px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -399,12 +376,8 @@ function drawFx(ctx: CanvasRenderingContext2D, state: OverlayState, scored: Scre
     const cx = mids.reduce((a, b) => a + b, 0) / mids.length;
     const y0 = Math.min(...scored.map((s) => s.top[1])) - 24;
     const y1 = Math.max(...scored.map((s) => s.feet[1])) + 10;
-    const g = ctx.createLinearGradient(0, y0, 0, y1);
-    g.addColorStop(0, 'rgba(255,255,255,0)');
-    g.addColorStop(0.25, 'rgba(255,255,255,0.45)');
-    g.addColorStop(1, 'rgba(255,255,255,0.12)');
     ctx.save();
-    ctx.strokeStyle = g;
+    ctx.strokeStyle = 'rgba(244,244,246,0.35)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([7, 7]);
     ctx.beginPath();
@@ -423,9 +396,9 @@ function drawFx(ctx: CanvasRenderingContext2D, state: OverlayState, scored: Scre
     const x1 = b.feet[0] - b.heightPx * 0.05;
     if (x1 - x0 < 14) continue;
     ctx.save();
-    ctx.strokeStyle = 'rgba(245,200,75,0.85)';
-    ctx.fillStyle = 'rgba(245,200,75,0.95)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = INK_SOFT;
+    ctx.fillStyle = INK;
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(x0, y);
     ctx.lineTo(x1, y);
@@ -443,13 +416,11 @@ function drawFx(ctx: CanvasRenderingContext2D, state: OverlayState, scored: Scre
     }
     ctx.restore();
   }
-  // Neon link when everyone is PERFECT.
+  // Thin line through everyone's feet when the whole team is PERFECT.
   if (scored.length >= 2 && scored.every((s) => s.p.judgement?.grade === 'PERFECT')) {
     ctx.save();
-    ctx.strokeStyle = 'rgba(60,203,127,0.9)';
-    ctx.shadowColor = '#3CCB7F';
-    ctx.shadowBlur = 14;
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = withAlpha(GRADE_PAINT.PERFECT, 0.9);
+    ctx.lineWidth = 2;
     ctx.beginPath();
     sorted.forEach((s, i) => (i ? ctx.lineTo(s.feet[0], s.feet[1]) : ctx.moveTo(s.feet[0], s.feet[1])));
     ctx.stroke();
@@ -486,8 +457,8 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
     const { p } = sp;
     const doubt = doubtOf(sp);
     const dim = dimOf(sp) * (doubt ? ID_DOUBT_ALPHA : 1);
-    const glowColor = p.color ?? NEUTRAL_LIMB;
-    if (state.fx && p.isMember && !p.excluded) drawFloorGlow(ctx, sp, glowColor, dim);
+    const ringColor = p.color ?? NEUTRAL_LIMB;
+    if (state.fx && p.isMember && !p.excluded) drawFloorRing(ctx, sp, ringColor, dim);
     const lw = Math.min(12, Math.max(3, sp.heightPx * 0.03));
     const abstain = p.judgement?.abstain ?? null;
     ctx.save();
@@ -511,17 +482,18 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
       ctx.stroke();
     }
     ctx.globalAlpha = dim;
-    ctx.fillStyle = '#F4F5FA';
-    ctx.shadowColor = glowColor;
-    ctx.shadowBlur = lw * 1.5;
+    ctx.fillStyle = INK;
+    ctx.strokeStyle = withAlpha(STAGE_BG, 0.5);
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([]);
     ctx.beginPath();
     ctx.arc(sp.head[0], sp.head[1], sp.headR, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
     if (doubt) {
       // dashed ring around the head: "this label may belong to someone else"
-      ctx.shadowBlur = 0;
       ctx.globalAlpha = Math.min(1, dim + 0.3);
-      ctx.strokeStyle = '#F5C84B';
+      ctx.strokeStyle = CHECK;
       ctx.lineWidth = Math.max(1.5, lw * 0.5);
       ctx.setLineDash([lw * 0.9, lw * 0.9]);
       ctx.beginPath();
@@ -550,15 +522,15 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
       let parts: PillPart[];
       let dot: string | null = p.color;
       if (!p.isMember) {
-        parts = [{ text: p.excluded ? `${p.id} · 제외됨` : `${p.id} · 미배정`, color: '#C3C8D6', weight: 500 }];
+        parts = [{ text: p.excluded ? `${p.id} · 제외됨` : `${p.id} · 미배정`, color: INK_SOFT, weight: 500 }];
         dot = null;
       } else if (abstain) {
-        parts = [{ text: p.name, color: '#E9EBF2' }, { text: abstainLabel(abstain), color: '#F5C84B', weight: 500 }];
-        if (doubt) parts.push({ text: 'ID 확인 필요', color: '#F5C84B', weight: 500 });
+        parts = [{ text: p.name, color: INK }, { text: abstainLabel(abstain), color: CHECK, weight: 500 }];
+        if (doubt) parts.push({ text: 'ID 확인 필요', color: CHECK, weight: 500 });
       } else {
-        parts = [{ text: p.name, color: '#E9EBF2' }];
-        if (p.live !== null) parts.push({ text: `${p.live.toFixed(0)}%`, color: scoreColor(p.live) });
-        if (doubt) parts.push({ text: 'ID 확인 필요', color: '#F5C84B', weight: 500 });
+        parts = [{ text: p.name, color: INK }];
+        if (p.live !== null) parts.push({ text: `${p.live.toFixed(0)}%`, color: scorePaint(p.live) });
+        if (doubt) parts.push({ text: 'ID 확인 필요', color: CHECK, weight: 500 });
       }
       const { w, h } = measurePill(ctx, parts, dot, fontPx);
       let y = baseY;
@@ -568,7 +540,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
         if (!placed.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0)) break;
       }
       placed.push({ x0: x - w / 2 - 2, x1: x + w / 2 + 2, y0: y - h, y1: y });
-      if (y < baseY - 1) dashedLine(ctx, x, y, x, baseY + 4, 'rgba(255,255,255,0.3)', 1, [2, 3]);
+      if (y < baseY - 1) dashedLine(ctx, x, y, x, baseY + 4, 'rgba(244,244,246,0.3)', 1, [2, 3]);
       pill(ctx, x, y, parts, dot, fontPx, dim);
     }
   }
@@ -581,13 +553,13 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, state: OverlayState):
       const [sx1, sy1] = toScreen(state.rect, x1, y1);
       const selected = sp.p.id === state.selectedId;
       ctx.save();
-      ctx.strokeStyle = selected ? '#7C83FF' : 'rgba(255,255,255,0.28)';
-      ctx.lineWidth = selected ? 2.5 : 1;
+      ctx.strokeStyle = selected ? INK : 'rgba(244,244,246,0.35)';
+      ctx.lineWidth = selected ? 2 : 1;
       ctx.setLineDash(selected ? [] : [4, 4]);
       ctx.beginPath();
       ctx.roundRect(sx0 - 6, sy0 - 6, sx1 - sx0 + 12, sy1 - sy0 + 12, 8);
       if (selected) {
-        ctx.fillStyle = 'rgba(124,131,255,0.1)';
+        ctx.fillStyle = 'rgba(244,244,246,0.08)';
         ctx.fill();
       }
       ctx.stroke();

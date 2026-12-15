@@ -4,33 +4,34 @@ import { useEffect, useRef } from 'react';
 import type { Hud } from '@/lib/analysis/hud';
 import type { AnalysisModel } from '@/lib/analysis/model';
 import type { OverlayPerson } from '@/lib/overlay/draw';
-import { gradeFromScore, scoreColor, withAlpha } from '@/lib/overlay/grades';
+import { GRADE_LABELS_KO, gradeFromScore, scoreColor, withAlpha } from '@/lib/overlay/grades';
 
 function Bar({ value }: { value: number | null }) {
   const c = scoreColor(value);
   return (
-    <div className="h-1.5 overflow-hidden rounded-full bg-hover">
-      <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${Math.max(0, Math.min(100, value ?? 0))}%`, background: `linear-gradient(90deg, ${withAlpha(c, 0.55)}, ${c})` }} />
+    <div className="h-1 overflow-hidden rounded-full bg-hover">
+      <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${Math.max(0, Math.min(100, value ?? 0))}%`, background: c }} />
     </div>
   );
 }
 
-export function Card({ title, value, badge, raw, sub, children }: { title: string; value: number | null; badge?: string | null; raw: string; sub?: string; children?: React.ReactNode }) {
+/** One metric: title + grade, number, thin bar, an optional figure, and the raw measurement. Flat, no box of its own. */
+export function Card({ title, value, badge, raw, sub, children, className = '' }: { title: string; value: number | null; badge?: string | null; raw: string; sub?: string; children?: React.ReactNode; className?: string }) {
   const g = gradeFromScore(value);
   return (
-    <div className="panel flex flex-col gap-2.5 p-3.5">
-      <div className="flex items-center justify-between">
-        <div className="text-[12.5px] font-bold text-fg">{title}</div>
-        {(badge ?? g) && <span className="rounded-md px-1.5 py-0.5 text-[10.5px] font-extrabold tracking-wide" style={{ color: scoreColor(value), background: withAlpha(scoreColor(value), 0.14) }}>{badge ?? g}</span>}
+    <div className={`flex min-w-0 flex-col gap-2 ${className}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[12.5px] font-medium text-muted">{title}</div>
+        {(badge ?? g) && <span className="text-[11px] font-semibold" style={{ color: scoreColor(value) }}>{badge ?? (g ? GRADE_LABELS_KO[g] : '')}</span>}
       </div>
       <div className="flex items-baseline gap-1">
-        <span className="text-[28px] font-extrabold leading-none tracking-tight" style={{ color: scoreColor(value) }}>{value === null ? '–' : value.toFixed(0)}</span>
-        <span className="text-[12px] font-semibold text-faint">점</span>
+        <span className="text-[26px] font-bold leading-none tracking-[-0.02em] tabular-nums" style={{ color: value === null ? undefined : scoreColor(value) }}>{value === null ? <span className="text-faint">–</span> : value.toFixed(0)}</span>
+        <span className="text-[12px] text-faint">점</span>
       </div>
       <Bar value={value} />
       {children}
       <div className="text-[12px] leading-snug text-muted">{raw}</div>
-      {sub && <div className="text-[11.5px] leading-snug text-faint">{sub}</div>}
+      {sub && <div className="text-[11.5px] leading-snug tabular-nums text-faint">{sub}</div>}
     </div>
   );
 }
@@ -50,7 +51,7 @@ function LimbOverlay({ people, kind, aspect }: { people: OverlayPerson[]; kind: 
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.strokeStyle = 'rgba(17,17,19,0.12)';
     ctx.setLineDash([3, 4]);
     ctx.beginPath();
     ctx.moveTo(W / 2, 4);
@@ -72,11 +73,9 @@ function LimbOverlay({ people, kind, aspect }: { people: OverlayPerson[]; kind: 
       if (width < 1e-4) continue;
       const cx = (A[0] + B[0]) / 2;
       const cy = (A[1] + B[1]) / 2;
-      const color = p.color ?? '#9AA1B2';
+      const color = p.color ?? '#8B8B96';
       ctx.strokeStyle = withAlpha(color, 0.85);
-      ctx.lineWidth = 2.2;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 4;
+      ctx.lineWidth = 2;
       for (const chain of chains) {
         ctx.beginPath();
         let started = false;
@@ -94,7 +93,7 @@ function LimbOverlay({ people, kind, aspect }: { people: OverlayPerson[]; kind: 
       }
     }
   }, [people, kind, aspect]);
-  return <canvas ref={ref} style={{ width: 150, height: 96 }} className="mx-auto rounded-lg bg-subtle" />;
+  return <canvas ref={ref} style={{ width: 150, height: 96 }} className="mx-auto w-full max-w-[150px] rounded-lg bg-subtle" />;
 }
 
 function TimingBar({ dots, band, meanErr }: { dots: { color: string; err: number; name: string }[]; band: number; meanErr: number | null }) {
@@ -103,8 +102,8 @@ function TimingBar({ dots, band, meanErr }: { dots: { color: string; err: number
   return (
     <div>
       <div className="relative h-8 rounded-lg bg-subtle">
-        <div className="absolute inset-y-1.5 rounded-md bg-perfect/18" style={{ left: `${x(-band)}%`, width: `${x(band) - x(-band)}%`, background: 'rgba(60,203,127,0.16)' }} />
-        <div className="absolute inset-y-1 left-1/2 w-px bg-white/30" />
+        <div className="absolute inset-y-1.5 rounded-md bg-perfect/12" style={{ left: `${x(-band)}%`, width: `${x(band) - x(-band)}%` }} />
+        <div className="absolute inset-y-1 left-1/2 w-px bg-line2" />
         {dots.map((d, i) => (
           <span key={i} title={`${d.name} ${d.err >= 0 ? '+' : ''}${d.err.toFixed(2)}초`} className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-surface" style={{ left: `${x(d.err)}%`, background: d.color }} />
         ))}
@@ -129,21 +128,21 @@ export function MetricCards({ hud, model, people }: { hud: Hud; model: AnalysisM
   };
   const dots = people
     .filter((p) => p.isMember && p.judgement && !p.judgement.abstain && p.judgement.timingErrSec !== null)
-    .map((p) => ({ color: p.color ?? '#9AA1B2', err: p.judgement!.timingErrSec as number, name: p.name }));
+    .map((p) => ({ color: p.color ?? '#8B8B96', err: p.judgement!.timingErrSec as number, name: p.name }));
   const meanErr = dots.length ? dots.reduce((s, d) => s + d.err, 0) / dots.length : null;
   return (
-    <div className="grid grid-cols-2 gap-3">
+    <section className="side-section grid grid-cols-2 gap-x-5 gap-y-6">
       <Card title="팔 각도" value={hud.metrics.arm} raw={raw('°', hud.raw.arm.meanAbs, 1)} sub={share('arm')}>
         <LimbOverlay people={people} kind="arm" aspect={aspect} />
       </Card>
       <Card title="다리 각도" value={hud.metrics.leg} raw={raw('°', hud.raw.leg.meanAbs, 1)} sub={share('leg')}>
         <LimbOverlay people={people} kind="leg" aspect={aspect} />
       </Card>
-      <div className="col-span-2">
+      <div className="col-span-2 border-t border-line pt-5">
         <Card title="박자" value={hud.metrics.timing} raw={meanErr === null ? '이번 구간 판정 없음' : `평균 ${meanErr >= 0 ? '+' : '−'}${Math.abs(meanErr).toFixed(2)}초 ${meanErr >= 0 ? '늦음' : '빠름'} · 개인별 점`} sub={share('timing')}>
           <TimingBar dots={dots} band={th.timing[0]} meanErr={meanErr} />
         </Card>
       </div>
-    </div>
+    </section>
   );
 }

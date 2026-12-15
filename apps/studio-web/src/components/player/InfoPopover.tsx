@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { AnalysisModel } from '@/lib/analysis/model';
+import { GRADE_COLORS, GRADE_LABELS_KO } from '@/lib/overlay/grades';
 
 /** Judgement thresholds, kept out of the main layout and shown on demand. */
 export function InfoPopover({ model }: { model: AnalysisModel }) {
@@ -29,14 +30,14 @@ export function InfoPopover({ model }: { model: AnalysisModel }) {
         판정 기준
       </button>
       {open && (
-        <div className="animate-pop absolute right-0 top-full z-40 mt-2 w-[340px] rounded-2xl border border-line2 bg-raised p-4 shadow-[var(--shadow-pop)]">
-          <div className="text-[13px] font-bold">판정 기준 (반박자마다 판정)</div>
+        <div className="panel-raised animate-pop absolute right-0 top-full z-40 mt-2 w-[340px] p-4 max-sm:fixed max-sm:inset-x-3 max-sm:top-16 max-sm:mt-0 max-sm:w-auto">
+          <div className="text-[13.5px] font-semibold">판정 기준 <span className="font-normal text-faint">· 반박자마다 판정</span></div>
           <table className="mt-3 w-full text-[12.5px]">
             <thead>
               <tr className="text-faint">
                 <th className="pb-2 text-left font-semibold" />
-                {(['PERFECT', 'GREAT', 'GOOD'] as const).map((g, i) => (
-                  <th key={g} className="pb-2 text-right font-bold" style={{ color: ['#3CCB7F', '#F5D04A', '#FF9A3D'][i] }}>{g}<span className="block text-[10.5px] font-semibold opacity-70">{['퍼펙트', '그레이트', '굿'][i]}</span></th>
+                {(['PERFECT', 'GREAT', 'GOOD'] as const).map((g) => (
+                  <th key={g} className="pb-2 text-right font-semibold" style={{ color: GRADE_COLORS[g] }}>{GRADE_LABELS_KO[g]}<span className="block text-[10.5px] font-medium text-faint">{g}</span></th>
                 ))}
               </tr>
             </thead>
@@ -45,7 +46,7 @@ export function InfoPopover({ model }: { model: AnalysisModel }) {
                 <tr key={name} className="border-t border-line">
                   <td className="py-1.5 text-muted">{name}</td>
                   {v.slice(0, 3).map((x, i) => (
-                    <td key={i} className="py-1.5 text-right font-semibold tabular-nums">≤ {x}{unit}</td>
+                    <td key={i} className="py-1.5 text-right font-medium tabular-nums">≤ {x}{unit}</td>
                   ))}
                 </tr>
               ))}
