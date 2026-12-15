@@ -71,13 +71,13 @@ function LockButton({ on, onClick, label }: { on: boolean; onClick: () => void; 
   );
 }
 
-// count cells and pickers on the light panel
+// count cells and pickers: selection by brightness, colours from the theme tokens
 const CELL = {
-  on: { borderColor: '#3451d1', background: '#eef1fc' },
-  live: { borderColor: '#d4d4da', background: '#f1f1f3' },
-  idle: { borderColor: '#e5e5e9', background: '#ffffff' },
+  on: { borderColor: 'var(--color-fg)', background: 'var(--color-hover)' },
+  live: { borderColor: 'var(--color-line2)', background: 'var(--color-subtle)' },
+  idle: { borderColor: 'var(--color-line)', background: 'transparent' },
 } as const;
-const GLYPH = { on: '#2a40a8', live: '#17171a', idle: '#8b8b96' } as const;
+const GLYPH = { on: 'var(--color-fg)', live: 'var(--color-fg)', idle: 'var(--color-faint)' } as const;
 
 export function Inspector(p: Props) {
   const spec = p.routine.bars[p.bar];
@@ -87,11 +87,11 @@ export function Inspector(p: Props) {
   const color = SECTION_COLORS[spec.section];
 
   return (
-    <aside className="panel flex min-h-0 flex-col overflow-hidden">
-      <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-        <span className="size-2.5 rounded-full" style={{ background: color }} />
+    <aside className="flex min-h-0 flex-col overflow-hidden" data-testid="inspector">
+      <div className="flex items-center gap-2 border-b border-line px-5 py-3.5">
+        <span className="size-2 rounded-full" style={{ background: color }} />
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="truncate text-[14px] font-semibold">
+          <div className="truncate text-[14px] font-[600]">
             {p.bar + 1}번째 8카운트 <span className="font-medium text-muted">· {SECTION_LABELS[spec.section].replace(/\(.*\)/, '')}</span>
           </div>
           <div className="mt-0.5 text-[12px] text-faint">
@@ -99,32 +99,32 @@ export function Inspector(p: Props) {
           </div>
         </div>
         {!p.following && p.currentBar !== p.bar && (
-          <button type="button" onClick={p.onFollow} className="chip !h-7 !px-2.5" title="재생 위치의 8카운트를 따라가요">
+          <button type="button" onClick={p.onFollow} className="btn-quiet" title="재생 위치의 8카운트를 따라가요">
             재생 위치로
           </button>
         )}
         <LockButton on={locks.bar} onClick={() => p.onToggleFlag(p.bar, 'bar')} label="이 8카운트 전체 잠금 (전체 다시 만들기에서도 유지)" />
       </div>
 
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-4">
         {/* 8 counts */}
         <div>
           <div className="label mb-2 flex items-center justify-between">
-            <span className="font-medium text-muted">8카운트 동작</span>
+            <span className="rail-label">8카운트 동작</span>
             <span>칸을 누르면 동작을 바꿀 수 있어요</span>
           </div>
           {p.kind === 'real' && (
-            <div className="mb-2.5 rounded-lg bg-subtle px-3 py-2 text-[12px] leading-snug text-muted" data-testid="bar-kind" data-kind="real">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-fg"><span className="size-1.5 rounded-full bg-perfect" />실제 구절</span> {p.source ? <span className="text-faint">· {p.source}</span> : null}
-              <div className="mt-1 text-[12px] text-muted">영상 속 사람이 실제로 춘 8카운트예요. 칸을 고치면 고친 칸만 달라져요.</div>
+            <div className="mb-3 text-[12px] leading-snug text-muted" data-testid="bar-kind" data-kind="real">
+              <span className="inline-flex items-center gap-1.5 font-[550] text-fg"><span className="size-1.5 rounded-full bg-perfect" />실제 구절</span> {p.source ? <span className="text-faint">· {p.source}</span> : null}
+              <div className="mt-1 text-[12px] text-faint">영상 속 사람이 실제로 춘 8카운트예요. 칸을 고치면 고친 칸만 달라져요.</div>
             </div>
           )}
           {p.kind === 'direct' && (
-            <div className="mb-2.5 flex items-center gap-2 rounded-lg bg-warn-soft px-3 py-2 text-[12px] leading-snug text-warn" data-testid="bar-kind" data-kind="direct">
+            <div className="mb-3 flex items-center gap-2 text-[12px] leading-snug text-warn" data-testid="bar-kind" data-kind="direct">
               <span className="min-w-0 flex-1">
                 <span className="font-semibold">직접 편집</span> <span className="text-muted">· 실제 구절 대신 고른 자세를 써요</span>
               </span>
-              <button type="button" className="chip !h-7 shrink-0 !px-2" onClick={() => p.onRevert(p.bar)} title="이 8카운트의 직접 편집을 지우고 실제 구절로 되돌려요">
+              <button type="button" className="btn-quiet shrink-0" onClick={() => p.onRevert(p.bar)} title="이 8카운트의 직접 편집을 지우고 실제 구절로 되돌려요">
                 실제 구절로
               </button>
             </div>
@@ -154,7 +154,7 @@ export function Inspector(p: Props) {
                     {view ? legsText(view.legs) : STEP_SHORT[spec.lower[c]].slice(0, 3)}
                   </span>
                   {view?.weak && <span className="absolute left-1 top-1 size-1.5 rounded-full bg-line2" title="불확실한 박 · 이웃 박 동작" />}
-                  {(upperLocked || lowerLocked) && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-[#E7A14B]" />}
+                  {(upperLocked || lowerLocked) && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-warn" />}
                 </button>
               );
             })}
@@ -163,7 +163,7 @@ export function Inspector(p: Props) {
 
         {/* picker */}
         {sel ? (
-          <div className="rounded-xl border border-line p-3">
+          <div className="border-t border-line pt-3">
             <div className="mb-2.5 flex items-center gap-2">
               <div className="seg">
                 {(['upper', 'lower'] as const).map((track) => (
@@ -202,8 +202,8 @@ export function Inspector(p: Props) {
                         className={`flex flex-col items-center rounded-lg border px-1 pb-1.5 pt-1 transition-colors ${active ? '' : 'hover:!bg-subtle'}`}
                         style={active ? CELL.on : CELL.idle}
                       >
-                        <PoseGlyph pose={pose} size={50} color={active ? GLYPH.on : '#6f6f7a'} />
-                        <span className={`mt-0.5 text-[11px] font-medium leading-tight ${active ? 'text-accent-ink' : 'text-muted'}`}>{ROUTINE_POSE_LABELS[pose]}</span>
+                        <PoseGlyph pose={pose} size={50} color={active ? GLYPH.on : 'var(--color-muted)'} />
+                        <span className={`mt-0.5 text-[11px] font-medium leading-tight ${active ? 'text-fg' : 'text-muted'}`}>{ROUTINE_POSE_LABELS[pose]}</span>
                       </button>
                     );
                   })}
@@ -219,7 +219,7 @@ export function Inspector(p: Props) {
                       key={step}
                       type="button"
                       onClick={() => p.onStep(p.bar, sel.count, step)}
-                      className={`rounded-lg border px-1 py-2.5 text-[12.5px] font-medium transition-colors ${active ? 'text-accent-ink' : 'text-muted hover:!bg-subtle'}`}
+                      className={`rounded-lg border px-1 py-2.5 text-[12.5px] font-medium transition-colors ${active ? 'text-fg' : 'text-muted hover:!bg-subtle'}`}
                       style={active ? CELL.on : CELL.idle}
                     >
                       {ROUTINE_STEP_LABELS[step]}
@@ -230,14 +230,14 @@ export function Inspector(p: Props) {
             )}
           </div>
         ) : (
-          <div className="rounded-lg border border-dashed border-line2 px-3 py-3 text-[12.5px] leading-relaxed text-faint">
+          <div className="text-[12px] leading-relaxed text-faint">
             고친 칸은 잠겨서(노란 점) 다시 만들어도 그대로 남아요.
           </div>
         )}
 
         {/* pattern / formation: tucked away, most people only change moves */}
-        <details className="group rounded-lg border border-line" data-testid="pattern-formation">
-          <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5 text-[12.5px] font-medium text-muted hover:text-fg">
+        <details className="group border-t border-line" data-testid="pattern-formation">
+          <summary className="flex cursor-pointer list-none items-center justify-between py-3 text-[12.5px] text-muted hover:text-fg">
             <span>
               팀 패턴·대형 바꾸기 <span className="font-normal text-faint">· 지금 {PATTERN_SHORT[spec.pattern]} · {FORMATION_LABELS[spec.formation]}</span>
             </span>
@@ -245,15 +245,15 @@ export function Inspector(p: Props) {
               <path d="m4 6 4 4 4-4" />
             </svg>
           </summary>
-        <div className="space-y-3 border-t border-line px-3 pb-3 pt-2.5">
+        <div className="space-y-3 pb-3">
           <div>
             <div className="label mb-1.5 flex items-center justify-between">
               <span className="font-medium text-muted">팀 패턴</span>
               <LockButton on={locks.pattern} onClick={() => p.onToggleFlag(p.bar, 'pattern')} label="패턴 잠금" />
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap">
               {ROUTINE_PATTERNS.map((pattern) => (
-                <button key={pattern} type="button" className="chip" data-on={spec.pattern === pattern} onClick={() => p.onPattern(p.bar, pattern)} title={ROUTINE_PATTERN_LABELS[pattern]}>
+                <button key={pattern} type="button" className="btn-quiet !h-7" aria-pressed={spec.pattern === pattern} onClick={() => p.onPattern(p.bar, pattern)} title={ROUTINE_PATTERN_LABELS[pattern]}>
                   {PATTERN_SHORT[pattern]}
                 </button>
               ))}
@@ -264,9 +264,9 @@ export function Inspector(p: Props) {
               <span className="font-medium text-muted">대형</span>
               <LockButton on={locks.formation} onClick={() => p.onToggleFlag(p.bar, 'formation')} label="대형 잠금" />
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap">
               {FORMATION_TEMPLATES.map((formation) => (
-                <button key={formation} type="button" className="chip" data-on={spec.formation === formation} onClick={() => p.onFormation(p.bar, formation)}>
+                <button key={formation} type="button" className="btn-quiet !h-7" aria-pressed={spec.formation === formation} onClick={() => p.onFormation(p.bar, formation)}>
                   {FORMATION_LABELS[formation]}
                 </button>
               ))}
@@ -276,9 +276,9 @@ export function Inspector(p: Props) {
         </details>
 
         {p.warnings.length > 0 && (
-          <div className="rounded-lg bg-warn-soft p-3 text-[12.5px] leading-relaxed text-warn">
-            <div className="mb-1 font-semibold">점검 필요 {p.warnings.length}건</div>
-            <ul className="space-y-0.5 text-[12px] text-fg/75">
+          <div className="border-t border-line pt-3 text-[12.5px] leading-relaxed">
+            <div className="mb-1 flex items-center gap-1.5 font-[550] text-fg"><span className="size-1.5 rounded-full bg-warn" />점검 필요 {p.warnings.length}건</div>
+            <ul className="space-y-0.5 text-[12px] text-muted">
               {p.warnings.slice(0, 4).map((w, i) => (
                 <li key={i}>· {w}</li>
               ))}
@@ -287,7 +287,7 @@ export function Inspector(p: Props) {
         )}
       </div>
 
-      <div className="flex items-center gap-2 border-t border-line p-3">
+      <div className="flex items-center gap-2 border-t border-line px-5 py-3">
         <button type="button" className="btn flex-1" onClick={() => p.onRegenerate(p.bar)} disabled={locks.bar} title="이 8카운트만 다른 동작으로 바꿔요">
           {locks.bar ? '전체 잠김' : '이 8카운트 다시 만들기'}
         </button>

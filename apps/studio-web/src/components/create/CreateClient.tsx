@@ -58,7 +58,7 @@ import { barInfos, countViews, flipOverride, keepFixed, nextCandidate, pinnedOf,
 import { barLabel } from '@/lib/create/grid';
 import { useAudioClock } from '@/lib/create/useAudioClock';
 import { BeatsJob } from './BeatsJob';
-import { ExportMenu, Setting, Step, StepArrow } from './CreateBar';
+import { ExportMenu, Setting } from './CreateBar';
 import { Inspector } from './Inspector';
 import { PhraseStrip } from './PhraseStrip';
 import { SilhouetteStage } from './SilhouetteStage';
@@ -105,15 +105,15 @@ function download(name: string, text: string, type: string) {
 
 function Stepper({ value, min, max, onChange, suffix }: { value: number; min: number; max: number; onChange: (v: number) => void; suffix: string }) {
   return (
-    <div className="flex h-9 items-center rounded-[10px] border border-line2 bg-surface">
-      <button type="button" aria-label="줄이기" disabled={value <= min} onClick={() => onChange(value - 1)} className="grid size-9 place-items-center text-[16px] text-muted hover:text-fg disabled:opacity-30">
+    <div className="flex items-center">
+      <button type="button" aria-label="줄이기" disabled={value <= min} onClick={() => onChange(value - 1)} className="btn-quiet icon !h-7 !w-7 text-[15px]">
         −
       </button>
-      <span className="min-w-[46px] text-center text-[13.5px] font-semibold tabular-nums">
+      <span className="min-w-[38px] text-center text-[13px] font-[550] tabular-nums">
         {value}
-        <span className="ml-0.5 text-[12px] font-medium text-muted">{suffix}</span>
+        <span className="ml-0.5 text-[12px] font-normal text-muted">{suffix}</span>
       </span>
-      <button type="button" aria-label="늘리기" disabled={value >= max} onClick={() => onChange(value + 1)} className="grid size-9 place-items-center text-[16px] text-muted hover:text-fg disabled:opacity-30">
+      <button type="button" aria-label="늘리기" disabled={value >= max} onClick={() => onChange(value + 1)} className="btn-quiet icon !h-7 !w-7 text-[15px]">
         +
       </button>
     </div>
@@ -121,6 +121,12 @@ function Stepper({ value, min, max, onChange, suffix }: { value: number; min: nu
 }
 
 export function CreateClient() {
+  // the composer is a dark work room like the analysis player (DESIGN.md, round 3)
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add('theme-dark');
+    return () => root.classList.remove('theme-dark');
+  }, []);
   const clockApi = useAudioClock();
   const { audioRef, timeRef, subscribe, time, playing, duration, rate } = clockApi;
 
@@ -558,7 +564,7 @@ export function CreateClient() {
             : null;
 
   return (
-    <div className="mx-auto flex w-full max-w-[1680px] flex-col gap-4 px-4 pb-8 pt-4 sm:px-5">
+    <div className="flex min-h-[calc(100dvh-48px)] flex-col bg-bg text-fg">
       <audio ref={audioRef} preload="auto" className="hidden" />
 
       <input
@@ -573,87 +579,100 @@ export function CreateClient() {
         }}
       />
 
-      {/* the three steps: song -> members and level -> make; everything else is under 고급 설정 */}
-      <section className="panel flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3" aria-label="안무 만들기 순서" data-testid="create-steps">
-        <Step n={1} label="노래" done={!!song}>
+      {/* header: the song (as the title), members and level, then one primary action; the rest is under 설정 */}
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-3 py-2 sm:px-4" aria-label="안무 만들기 순서" data-testid="create-steps">
+        <div className="flex min-w-0 items-center gap-1">
           {songs && songs.length > 0 ? (
-            <select className="field !h-9 w-[200px] max-w-full !text-[13.5px] font-medium" value={songId ?? ''} onChange={(e) => setSongId(e.target.value)} aria-label="노래 고르기" data-testid="song-select">
-              {songs.map((s) => (
-                <option key={s.songId} value={s.songId}>
-                  {s.title}
-                  {s.hasBeats ? '' : ' · 박자 분석 필요'}
-                </option>
-              ))}
-            </select>
+            <label className="relative flex min-w-0 items-center">
+              <span className="sr-only">노래 고르기</span>
+              <select
+                className="max-w-[260px] cursor-pointer appearance-none truncate rounded-md bg-transparent py-1.5 pl-2 pr-7 text-[15px] font-[600] tracking-[-0.01em] text-fg outline-none transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-accent [&>option]:bg-raised"
+                value={songId ?? ''}
+                onChange={(e) => setSongId(e.target.value)}
+                aria-label="노래 고르기"
+                data-testid="song-select"
+              >
+                {songs.map((s) => (
+                  <option key={s.songId} value={s.songId}>
+                    {s.title}
+                    {s.hasBeats ? '' : ' · 박자 분석 필요'}
+                  </option>
+                ))}
+              </select>
+              <svg viewBox="0 0 16 16" className="pointer-events-none absolute right-2 size-3.5 text-faint" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="m4 6 4 4 4-4" />
+              </svg>
+            </label>
           ) : (
-            <span className="text-[13px] text-faint">{songs === null ? '불러오는 중…' : '아직 없어요'}</span>
+            <span className="px-2 text-[13px] text-faint">{songs === null ? '불러오는 중…' : '노래가 아직 없어요'}</span>
+          )}
+          {audioGrid && (
+            <span className="hidden whitespace-nowrap text-[12px] tabular-nums text-faint sm:inline">
+              {bpmText}
+              {routine ? ` · 8카운트 ${routine.bars.length}개` : ''}
+              {estimated ? ' · 임시 박자' : ''}
+            </span>
           )}
           {!viewOnly && (
-            <button type="button" className="btn btn-ghost !h-9 !px-3" onClick={() => fileInput.current?.click()} title="mp3 같은 음악 파일을 올리면 박자와 8카운트를 찾아 줘요">
-              <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden>
+            <button type="button" className="btn-quiet ml-1" onClick={() => fileInput.current?.click()} title="mp3 같은 음악 파일을 올리면 박자와 8카운트를 찾아 줘요">
+              <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden>
                 <path d="M8 3v10M3 8h10" />
               </svg>
               노래 올리기
             </button>
           )}
-        </Step>
+        </div>
+
         {!viewOnly && (
-          <>
-            <StepArrow />
-            <Step n={2} label="인원·난이도" done={!!song}>
-              <Stepper value={memberCount} min={MIN_MEMBERS} max={MAX_MEMBERS} onChange={setMemberCount} suffix="명" />
-              <div className="seg [&>button]:!h-8" role="group" aria-label="난이도" title="입문은 기본 자세 위주, 숙련은 빠른 전환과 어려운 동작이 섞여요">
-                {(['beginner', 'advanced'] as const).map((d) => (
-                  <button key={d} type="button" onClick={() => setDifficulty(d)} aria-pressed={difficulty === d}>
-                    {d === 'beginner' ? '입문' : '숙련'}
-                  </button>
-                ))}
-              </div>
-            </Step>
-            <StepArrow />
-            <Step n={3} label="만들기" done={!!routine}>
-              <button type="button" className="btn btn-primary" disabled={!routine} onClick={newSeed} title="같은 노래·인원으로 다른 안무를 만들어요. 고정한 8카운트와 잠근 칸은 그대로예요." data-testid="make">
-                <svg viewBox="0 0 20 20" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                  <path d="M16.5 10a6.5 6.5 0 1 1-2-4.7" />
-                  <path d="M16.5 3.5v3.3h-3.3" />
-                </svg>
-                {routine ? '다른 안무 만들기' : '안무 만들기'}
-              </button>
-              {routine && <span className="text-[12.5px] text-muted">{routine.bars.length}개 8카운트 완성</span>}
-            </Step>
-          </>
+          <div className="flex items-center gap-3 border-line lg:border-l lg:pl-4">
+            <span className="text-[12px] text-faint">인원</span>
+            <Stepper value={memberCount} min={MIN_MEMBERS} max={MAX_MEMBERS} onChange={setMemberCount} suffix="명" />
+            <div className="flex items-center" role="group" aria-label="난이도" title="입문은 기본 자세 위주, 숙련은 빠른 전환과 어려운 동작이 섞여요">
+              {(['beginner', 'advanced'] as const).map((d) => (
+                <button key={d} type="button" className="btn-quiet" onClick={() => setDifficulty(d)} aria-pressed={difficulty === d}>
+                  {d === 'beginner' ? '입문' : '숙련'}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
-        <div className="ml-auto flex items-center gap-2">
+
+        <div className="ml-auto flex items-center gap-1">
           {!viewOnly && (
-            <button type="button" className="btn btn-ghost !px-2.5" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)} data-testid="advanced-toggle">
-              고급 설정
-              <svg viewBox="0 0 16 16" className={`size-3.5 transition-transform ${advanced ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <button type="button" className="btn-quiet" aria-expanded={advanced} onClick={() => setAdvanced((v) => !v)} data-testid="advanced-toggle">
+              설정
+              <svg viewBox="0 0 16 16" className={`size-3 transition-transform ${advanced ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                 <path d="m4 6 4 4 4-4" />
               </svg>
             </button>
           )}
           <ExportMenu disabled={!routine} onSheet={exportSheet} onReference={exportReference} />
+          {!viewOnly && (
+            <button type="button" className="btn btn-primary ml-1 !h-8 !px-3.5 !text-[13px]" disabled={!routine} onClick={newSeed} title="같은 노래·인원으로 다른 안무를 만들어요. 고정한 8카운트와 잠근 칸은 그대로예요." data-testid="make">
+              {routine ? '다른 안무 만들기' : '안무 만들기'}
+            </button>
+          )}
         </div>
         {viewOnly && (
-          <p className="w-full text-[12.5px] leading-relaxed text-faint" data-testid="view-only-note">
+          <p className="w-full px-2 text-[12px] leading-relaxed text-faint" data-testid="view-only-note">
             폰에서는 보기 전용이에요. 재생하고 8카운트별 동작을 보고, 표를 받을 수 있어요. 고치거나 새로 만드는 건 큰 화면에서 해 주세요.
           </p>
         )}
-      </section>
+      </header>
 
       {advanced && !viewOnly && (
-        <section className="panel grid gap-x-8 gap-y-5 px-5 py-4 md:grid-cols-2 xl:grid-cols-3" aria-label="고급 설정" data-testid="advanced">
+        <section className="grid gap-x-10 gap-y-5 border-b border-line bg-surface px-5 py-4 md:grid-cols-2 xl:grid-cols-3" aria-label="설정" data-testid="advanced">
           <Setting title="동작 맞춤" hint="같은 동작을 하는 사람들이 얼마나 똑같이 움직일지예요. 칼군무는 같은 실제 동작을 함께 써요.">
-            <div className="seg [&>button]:!h-8" role="group" aria-label="동작 맞춤">
+            <div className="flex items-center" role="group" aria-label="동작 맞춤">
               {(['tight', 'mid', 'loose'] as const).map((d) => (
-                <button key={d} type="button" onClick={() => setLooseness(d)} aria-pressed={looseness === d}>
+                <button key={d} type="button" className="btn-quiet" onClick={() => setLooseness(d)} aria-pressed={looseness === d}>
                   {LOOSENESS_LABEL[d]}
                 </button>
               ))}
             </div>
           </Setting>
-          <Setting title="레벨 동작" hint="무릎 꿇기·웅크리기·다리 들기가 들어간 실제 동작도 써요. 쓰이면 8카운트 카드에 ‘레벨’로 표시돼요.">
-            <button type="button" role="switch" aria-checked={allowLevel} onClick={() => setAllowLevel((v) => !v)} className="flex items-center gap-2.5 text-[13px] font-medium text-fg">
+          <Setting title="레벨 동작" hint="무릎 꿇기·웅크리기·다리 들기가 들어간 실제 동작도 써요.">
+            <button type="button" role="switch" aria-checked={allowLevel} onClick={() => setAllowLevel((v) => !v)} className="flex items-center gap-2.5 text-[13px] text-fg">
               <span className="switch" aria-hidden />
               {allowLevel ? '쓰는 중' : '안 써요'}
             </button>
@@ -668,68 +687,68 @@ export function CreateClient() {
               }}
             >
               <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="field !h-8 w-[120px] !text-[13px] tabular-nums" aria-label="안무 번호" />
-              <button type="submit" className="btn !h-8 !text-[12.5px]">
+              <button type="submit" className="btn-quiet">
                 이 번호로 다시 만들기
               </button>
             </form>
           </Setting>
           <Setting title="1카운트 위치" hint="들리는 ‘하나’가 화면의 1과 다르면 한 박씩 옮겨요. 저장되고 안무가 새 박자에 맞춰 다시 만들어져요.">
-            <span className="flex items-center overflow-hidden rounded-lg border border-line2 bg-surface text-[12.5px] font-medium">
-              <button type="button" className="h-8 px-2.5 hover:bg-hover disabled:opacity-30" disabled={!audioGrid || estimated || savingOffset} onClick={() => void shiftCountOne(-1)} aria-label="1카운트를 한 박 앞으로">
-                ◀
+            <div className="flex items-center">
+              <button type="button" className="btn-quiet icon" disabled={!audioGrid || estimated || savingOffset} onClick={() => void shiftCountOne(-1)} aria-label="1카운트를 한 박 앞으로">
+                ‹
               </button>
-              <span className="px-1.5 text-muted">한 박씩</span>
-              <button type="button" className="h-8 px-2.5 hover:bg-hover disabled:opacity-30" disabled={!audioGrid || estimated || savingOffset} onClick={() => void shiftCountOne(1)} aria-label="1카운트를 한 박 뒤로">
-                ▶
+              <span className="px-1 text-[12.5px] text-muted">한 박씩</span>
+              <button type="button" className="btn-quiet icon" disabled={!audioGrid || estimated || savingOffset} onClick={() => void shiftCountOne(1)} aria-label="1카운트를 한 박 뒤로">
+                ›
               </button>
-            </span>
-            {audioGrid &&
-              (estimated ? (
-                <span className="tag bg-warn-soft text-warn" title="브라우저에서 간단히 추정한 박자예요. 정확한 분석은 박자 분석을 실행하세요.">임시 추정 박자</span>
-              ) : (
-                <span className="tag bg-subtle text-muted" title="beat-this 박자 분석 결과(beats.json)">
-                  <i className="bg-perfect" />
-                  분석 박자 · {bpmText}
-                </span>
-              ))}
+            </div>
+            {audioGrid && (
+              <span className="flex items-center gap-1.5 text-[12px] text-muted" title={estimated ? '브라우저에서 간단히 추정한 박자예요. 정확한 분석은 박자 분석을 실행하세요.' : 'beat-this 박자 분석 결과(beats.json)'}>
+                <span className={`size-1.5 rounded-full ${estimated ? 'bg-warn' : 'bg-perfect'}`} />
+                {estimated ? '임시 추정 박자' : `분석 박자 · ${bpmText}`}
+              </span>
+            )}
           </Setting>
-          <Setting title="무대에 함께 보기" hint="실루엣 위에 관절 선(COCO-17)이나 멤버 번호를 겹쳐 봐요.">
-            <button type="button" className="chip" data-on={skeleton} aria-pressed={skeleton} onClick={() => setSkeleton((v) => !v)}>
+          <Setting title="무대에 함께 보기" hint="관절 선(COCO-17)이나 멤버 번호를 겹쳐 봐요.">
+            <button type="button" className="btn-quiet" aria-pressed={skeleton} onClick={() => setSkeleton((v) => !v)}>
               관절 선
             </button>
-            <button type="button" className="chip" data-on={numbers} aria-pressed={numbers} onClick={() => setNumbers((v) => !v)}>
+            <button type="button" className="btn-quiet" aria-pressed={numbers} onClick={() => setNumbers((v) => !v)}>
               멤버 번호
             </button>
+            <button type="button" className="btn-quiet" aria-pressed={topView} onClick={() => setTopView((v) => !v)}>
+              대형도
+            </button>
           </Setting>
-          <Setting title="사용한 동작 데이터" hint="실루엣은 분석한 영상 속 실제 사람의 동작으로 그려요.">
+          <Setting title="사용한 동작 데이터" hint="동작은 분석한 영상 속 실제 사람의 움직임으로 그려요.">
             {motion.status === 'ready' ? (
               <>
                 <span
-                  className="tag bg-subtle text-muted"
+                  className="flex items-center gap-1.5 text-[12px] text-muted"
                   title={
                     motion.provisional
                       ? `임시 모션 라이브러리: 분석된 영상 ${motion.library.sources.length}개에서 박자마다 잘라 모은 실제 사람 동작이에요. 자동 라벨이라 틀린 동작이 섞였을 수 있어요.`
                       : `분석기가 만든 모션 라이브러리(영상 ${motion.library.sources.length}개)`
                   }
                 >
-                  <i style={{ background: motion.provisional ? '#b0640f' : '#13795b' }} />
+                  <span className={`size-1.5 rounded-full ${motion.provisional ? 'bg-warn' : 'bg-perfect'}`} />
                   {motion.provisional ? '임시 라이브러리' : '모션 라이브러리'} · 영상 {motion.library.sources.length}개
                 </span>
                 {plan && realization && (
                   <span
-                    className="tag bg-subtle text-muted"
+                    className="text-[12px] tabular-nums text-muted"
                     title={`영상 속 사람이 실제로 춘 8카운트/4카운트 구절을 그대로 이어 붙였어요. 칸 기준 ${Math.round((100 * realization.stats.phraseCounts) / Math.max(1, realization.stats.counts))}%가 실제 구절이고, 나머지는 자세별 동작이에요.`}
                   >
-                    실제 구절 {plan.stats.phrase8Bars + plan.stats.phrase4Bars}/{plan.stats.bars}
+                    · 실제 구절 {plan.stats.phrase8Bars + plan.stats.phrase4Bars}/{plan.stats.bars}
                   </span>
                 )}
                 {realization && realization.stats.substituted > 0 && (
-                  <span className="tag bg-warn-soft text-warn" title="라이브러리에 그 자세(또는 좌우 반전)가 없어 가장 가까운 동작으로 대신 보여준 칸이에요.">
-                    대체 동작 {realization.stats.substituted}칸
+                  <span className="text-[12px] text-warn" title="라이브러리에 그 자세(또는 좌우 반전)가 없어 가장 가까운 동작으로 대신 보여준 칸이에요.">
+                    · 대체 동작 {realization.stats.substituted}칸
                   </span>
                 )}
-                <Link href="/create/library" className="text-[12.5px] font-medium text-accent hover:underline" title="영상 속 동작 조각을 보고 틀린 것을 제외하거나 바로잡아요 (검수 결과는 이 컴퓨터에만 저장돼요)">
-                  동작 검수하기{motion.curated ? ' ✓' : ''}
+                <Link href="/create/library" className="btn-quiet" title="영상 속 동작 조각을 보고 틀린 것을 제외하거나 바로잡아요 (검수 결과는 이 컴퓨터에만 저장돼요)">
+                  동작 검수하기{motion.curated ? ' ✓' : ''} ›
                 </Link>
               </>
             ) : (
@@ -740,27 +759,30 @@ export function CreateClient() {
       )}
 
       {song && grid.status === 'missing' && (
-        <BeatsJob key={song.songId} songId={song.songId} title={song.title} onReady={reloadBeats} canEstimate={!!decoded} onEstimate={estimate} flash={flash} />
+        <div className="px-4 py-8">
+          <BeatsJob key={song.songId} songId={song.songId} title={song.title} onReady={reloadBeats} canEstimate={!!decoded} onEstimate={estimate} flash={flash} />
+        </div>
       )}
       {grid.status === 'error' && (
-        <div className="panel mx-auto w-full max-w-[720px] p-8">
-          <h2 className="text-[18px] font-semibold">박자 파일을 읽지 못했어요</h2>
-          <p className="mt-2 text-[13.5px] text-miss">{grid.message}</p>
+        <div className="mx-auto w-full max-w-[720px] px-6 py-12">
+          <h2 className="text-[17px] font-[600]">박자 파일을 읽지 못했어요</h2>
+          <p className="mt-2 text-[13px] text-miss">{grid.message}</p>
           <button type="button" className="btn mt-4" onClick={() => songId && void loadBeats(songId)}>다시 시도</button>
         </div>
       )}
       {songs !== null && songs.length === 0 && (
-        <div className="mx-auto mt-6 w-full max-w-[560px] rounded-2xl border border-dashed border-line2 px-8 py-12 text-center" data-testid="create-empty">
-          <h2 className="text-[19px] font-semibold">먼저 노래를 올려 주세요</h2>
-          <p className="mx-auto mt-2 max-w-[420px] text-[14px] leading-relaxed text-muted">{viewOnly ? '노래는 큰 화면에서 올릴 수 있어요. 올려 둔 노래가 생기면 여기서 볼 수 있어요.' : 'mp3 같은 음악 파일을 올리면 박자와 8카운트를 찾고, 실제 응원단 동작을 이어 붙여 안무를 만들어 줘요.'}</p>
-          {!viewOnly && <button type="button" className="btn btn-primary mt-4" onClick={() => fileInput.current?.click()}>노래 올리기</button>}
+        <div className="mx-auto mt-16 w-full max-w-[520px] px-8 py-12 text-center" data-testid="create-empty">
+          <h2 className="text-[19px] font-[600] tracking-[-0.01em]">먼저 노래를 올려 주세요</h2>
+          <p className="mx-auto mt-2 max-w-[420px] text-[13.5px] leading-relaxed text-muted">{viewOnly ? '노래는 큰 화면에서 올릴 수 있어요. 올려 둔 노래가 생기면 여기서 볼 수 있어요.' : 'mp3 같은 음악 파일을 올리면 박자와 8카운트를 찾고, 실제 응원단 동작을 이어 붙여 안무를 만들어 줘요.'}</p>
+          {!viewOnly && <button type="button" className="btn btn-primary mt-5" onClick={() => fileInput.current?.click()}>노래 올리기</button>}
         </div>
       )}
 
       {grid.status !== 'missing' && grid.status !== 'error' && !(songs !== null && songs.length === 0) && (
-        <>
-          <div className="grid h-[clamp(300px,82vw,560px)] min-h-0 gap-4 lg:h-[clamp(430px,calc(100dvh-420px),760px)] xl:grid-cols-[minmax(0,1fr)_380px]">
-            <div className="relative min-h-0 overflow-hidden rounded-2xl bg-stage">
+        <div className="flex-1 lg:grid lg:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="flex min-w-0 flex-col">
+            {/* stage, edge to edge */}
+            <div className="relative h-[clamp(300px,80vw,520px)] w-full overflow-hidden bg-stage lg:h-[clamp(380px,calc(100dvh-380px),680px)]">
               <SilhouetteStage
                 real={realization}
                 timeRef={timeRef}
@@ -771,53 +793,143 @@ export function CreateClient() {
                 formationLabel={curBarSpec ? FORMATION_LABELS[curBarSpec.formation] : '-'}
               />
               {stageMessage && (
-                <div className="absolute inset-0 grid place-items-center bg-stage/70 px-6 text-center text-[13.5px] font-medium text-white/70">{stageMessage}</div>
+                <div className="absolute inset-0 grid place-items-center bg-stage/70 px-6 text-center text-[13px] text-white/70">{stageMessage}</div>
               )}
               {motion.status === 'missing' && <MotionMissing command={motion.command} onRetry={() => void loadMotion()} />}
               {motion.status === 'error' && (
-                <div className="panel-raised absolute inset-x-0 top-1/3 mx-auto w-[min(520px,90%)] p-5 text-[13.5px]">
-                  <div className="font-semibold text-miss">모션 라이브러리를 읽지 못했어요</div>
+                <div className="absolute inset-x-0 top-1/3 mx-auto w-[min(520px,90%)] rounded-lg bg-raised p-5 text-[13px] shadow-[var(--shadow-pop)]">
+                  <div className="font-[600] text-miss">모션 라이브러리를 읽지 못했어요</div>
                   <p className="mt-1 text-muted">{motion.message}</p>
                   <button type="button" className="btn mt-3" onClick={() => void loadMotion()}>다시 시도</button>
                 </div>
               )}
 
-              {/* HUD: where we are */}
+              {/* where we are: the count, large; section, 8-count, pattern and formation in one quiet line */}
               {routine && curBarSpec && (
-                <div className="pointer-events-none absolute bottom-14 left-3 flex flex-col gap-2 sm:bottom-4 sm:left-4">
-                  <div className="flex items-center gap-2">
-                    <span className="tag !h-6 bg-white/10 text-white">
-                      <i style={{ background: SECTION_COLORS[curBarSpec.section] }} />
-                      {SECTION_LABELS[curBarSpec.section].replace(/\(.*\)/, '')}
-                    </span>
-                    <span className="tag !h-6 bg-white/10 text-white/70">
-                      {audioGrid ? barLabel(audioGrid, current.bar) : `${current.bar + 1}번째 8카운트`}
-                    </span>
+                <div className="pointer-events-none absolute bottom-4 left-4 flex flex-col gap-2 [text-shadow:0_1px_8px_rgba(0,0,0,0.85)]">
+                  <div className="flex items-center gap-2 whitespace-nowrap text-[12px] text-white/60">
+                    <span className="size-1.5 rounded-full" style={{ background: SECTION_COLORS[curBarSpec.section] }} />
+                    <span className="text-white/85">{SECTION_LABELS[curBarSpec.section].replace(/\(.*\)/, '')}</span>
+                    <span>{audioGrid ? barLabel(audioGrid, current.bar) : `${current.bar + 1}번째 8카운트`}</span>
+                    <span className="hidden sm:inline">· {ROUTINE_PATTERN_LABELS[curBarSpec.pattern]} · {FORMATION_LABELS[curBarSpec.formation]}</span>
                   </div>
                   <div className="flex items-end gap-3">
-                    <div key={current.k} data-testid="count-digit" data-k={current.k} className="text-[40px] sm:text-[56px] font-bold leading-[0.85] tracking-[-0.03em] tabular-nums text-white">
+                    <div key={current.k} data-testid="count-digit" data-k={current.k} className="text-[44px] font-[600] leading-[0.85] tracking-[-0.03em] tabular-nums text-white sm:text-[56px]">
                       {current.k < 0 ? '–' : current.count}
                     </div>
                     <div className="mb-1 flex gap-1">
                       {Array.from({ length: BAR_COUNTS }, (_, i) => (
-                        <span key={i} className="h-1 w-4 rounded-full" style={{ background: current.k >= 0 && i + 1 <= current.count ? '#fff' : 'rgba(255,255,255,0.18)', opacity: i + 1 === current.count ? 1 : 0.7 }} />
+                        <span key={i} className="h-[3px] w-4 rounded-full" style={{ background: current.k >= 0 && i + 1 <= current.count ? '#fff' : 'rgba(255,255,255,0.16)' }} />
                       ))}
                     </div>
-                  </div>
-                  <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
-                    <span className="tag bg-white/10 text-white/70">{ROUTINE_PATTERN_LABELS[curBarSpec.pattern]}</span>
-                    <span className="tag bg-white/10 text-white/70">{FORMATION_LABELS[curBarSpec.formation]}</span>
-                    {moving.k >= 0 && poseBar && <span className="tag bg-white text-stage" title="춤추는 사람들이 지금 만들고 있는 동작이에요. 박 직전 0.17초부터 다음 동작으로 넘어가요.">{ROUTINE_POSE_LABELS[poseBar.upper[moving.count - 1]]}</span>}
+                    {moving.k >= 0 && poseBar && (
+                      <span className="mb-0.5 hidden text-[13px] font-[550] text-white sm:inline" title="춤추는 사람들이 지금 만들고 있는 동작이에요. 박 직전 0.17초부터 다음 동작으로 넘어가요.">
+                        {ROUTINE_POSE_LABELS[poseBar.upper[moving.count - 1]]}
+                      </span>
+                    )}
                   </div>
                 </div>
               )}
-
-              <div className="absolute bottom-3 right-4 flex gap-1.5">
-                <button type="button" className="chip chip-dark" data-on={topView} aria-pressed={topView} onClick={() => setTopView((v) => !v)} title="왼쪽 위에 위에서 본 대형을 작게 보여줘요">대형도</button>
-              </div>
-              {toast && <div className="animate-pop absolute bottom-14 left-1/2 -translate-x-1/2 rounded-lg bg-surface px-4 py-2 text-[13px] font-medium text-fg shadow-[var(--shadow-pop)]">{toast}</div>}
+              {toast && <div className="animate-pop absolute bottom-16 left-1/2 -translate-x-1/2 rounded-md bg-raised px-4 py-2 text-[13px] text-fg shadow-[var(--shadow-pop)]">{toast}</div>}
             </div>
 
+            {/* transport */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-3 py-2 sm:px-4">
+              <button type="button" onClick={clockApi.toggle} disabled={!audioGrid} aria-label={playing ? '일시정지' : '재생'} title="재생 / 일시정지 (Space)" className="grid size-8 shrink-0 place-items-center rounded-full bg-fg text-bg transition-opacity hover:opacity-90 disabled:opacity-40" data-testid="create-play">
+                {playing ? (
+                  <svg viewBox="0 0 20 20" className="size-4" fill="currentColor"><rect x="4.5" y="3.5" width="4" height="13" rx="1.2" /><rect x="11.5" y="3.5" width="4" height="13" rx="1.2" /></svg>
+                ) : (
+                  <svg viewBox="0 0 20 20" className="size-4" fill="currentColor"><path d="M6 3.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 6 3.8Z" /></svg>
+                )}
+              </button>
+              <div className="whitespace-nowrap text-[13px] tabular-nums">
+                <span className="font-[550]">{clock(time)}</span> <span className="text-faint">/ {clock(duration)}</span>
+                <span className="ml-3 text-muted">{current.k >= 0 ? `${audioGrid ? barLabel(audioGrid, current.bar) : ''} · ${current.count}카운트` : '카운트 시작 전'}</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={Math.max(duration, 0.01)}
+                step={0.01}
+                value={Math.min(time, duration || 0)}
+                onChange={(e) => clockApi.seek(Number(e.target.value))}
+                aria-label="재생 위치"
+                className="h-1 min-w-[160px] flex-1 accent-[var(--color-fg)]"
+              />
+              <div className="flex items-center">
+                <div className="flex items-center" role="group" aria-label="재생 속도">
+                  {[0.5, 0.75, 1].map((r) => (
+                    <button key={r} type="button" className="btn-quiet !px-2 tabular-nums" aria-pressed={rate === r} onClick={() => clockApi.setRate(r)}>
+                      {r}×
+                    </button>
+                  ))}
+                </div>
+                <button type="button" className="btn-quiet icon" aria-pressed={metronome} onClick={() => setMetronome((v) => !v)} title="박자 소리: 분석된 박자에 맞춰 클릭음을 내요. 1카운트는 높은 소리예요." aria-label="박자 소리">
+                  <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M6 2.5h4l2.5 11h-9z" />
+                    <path d="m8 10 3.5-5.5" />
+                  </svg>
+                </button>
+                {lockedCountTotal(locks) > 0 && <span className="ml-2 text-[12px] text-warn">잠금 {lockedCountTotal(locks)}곳</span>}
+              </div>
+            </div>
+
+            {shownRoutine && model && (
+              <PhraseStrip
+                plan={plan}
+                routine={shownRoutine}
+                library={motion.status === 'ready' ? motion.library : null}
+                real={realization}
+                overrides={phraseOverrides}
+                blocked={blockedBars}
+                countTimes={countTimes}
+                currentBar={Math.min(Math.max(0, current.bar), shownRoutine.bars.length - 1)}
+                compare={compare}
+                onToggleCompare={() => setCompare((v) => !v)}
+                lanes={lanes}
+                onToggleLanes={viewOnly ? undefined : () => setLanes((v) => !v)}
+                peaks={peaks}
+                onSeekBar={(bar) => {
+                  setSelection(null);
+                  clockApi.seek(countTimes[bar * BAR_COUNTS]);
+                }}
+                onNext={nextPhrase}
+                onFlip={flipPhrase}
+                onToggleFix={fixPhrase}
+                onRevert={revertDirect}
+                readOnly={viewOnly}
+              />
+            )}
+
+            {routine && model && (viewOnly || !lanes) ? null : routine && model ? (
+              <Timeline
+                routine={shownRoutine ?? routine}
+                model={model}
+                peaks={peaks}
+                locks={locks}
+                selection={selection}
+                currentBar={current.bar}
+                currentCount={current.k >= 0 ? current.count : 0}
+                timeRef={timeRef}
+                playing={playing}
+                views={views}
+                direct={directSet}
+                onSelect={(s) => {
+                  setSelection(s);
+                  seekCount(s.bar, s.count);
+                }}
+                onSeekBar={(bar) => {
+                  setSelection(null);
+                  clockApi.seek(countTimes[bar * BAR_COUNTS]);
+                }}
+              />
+            ) : (
+              <div className="grid h-[160px] place-items-center px-4 text-center text-[13px] text-faint">{song ? '타임라인 준비 중…' : '노래를 올리면 8카운트가 여기에 나와요'}</div>
+            )}
+          </div>
+
+          {/* inspector: the selected 8-count, count by count */}
+          <aside className={`border-line bg-surface lg:sticky lg:top-12 lg:flex lg:h-[calc(100dvh-48px)] lg:flex-col lg:border-l ${viewOnly ? 'hidden' : 'border-t lg:border-t-0'}`}>
             {routine && audioGrid && !viewOnly ? (
               <Inspector
                 routine={shownRoutine ?? routine}
@@ -849,101 +961,10 @@ export function CreateClient() {
                 onRevert={revertDirect}
               />
             ) : (
-              <div className={`panel hidden ${viewOnly ? '' : 'xl:block'}`} />
+              <div className="hidden px-5 py-5 text-[12.5px] text-faint lg:block">8카운트를 고르면 여기서 박마다 동작을 바꿀 수 있어요.</div>
             )}
-          </div>
-
-          {/* transport */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <button type="button" onClick={clockApi.toggle} disabled={!audioGrid} aria-label={playing ? '일시정지' : '재생'} title="재생 / 일시정지 (Space)" className="grid size-10 place-items-center rounded-full bg-fg text-white transition-colors hover:bg-[#2c2c31] disabled:opacity-40" data-testid="create-play">
-              {playing ? (
-                <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor"><rect x="4.5" y="3.5" width="4" height="13" rx="1.2" /><rect x="11.5" y="3.5" width="4" height="13" rx="1.2" /></svg>
-              ) : (
-                <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor"><path d="M6 3.8v12.4a.8.8 0 0 0 1.2.7l10-6.2a.8.8 0 0 0 0-1.4l-10-6.2A.8.8 0 0 0 6 3.8Z" /></svg>
-              )}
-            </button>
-            <div className="leading-tight">
-              <div className="text-[15px] font-semibold tabular-nums">
-                {clock(time)} <span className="font-normal text-faint">/ {clock(duration)}</span>
-              </div>
-              <div className="mt-0.5 text-[12px] text-muted">{current.k >= 0 ? `${audioGrid ? barLabel(audioGrid, current.bar) : ''} · ${current.count}카운트` : '카운트 시작 전'}</div>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(duration, 0.01)}
-              step={0.01}
-              value={Math.min(time, duration || 0)}
-              onChange={(e) => clockApi.seek(Number(e.target.value))}
-              aria-label="재생 위치"
-              className="h-1 min-w-[200px] flex-1 accent-[var(--color-accent)]"
-            />
-            <div className="seg" role="group" aria-label="재생 속도">
-              {[0.5, 0.75, 1].map((r) => (
-                <button key={r} type="button" aria-pressed={rate === r} onClick={() => clockApi.setRate(r)}>
-                  {r}×
-                </button>
-              ))}
-            </div>
-            <button type="button" className="chip" data-on={metronome} aria-pressed={metronome} onClick={() => setMetronome((v) => !v)} title="분석된 박자에 맞춰 클릭음을 내요. 1카운트는 높은 소리예요.">
-              박자 소리
-            </button>
-            {audioGrid && <span className="text-[12.5px] font-medium tabular-nums text-muted">{bpmText}</span>}
-            {lockedCountTotal(locks) > 0 && <span className="text-[12.5px] font-medium text-warn">잠금 {lockedCountTotal(locks)}곳</span>}
-          </div>
-
-          {shownRoutine && model && (
-            <PhraseStrip
-              plan={plan}
-              routine={shownRoutine}
-              library={motion.status === 'ready' ? motion.library : null}
-              real={realization}
-              overrides={phraseOverrides}
-              blocked={blockedBars}
-              countTimes={countTimes}
-              currentBar={Math.min(Math.max(0, current.bar), shownRoutine.bars.length - 1)}
-              compare={compare}
-              onToggleCompare={() => setCompare((v) => !v)}
-              lanes={lanes}
-              onToggleLanes={viewOnly ? undefined : () => setLanes((v) => !v)}
-              onSeekBar={(bar) => {
-                setSelection(null);
-                clockApi.seek(countTimes[bar * BAR_COUNTS]);
-              }}
-              onNext={nextPhrase}
-              onFlip={flipPhrase}
-              onToggleFix={fixPhrase}
-              onRevert={revertDirect}
-              readOnly={viewOnly}
-            />
-          )}
-
-          {routine && model && (viewOnly || !lanes) ? null : routine && model ? (
-            <Timeline
-              routine={shownRoutine ?? routine}
-              model={model}
-              peaks={peaks}
-              locks={locks}
-              selection={selection}
-              currentBar={current.bar}
-              currentCount={current.k >= 0 ? current.count : 0}
-              timeRef={timeRef}
-              playing={playing}
-              views={views}
-              direct={directSet}
-              onSelect={(s) => {
-                setSelection(s);
-                seekCount(s.bar, s.count);
-              }}
-              onSeekBar={(bar) => {
-                setSelection(null);
-                clockApi.seek(countTimes[bar * BAR_COUNTS]);
-              }}
-            />
-          ) : (
-            <div className="grid h-[200px] place-items-center rounded-2xl border border-dashed border-line2 px-4 text-center text-[13px] text-faint">{song ? '타임라인 준비 중…' : '노래를 올리면 8카운트별 타임라인이 여기에 나와요'}</div>
-          )}
-        </>
+          </aside>
+        </div>
       )}
     </div>
   );

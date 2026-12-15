@@ -59,7 +59,7 @@ const FormationDots = memo(function FormationDots({ template, members }: { templ
   return (
     <svg width={34} height={20} viewBox="-1.05 -0.05 2.1 1.1" aria-hidden>
       {pts.map((p, i) => (
-        <circle key={i} cx={p.x} cy={1 - p.y} r={0.1} fill="#8b8b96" />
+        <circle key={i} cx={p.x} cy={1 - p.y} r={0.1} style={{ fill: 'var(--color-faint)' }} />
       ))}
     </svg>
   );
@@ -138,7 +138,7 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
   const laneTop = (key: string) => LANES.slice(0, LANES.findIndex((l) => l.key === key)).reduce((a, l) => a + l.h, 22);
 
   return (
-    <div className="panel overflow-hidden">
+    <div className="overflow-hidden border-t border-line">
       <div ref={scroller} className="relative overflow-x-auto overflow-y-hidden" style={{ scrollbarGutter: 'stable' }}>
         <div className="relative" style={{ width: width + LABEL_W, height: LANES.reduce((a, l) => a + l.h, 22) + 6 }}>
           {/* lane labels */}
@@ -182,8 +182,8 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                   style={{
                     left: i * BAR_W,
                     width: BAR_W,
-                    background: selected ? 'rgba(52,81,209,0.05)' : i === currentBar ? 'rgba(17,17,19,0.025)' : undefined,
-                    boxShadow: selected ? 'inset 0 0 0 1px rgba(52,81,209,0.35)' : undefined,
+                    background: selected ? 'rgba(128,128,140,0.12)' : i === currentBar ? 'rgba(128,128,140,0.06)' : undefined,
+                    boxShadow: selected ? 'inset 0 0 0 1px rgba(128,128,140,0.5)' : undefined,
                   }}
                 />
               );
@@ -191,7 +191,7 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
 
             {/* waveform */}
             <svg className="absolute" style={{ left: 0, top: laneTop('wave') }} width={width} height={34}>
-              {waveform ? <path d={waveform} fill="rgba(23,23,26,0.18)" /> : null}
+              {waveform ? <path d={waveform} style={{ fill: 'var(--color-line2)' }} /> : null}
             </svg>
 
             {/* sections */}
@@ -258,16 +258,16 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                       top: laneTop('upper') + 2,
                       width: CELL_W - 2,
                       height: 40,
-                      background: sel ? '#eef1fc' : playingNow ? '#ebebee' : undefined,
-                      boxShadow: sel ? 'inset 0 0 0 1.5px #3451d1' : undefined,
+                      background: sel ? 'var(--color-hover)' : playingNow ? 'var(--color-subtle)' : undefined,
+                      boxShadow: sel ? 'inset 0 0 0 1px var(--color-fg)' : undefined,
                     }}
                   >
                     {view ? (
-                      <FrameGlyph frame={view.frame} size={32} color={sel ? '#2a40a8' : playingNow ? '#17171a' : '#8b8b96'} />
+                      <FrameGlyph frame={view.frame} size={32} color={sel || playingNow ? 'var(--color-fg)' : 'var(--color-faint)'} />
                     ) : (
-                      <PoseGlyph pose={pose} size={32} color={sel ? '#2a40a8' : playingNow ? '#17171a' : '#8b8b96'} />
+                      <PoseGlyph pose={pose} size={32} color={sel || playingNow ? 'var(--color-fg)' : 'var(--color-faint)'} />
                     )}
-                    {locked && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-[#E7A14B]" />}
+                    {locked && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-warn" />}
                     <span className="absolute bottom-0 left-1 text-[8.5px] font-medium text-faint">{c + 1}</span>
                   </button>
                 );
@@ -293,13 +293,13 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                       top: laneTop('lower') + 3,
                       width: CELL_W - 2,
                       height: 20,
-                      background: sel ? '#eef1fc' : legStep === 'hold' ? 'transparent' : step === 'jump' && !view ? '#fdf4e3' : '#f1f1f3',
-                      color: sel ? '#2a40a8' : step === 'jump' ? '#a8670a' : '#5b5b66',
-                      boxShadow: sel ? 'inset 0 0 0 1.5px #3451d1' : undefined,
+                      background: sel ? 'var(--color-hover)' : legStep === 'hold' ? 'transparent' : step === 'jump' && !view ? 'var(--color-warn-soft)' : 'var(--color-subtle)',
+                      color: sel ? 'var(--color-fg)' : step === 'jump' ? 'var(--color-warn)' : 'var(--color-muted)',
+                      boxShadow: sel ? 'inset 0 0 0 1px var(--color-fg)' : undefined,
                     }}
                   >
                     {view ? legsText(view.legs).slice(0, 2) : STEP_SHORT[step].slice(0, 2)}
-                    {locked && <span className="absolute right-0 top-0 size-1.5 rounded-full bg-[#E7A14B]" />}
+                    {locked && <span className="absolute right-0 top-0 size-1.5 rounded-full bg-warn" />}
                   </button>
                 );
               }),

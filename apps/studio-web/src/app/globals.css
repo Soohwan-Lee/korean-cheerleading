@@ -387,6 +387,10 @@ body {
   color: var(--color-fg);
   background: var(--color-hover);
 }
+.btn-quiet:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
 .btn-quiet.icon {
   padding: 0;
   width: 32px;

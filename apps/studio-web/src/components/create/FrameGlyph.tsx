@@ -12,20 +12,20 @@ export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color 
   const line = (a: number, b: number, w: number) => {
     const [x1, y1] = P(a);
     const [x2, y2] = P(b);
-    return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={color} strokeWidth={w} strokeLinecap="round" />;
+    return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="currentColor" strokeWidth={w} strokeLinecap="round" />;
   };
   const [nx, ny] = P(0);
   const sh = [P(5), P(6)];
   const hp = [P(11), P(12)];
   const torso = `M ${sh[0][0]} ${sh[0][1]} L ${sh[1][0]} ${sh[1][1]} L ${hp[1][0]} ${hp[1][1]} L ${hp[0][0]} ${hp[0][1]} Z`;
   return (
-    <svg viewBox="-1.95 -2.15 3.9 4.2" width={size * (3.9 / 4.2)} height={size} aria-hidden style={{ overflow: 'visible' }}>
+    <svg viewBox="-1.95 -2.15 3.9 4.2" width={size * (3.9 / 4.2)} height={size} aria-hidden style={{ overflow: 'visible', color }}>
       {line(11, 13, 0.2)}
       {line(13, 15, 0.16)}
       {line(12, 14, 0.2)}
       {line(14, 16, 0.16)}
-      <path d={torso} fill={color} stroke={color} strokeWidth={0.16} strokeLinejoin="round" opacity={0.92} />
-      <ellipse cx={nx} cy={ny - 0.06} rx={0.22} ry={0.27} fill={color} />
+      <path d={torso} fill="currentColor" stroke="currentColor" strokeWidth={0.16} strokeLinejoin="round" opacity={0.92} />
+      <ellipse cx={nx} cy={ny - 0.06} rx={0.22} ry={0.27} fill="currentColor" />
       {line(5, 7, 0.17)}
       {line(7, 9, 0.14)}
       {line(6, 8, 0.17)}
@@ -34,7 +34,7 @@ export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color 
         const [x, y] = P(i);
         return (
           <g key={i}>
-            <circle cx={x} cy={y} r={0.1} fill={color} />
+            <circle cx={x} cy={y} r={0.1} fill="currentColor" />
           </g>
         );
       })}

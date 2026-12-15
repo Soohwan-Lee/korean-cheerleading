@@ -19,8 +19,8 @@ export function KalgakMark({ className = 'size-5' }: { className?: string }) {
   );
 }
 
-/** The analysis player is a dark review room; the nav follows it there. */
-export const isPlayerPath = (p: string) => /^\/analyze\/[^/]+\/?$/.test(p);
+/** The work rooms (analysis player, composer) are dark; browsing pages stay light. */
+export const isPlayerPath = (p: string) => /^\/analyze\/[^/]+\/?$/.test(p) || /^\/create\/?$/.test(p);
 
 export function TopNav() {
   const pathname = usePathname();
