@@ -9,7 +9,7 @@ colourful part of the screen; the chrome around them stays neutral and quiet.
 2. **No decoration.** No glows, neon, decorative gradients, glassmorphism, blurred blobs or HUD styling.
    Depth comes from a 1px border and a surface step, not shadows. The only shadow is on floating layers
    (popovers, drawers, dialogs).
-3. **One accent.** Cobalt is used for the primary action, selection and focus. Nothing else is blue
+3. **One accent.** Cobalt is used for selection, focus and links. The primary action is monochrome (`fg` fill: black on light pages, white on dark). Nothing else is blue
    except member colours on canvases.
 4. **Readable numbers.** Scores and times use tabular figures and a fixed type scale. Grade colours are
    muted and always come with the grade word or a number, never colour alone.
@@ -29,7 +29,7 @@ colourful part of the screen; the chrome around them stays neutral and quiet.
 | `fg` | `#17171a` | primary text |
 | `muted` | `#5b5b66` | secondary text |
 | `faint` | `#8b8b96` | captions, placeholders |
-| `accent` | `#3451d1` | primary button, selection, focus ring, links |
+| `accent` | `#3451d1` | selection, focus ring, links |
 | `accent-soft` | `#eef1fc` | selected chip / row background |
 | `accent-ink` | `#2a40a8` | text on `accent-soft` |
 | `stage` | `#111113` | video and canvas backgrounds (stays dark) |
@@ -74,7 +74,7 @@ No uppercase eyebrows with letter-spacing; labels are plain Korean in 12px `fain
 ## Components (`@layer components`)
 
 - `.panel` white card, 1px `line`, radius 12px. `.panel-raised` same but for floating layers (+ shadow).
-- `.btn` 36px, white, 1px `line2`; `.btn-primary` accent fill, white text; `.btn-ghost` no border.
+- `.btn` 36px, white, 1px `line2`; `.btn-primary` `fg` fill (monochrome), inverted text; `.btn-ghost` no border.
 - `.chip` 28px toggle, radius 6px; `data-on=true` -> `accent-soft` + `accent-ink`.
 - `.seg` segmented control: `subtle` track, white selected segment with a 1px line.
 - `.field` text input / select: 36px, white, 1px `line2`, accent focus ring.
