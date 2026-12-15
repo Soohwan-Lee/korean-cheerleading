@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="docs/mark.svg" width="88" alt="KC Studio mark">
+<img src="docs/mark.svg" width="72" alt="CheerSync mark">
 
-# KC Studio
+# CheerSync
 
 **Beat-level sync coaching for Korean university cheerleading clubs, from one rehearsal video, entirely on your own machine.**
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-3451d1)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-17171a)](LICENSE)
 ![Tests](https://img.shields.io/badge/tests-263%20node%20%2B%20138%20python%20passing-13795b)
 ![Platform](https://img.shields.io/badge/platform-macOS%20(Apple%20Silicon)-111827?logo=apple)
 ![Node](https://img.shields.io/badge/node-%E2%89%A522.18-339933?logo=nodedotjs&logoColor=white)
@@ -17,9 +17,9 @@
 
 <br>
 
-<img src="docs/screenshots/ui-player.png" width="880" alt="KC Studio analysis player: stick-figure overlay with floor distances, the team score, three numbered practice points, a one-line ID-check notice and a score timeline">
+<img src="docs/screenshots/ui-player.png" width="880" alt="CheerSync review room: stick figures on a blank stage, the team score, three numbered practice points and a timeline with one row per member">
 
-<sub>The analysis player (the UI is in Korean). Screenshots in this repository show stick-figure overlays on a blank stage, silhouettes or plain UI, never camera frames.</sub>
+<sub>The review room (the UI is in Korean). Screenshots in this repository show stick figures on a blank stage, mannequin silhouettes or plain UI, never camera frames, and use placeholder titles instead of real club or video names.</sub>
 
 </div>
 
@@ -27,7 +27,7 @@
 
 ## Why
 
-A cheerleading routine is judged on whether everyone hits the same pose on the same beat. Watching a phone video of practice, a junior can see that something was off but not where, when or by how much. KC Studio turns a rehearsal video into specific feedback: which 8-count, which limb, how many degrees or milliseconds off, with a short clip to repeat.
+A cheerleading routine is judged on whether everyone hits the same pose on the same beat. Watching a phone video of practice, a junior can see that something was off but not where, when or by how much. CheerSync turns a rehearsal video into specific feedback: which 8-count, which limb, how many degrees or milliseconds off, with a short clip to repeat.
 
 ## What it does
 
@@ -39,7 +39,7 @@ A cheerleading routine is judged on whether everyone hits the same pose on the s
 
 ## Features
 
-**Coaching player** (above). Skeleton and judgement overlay, a half-beat timeline with the best 8-count marked, practice points, and "ID check" spans where a number may have jumped to another person, gathered in one notice that opens the full list (one click to say "not this person"). By default it shows only the video, the team score, three practice points and the timeline; overlays, playback options and the ID editor sit in one tools menu. Four clicks on the stage floor turn pixel positions into metres for the formation score, and members who obviously do a different role (a soloist) are suggested for exclusion and need a human yes.
+**Review room** (above). A dark, video-first player: the stage, a transport row, and a timeline with one row per member (score colour per 8-count, issue markers) under a shared playhead. A side rail holds the team score and three practice points. "ID check" spans where a number may have jumped to another person are gathered in one notice that opens the full list (one click to say "not this person"); unassigned tracks are labelled only inside the ID editor. Overlays, playback options and the ID editor sit in one tools menu. Four clicks on the stage floor turn pixel positions into metres for the formation score, and members who obviously do a different role (a soloist) are suggested for exclusion and need a human yes.
 
 <table>
 <tr>
@@ -54,8 +54,8 @@ A cheerleading routine is judged on whether everyone hits the same pose on the s
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/screenshots/ui-create.png" alt="Routine builder with eight silhouette dancers, an 8-count inspector and a strip of phrase cards"><br>
-<b>Routine builder (experimental).</b> A song's beat grid, a real mined phrase per 8-count with its source clip and time, silhouette playback, per-count editing and an 8-count sheet export. A review page lets you approve, reject or relabel the mined snippets; decisions stay on your machine.
+<img src="docs/screenshots/ui-create.png" alt="Routine composer: mannequin dancers on a dark stage, a transport row, an 8-count sequencer with a waveform per clip, and a count inspector"><br>
+<b>Routine composer (experimental).</b> A song's beat grid, a real mined phrase per 8-count laid out like a sequencer, playback with neutral mannequin figures, per-count editing and an 8-count sheet export. A review page lets you approve, reject or relabel the mined snippets; decisions stay on your machine.
 </td>
 <td width="50%" valign="top" align="center">
 <img src="docs/screenshots/ui-phone-practice.png" width="260" alt="The practice card on a phone-sized screen"><br>
@@ -185,15 +185,15 @@ Only values measured with this repository's code and written to [`docs/rebuild/L
 | What | Value | Source in LOG |
 | --- | --- | --- |
 | Automated tests | Node 263 pass + 1 skipped (2026-12-15, design overhaul, Windows 11); Python 138 pass (2026-12-13). A clean clone with an empty `KC_MEDIA_ROOT` also passed (then Node 258 + 1 skipped, Python 125 + 1 skipped; those skip without local data) | P1 audit, G1, design overhaul |
-| Beat grid really matches the movement (`85lm83M1ydM`, 1332 stop points) | True grid R = 0.303 (p ~ 1e-53); grids at x0.94 / x1.06 tempo R = 0.046 / 0.022; their timing scores 43.2 / 39.0 sit at chance (39.3) | A1 + A2 |
-| Timing lock | Per-beat R 0.15 to 0.36 on 5 clips, half-beat R 0.04 to 0.13. Two clips (`AA_L3ujlRN4`, `j6ErVC36jiM`) have no lock, so timing is `null` there | A1 + A2 |
-| Tempo bug fixed | Beat slots had slipped about every 90 beats; now `UJlXXOm4xeg` 156.9, `85lm83M1ydM` 157.0, `C9er8zlV03g` 165.0 BPM, beat residual sd 11 to 17 ms after a linear fit | A1 + A2 |
-| Identity stability (no ground truth; proxy) | Member-frame coverage `85lm83M1ydM` 69.2 to 86.3 %, `C9er8zlV03g` 70.6 to 79.7 %; possible swaps are listed in `events.idUncertain` | A5 |
+| Beat grid really matches the movement (clip-54, 1332 stop points) | True grid R = 0.303 (p ~ 1e-53); grids at x0.94 / x1.06 tempo R = 0.046 / 0.022; their timing scores 43.2 / 39.0 sit at chance (39.3) | A1 + A2 |
+| Timing lock | Per-beat R 0.15 to 0.36 on 5 clips, half-beat R 0.04 to 0.13. Two clips (clip-82, clip-84) have no lock, so timing is `null` there | A1 + A2 |
+| Tempo bug fixed | Beat slots had slipped about every 90 beats; now clip-36 156.9, clip-54 157.0, clip-66 165.0 BPM, beat residual sd 11 to 17 ms after a linear fit | A1 + A2 |
+| Identity stability (no ground truth; proxy) | Member-frame coverage clip-54 69.2 to 86.3 %, clip-66 70.6 to 79.7 %; possible swaps are listed in `events.idUncertain` | A5 |
 | Speed | RTMO-m pose stage about 7 to 8 fps standard, about 2 fps with `--quality high` (Apple M3 Pro, other work running) | A4 |
 | Corpus | 24 clips analysed (19 performances, 5 tutorials), 0 failures; library 198 moves, 1348 snippets (98 eight-count and 121 four-count phrase snippets) | A7, A7b |
 | Reference comparison, noise floor | Reference = the clip itself: half-beats flagged "different" 23.1 % to 2.0 % after the fix (cause: one person versus the group consensus, legs only) | W8b |
 | Reference comparison catches what it should | Rotating the reference's left arm 45 deg in bars 11 to 14: left-arm MISS 2 % to 76 % inside those bars, 2 % outside, right arm (control) 0 %. A reference shifted by one count reads "1 count early" | W8, W8b |
-| Against a different choreography | Three other schools' versions of the same song and one generated routine: 59 to 75 % of half-beats differ, and every automatic alignment is flagged below the confidence bar | W8, W8b |
+| Against a different choreography | Three other clubs' versions of the same song and one generated routine: 59 to 75 % of half-beats differ, and every automatic alignment is flagged below the confidence bar | W8, W8b |
 | Generator, internal consistency (2 songs, 8 dancers, 4 seeds) | Chorus cells 100 % real phrases, 0 back-to-back repeats, beat-arrival error median 14.5 to 17 ms. "Monotonous" 8-counts (one pose on 6+ of 8 counts) were 56 to 65 %; a penalty brings them to 29 to 35 % and distinct poses per 8-count from 2.4 to 2.8-2.9. Measured on generated keypoints; says nothing about whether it looks good | W4/W5, G1 |
 
 ## Limitations
@@ -201,7 +201,7 @@ Only values measured with this repository's code and written to [`docs/rebuild/L
 - **Scores are unvalidated.** No human-judge or ground-truth comparison exists. Analysis runs at 15 fps (one frame is 67 ms against a 30 ms PERFECT band), so a single stop's timing is noisy and only aggregates mean much. A constant camera or audio delay cannot be separated and is reported as a latency estimate.
 - **Identity can still swap.** Crossings, occlusion and crew on stage can swap numbers or let a non-member take a slot. Dense formations of 15 or more and small, distant dancers are missed. Verified by eye on a few clips only.
 - **One camera, image-plane angles.** Angles depend on viewing direction and body rotation; yaw correction is a shoulder-width heuristic. Formation distances are metric only after a 4-point floor calibration. The automatic floor gives a lateral-only, approximate formation score that is excluded from the total and is wrong on yawed, stair or moving-camera footage without warning.
-- **Tempo edge cases.** Tutorial clips with speech have sparse beat grids, and one clip (`O1N-fCEH2FY`) is probably half-time. A suggest-only check flags it; it was set after seeing one positive case and was not verified by ear.
+- **Tempo edge cases.** Tutorial clips with speech have sparse beat grids, and one clip (clip-64) is probably half-time. A suggest-only check flags it; it was set after seeing one positive case and was not verified by ear.
 - **Reference comparison** has no same-choreography agreement number yet, because no clip in the library shares a choreography with another. It aligns whole counts only, leg columns are the least reliable, and the mirrored-reference option has not been tried on real data.
 - **Generation is not usable yet** (see below): rule-based, small library (about 11 to 13 distinct phrases per song), pose names are automatic labels from arm angles, about 30 % of 8-counts are still mostly one held pose, and it has never been user-tested.
 - **No research result yet.** The project aims at HCI venues (UIST / CHI) but this repository contains no user study.
@@ -219,8 +219,8 @@ Decisions, numbers and failures in order: [`docs/rebuild/LOG.md`](docs/rebuild/L
 ## Data and privacy
 
 - Videos, audio, model weights, per-clip analyses (`analysis.json`), the motion library and curation decisions stay in `KC_MEDIA_ROOT` (default `~/Desktop/KC-local`) and are git-ignored. Analysis and the web app run locally; the model weights are downloaded once on first use.
-- The current tree contains no videos, audio, checkpoints, real analysis JSON, personal paths, or camera frames. Test fixtures are synthetic. Screenshots show the UI, synthetic data, silhouettes or stick-figure overlays on a blank background with the video hidden; they do show the public titles of the analysed videos.
-- Before the latest push, every new commit was audited for faces, frames, paths, secrets and large files (P1 in the LOG).
+- The current tree contains no videos, audio, checkpoints, real analysis JSON, personal paths, or camera frames. Test fixtures are synthetic. Screenshots show the UI, synthetic data, mannequin silhouettes or stick-figure overlays on a blank background with the video hidden. Titles, club and school names and video IDs are replaced by placeholders ("샘플 영상 A") or blanked. In text, clips are referred to by corpus codes (clip-36, clip-54, ...) instead of names or IDs.
+- Before the latest push, every new commit was audited for faces, frames, paths, secrets and large files (P1 in the LOG). Older commits in the history still contain some real video titles and IDs in screenshots and text; the current tree does not.
 
 ## Repository layout
 
@@ -231,7 +231,7 @@ packages/kc-eval/         pose labels, routine evaluation, reference comparison 
 packages/kc-gen/          routine generation, phrase casting, 8-count sheet, reference export (experimental)
 services/analyzer/        Python 3.12 + uv: RTMO, ByteTrack, identity, floor, Beat This!, judgement, motion library (kc-analyze)
 docs/rebuild/             CONTRACT, PLAN, BACKLOG, LOG, corpus list, stack notes
-docs/screenshots/         UI captures (synthetic, silhouettes or video hidden)
+docs/screenshots/         UI captures (synthetic, silhouettes or video hidden; placeholder titles)
 ```
 
 | Format | Holds | Written by, read by |
@@ -261,8 +261,8 @@ This repository's code is [MIT](LICENSE). Third-party licenses below were read f
 There is no paper yet. If you use the software, please cite the repository:
 
 ```bibtex
-@software{kc_studio_2026,
-  title  = {KC Studio: beat-level sync coaching for Korean university cheerleading},
+@software{cheersync_2026,
+  title  = {CheerSync: beat-level sync coaching for Korean university cheerleading},
   author = {Lee, Soohwan},
   year   = {2026},
   url    = {https://github.com/Soohwan-Lee/korean-cheerleading},
@@ -281,6 +281,6 @@ Built on [rtmlib](https://github.com/Tau-J/rtmlib) and OpenMMLab's [MMPose](http
 
 <br>
 
-KC Studio는 한국 대학 응원단 연습 영상을 **내 컴퓨터에서만** 분석해 박자 단위(반박자) 싱크 코칭을 만드는 연구용 프로토타입입니다. 영상 한 편에서 멤버를 고정(ID)하고, 팔·다리·타이밍·대형을 판정하고, 연습 포인트와 멤버별 연습 카드를 만들고, 다른 영상이나 만든 안무를 기준으로 다시 비교합니다. 영상·음원·모델·분석 결과는 저장소에 들어가지 않습니다. 점수는 사람 심사와 비교해 검증한 적이 없습니다. **분석·코칭·기준 비교가 주력이고, 안무 생성은 실험 단계이며 지금은 중단**했습니다. 자세한 사용법, 검증된 수치, 한계는 [README.ko.md](README.ko.md)를 보세요.
+CheerSync(치어싱크)는 한국 대학 응원단 연습 영상을 **내 컴퓨터에서만** 분석해 박자 단위(반박자) 싱크 코칭을 만드는 연구용 프로토타입입니다. 영상 한 편에서 멤버를 고정(ID)하고, 팔·다리·타이밍·대형을 판정하고, 연습 포인트와 멤버별 연습 카드를 만들고, 다른 영상이나 만든 안무를 기준으로 다시 비교합니다. 영상·음원·모델·분석 결과는 저장소에 들어가지 않습니다. 점수는 사람 심사와 비교해 검증한 적이 없습니다. **분석·코칭·기준 비교가 주력이고, 안무 생성은 실험 단계이며 지금은 중단**했습니다. 자세한 사용법, 검증된 수치, 한계는 [README.ko.md](README.ko.md)를 보세요.
 
 </details>
