@@ -104,11 +104,11 @@ function download(name: string, text: string, type: string) {
 
 function Stepper({ value, min, max, onChange, suffix }: { value: number; min: number; max: number; onChange: (v: number) => void; suffix: string }) {
   return (
-    <div className="flex h-9 items-center rounded-[10px] border border-line2 bg-subtle">
+    <div className="flex h-9 items-center rounded-[10px] border border-line2 bg-surface">
       <button type="button" aria-label="줄이기" disabled={value <= min} onClick={() => onChange(value - 1)} className="grid size-9 place-items-center text-[16px] text-muted hover:text-fg disabled:opacity-30">
         −
       </button>
-      <span className="min-w-[46px] text-center text-[13.5px] font-bold tabular-nums">
+      <span className="min-w-[46px] text-center text-[13.5px] font-semibold tabular-nums">
         {value}
         <span className="ml-0.5 text-[12px] font-medium text-muted">{suffix}</span>
       </span>
@@ -541,16 +541,21 @@ export function CreateClient() {
             : null;
 
   return (
-    <div className="mx-auto flex w-full max-w-[1680px] flex-col gap-3 px-5 pb-6 pt-4">
+    <div className="mx-auto flex w-full max-w-[1680px] flex-col gap-4 px-4 pb-8 pt-4 sm:px-5">
       <audio ref={audioRef} preload="auto" className="hidden" />
 
       {/* toolbar */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex flex-wrap items-center gap-1.5">
           {(songs ?? []).map((s) => (
-            <button key={s.songId} type="button" className="chip h-9 px-3.5 text-[13.5px]" data-on={s.songId === songId} onClick={() => setSongId(s.songId)}>
+            <button key={s.songId} type="button" className="chip !h-9 !px-3.5 !text-[13.5px]" data-on={s.songId === songId} onClick={() => setSongId(s.songId)}>
+              <svg viewBox="0 0 16 16" className="size-3.5 opacity-70" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M6 12.5V3.5l7-1.5v9" />
+                <circle cx="4.5" cy="12.5" r="1.6" />
+                <circle cx="11.5" cy="11" r="1.6" />
+              </svg>
               {s.title}
-              {!s.hasBeats && <span className="size-1.5 rounded-full bg-good" title="박자 분석 필요" />}
+              {!s.hasBeats && <span className="size-1.5 rounded-full bg-warn" title="박자 분석 필요" />}
             </button>
           ))}
           <input
@@ -565,8 +570,11 @@ export function CreateClient() {
             }}
           />
           {!viewOnly && (
-            <button type="button" className="chip h-9 px-3.5 text-[13.5px]" onClick={() => fileInput.current?.click()}>
-              + 노래 올리기
+            <button type="button" className="btn btn-ghost !h-9 !px-2.5" onClick={() => fileInput.current?.click()}>
+              <svg viewBox="0 0 16 16" className="size-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden>
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+              노래 올리기
             </button>
           )}
         </div>
@@ -579,23 +587,23 @@ export function CreateClient() {
           {!viewOnly && (
             <>
           <Stepper value={memberCount} min={MIN_MEMBERS} max={MAX_MEMBERS} onChange={setMemberCount} suffix="명" />
-          <div className="flex rounded-[10px] border border-line2 bg-subtle p-0.5 text-[12.5px] font-semibold" title="동작 난이도">
+          <div className="seg [&>button]:!h-8" title="동작 난이도">
             {(['beginner', 'advanced'] as const).map((d) => (
-              <button key={d} type="button" onClick={() => setDifficulty(d)} className={`h-8 rounded-lg px-3 transition-colors ${difficulty === d ? 'bg-hover text-fg' : 'text-muted hover:text-fg'}`}>
+              <button key={d} type="button" onClick={() => setDifficulty(d)} aria-pressed={difficulty === d}>
                 {d === 'beginner' ? '입문' : '숙련'}
               </button>
             ))}
           </div>
-          <div className="flex rounded-[10px] border border-line2 bg-subtle p-0.5 text-[12.5px] font-semibold" title="같은 동작을 하는 사람들이 얼마나 똑같이 움직이는지. 칼군무는 같은 실제 동작을 함께 쓰고, 느슨은 사람마다 자기 동작을 써요.">
+          <div className="seg [&>button]:!h-8" title="같은 동작을 하는 사람들이 얼마나 똑같이 움직이는지. 칼군무는 같은 실제 동작을 함께 쓰고, 느슨은 사람마다 자기 동작을 써요.">
             {(['tight', 'mid', 'loose'] as const).map((d) => (
-              <button key={d} type="button" onClick={() => setLooseness(d)} className={`h-8 rounded-lg px-2.5 transition-colors ${looseness === d ? 'bg-hover text-fg' : 'text-muted hover:text-fg'}`}>
+              <button key={d} type="button" onClick={() => setLooseness(d)} aria-pressed={looseness === d}>
                 {LOOSENESS_LABEL[d]}
               </button>
             ))}
           </div>
           <button
             type="button"
-            className="chip h-9 px-3 text-[12.5px]"
+            className="chip !h-9 !px-3"
             data-on={allowLevel}
             aria-pressed={allowLevel}
             onClick={() => setAllowLevel((v) => !v)}
@@ -610,9 +618,9 @@ export function CreateClient() {
               setSeed(seedInput.trim() || 'kc');
             }}
           >
-            <label className="flex h-9 items-center gap-2 rounded-[10px] border border-line2 bg-subtle pl-3 pr-1 text-[12px] font-semibold text-faint" title="같은 번호와 설정이면 같은 안무가 나와요. 번호를 바꾸면 다른 안무가 나와요.">
+            <label className="flex h-9 items-center gap-2 rounded-[10px] border border-line2 bg-surface pl-3 pr-1 text-[12.5px] text-faint focus-within:border-accent" title="같은 번호와 설정이면 같은 안무가 나와요. 번호를 바꾸면 다른 안무가 나와요.">
               안무 번호
-              <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="h-7 w-[104px] rounded-md bg-subtle px-2 text-[13px] font-semibold text-fg outline-none focus:ring-1 focus:ring-accent" aria-label="안무 번호" />
+              <input value={seedInput} onChange={(e) => setSeedInput(e.target.value)} className="h-7 w-[96px] rounded-md bg-transparent px-1 text-[13px] font-medium tabular-nums text-fg outline-none" aria-label="안무 번호" />
             </label>
             <button
               type="submit"
@@ -624,7 +632,7 @@ export function CreateClient() {
             </button>
             <button
               type="button"
-              className="btn"
+              className="btn !px-2.5"
               title="새 번호로 다시 만들기"
               aria-label="새 번호로 다시 만들기"
               onClick={() => {
@@ -656,14 +664,14 @@ export function CreateClient() {
       )}
       {grid.status === 'error' && (
         <div className="panel mx-auto w-full max-w-[720px] p-8">
-          <h2 className="text-[18px] font-extrabold">박자 파일을 읽지 못했어요</h2>
+          <h2 className="text-[18px] font-semibold">박자 파일을 읽지 못했어요</h2>
           <p className="mt-2 text-[13.5px] text-miss">{grid.message}</p>
           <button type="button" className="btn mt-4" onClick={() => songId && void loadBeats(songId)}>다시 시도</button>
         </div>
       )}
       {songs !== null && songs.length === 0 && (
-        <div className="panel mx-auto w-full max-w-[720px] p-8 text-center">
-          <h2 className="text-[20px] font-extrabold">아직 노래가 없어요</h2>
+        <div className="mx-auto w-full max-w-[560px] rounded-2xl border border-dashed border-line2 px-8 py-10 text-center">
+          <h2 className="text-[19px] font-semibold">아직 노래가 없어요</h2>
           <p className="mt-2 text-[14px] text-muted">{viewOnly ? '노래는 큰 화면에서 올릴 수 있어요. 올려 둔 노래가 생기면 여기서 볼 수 있어요.' : 'mp3 파일을 올리면 박자와 8카운트를 찾아 줘요.'}</p>
           {!viewOnly && <button type="button" className="btn btn-primary mt-4" onClick={() => fileInput.current?.click()}>노래 올리기</button>}
         </div>
@@ -671,8 +679,8 @@ export function CreateClient() {
 
       {grid.status !== 'missing' && grid.status !== 'error' && (
         <>
-          <div className="grid min-h-0 gap-3 xl:grid-cols-[minmax(0,1fr)_372px]" style={{ height: 'clamp(430px, calc(100dvh - 408px), 760px)' }}>
-            <div className="panel relative min-h-0 overflow-hidden">
+          <div className="grid min-h-0 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]" style={{ height: 'clamp(430px, calc(100dvh - 408px), 760px)' }}>
+            <div className="relative min-h-0 overflow-hidden rounded-2xl bg-stage">
               <SilhouetteStage
                 real={realization}
                 timeRef={timeRef}
@@ -683,12 +691,12 @@ export function CreateClient() {
                 formationLabel={curBarSpec ? FORMATION_LABELS[curBarSpec.formation] : '-'}
               />
               {stageMessage && (
-                <div className="absolute inset-0 grid place-items-center bg-bg/55 text-[13.5px] font-medium text-muted backdrop-blur-[2px]">{stageMessage}</div>
+                <div className="absolute inset-0 grid place-items-center bg-stage/70 px-6 text-center text-[13.5px] font-medium text-white/70">{stageMessage}</div>
               )}
               {motion.status === 'missing' && <MotionMissing command={motion.command} onRetry={() => void loadMotion()} />}
               {motion.status === 'error' && (
-                <div className="absolute inset-x-0 top-1/3 mx-auto w-[min(520px,90%)] rounded-xl border border-line2 bg-raised/95 p-5 text-[13.5px]">
-                  <div className="font-bold text-miss">모션 라이브러리를 읽지 못했어요</div>
+                <div className="panel-raised absolute inset-x-0 top-1/3 mx-auto w-[min(520px,90%)] p-5 text-[13.5px]">
+                  <div className="font-semibold text-miss">모션 라이브러리를 읽지 못했어요</div>
                   <p className="mt-1 text-muted">{motion.message}</p>
                   <button type="button" className="btn mt-3" onClick={() => void loadMotion()}>다시 시도</button>
                 </div>
@@ -696,75 +704,76 @@ export function CreateClient() {
 
               {/* HUD: where we are */}
               {routine && curBarSpec && (
-                <div className="pointer-events-none absolute bottom-4 left-4 flex flex-col gap-2">
+                <div className="pointer-events-none absolute bottom-14 left-3 flex flex-col gap-2 sm:bottom-4 sm:left-4">
                   <div className="flex items-center gap-2">
-                    <span className="rounded-lg px-2.5 py-1 text-[12.5px] font-bold backdrop-blur" style={{ background: `${SECTION_COLORS[curBarSpec.section]}2e`, color: SECTION_COLORS[curBarSpec.section], boxShadow: `inset 0 0 0 1px ${SECTION_COLORS[curBarSpec.section]}66` }}>
+                    <span className="tag !h-6 bg-white/10 text-white">
+                      <i style={{ background: SECTION_COLORS[curBarSpec.section] }} />
                       {SECTION_LABELS[curBarSpec.section].replace(/\(.*\)/, '')}
                     </span>
-                    <span className="rounded-lg bg-black/45 px-2.5 py-1 text-[12.5px] font-semibold text-muted backdrop-blur">
+                    <span className="tag !h-6 bg-white/10 text-white/70">
                       {audioGrid ? barLabel(audioGrid, current.bar) : `${current.bar + 1}번째 8카운트`}
                     </span>
                   </div>
                   <div className="flex items-end gap-3">
-                    <div key={current.k} data-testid="count-digit" data-k={current.k} className="animate-pop text-[64px] font-black leading-[0.85] tracking-tight text-white drop-shadow-[0_2px_18px_rgba(124,131,255,0.55)]">
+                    <div key={current.k} data-testid="count-digit" data-k={current.k} className="text-[40px] sm:text-[56px] font-bold leading-[0.85] tracking-[-0.03em] tabular-nums text-white">
                       {current.k < 0 ? '–' : current.count}
                     </div>
                     <div className="mb-1 flex gap-1">
                       {Array.from({ length: BAR_COUNTS }, (_, i) => (
-                        <span key={i} className="h-1.5 w-4 rounded-full" style={{ background: current.k >= 0 && i + 1 <= current.count ? '#fff' : 'rgba(255,255,255,0.2)', opacity: i + 1 === current.count ? 1 : 0.75 }} />
+                        <span key={i} className="h-1 w-4 rounded-full" style={{ background: current.k >= 0 && i + 1 <= current.count ? '#fff' : 'rgba(255,255,255,0.18)', opacity: i + 1 === current.count ? 1 : 0.7 }} />
                       ))}
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-semibold">
-                    <span className="rounded-md bg-black/45 px-2 py-0.5 text-muted backdrop-blur">{ROUTINE_PATTERN_LABELS[curBarSpec.pattern]}</span>
-                    <span className="rounded-md bg-black/45 px-2 py-0.5 text-muted backdrop-blur">{FORMATION_LABELS[curBarSpec.formation]}</span>
-                    {moving.k >= 0 && poseBar && <span className="rounded-md bg-black/45 px-2 py-0.5 text-fg backdrop-blur" title="춤추는 사람들이 지금 만들고 있는 동작이에요. 박 직전 0.17초부터 다음 동작으로 넘어가요.">{ROUTINE_POSE_LABELS[poseBar.upper[moving.count - 1]]}</span>}
+                  <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
+                    <span className="tag bg-white/10 text-white/70">{ROUTINE_PATTERN_LABELS[curBarSpec.pattern]}</span>
+                    <span className="tag bg-white/10 text-white/70">{FORMATION_LABELS[curBarSpec.formation]}</span>
+                    {moving.k >= 0 && poseBar && <span className="tag bg-white text-stage" title="춤추는 사람들이 지금 만들고 있는 동작이에요. 박 직전 0.17초부터 다음 동작으로 넘어가요.">{ROUTINE_POSE_LABELS[poseBar.upper[moving.count - 1]]}</span>}
                   </div>
                 </div>
               )}
 
               {/* data provenance + overlays */}
-              <div className="absolute right-4 top-3 flex max-w-[60%] flex-wrap items-center justify-end gap-1.5">
+              <div className="absolute right-4 top-3 hidden max-w-[60%] flex-wrap items-center justify-end gap-1.5 sm:flex">
                 {motion.status === 'ready' && (
                   <span
-                    className="rounded-md bg-black/50 px-2 py-1 text-[11.5px] font-bold backdrop-blur"
-                    style={{ color: motion.provisional ? '#ff9a3d' : '#3ccb7f' }}
+                    className="tag bg-white/10 text-white/75"
                     title={
                       motion.provisional
                         ? `임시 모션 라이브러리: 분석된 영상 ${motion.library.sources.length}개에서 박자마다 잘라 모은 실제 사람 동작이에요. 자동 라벨이라 틀린 동작이 섞였을 수 있어요.`
                         : `분석기가 만든 모션 라이브러리(영상 ${motion.library.sources.length}개)`
                     }
                   >
+                    <i style={{ background: motion.provisional ? '#E7A14B' : '#34B38A' }} />
                     {motion.provisional ? '임시 라이브러리' : '모션 라이브러리'} · 영상 {motion.library.sources.length}개
                   </span>
                 )}
                 {motion.status === 'ready' && (
-                  <Link href="/create/library" className="rounded-md bg-black/50 px-2 py-1 text-[11.5px] font-bold text-accent backdrop-blur hover:text-fg" title="영상 속 동작 조각을 보고 틀린 것을 제외하거나 바로잡아요 (검수 결과는 이 컴퓨터에만 저장돼요)">
+                  <Link href="/create/library" className="tag bg-white/10 text-white/75 underline-offset-2 hover:bg-white/15 hover:text-white" title="영상 속 동작 조각을 보고 틀린 것을 제외하거나 바로잡아요 (검수 결과는 이 컴퓨터에만 저장돼요)">
                     동작 검수{motion.curated ? ' ✓' : ''}
                   </Link>
                 )}
                 {plan && realization && (
                   <span
-                    className="rounded-md bg-black/50 px-2 py-1 text-[11.5px] font-bold backdrop-blur"
-                    style={{ color: plan.stats.phrase8Bars + plan.stats.phrase4Bars > 0 ? '#3ccb7f' : '#ff9a3d' }}
+                    className="tag bg-white/10 text-white/75"
                     title={`영상 속 사람이 실제로 춘 8카운트/4카운트 구절을 그대로 이어 붙였어요. 칸 기준 ${Math.round((100 * realization.stats.phraseCounts) / Math.max(1, realization.stats.counts))}%가 실제 구절이고, 나머지는 자세별 동작이에요.`}
                   >
+                    <i style={{ background: plan.stats.phrase8Bars + plan.stats.phrase4Bars > 0 ? '#34B38A' : '#E7A14B' }} />
                     실제 구절 {plan.stats.phrase8Bars + plan.stats.phrase4Bars}/{plan.stats.bars}
                   </span>
                 )}
                 {realization && realization.stats.substituted > 0 && (
-                  <span className="rounded-md bg-black/50 px-2 py-1 text-[11.5px] font-bold text-good backdrop-blur" title="라이브러리에 그 자세(또는 좌우 반전)가 없어 가장 가까운 동작으로 대신 보여준 칸이에요.">
+                  <span className="tag bg-white/10 text-[#E7A14B]" title="라이브러리에 그 자세(또는 좌우 반전)가 없어 가장 가까운 동작으로 대신 보여준 칸이에요.">
                     대체 동작 {realization.stats.substituted}칸
                   </span>
                 )}
               </div>
               <div className="absolute bottom-3 right-4 flex gap-1.5">
-                <button type="button" className="chip bg-black/45 backdrop-blur" data-on={topView} onClick={() => setTopView((v) => !v)} title="위에서 본 대형">대형도</button>
-                <button type="button" className="chip bg-black/45 backdrop-blur" data-on={skeleton} onClick={() => setSkeleton((v) => !v)} title="COCO-17 스켈레톤 겹쳐 보기">스켈레톤</button>
-                <button type="button" className="chip bg-black/45 backdrop-blur" data-on={numbers} onClick={() => setNumbers((v) => !v)}>번호</button>
-                <button type="button" className="chip bg-black/45 backdrop-blur" data-on={metronome} onClick={() => setMetronome((v) => !v)} title="분석된 박자에 맞춰 클릭음을 냅니다. 1카운트는 높은 소리예요.">메트로놈</button>
+                <button type="button" className="chip chip-dark" data-on={topView} onClick={() => setTopView((v) => !v)} title="위에서 본 대형">대형도</button>
+                <button type="button" className="chip chip-dark" data-on={skeleton} onClick={() => setSkeleton((v) => !v)} title="COCO-17 스켈레톤 겹쳐 보기">스켈레톤</button>
+                <button type="button" className="chip chip-dark" data-on={numbers} onClick={() => setNumbers((v) => !v)}>번호</button>
+                <button type="button" className="chip chip-dark" data-on={metronome} onClick={() => setMetronome((v) => !v)} title="분석된 박자에 맞춰 클릭음을 냅니다. 1카운트는 높은 소리예요.">메트로놈</button>
               </div>
-              {toast && <div className="animate-pop absolute bottom-14 left-1/2 -translate-x-1/2 rounded-xl border border-line2 bg-raised px-4 py-2 text-[13px] font-medium shadow-[var(--shadow-pop)]">{toast}</div>}
+              {toast && <div className="animate-pop absolute bottom-14 left-1/2 -translate-x-1/2 rounded-lg bg-surface px-4 py-2 text-[13px] font-medium text-fg shadow-[var(--shadow-pop)]">{toast}</div>}
             </div>
 
             {routine && audioGrid && !viewOnly ? (
@@ -803,8 +812,8 @@ export function CreateClient() {
           </div>
 
           {/* transport */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1">
-            <button type="button" onClick={clockApi.toggle} disabled={!audioGrid} aria-label={playing ? '일시정지' : '재생'} title="재생 / 일시정지 (Space)" className="grid size-10 place-items-center rounded-full bg-fg text-bg transition-transform hover:scale-105 active:scale-95 disabled:opacity-40">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button type="button" onClick={clockApi.toggle} disabled={!audioGrid} aria-label={playing ? '일시정지' : '재생'} title="재생 / 일시정지 (Space)" className="grid size-10 place-items-center rounded-full bg-fg text-white transition-colors hover:bg-[#2c2c31] disabled:opacity-40">
               {playing ? (
                 <svg viewBox="0 0 20 20" className="size-[18px]" fill="currentColor"><rect x="4.5" y="3.5" width="4" height="13" rx="1.2" /><rect x="11.5" y="3.5" width="4" height="13" rx="1.2" /></svg>
               ) : (
@@ -812,10 +821,10 @@ export function CreateClient() {
               )}
             </button>
             <div className="leading-tight">
-              <div className="text-[15px] font-bold tabular-nums">
-                {clock(time)} <span className="font-medium text-faint">/ {clock(duration)}</span>
+              <div className="text-[15px] font-semibold tabular-nums">
+                {clock(time)} <span className="font-normal text-faint">/ {clock(duration)}</span>
               </div>
-              <div className="text-[11.5px] font-medium text-muted">{current.k >= 0 ? `${audioGrid ? barLabel(audioGrid, current.bar) : ''} · ${current.count}카운트` : '카운트 시작 전'}</div>
+              <div className="mt-0.5 text-[12px] text-muted">{current.k >= 0 ? `${audioGrid ? barLabel(audioGrid, current.bar) : ''} · ${current.count}카운트` : '카운트 시작 전'}</div>
             </div>
             <input
               type="range"
@@ -836,14 +845,14 @@ export function CreateClient() {
             </div>
             {audioGrid && (
               <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
-                <span className="font-bold text-fg">{bpmText}</span>
+                <span className="font-semibold tabular-nums text-fg">{bpmText}</span>
                 <span className="hidden 2xl:inline">· {blocks.length}개 8카운트 · {clock(blocks[0]?.start ?? 0)} 시작</span>
                 {estimated ? (
-                  <span className="rounded-md bg-good/15 px-2 py-0.5 text-[11.5px] font-bold text-good" title="브라우저에서 간단히 추정한 박자예요. 정확한 분석은 박자 분석을 실행하세요.">임시 추정</span>
+                  <span className="tag bg-warn-soft text-warn" title="브라우저에서 간단히 추정한 박자예요. 정확한 분석은 박자 분석을 실행하세요.">임시 추정</span>
                 ) : (
-                  <span className="rounded-md bg-perfect/15 px-2 py-0.5 text-[11.5px] font-bold text-perfect" title="beat-this 박자 분석 결과(beats.json)">분석 박자</span>
+                  <span className="tag bg-subtle text-muted" title="beat-this 박자 분석 결과(beats.json)"><i className="bg-perfect" />분석 박자</span>
                 )}
-                {!viewOnly && <span className="flex items-center overflow-hidden rounded-lg border border-line2 text-[11.5px] font-semibold" title="들리는 “하나”가 화면의 1과 다르면 한 박씩 옮겨요. 저장되고 안무가 새 박자에 맞춰 다시 만들어져요.">
+                {!viewOnly && <span className="flex items-center overflow-hidden rounded-lg border border-line2 bg-surface text-[12px] font-medium" title="들리는 “하나”가 화면의 1과 다르면 한 박씩 옮겨요. 저장되고 안무가 새 박자에 맞춰 다시 만들어져요.">
                   <button type="button" className="h-7 px-2 hover:bg-hover disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(-1)}>◀</button>
                   <span className="px-1 text-faint">1카운트 위치</span>
                   <button type="button" className="h-7 px-2 hover:bg-hover disabled:opacity-30" disabled={estimated || savingOffset} onClick={() => void shiftCountOne(1)}>▶</button>
@@ -853,7 +862,7 @@ export function CreateClient() {
             <div className="hidden text-[11.5px] text-faint xl:block">
               <span className="kbd">Space</span> 재생 <span className="kbd ml-2">←</span>
               <span className="kbd">→</span> 카운트 이동 <span className="kbd ml-1">Shift</span> 8카운트
-              {lockedCountTotal(locks) > 0 && <span className="ml-3 text-great">잠금 {lockedCountTotal(locks)}곳</span>}
+              {lockedCountTotal(locks) > 0 && <span className="ml-3 font-medium text-warn">잠금 {lockedCountTotal(locks)}곳</span>}
             </div>
           </div>
 
@@ -904,7 +913,7 @@ export function CreateClient() {
               }}
             />
           ) : (
-            <div className="panel grid h-[200px] place-items-center px-4 text-center text-[13px] text-faint">{song ? '타임라인 준비 중…' : '노래를 올리면 8카운트별 타임라인이 여기에 나와요'}</div>
+            <div className="grid h-[200px] place-items-center rounded-2xl border border-dashed border-line2 px-4 text-center text-[13px] text-faint">{song ? '타임라인 준비 중…' : '노래를 올리면 8카운트별 타임라인이 여기에 나와요'}</div>
           )}
         </>
       )}
@@ -914,10 +923,10 @@ export function CreateClient() {
 
 function MotionMissing({ command, onRetry }: { command: string; onRetry: () => void; flash?: (m: string) => void }) {
   return (
-    <div className="absolute inset-x-0 top-[22%] z-10 mx-auto flex w-[min(620px,92%)] flex-col gap-3 rounded-2xl border border-line2 bg-raised/95 p-5 shadow-[var(--shadow-pop)] sm:p-6">
+    <div className="panel-raised absolute inset-x-0 top-[22%] z-10 mx-auto flex w-[min(620px,92%)] flex-col gap-3 p-5 sm:p-6">
       <div>
-        <div className="eyebrow mb-1.5">안무를 사람 모습으로 보려면</div>
-        <h2 className="text-[18px] font-extrabold tracking-tight">먼저 실제 동작을 모아야 해요</h2>
+        <div className="label mb-1.5">안무를 사람 모습으로 보려면</div>
+        <h2 className="text-[18px] font-semibold tracking-[-0.01em]">먼저 실제 동작을 모아야 해요</h2>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-muted">
           분석된 영상 속 실제 사람의 동작을 모아 두면, 만든 안무를 그 동작으로 보여줘요. 라이브러리에서 영상을 먼저 분석한 뒤 아래 버튼을 한 번 눌러 주세요. 만든 파일은 이 컴퓨터에만 저장돼요.
         </p>

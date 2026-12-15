@@ -59,7 +59,7 @@ const FormationDots = memo(function FormationDots({ template, members }: { templ
   return (
     <svg width={34} height={20} viewBox="-1.05 -0.05 2.1 1.1" aria-hidden>
       {pts.map((p, i) => (
-        <circle key={i} cx={p.x} cy={1 - p.y} r={0.1} fill="#9aa1b2" />
+        <circle key={i} cx={p.x} cy={1 - p.y} r={0.1} fill="#8b8b96" />
       ))}
     </svg>
   );
@@ -142,10 +142,10 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
       <div ref={scroller} className="relative overflow-x-auto overflow-y-hidden" style={{ scrollbarGutter: 'stable' }}>
         <div className="relative" style={{ width: width + LABEL_W, height: LANES.reduce((a, l) => a + l.h, 22) + 6 }}>
           {/* lane labels */}
-          <div className="sticky left-0 z-30 float-left h-full border-r border-line bg-surface/95 backdrop-blur" style={{ width: LABEL_W }}>
+          <div className="sticky left-0 z-30 float-left h-full border-r border-line bg-surface" style={{ width: LABEL_W }}>
             <div style={{ height: 22 }} />
             {LANES.map((l) => (
-              <div key={l.key} className="flex items-center px-3 text-[11px] font-semibold text-faint" style={{ height: l.h }}>
+              <div key={l.key} className="flex items-center px-3 text-[11.5px] font-medium text-faint" style={{ height: l.h }}>
                 {l.label}
               </div>
             ))}
@@ -158,16 +158,16 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                 key={i}
                 type="button"
                 onClick={() => onSeekBar(i)}
-                className="absolute top-0 flex items-center gap-1 border-l border-line px-1.5 text-[10.5px] font-semibold text-faint transition-colors hover:text-fg"
+                className="absolute top-0 flex items-center gap-1 border-l border-line px-1.5 text-[11px] font-medium tabular-nums text-faint transition-colors hover:text-fg"
                 style={{ left: i * BAR_W, width: BAR_W, height: 22 }}
                 title={`${i + 1}번째 8카운트로 이동`}
               >
-                <span className={i === currentBar ? 'text-accent' : ''}>{i + 1}</span>
-                <span className="font-medium opacity-70">{clock(model.countTimes[i * BAR_COUNTS])}</span>
+                <span className={i === currentBar ? 'font-semibold text-accent' : 'font-semibold'}>{i + 1}</span>
+                <span className="opacity-80">{clock(model.countTimes[i * BAR_COUNTS])}</span>
                 {views?.[i] ? (
-                  <span className="ml-auto rounded bg-good/15 px-1 text-[9.5px] font-bold text-good" title="영상 속 사람의 실제 구절">실제</span>
+                  <span className="ml-auto rounded bg-perfect/10 px-1 text-[10px] font-medium text-perfect" title="영상 속 사람의 실제 구절">실제</span>
                 ) : direct?.has(i) ? (
-                  <span className="ml-auto rounded bg-great/15 px-1 text-[9.5px] font-bold text-great" title="직접 편집한 8카운트">직접 편집</span>
+                  <span className="ml-auto rounded bg-warn-soft px-1 text-[10px] font-medium text-warn" title="직접 편집한 8카운트">직접 편집</span>
                 ) : null}
               </button>
             ))}
@@ -182,8 +182,8 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                   style={{
                     left: i * BAR_W,
                     width: BAR_W,
-                    background: selected ? 'rgba(124,131,255,0.09)' : i === currentBar ? 'rgba(255,255,255,0.03)' : undefined,
-                    boxShadow: selected ? 'inset 0 0 0 1px rgba(124,131,255,0.45)' : undefined,
+                    background: selected ? 'rgba(52,81,209,0.05)' : i === currentBar ? 'rgba(17,17,19,0.025)' : undefined,
+                    boxShadow: selected ? 'inset 0 0 0 1px rgba(52,81,209,0.35)' : undefined,
                   }}
                 />
               );
@@ -191,24 +191,22 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
 
             {/* waveform */}
             <svg className="absolute" style={{ left: 0, top: laneTop('wave') }} width={width} height={34}>
-              {waveform ? <path d={waveform} fill="rgba(154,161,178,0.5)" /> : null}
+              {waveform ? <path d={waveform} fill="rgba(23,23,26,0.18)" /> : null}
             </svg>
 
             {/* sections */}
             {sections.map((run) => (
               <div
                 key={`${run.start}-${run.section}`}
-                className="absolute flex items-center overflow-hidden rounded-md px-2 text-[11px] font-bold"
+                className="absolute flex items-center gap-1.5 overflow-hidden rounded-md bg-subtle px-2 text-[11.5px] font-medium text-fg"
                 style={{
                   left: run.start * BAR_W + 2,
                   width: (run.end - run.start) * BAR_W - 4,
                   top: laneTop('section') + 2,
                   height: 20,
-                  background: `${SECTION_COLORS[run.section]}29`,
-                  color: SECTION_COLORS[run.section],
-                  boxShadow: `inset 0 0 0 1px ${SECTION_COLORS[run.section]}55`,
                 }}
               >
+                <span className="size-1.5 shrink-0 rounded-full" style={{ background: SECTION_COLORS[run.section] }} />
                 {SECTION_LABELS[run.section].replace(/\(.*\)/, '')}
               </div>
             ))}
@@ -218,9 +216,9 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
               const changed = i === 0 || routine.bars[i - 1].formation !== bar.formation;
               return (
                 <div key={i} className="absolute flex items-center gap-1.5 px-1.5" style={{ left: i * BAR_W, top: laneTop('formation'), height: 30, width: BAR_W }} title={FORMATION_LABELS[bar.formation]}>
-                  {changed ? <FormationDots template={bar.formation} members={routine.members.length} /> : <span className="text-[10px] text-faint/60">유지</span>}
-                  {changed && <span className="text-[10.5px] font-semibold text-muted">{FORMATION_SHORT[bar.formation]}</span>}
-                  {changed && i > 0 && bar.transitionCounts > 0 && <span className="rounded bg-hover px-1 text-[9.5px] font-semibold text-faint">{bar.transitionCounts}박 이동</span>}
+                  {changed ? <FormationDots template={bar.formation} members={routine.members.length} /> : <span className="text-[10.5px] text-faint/70">유지</span>}
+                  {changed && <span className="text-[11px] font-medium text-muted">{FORMATION_SHORT[bar.formation]}</span>}
+                  {changed && i > 0 && bar.transitionCounts > 0 && <span className="rounded bg-subtle px-1 text-[10px] font-medium text-faint">{bar.transitionCounts}박 이동</span>}
                 </div>
               );
             })}
@@ -231,7 +229,7 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
               return (
                 <div
                   key={`${run.start}-${run.key}`}
-                  className="absolute flex items-center overflow-hidden rounded-md bg-subtle px-2 text-[10.5px] font-semibold text-muted"
+                  className="absolute flex items-center overflow-hidden rounded-md border border-line px-2 text-[11px] font-medium text-muted"
                   style={{ left: run.start * BAR_W + 2, width: (run.end - run.start) * BAR_W - 4, top: laneTop('pattern') + 2, height: 20 }}
                   title={ROUTINE_PATTERN_LABELS[bar.pattern]}
                 >
@@ -254,23 +252,23 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                     type="button"
                     onClick={() => onSelect({ bar: i, count: c + 1, track: 'upper' })}
                     title={`${i + 1}번째 8카운트 ${c + 1}카운트 · ${ROUTINE_POSE_LABELS[pose]}${view ? ` · ${legsText(view.legs)} (실제 구절)` : ''}${locked ? ' (잠김)' : ''}`}
-                    className="absolute grid place-items-center rounded-md transition-colors hover:bg-hover"
+                    className="absolute grid place-items-center rounded-md transition-colors hover:bg-subtle"
                     style={{
                       left: i * BAR_W + c * CELL_W + 1,
                       top: laneTop('upper') + 2,
                       width: CELL_W - 2,
                       height: 40,
-                      background: sel ? 'rgba(124,131,255,0.28)' : playingNow ? 'rgba(255,255,255,0.09)' : undefined,
-                      boxShadow: sel ? 'inset 0 0 0 1.5px #7c83ff' : undefined,
+                      background: sel ? '#eef1fc' : playingNow ? '#ebebee' : undefined,
+                      boxShadow: sel ? 'inset 0 0 0 1.5px #3451d1' : undefined,
                     }}
                   >
                     {view ? (
-                      <FrameGlyph frame={view.frame} size={32} color={playingNow ? '#ffffff' : '#aab0c0'} pomColor={sel ? '#c9ccff' : undefined} />
+                      <FrameGlyph frame={view.frame} size={32} color={sel ? '#2a40a8' : playingNow ? '#17171a' : '#8b8b96'} />
                     ) : (
-                      <PoseGlyph pose={pose} size={32} color={playingNow ? '#ffffff' : '#aab0c0'} pomColor={sel ? '#c9ccff' : undefined} />
+                      <PoseGlyph pose={pose} size={32} color={sel ? '#2a40a8' : playingNow ? '#17171a' : '#8b8b96'} />
                     )}
-                    {locked && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-great" />}
-                    <span className="absolute bottom-0 left-1 text-[8px] font-bold text-faint/80">{c + 1}</span>
+                    {locked && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-[#E7A14B]" />}
+                    <span className="absolute bottom-0 left-1 text-[8.5px] font-medium text-faint">{c + 1}</span>
                   </button>
                 );
               }),
@@ -289,19 +287,19 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                     type="button"
                     onClick={() => onSelect({ bar: i, count: c + 1, track: 'lower' })}
                     title={`${c + 1}카운트 · ${view ? `${legsText(view.legs)} (실제 구절)` : STEP_SHORT[step]}${locked ? ' (잠김)' : ''}`}
-                    className="absolute grid place-items-center rounded text-[9px] font-semibold transition-colors hover:bg-hover"
+                    className="absolute grid place-items-center rounded text-[9.5px] font-medium transition-colors hover:bg-hover"
                     style={{
                       left: i * BAR_W + c * CELL_W + 1,
                       top: laneTop('lower') + 3,
                       width: CELL_W - 2,
                       height: 20,
-                      background: sel ? 'rgba(124,131,255,0.28)' : legStep === 'hold' ? 'rgba(255,255,255,0.03)' : step === 'jump' && !view ? 'rgba(255,154,61,0.22)' : 'rgba(255,255,255,0.07)',
-                      color: step === 'jump' ? '#ffb877' : '#9aa1b2',
-                      boxShadow: sel ? 'inset 0 0 0 1.5px #7c83ff' : undefined,
+                      background: sel ? '#eef1fc' : legStep === 'hold' ? 'transparent' : step === 'jump' && !view ? '#fdf4e3' : '#f1f1f3',
+                      color: sel ? '#2a40a8' : step === 'jump' ? '#a8670a' : '#5b5b66',
+                      boxShadow: sel ? 'inset 0 0 0 1.5px #3451d1' : undefined,
                     }}
                   >
                     {view ? legsText(view.legs).slice(0, 2) : STEP_SHORT[step].slice(0, 2)}
-                    {locked && <span className="absolute right-0 top-0 size-1.5 rounded-full bg-great" />}
+                    {locked && <span className="absolute right-0 top-0 size-1.5 rounded-full bg-[#E7A14B]" />}
                   </button>
                 );
               }),
@@ -309,8 +307,8 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
 
             {/* playhead */}
             <div ref={head} className="pointer-events-none absolute top-0 z-20 will-change-transform" style={{ left: 0, height: '100%' }}>
-              <div className="absolute -left-px top-0 h-full w-[2px] bg-white shadow-[0_0_12px_2px_rgba(255,255,255,0.45)]" />
-              <div className="absolute -left-[5px] top-0 size-[10px] rotate-45 rounded-[2px] bg-white" />
+              <div className="absolute -left-px top-0 h-full w-[2px] bg-fg" />
+              <div className="absolute -left-[5px] top-0 size-[10px] rotate-45 rounded-[2px] bg-fg" />
             </div>
           </div>
         </div>

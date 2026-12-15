@@ -111,6 +111,38 @@ body {
     border-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
     color: var(--color-accent-ink);
   }
+  /* chips that sit on the dark stage */
+  .chip-dark {
+    background: rgba(17, 17, 19, 0.72);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: rgba(255, 255, 255, 0.72);
+  }
+  button.chip-dark:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+  }
+  .chip-dark[data-on='true'] {
+    background: #ffffff;
+    border-color: #ffffff;
+    color: var(--color-stage);
+  }
+  /* small status label: <span class="tag"><i style="background:…"></i>text</span> */
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 550;
+    white-space: nowrap;
+  }
+  .tag > i {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+  }
   .btn {
     display: inline-flex;
     align-items: center;

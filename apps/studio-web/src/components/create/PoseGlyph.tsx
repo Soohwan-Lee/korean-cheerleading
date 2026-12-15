@@ -9,7 +9,7 @@ const NEUTRAL_FEET = { x: BODY.hipHalf + 0.05, z: 0, lift: 0 };
 /** Front-view pose thumbnail built from the same skeleton solver as the 3D preview. */
 export const PoseGlyph = memo(function PoseGlyph({
   pose,
-  color = '#9aa1b2',
+  color = '#8b8b96',
   size = 36,
   pomColor,
   strong = false,
@@ -47,8 +47,7 @@ export const PoseGlyph = memo(function PoseGlyph({
       <g key={side}>
         {line(s, e, 5.2)}
         {line(e, w, 4.4)}
-        <circle cx={h[0]} cy={h[1]} r={6.2} fill={pomColor ?? '#e8e9f2'} opacity={0.95} />
-        <circle cx={h[0]} cy={h[1]} r={3} fill="#ffffff" opacity={0.7} />
+        <circle cx={h[0]} cy={h[1]} r={6.2} fill={pomColor ?? color} opacity={pomColor ? 0.9 : 0.3} />
       </g>
     );
   };

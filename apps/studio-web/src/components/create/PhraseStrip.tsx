@@ -65,14 +65,14 @@ export function PhraseStrip(p: Props) {
   const total = p.routine.bars.length;
 
   return (
-    <section className="panel flex flex-col gap-2 px-3 py-2.5" aria-label="8카운트별 실제 동작">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-        <h2 className="text-[13.5px] font-extrabold tracking-tight">8카운트별 동작</h2>
-        <span className="text-[12px] font-medium text-muted" data-testid="phrase-summary">
+    <section className="panel flex flex-col gap-3 px-4 py-3.5" aria-label="8카운트별 실제 동작">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 className="side-title">8카운트별 동작</h2>
+        <span className="text-[12.5px] text-faint" data-testid="phrase-summary">
           실제 사람 동작 {realBars}/{total}개 8카운트
           {p.plan && p.plan.stats.distinctMoves > 0 ? ` · 서로 다른 구절 ${p.plan.stats.distinctMoves}개` : ''}
         </span>
-        <button type="button" className="chip ml-auto h-7 px-2.5 text-[12px]" data-on={p.compare} onClick={p.onToggleCompare} title="지금 8카운트의 원본(영상 속 사람)과 만들어진 실루엣을 박마다 나란히 봐요">
+        <button type="button" className="chip ml-auto" data-on={p.compare} onClick={p.onToggleCompare} title="지금 8카운트의 원본(영상 속 사람)과 만들어진 실루엣을 박마다 나란히 봐요">
           원본과 나란히
         </button>
       </div>
@@ -95,22 +95,22 @@ export function PhraseStrip(p: Props) {
               data-testid="phrase-card"
               data-bar={i}
               data-real={kind.real}
-              className="flex w-[268px] shrink-0 flex-col gap-1.5 rounded-xl border px-3 py-2.5 transition-colors"
-              style={{ borderColor: active ? '#7c83ff' : 'rgba(255,255,255,0.08)', background: active ? 'rgba(124,131,255,0.12)' : 'rgba(255,255,255,0.025)' }}
+              className={`flex w-[268px] shrink-0 flex-col gap-1.5 rounded-xl border px-3 py-2.5 transition-colors ${active ? 'border-accent bg-accent-soft/40' : 'border-line bg-surface'}`}
             >
               <button type="button" onClick={() => p.onSeekBar(i)} className="flex items-center gap-2 text-left" title="이 8카운트로 이동">
-                <span className="text-[15px] font-black tabular-nums">{i + 1}</span>
-                <span className="rounded-md px-1.5 py-0.5 text-[11px] font-bold" style={{ background: `${color}2e`, color }}>
+                <span className="text-[15px] font-semibold tabular-nums">{i + 1}</span>
+                <span className="tag !h-5 !px-1.5 bg-subtle text-muted">
+                  <i style={{ background: color }} />
                   {SECTION_LABELS[bar.section].replace(/\(.*\)/, '')}
                 </span>
-                <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold ${kind.real ? 'bg-good/15 text-good' : 'bg-hover text-muted'}`}>{kind.text}</span>
-                {bp && ORIGIN_TEXT[bp.origin] && <span className="text-[11px] font-semibold text-faint">{ORIGIN_TEXT[bp.origin]}</span>}
-                <span className="ml-auto text-[11px] tabular-nums text-faint">{clock(p.countTimes[i * BAR_COUNTS] ?? 0)}</span>
+                <span className={`tag !h-5 !px-1.5 ${kind.real ? 'bg-perfect/10 text-perfect' : 'bg-subtle text-muted'}`}>{kind.text}</span>
+                {bp && ORIGIN_TEXT[bp.origin] && <span className="text-[11.5px] text-faint">{ORIGIN_TEXT[bp.origin]}</span>}
+                <span className="ml-auto text-[11.5px] tabular-nums text-faint">{clock(p.countTimes[i * BAR_COUNTS] ?? 0)}</span>
               </button>
-              <div className="min-h-[34px] text-[12.5px] font-semibold leading-snug text-fg" title={labels.map((l) => l).join(' → ')}>
+              <div className="min-h-[34px] text-[13px] font-medium leading-snug text-fg" title={labels.map((l) => l).join(' → ')}>
                 {runLengthLabel(labels)}
               </div>
-              <div className="flex min-h-[30px] flex-col gap-0.5 text-[11px] leading-tight text-faint">
+              <div className="flex min-h-[30px] flex-col gap-0.5 text-[11.5px] leading-tight text-faint">
                 {bp ? (
                   bp.slots.map((s: PhraseSlot) => (
                     <span key={s.key} className="flex items-baseline gap-1.5" title={`${s.moveLabel} · 품질 ${s.quality.toFixed(2)}${s.weak.length ? ` · 불확실한 박 ${s.weak.length}개는 이웃 박 동작으로 채움` : ''}`}>
@@ -118,9 +118,9 @@ export function PhraseStrip(p: Props) {
                         {bp.pick.span === 4 ? `${s.offset + 1}~${s.offset + s.beats}카운트 · ` : ''}
                         {sourceText(s)}
                       </span>
-                      {s.pick.flipped && <span className="shrink-0 rounded bg-hover px-1 text-[10.5px] font-semibold text-muted">반전</span>}
-                      {s.level && <span className="shrink-0 rounded bg-great/15 px-1 text-[10.5px] font-bold text-great">레벨</span>}
-                      {s.weak.length > 0 && <span className="shrink-0 rounded bg-hover px-1 text-[10.5px] font-semibold text-muted">보정 {s.weak.length}</span>}
+                      {s.pick.flipped && <span className="shrink-0 rounded bg-subtle px-1 text-[10.5px] font-medium text-muted">반전</span>}
+                      {s.level && <span className="shrink-0 rounded bg-warn-soft px-1 text-[10.5px] font-medium text-warn">레벨</span>}
+                      {s.weak.length > 0 && <span className="shrink-0 rounded bg-subtle px-1 text-[10.5px] font-medium text-muted">보정 {s.weak.length}</span>}
                     </span>
                   ))
                 ) : (
@@ -130,18 +130,18 @@ export function PhraseStrip(p: Props) {
               {!p.readOnly && (
               <div className="mt-auto flex gap-1.5">
                 {!bp && p.blocked.has(i) ? (
-                  <button type="button" className="btn h-7 flex-1 px-2 text-[12px]" onClick={() => p.onRevert(i)} title="직접 고친 칸을 지우고 실제 구절로 되돌려요" data-testid="revert-direct">
+                  <button type="button" className="btn !h-8 flex-1 !px-2 !text-[12.5px]" onClick={() => p.onRevert(i)} title="직접 고친 칸을 지우고 실제 구절로 되돌려요" data-testid="revert-direct">
                     실제 구절로
                   </button>
                 ) : (
-                  <button type="button" className="btn h-7 flex-1 px-2 text-[12px]" onClick={() => p.onNext(i)} title="다음으로 어울리는 실제 동작으로 바꿔요">
+                  <button type="button" className="btn !h-8 flex-1 !px-2 !text-[12.5px]" onClick={() => p.onNext(i)} title="다음으로 어울리는 실제 동작으로 바꿔요">
                     다른 후보
                   </button>
                 )}
-                <button type="button" aria-pressed={fixed} className="btn h-7 px-2.5 text-[12px]" style={fixed ? { color: '#ffd24a', borderColor: 'rgba(255,210,74,0.5)' } : undefined} disabled={!bp} onClick={() => p.onToggleFix(i)} title="고정하면 ‘전체 다시 만들기’ 후에도 이 동작이 그대로 남아요">
+                <button type="button" aria-pressed={fixed} className={`btn !h-8 !px-2.5 !text-[12.5px] ${fixed ? '!border-warn/40 !bg-warn-soft !text-warn' : ''}`} disabled={!bp} onClick={() => p.onToggleFix(i)} title="고정하면 ‘전체 다시 만들기’ 후에도 이 동작이 그대로 남아요">
                   {fixed ? '고정됨' : '고정'}
                 </button>
-                <button type="button" className="btn h-7 px-2.5 text-[12px]" disabled={!bp} onClick={() => p.onFlip(i)} title="좌우를 뒤집어요 (영상 속 사람과 반대 방향)">
+                <button type="button" className="btn !h-8 !px-2.5 !text-[12.5px]" disabled={!bp} onClick={() => p.onFlip(i)} title="좌우를 뒤집어요 (영상 속 사람과 반대 방향)">
                   좌우 반전
                 </button>
               </div>
@@ -175,15 +175,15 @@ function ComparePanel(p: Props) {
   });
   return (
     <div className="rounded-lg bg-subtle px-3 py-2.5" data-testid="phrase-compare">
-      <div className="mb-1.5 flex flex-wrap items-center gap-x-4 text-[11.5px] font-semibold text-muted">
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 text-[12px] font-medium text-muted">
         <span>{bar + 1}번째 8카운트 · 박마다 위는 영상 속 실제 사람, 아래는 만들어진 실루엣</span>
         {bp.slots.some((s) => s.pick.flipped) && <span className="text-faint">좌우 반전된 구절이라 아래가 위의 거울상이에요</span>}
       </div>
       <div className="grid grid-cols-8 gap-1">
         {cells.map((cell) => (
-          <div key={cell.c} className="flex flex-col items-center rounded-lg bg-subtle py-1">
-            <span className="text-[10.5px] font-bold text-faint">{cell.c + 1}</span>
-            {cell.source ? <FrameFigure frame={cell.source} size={92} color="#8fa0b8" /> : <div style={{ height: 92 }} />}
+          <div key={cell.c} className="flex flex-col items-center rounded-lg border border-line bg-surface py-1">
+            <span className="text-[11px] font-semibold tabular-nums text-faint">{cell.c + 1}</span>
+            {cell.source ? <FrameFigure frame={cell.source} size={92} color="#9a9aa6" /> : <div style={{ height: 92 }} />}
             {cell.generated ? <FrameFigure frame={cell.generated} size={92} /> : <div style={{ height: 92 }} />}
           </div>
         ))}

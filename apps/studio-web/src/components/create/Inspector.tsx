@@ -65,11 +65,19 @@ function Lock({ on }: { on: boolean }) {
 
 function LockButton({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
   return (
-    <button type="button" onClick={onClick} aria-pressed={on} title={label} className={`grid size-6 place-items-center rounded-md transition-colors ${on ? 'bg-great/20 text-great' : 'text-faint hover:bg-hover hover:text-fg'}`}>
+    <button type="button" onClick={onClick} aria-pressed={on} title={label} className={`grid size-6 place-items-center rounded-md transition-colors ${on ? 'bg-warn-soft text-warn' : 'text-faint hover:bg-hover hover:text-fg'}`}>
       <Lock on={on} />
     </button>
   );
 }
+
+// count cells and pickers on the light panel
+const CELL = {
+  on: { borderColor: '#3451d1', background: '#eef1fc' },
+  live: { borderColor: '#d4d4da', background: '#f1f1f3' },
+  idle: { borderColor: '#e5e5e9', background: '#ffffff' },
+} as const;
+const GLYPH = { on: '#2a40a8', live: '#17171a', idle: '#8b8b96' } as const;
 
 export function Inspector(p: Props) {
   const spec = p.routine.bars[p.bar];
@@ -83,40 +91,40 @@ export function Inspector(p: Props) {
       <div className="flex items-center gap-2 border-b border-line px-4 py-3">
         <span className="size-2.5 rounded-full" style={{ background: color }} />
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="truncate text-[14px] font-bold">
+          <div className="truncate text-[14px] font-semibold">
             {p.bar + 1}번째 8카운트 <span className="font-medium text-muted">· {SECTION_LABELS[spec.section].replace(/\(.*\)/, '')}</span>
           </div>
-          <div className="text-[11.5px] text-faint">
+          <div className="mt-0.5 text-[12px] text-faint">
             {clock(p.countTimes[start])} 시작{spec.motifId ? ` · 모티프 ${spec.motifId}` : ''}
           </div>
         </div>
         {!p.following && p.currentBar !== p.bar && (
-          <button type="button" onClick={p.onFollow} className="chip h-7 px-2.5 text-[11.5px]" title="재생 위치의 8카운트를 따라가요">
+          <button type="button" onClick={p.onFollow} className="chip !h-7 !px-2.5" title="재생 위치의 8카운트를 따라가요">
             재생 위치로
           </button>
         )}
         <LockButton on={locks.bar} onClick={() => p.onToggleFlag(p.bar, 'bar')} label="이 8카운트 전체 잠금 (전체 다시 만들기에서도 유지)" />
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
         {/* 8 counts */}
         <div>
-          <div className="eyebrow mb-2 flex items-center justify-between">
-            <span>8카운트 동작</span>
-            <span className="font-medium normal-case tracking-normal text-faint">칸을 눌러 편집 · 노란 점 = 잠김</span>
+          <div className="label mb-2 flex items-center justify-between">
+            <span className="font-medium text-muted">8카운트 동작</span>
+            <span>칸을 눌러 편집 · 노란 점 = 잠김</span>
           </div>
           {p.kind === 'real' && (
-            <div className="mb-2 rounded-lg bg-good/10 px-2.5 py-1.5 text-[11.5px] leading-snug text-good" data-testid="bar-kind" data-kind="real">
-              <span className="font-bold">실제 구절</span> {p.source ? <span className="text-good/80">· {p.source}</span> : null}
-              <div className="mt-0.5 text-[11px] text-muted">칸을 고치면 이 8카운트가 <b className="text-fg">직접 편집</b>으로 바뀌어요. 지금 모양을 그대로 복사한 뒤 고친 칸만 달라져요.</div>
+            <div className="mb-2.5 rounded-lg bg-subtle px-3 py-2 text-[12px] leading-snug text-muted" data-testid="bar-kind" data-kind="real">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-fg"><span className="size-1.5 rounded-full bg-perfect" />실제 구절</span> {p.source ? <span className="text-faint">· {p.source}</span> : null}
+              <div className="mt-1 text-[12px] text-muted">칸을 고치면 이 8카운트가 <b className="font-semibold text-fg">직접 편집</b>으로 바뀌어요. 지금 모양을 그대로 복사한 뒤 고친 칸만 달라져요.</div>
             </div>
           )}
           {p.kind === 'direct' && (
-            <div className="mb-2 flex items-center gap-2 rounded-lg bg-great/10 px-2.5 py-1.5 text-[11.5px] leading-snug text-great" data-testid="bar-kind" data-kind="direct">
+            <div className="mb-2.5 flex items-center gap-2 rounded-lg bg-warn-soft px-3 py-2 text-[12px] leading-snug text-warn" data-testid="bar-kind" data-kind="direct">
               <span className="min-w-0 flex-1">
-                <span className="font-bold">직접 편집</span> <span className="text-muted">· 실제 구절 대신 고른 자세를 써요</span>
+                <span className="font-semibold">직접 편집</span> <span className="text-muted">· 실제 구절 대신 고른 자세를 써요</span>
               </span>
-              <button type="button" className="chip h-6 shrink-0 px-2 text-[11px]" onClick={() => p.onRevert(p.bar)} title="이 8카운트의 직접 편집을 지우고 실제 구절로 되돌려요">
+              <button type="button" className="chip !h-7 shrink-0 !px-2" onClick={() => p.onRevert(p.bar)} title="이 8카운트의 직접 편집을 지우고 실제 구절로 되돌려요">
                 실제 구절로
               </button>
             </div>
@@ -138,18 +146,15 @@ export function Inspector(p: Props) {
                     p.onSeekCount(p.bar, count);
                   }}
                   className="relative flex flex-col items-center rounded-lg border px-0.5 pb-1 pt-1.5 transition-colors"
-                  style={{
-                    borderColor: on ? '#7c83ff' : 'rgba(255,255,255,0.07)',
-                    background: on ? 'rgba(124,131,255,0.16)' : live ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.025)',
-                  }}
+                  style={on ? CELL.on : live ? CELL.live : CELL.idle}
                 >
-                  <span className={`text-[10px] font-bold ${live ? 'text-fg' : 'text-faint'}`}>{count}</span>
-                  {view ? <FrameGlyph frame={view.frame} size={40} color={on || live ? '#ffffff' : '#aab0c0'} /> : <PoseGlyph pose={pose} size={40} color={on || live ? '#ffffff' : '#aab0c0'} />}
-                  <span className="mt-0.5 text-[9.5px] font-semibold leading-none text-muted" title={view ? `${ROUTINE_POSE_LABELS[pose]}${view.weak ? ' (불확실한 박: 이웃 박 동작으로 채움)' : ''}` : undefined}>
+                  <span className={`text-[10.5px] font-semibold tabular-nums ${on ? 'text-accent-ink' : live ? 'text-fg' : 'text-faint'}`}>{count}</span>
+                  {view ? <FrameGlyph frame={view.frame} size={40} color={on ? GLYPH.on : live ? GLYPH.live : GLYPH.idle} /> : <PoseGlyph pose={pose} size={40} color={on ? GLYPH.on : live ? GLYPH.live : GLYPH.idle} />}
+                  <span className="mt-0.5 text-[10px] font-medium leading-none text-muted" title={view ? `${ROUTINE_POSE_LABELS[pose]}${view.weak ? ' (불확실한 박: 이웃 박 동작으로 채움)' : ''}` : undefined}>
                     {view ? legsText(view.legs) : STEP_SHORT[spec.lower[c]].slice(0, 3)}
                   </span>
-                  {view?.weak && <span className="absolute left-1 top-1 size-1.5 rounded-full bg-white/35" title="불확실한 박 · 이웃 박 동작" />}
-                  {(upperLocked || lowerLocked) && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-great" />}
+                  {view?.weak && <span className="absolute left-1 top-1 size-1.5 rounded-full bg-line2" title="불확실한 박 · 이웃 박 동작" />}
+                  {(upperLocked || lowerLocked) && <span className="absolute right-1 top-1 size-1.5 rounded-full bg-[#E7A14B]" />}
                 </button>
               );
             })}
@@ -158,21 +163,21 @@ export function Inspector(p: Props) {
 
         {/* picker */}
         {sel ? (
-          <div className="rounded-xl border border-line2 bg-raised p-3">
+          <div className="rounded-xl border border-line p-3">
             <div className="mb-2.5 flex items-center gap-2">
-              <div className="flex rounded-lg bg-subtle p-0.5 text-[12px] font-semibold">
+              <div className="seg">
                 {(['upper', 'lower'] as const).map((track) => (
                   <button
                     key={track}
                     type="button"
                     onClick={() => p.onSelect({ ...sel, track })}
-                    className={`rounded-md px-2.5 py-1 transition-colors ${sel.track === track ? 'bg-accent text-white' : 'text-muted hover:text-fg'}`}
+                    aria-pressed={sel.track === track}
                   >
                     {track === 'upper' ? '상체' : '하체'}
                   </button>
                 ))}
               </div>
-              <span className="text-[12.5px] font-semibold text-muted">{sel.count}카운트</span>
+              <span className="text-[12.5px] font-medium text-muted">{sel.count}카운트</span>
               <span className="ml-auto" />
               <LockButton
                 on={locks[sel.track].includes(sel.count)}
@@ -194,19 +199,16 @@ export function Inspector(p: Props) {
                         type="button"
                         onClick={() => p.onPose(p.bar, sel.count, pose)}
                         title={POSE_KINEMATICS_HINT[pose]}
-                        className="flex flex-col items-center rounded-lg border px-1 pb-1.5 pt-1 transition-colors hover:bg-hover"
-                        style={{
-                          borderColor: active ? '#7c83ff' : 'rgba(255,255,255,0.07)',
-                          background: active ? 'rgba(124,131,255,0.2)' : 'rgba(255,255,255,0.02)',
-                        }}
+                        className={`flex flex-col items-center rounded-lg border px-1 pb-1.5 pt-1 transition-colors ${active ? '' : 'hover:!bg-subtle'}`}
+                        style={active ? CELL.on : CELL.idle}
                       >
-                        <PoseGlyph pose={pose} size={50} color={active ? '#ffffff' : '#b3b9c8'} />
-                        <span className={`mt-0.5 text-[10.5px] font-semibold leading-tight ${active ? 'text-fg' : 'text-muted'}`}>{ROUTINE_POSE_LABELS[pose]}</span>
+                        <PoseGlyph pose={pose} size={50} color={active ? GLYPH.on : '#6f6f7a'} />
+                        <span className={`mt-0.5 text-[11px] font-medium leading-tight ${active ? 'text-accent-ink' : 'text-muted'}`}>{ROUTINE_POSE_LABELS[pose]}</span>
                       </button>
                     );
                   })}
                 </div>
-                {spec.motifId && p.kind === 'holds' && <div className="mt-2 text-[11.5px] text-faint">같은 모티프({spec.motifId})의 다른 후렴 마디에도 함께 적용돼요.</div>}
+                {spec.motifId && p.kind === 'holds' && <div className="mt-2 text-[12px] text-faint">같은 모티프({spec.motifId})의 다른 후렴 마디에도 함께 적용돼요.</div>}
               </>
             ) : (
               <div className="grid grid-cols-4 gap-1.5">
@@ -217,12 +219,8 @@ export function Inspector(p: Props) {
                       key={step}
                       type="button"
                       onClick={() => p.onStep(p.bar, sel.count, step)}
-                      className="rounded-lg border px-1 py-2.5 text-[12px] font-semibold transition-colors hover:bg-hover"
-                      style={{
-                        borderColor: active ? '#7c83ff' : 'rgba(255,255,255,0.07)',
-                        background: active ? 'rgba(124,131,255,0.2)' : 'rgba(255,255,255,0.02)',
-                        color: active ? '#fff' : '#9aa1b2',
-                      }}
+                      className={`rounded-lg border px-1 py-2.5 text-[12.5px] font-medium transition-colors ${active ? 'text-accent-ink' : 'text-muted hover:!bg-subtle'}`}
+                      style={active ? CELL.on : CELL.idle}
                     >
                       {ROUTINE_STEP_LABELS[step]}
                     </button>
@@ -232,7 +230,7 @@ export function Inspector(p: Props) {
             )}
           </div>
         ) : (
-          <div className="rounded-xl border border-dashed border-line2 px-3 py-3 text-[12.5px] leading-relaxed text-faint">
+          <div className="rounded-lg border border-dashed border-line2 px-3 py-3 text-[12.5px] leading-relaxed text-faint">
             위 카운트 칸이나 타임라인의 동작을 눌러 포즈를 바꿔보세요. 직접 고친 칸은 잠겨서 다시 만들기에서도 그대로 남아요.
           </div>
         )}
@@ -240,8 +238,8 @@ export function Inspector(p: Props) {
         {/* pattern / formation */}
         <div className="space-y-3">
           <div>
-            <div className="eyebrow mb-1.5 flex items-center justify-between">
-              <span>팀 패턴</span>
+            <div className="label mb-1.5 flex items-center justify-between">
+              <span className="font-medium text-muted">팀 패턴</span>
               <LockButton on={locks.pattern} onClick={() => p.onToggleFlag(p.bar, 'pattern')} label="패턴 잠금" />
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -253,8 +251,8 @@ export function Inspector(p: Props) {
             </div>
           </div>
           <div>
-            <div className="eyebrow mb-1.5 flex items-center justify-between">
-              <span>대형</span>
+            <div className="label mb-1.5 flex items-center justify-between">
+              <span className="font-medium text-muted">대형</span>
               <LockButton on={locks.formation} onClick={() => p.onToggleFlag(p.bar, 'formation')} label="대형 잠금" />
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -268,9 +266,9 @@ export function Inspector(p: Props) {
         </div>
 
         {p.warnings.length > 0 && (
-          <div className="rounded-xl border border-good/30 bg-good/8 p-3 text-[12px] leading-relaxed text-good">
-            <div className="mb-1 font-bold">점검 필요 {p.warnings.length}건</div>
-            <ul className="space-y-0.5 text-[11.5px] text-good/90">
+          <div className="rounded-lg bg-warn-soft p-3 text-[12.5px] leading-relaxed text-warn">
+            <div className="mb-1 font-semibold">점검 필요 {p.warnings.length}건</div>
+            <ul className="space-y-0.5 text-[12px] text-fg/75">
               {p.warnings.slice(0, 4).map((w, i) => (
                 <li key={i}>· {w}</li>
               ))}

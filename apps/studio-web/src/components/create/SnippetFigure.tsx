@@ -10,7 +10,7 @@ export const SnippetFigure = memo(function SnippetFigure({ snippet, frame, size 
 });
 
 /** The silhouette of one COCO-17 frame given directly (torso units, hip-mid at the origin, y up). */
-export const FrameFigure = memo(function FrameFigure({ frame: f, size = 176, color = '#7b8cff' }: { frame: MotionFrame; size?: number; color?: string }) {
+export const FrameFigure = memo(function FrameFigure({ frame: f, size = 176, color = '#4C7BD9' }: { frame: MotionFrame; size?: number; color?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;

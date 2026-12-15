@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
-import { memberColor, sampleRealization, type RealizedFrame, type Realization } from '@kc/gen';
+import { sampleRealization, type RealizedFrame, type Realization } from '@kc/gen';
+import { memberColorAt as memberColor } from '@/lib/overlay/grades';
 import { SKELETON_EDGES, paletteFor, silhouetteShapes, type Pt } from '@/lib/create/silhouette';
 import { STAGE_D_M, STAGE_W_M, depthScale, drawOrder, projectFloor, stageView, topViewPoint } from '@/lib/create/stage-geometry';
 
@@ -16,8 +17,9 @@ interface Props {
   formationLabel: string;
 }
 
-const STAGE_BG_TOP = '#0b0c13';
-const STAGE_BG_BOTTOM = '#121420';
+const STAGE_BG = '#111113';
+const STAGE_FLOOR = '#1a1a1d';
+const FONT = "'Pretendard Variable', Pretendard, -apple-system, 'Apple SD Gothic Neo', sans-serif";
 
 export function SilhouetteStage({ real, timeRef, subscribe, skeleton, numbers, topView, formationLabel }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
@@ -106,17 +108,7 @@ function path(ctx: CanvasRenderingContext2D, pts: Pt[], map: (p: Pt) => [number,
 
 function drawFloor(ctx: CanvasRenderingContext2D, w: number, h: number) {
   const view = stageView(w, h);
-  const bg = ctx.createLinearGradient(0, 0, 0, h);
-  bg.addColorStop(0, STAGE_BG_TOP);
-  bg.addColorStop(1, STAGE_BG_BOTTOM);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  // spotlight cone
-  const g = ctx.createRadialGradient(view.cx, view.baseY - view.rise * 2, 10, view.cx, view.baseY - view.rise * 2, h * 0.95);
-  g.addColorStop(0, 'rgba(124,131,255,0.16)');
-  g.addColorStop(1, 'rgba(124,131,255,0)');
-  ctx.fillStyle = g;
+  ctx.fillStyle = STAGE_BG;
   ctx.fillRect(0, 0, w, h);
 
   // floor
@@ -124,10 +116,7 @@ function drawFloor(ctx: CanvasRenderingContext2D, w: number, h: number) {
   const fr = projectFloor(view, STAGE_W_M / 2, 0);
   const bl = projectFloor(view, -STAGE_W_M / 2, STAGE_D_M);
   const br = projectFloor(view, STAGE_W_M / 2, STAGE_D_M);
-  const floor = ctx.createLinearGradient(0, bl.sy, 0, fl.sy);
-  floor.addColorStop(0, '#171a27');
-  floor.addColorStop(1, '#232738');
-  ctx.fillStyle = floor;
+  ctx.fillStyle = STAGE_FLOOR;
   ctx.beginPath();
   ctx.moveTo(fl.sx, fl.sy);
   ctx.lineTo(fr.sx, fr.sy);
@@ -139,7 +128,7 @@ function drawFloor(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.lineWidth = 1;
   ctx.stroke();
   // depth and centre lines
-  ctx.strokeStyle = 'rgba(255,255,255,0.045)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
   for (let d = 1; d < STAGE_D_M; d++) {
     const a = projectFloor(view, -STAGE_W_M / 2, d);
     const b = projectFloor(view, STAGE_W_M / 2, d);
@@ -151,14 +140,14 @@ function drawFloor(ctx: CanvasRenderingContext2D, w: number, h: number) {
   for (let x = -3; x <= 3; x += 1) {
     const a = projectFloor(view, x, 0);
     const b = projectFloor(view, x, STAGE_D_M);
-    ctx.strokeStyle = x === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(255,255,255,0.035)';
+    ctx.strokeStyle = x === 0 ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.04)';
     ctx.beginPath();
     ctx.moveTo(a.sx, a.sy);
     ctx.lineTo(b.sx, b.sy);
     ctx.stroke();
   }
-  ctx.fillStyle = 'rgba(255,255,255,0.32)';
-  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.font = `500 11px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.fillText('관객석', view.cx, Math.min(h - 10, fl.sy + 26));
 }
@@ -169,16 +158,11 @@ function drawMember(ctx: CanvasRenderingContext2D, view: ReturnType<typeof stage
   const map = (p: Pt): [number, number] => [sx + p.x * px, sy - p.y * px];
   const pal = paletteFor(color);
 
-  // floor shadow + a faint ring in the member colour so people stay identifiable
-  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  // flat floor shadow; the member colour is carried by the costume
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
   ctx.beginPath();
-  ctx.ellipse(sx, sy + 1, 0.42 * k, 0.1 * k, 0, 0, Math.PI * 2);
+  ctx.ellipse(sx, sy + 1, 0.4 * k, 0.09 * k, 0, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = `${color}99`;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.ellipse(sx, sy + 1, 0.3 * k, 0.07 * k, 0, 0, Math.PI * 2);
-  ctx.stroke();
 
   const joints = frame.joints.map(([x, y]) => [x / unit, y / unit, 1] as [number, number, number]);
   const outline = Math.max(0.8, px * 0.022);
@@ -226,16 +210,16 @@ function drawMember(ctx: CanvasRenderingContext2D, view: ReturnType<typeof stage
 
 function drawTopView(ctx: CanvasRenderingContext2D, frames: RealizedFrame[], opts: SceneOptions) {
   const box = { x: 14, y: 14, w: 196, h: 98 };
-  ctx.fillStyle = 'rgba(8,9,14,0.78)';
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.fillStyle = 'rgba(17,17,19,0.88)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.roundRect(box.x - 8, box.y - 8, box.w + 16, box.h + 38, 10);
+  ctx.roundRect(box.x - 8, box.y - 8, box.w + 16, box.h + 38, 8);
   ctx.fill();
   ctx.stroke();
-  ctx.fillStyle = '#171a27';
+  ctx.fillStyle = STAGE_FLOOR;
   ctx.fillRect(box.x, box.y, box.w, box.h);
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.1)';
   ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w, box.h);
   ctx.strokeStyle = 'rgba(255,255,255,0.05)';
   for (let i = 1; i < STAGE_D_M; i++) {
@@ -246,7 +230,7 @@ function drawTopView(ctx: CanvasRenderingContext2D, frames: RealizedFrame[], opt
     ctx.stroke();
   }
   ctx.fillStyle = 'rgba(255,255,255,0.35)';
-  ctx.font = '600 9.5px system-ui, sans-serif';
+  ctx.font = `500 9.5px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.fillText('관객석', box.x + box.w / 2, box.y + box.h + 12);
   ctx.textAlign = 'left';
@@ -260,8 +244,8 @@ function drawTopView(ctx: CanvasRenderingContext2D, frames: RealizedFrame[], opt
     ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,0.5)';
     ctx.stroke();
-    ctx.fillStyle = '#0a0b0f';
-    ctx.font = '800 8.5px system-ui, sans-serif';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `600 8.5px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.fillText(String(i + 1), px, py + 3);
   });
@@ -277,18 +261,18 @@ function drawScene(ctx: CanvasRenderingContext2D, w: number, h: number, frames: 
     drawMember(ctx, view, frames[i], real.scales[i], memberColor(i), opts, t);
   }
   if (opts.numbers) {
-    ctx.font = '800 11px system-ui, sans-serif';
+    ctx.font = `600 11px ${FONT}`;
     ctx.textAlign = 'center';
     for (const i of drawOrder(depths)) {
       const f = frames[i];
       const { sx, sy, k } = projectFloor(view, f.x, f.depth);
       const headTop = f.joints[0][1];
       const y = sy - headTop * k - 0.2 * k - 4;
-      ctx.fillStyle = 'rgba(8,9,14,0.7)';
+      ctx.fillStyle = memberColor(i);
       ctx.beginPath();
       ctx.arc(sx, y - 4, 8, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = memberColor(i);
+      ctx.fillStyle = '#ffffff';
       ctx.fillText(String(i + 1), sx, y);
     }
     ctx.textAlign = 'left';

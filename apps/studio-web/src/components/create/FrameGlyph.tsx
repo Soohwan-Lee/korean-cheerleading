@@ -7,7 +7,7 @@ import type { MotionFrame } from '@kc/shared-domain';
  * Front-view stick thumbnail of one real COCO-17 frame (torso units, hip-mid at the origin, y up), drawn in the same
  * language as `PoseGlyph` but from the recorded person's keypoints instead of an angle table.
  */
-export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color = '#9aa1b2', pomColor = '#e8e9f2' }: { frame: MotionFrame; size?: number; color?: string; pomColor?: string }) {
+export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color = '#8b8b96', pomColor }: { frame: MotionFrame; size?: number; color?: string; pomColor?: string }) {
   const P = (i: number): [number, number] => [f[i][0], -f[i][1]];
   const line = (a: number, b: number, w: number) => {
     const [x1, y1] = P(a);
@@ -34,8 +34,7 @@ export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color 
         const [x, y] = P(i);
         return (
           <g key={i}>
-            <circle cx={x} cy={y} r={0.2} fill={pomColor} opacity={0.95} />
-            <circle cx={x} cy={y} r={0.1} fill="#ffffff" opacity={0.7} />
+            <circle cx={x} cy={y} r={0.2} fill={pomColor ?? color} opacity={pomColor ? 0.9 : 0.3} />
           </g>
         );
       })}

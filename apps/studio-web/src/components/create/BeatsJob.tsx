@@ -91,8 +91,8 @@ export function BeatsJob({ songId, title, onReady, canEstimate, onEstimate, flas
   return (
     <div className="panel mx-auto flex w-full max-w-[860px] flex-col gap-5 p-8" data-testid="beats-job">
       <div>
-        <div className="eyebrow mb-2">박자 분석</div>
-        <h2 className="text-[22px] font-extrabold tracking-tight">{running ? `${title}의 박자를 찾고 있어요` : `${title}의 박자 분석이 필요해요`}</h2>
+        <div className="label mb-2">박자 분석</div>
+        <h2 className="text-[20px] font-semibold tracking-[-0.015em]">{running ? `${title}의 박자를 찾고 있어요` : `${title}의 박자 분석이 필요해요`}</h2>
         <p className="mt-2 text-[14px] leading-relaxed text-muted">
           노래의 비트와 8카운트 위치를 분석기(beat-this)로 찾아요. 한 번 분석하면 결과가 저장돼서 다음부터는 바로 열려요.
         </p>
@@ -113,7 +113,7 @@ export function BeatsJob({ songId, title, onReady, canEstimate, onEstimate, flas
 
       {failed && (
         <div className="rounded-xl border border-miss/40 bg-miss/10 p-4 text-[13.5px] leading-relaxed">
-          <div className="font-bold text-miss">분석하지 못했어요</div>
+          <div className="font-semibold text-miss">분석하지 못했어요</div>
           <div className="mt-1 text-muted">{startError ?? job?.error}</div>
           {job?.tail.length ? <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[11.5px] text-faint">{job.tail.join('\n')}</pre> : null}
         </div>
