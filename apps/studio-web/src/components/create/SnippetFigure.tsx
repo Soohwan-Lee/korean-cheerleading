@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useRef } from 'react';
 import type { MotionFrame, MotionSnippet } from '@kc/shared-domain';
-import { paletteFor, silhouetteShapes } from '@/lib/create/silhouette';
+import { TONE_ON_LIGHT, drawMannequin } from '@/lib/create/mannequin-draw';
 
 /** One frame of a library snippet as the same silhouette the stage draws (torso units, hip-mid at the origin, y up). */
 export const SnippetFigure = memo(function SnippetFigure({ snippet, frame, size = 176 }: { snippet: MotionSnippet; frame: number; size?: number }) {
@@ -10,7 +10,7 @@ export const SnippetFigure = memo(function SnippetFigure({ snippet, frame, size 
 });
 
 /** The silhouette of one COCO-17 frame given directly (torso units, hip-mid at the origin, y up). */
-export const FrameFigure = memo(function FrameFigure({ frame: f, size = 176, color = '#4C7BD9' }: { frame: MotionFrame; size?: number; color?: string }) {
+export const FrameFigure = memo(function FrameFigure({ frame: f, size = 176, color = null }: { frame: MotionFrame; size?: number; color?: string | null }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
@@ -24,24 +24,7 @@ export const FrameFigure = memo(function FrameFigure({ frame: f, size = 176, col
     const px = size / 3.9;
     const ox = size / 2;
     const oy = size * 0.42;
-    const pal = paletteFor(color);
-    for (const shape of silhouetteShapes(f, { pomRadius: 0.14 })) {
-      ctx.beginPath();
-      shape.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(ox + p.x * px, oy - p.y * px) : ctx.lineTo(ox + p.x * px, oy - p.y * px)));
-      ctx.closePath();
-      const isPom = shape.role === 'pom' || shape.role === 'pomCore';
-      ctx.globalAlpha = isPom ? 0.78 : 1;
-      ctx.fillStyle = pal[shape.role];
-      ctx.fill();
-      if (!isPom && shape.role !== 'skirtHem' && shape.part !== 'face') {
-        ctx.globalAlpha = 0.55;
-        ctx.strokeStyle = '#06070b';
-        ctx.lineWidth = Math.max(0.8, px * 0.022);
-        ctx.lineJoin = 'round';
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-    }
+    drawMannequin(ctx, f, (p) => [ox + p.x * px, oy - p.y * px], px, TONE_ON_LIGHT, { ring: color });
   }, [f, size, color]);
   return <canvas ref={ref} width={size} height={size} style={{ width: size, height: size }} aria-label="동작 실루엣" />;
 });

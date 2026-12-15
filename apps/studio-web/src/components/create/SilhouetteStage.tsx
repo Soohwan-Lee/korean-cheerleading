@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { sampleRealization, type RealizedFrame, type Realization } from '@kc/gen';
 import { memberColorAt as memberColor } from '@/lib/overlay/grades';
-import { SKELETON_EDGES, paletteFor, silhouetteShapes, type Pt } from '@/lib/create/silhouette';
+import { SKELETON_EDGES, type Pt } from '@/lib/create/silhouette';
+import { TONE_ON_DARK, drawMannequin } from '@/lib/create/mannequin-draw';
 import { STAGE_D_M, STAGE_W_M, depthScale, drawOrder, projectFloor, stageView, topViewPoint } from '@/lib/create/stage-geometry';
 
 interface Props {
@@ -152,40 +153,12 @@ function drawFloor(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.fillText('관객석', view.cx, Math.min(h - 10, fl.sy + 26));
 }
 
-function drawMember(ctx: CanvasRenderingContext2D, view: ReturnType<typeof stageView>, frame: RealizedFrame, unit: number, color: string, opts: SceneOptions, t: number) {
+function drawMember(ctx: CanvasRenderingContext2D, view: ReturnType<typeof stageView>, frame: RealizedFrame, unit: number, color: string, index: number, opts: SceneOptions) {
   const { sx, sy, k } = projectFloor(view, frame.x, frame.depth);
   const px = unit * k; // px per torso unit
   const map = (p: Pt): [number, number] => [sx + p.x * px, sy - p.y * px];
-  const pal = paletteFor(color);
-
-  // flat floor shadow; the member colour is carried by the costume
-  ctx.fillStyle = 'rgba(0,0,0,0.45)';
-  ctx.beginPath();
-  ctx.ellipse(sx, sy + 1, 0.4 * k, 0.09 * k, 0, 0, Math.PI * 2);
-  ctx.fill();
-
   const joints = frame.joints.map(([x, y]) => [x / unit, y / unit, 1] as [number, number, number]);
-  const outline = Math.max(0.8, px * 0.022);
-  for (const shape of silhouetteShapes(joints, {
-    pomRadius: 0.14,
-    skirtSway: Math.max(-0.2, Math.min(0.2, -frame.vx * 0.09)),
-    skirtFlare: Math.max(-0.12, Math.min(0.3, -frame.vy * 0.2)),
-    time: t,
-  })) {
-    path(ctx, shape.pts, map);
-    const isPom = shape.role === 'pom' || shape.role === 'pomCore';
-    ctx.globalAlpha = isPom ? 0.78 : 1;
-    ctx.fillStyle = pal[shape.role];
-    ctx.fill();
-    if (!isPom && shape.role !== 'skirtHem' && shape.part !== 'face') {
-      ctx.globalAlpha = 0.55;
-      ctx.strokeStyle = '#06070b';
-      ctx.lineWidth = outline;
-      ctx.lineJoin = 'round';
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-  }
+  drawMannequin(ctx, joints, map, px, TONE_ON_DARK, { ring: color, label: opts.numbers ? String(index + 1) : null });
 
   if (opts.skeleton) {
     ctx.strokeStyle = 'rgba(255,255,255,0.85)';
@@ -258,24 +231,7 @@ function drawScene(ctx: CanvasRenderingContext2D, w: number, h: number, frames: 
   const view = stageView(w, h);
   const depths = frames.map((f) => f.depth);
   for (const i of drawOrder(depths)) {
-    drawMember(ctx, view, frames[i], real.scales[i], memberColor(i), opts, t);
-  }
-  if (opts.numbers) {
-    ctx.font = `600 11px ${FONT}`;
-    ctx.textAlign = 'center';
-    for (const i of drawOrder(depths)) {
-      const f = frames[i];
-      const { sx, sy, k } = projectFloor(view, f.x, f.depth);
-      const headTop = f.joints[0][1];
-      const y = sy - headTop * k - 0.2 * k - 4;
-      ctx.fillStyle = memberColor(i);
-      ctx.beginPath();
-      ctx.arc(sx, y - 4, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(String(i + 1), sx, y);
-    }
-    ctx.textAlign = 'left';
+    drawMember(ctx, view, frames[i], real.scales[i], memberColor(i), i, opts);
   }
   if (opts.topView) drawTopView(ctx, frames, opts);
 }

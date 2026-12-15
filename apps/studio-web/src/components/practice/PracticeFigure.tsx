@@ -3,7 +3,7 @@
 import { memo, useEffect, useRef } from 'react';
 import type { LimbKey, MotionFrame } from '@kc/shared-domain';
 import { LIMB_JOINTS } from '@/lib/analysis/figure';
-import { paletteFor, silhouetteShapes } from '@/lib/create/silhouette';
+import { TONE_ON_LIGHT, drawMannequin } from '@/lib/create/mannequin-draw';
 
 /** canvas width / height: a standing figure with arms out needs ~3.6 torso units across and ~4.6 up */
 export const FIGURE_ASPECT = 0.85;
@@ -44,24 +44,7 @@ export const PracticeFigure = memo(function PracticeFigure({
     const oy = size * 0.5;
     const X = (x: number) => ox + x * px;
     const Y = (y: number) => oy - y * px;
-    const pal = paletteFor(color);
-    for (const shape of silhouetteShapes(frame, { pomRadius: 0.14 })) {
-      ctx.beginPath();
-      shape.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(X(p.x), Y(p.y)) : ctx.lineTo(X(p.x), Y(p.y))));
-      ctx.closePath();
-      const isPom = shape.role === 'pom' || shape.role === 'pomCore';
-      ctx.globalAlpha = isPom ? 0.78 : 1;
-      ctx.fillStyle = pal[shape.role];
-      ctx.fill();
-      if (!isPom && shape.role !== 'skirtHem' && shape.part !== 'face') {
-        ctx.globalAlpha = 0.55;
-        ctx.strokeStyle = '#06070b';
-        ctx.lineWidth = Math.max(0.8, px * 0.022);
-        ctx.lineJoin = 'round';
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-    }
+    drawMannequin(ctx, frame, (p) => [X(p.x), Y(p.y)], px, TONE_ON_LIGHT, { ring: color });
     // the limbs in question: a bright line along shoulder/hip - elbow/knee - wrist/ankle
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';

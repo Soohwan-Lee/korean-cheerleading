@@ -11,13 +11,11 @@ export const PoseGlyph = memo(function PoseGlyph({
   pose,
   color = '#8b8b96',
   size = 36,
-  pomColor,
   strong = false,
 }: {
   pose: RoutinePose;
   color?: string;
   size?: number;
-  pomColor?: string;
   strong?: boolean;
 }) {
   const geo = useMemo(() => {
@@ -47,7 +45,7 @@ export const PoseGlyph = memo(function PoseGlyph({
       <g key={side}>
         {line(s, e, 5.2)}
         {line(e, w, 4.4)}
-        <circle cx={h[0]} cy={h[1]} r={6.2} fill={pomColor ?? color} opacity={pomColor ? 0.9 : 0.3} />
+        <circle cx={w[0] + (h[0] - w[0]) * 0.5} cy={w[1] + (h[1] - w[1]) * 0.5} r={3} fill={color} />
       </g>
     );
   };

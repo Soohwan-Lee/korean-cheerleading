@@ -7,7 +7,7 @@ import type { MotionFrame } from '@kc/shared-domain';
  * Front-view stick thumbnail of one real COCO-17 frame (torso units, hip-mid at the origin, y up), drawn in the same
  * language as `PoseGlyph` but from the recorded person's keypoints instead of an angle table.
  */
-export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color = '#8b8b96', pomColor }: { frame: MotionFrame; size?: number; color?: string; pomColor?: string }) {
+export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color = '#8b8b96' }: { frame: MotionFrame; size?: number; color?: string }) {
   const P = (i: number): [number, number] => [f[i][0], -f[i][1]];
   const line = (a: number, b: number, w: number) => {
     const [x1, y1] = P(a);
@@ -25,7 +25,7 @@ export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color 
       {line(12, 14, 0.2)}
       {line(14, 16, 0.16)}
       <path d={torso} fill={color} stroke={color} strokeWidth={0.16} strokeLinejoin="round" opacity={0.92} />
-      <ellipse cx={nx} cy={ny - 0.06} rx={0.27} ry={0.31} fill={color} />
+      <ellipse cx={nx} cy={ny - 0.06} rx={0.22} ry={0.27} fill={color} />
       {line(5, 7, 0.17)}
       {line(7, 9, 0.14)}
       {line(6, 8, 0.17)}
@@ -34,7 +34,7 @@ export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color 
         const [x, y] = P(i);
         return (
           <g key={i}>
-            <circle cx={x} cy={y} r={0.2} fill={pomColor ?? color} opacity={pomColor ? 0.9 : 0.3} />
+            <circle cx={x} cy={y} r={0.1} fill={color} />
           </g>
         );
       })}
