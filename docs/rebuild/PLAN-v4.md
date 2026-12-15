@@ -22,25 +22,36 @@ Body 13 (head, shoulders, elbows, wrists, hips, knees, ankles) + head direction 
 | P4 | Speed: measure body-only decoding, bf16/fp16, batching; target a 3-min clip with 10 dancers in < 20 min on the A6000 | wall time per clip |
 | P5 | Integrate into `services/analyzer` (`--pose sam3d`), write `kp3d` + head direction + hands into `kc-analysis` (contract bump), re-run the corpus, rebuild the motion library | pytest, parser, corpus table |
 
-## Stage E — evaluation (after P5)
+## Data (user direction 2026-12-15)
 
-Baseline references: SyncUp (Zhou, Xu, Yatani — vision-based practice support for synchronised dancing; to re-read before citing details) and the "AI돌분석가" reference in `reference-aidol.md`. Proposed improvements, each measured on the corpus:
+- Only frontal (or near-frontal from slightly above/below) fixed-camera action-song (액션곡) videos; drop diagonal/side views, cinematic cuts, zooms and fancams. Cheer songs performed as slow/lyrical pieces are not action songs and are excluded.
+- Start small: clubs that perform with few members (4-6) first, then larger groups.
+- Pilot first: analyse 1-2 clips end to end, look at the result, adjust, then decide how much more to collect and analyse.
+- Which clubs/videos are used is not published in this repo; the list lives in the private local folder.
 
-1. **Camera-invariant pose agreement:** compare body-frame 3D joint angles (upper arm / forearm direction relative to the torso, knee angle) instead of image angles; holds graded on angle, snaps on timing.
-2. **Beat timing:** per member, stop-point (velocity minimum) times vs the beat grid and vs the group median; report early/late in ms per 8-count.
-3. **Wave (파도타기) / canon:** detect the same move across members, take each member's onset time, fit lag vs position order; grade order errors, spacing evenness (lag variance) and total sweep time.
-4. **Formation and travel:** 3D feet -> floor (homography or the model's camera), arrival position and arrival count per formation change, path smoothness; "arrived 1 count late" style feedback.
-5. **Head direction and hands:** member vs group yaw/pitch difference on holds; wrist bend and thumb angle only when visible.
-6. **Role-aware grouping:** unison / mirror / canon / level groups decided per 8-count (kept from v3, now on 3D angles).
+## Stage E — evaluation (after the pilot clips)
 
-## Stage G — generation (after E1)
+SyncUp (Zhou, Xu, Yatani) is the baseline, not the boundary: it compares each member's 2D limb directions with the group average and a leader-relative timing offset, so mirror / alternate / canon parts read as errors and holds vs snaps are not separated. Literature notes are in the private vault (`싱크 평가 - 확장 조사 2026-12`). What to measure, per 8-count:
 
-1. **Vocabulary from real 3D motion:** re-mine the library from SAM 3D Body output (joint rotations, not 2D points) so moves are view-independent.
-2. **Planning with an LLM, realisation from real motion:** the song's beat grid and sections + club rules (symmetry, canon, level, formation) go to an LLM (Claude/GPT) that writes an 8-count plan over the move vocabulary; the existing phrase realiser retrieves real 3D phrases. No large model training (the corpus is far too small for music-to-dance models and they do not know cheer grammar).
-3. **Smooth transitions:** beat-aligned time-warp inside phrases (snaps land on counts), rotation-space blending at boundaries, foot anchoring; a small learned in-betweener only if the measured foot slide / snap error stays high.
-4. **Looks like a person, cheaply:** drive a skinned human mesh (the MHR body that SAM 3D Body uses, or a simple rigged avatar) in the browser with three.js from the joint rotations — real-time, no heavy rendering. Optional offline: pose-driven video models (e.g. Wan-Animate) for a photoreal demo clip, only if GPU time allows.
+1. **Who should match whom (relation discovery):** for each pair of members test identity, left-right mirror, k-count delay (canon / wave) and level offset; pick the relation with the lowest residual, form groups (unison, mirror pair, alternate/checkerboard rows, canon chain, level groups), and grade sync only inside a relation. A leader can confirm/correct the discovered structure.
+2. **Hit and hold quality:** treat each snap as a step response in body-frame 3D angles — arrival time vs the beat (per-member bias and spread), overshoot / bounce ("hit, don't bounce"), hold stability, early release; hold-agreement across the relation group.
+3. **Beat timing:** stop-point times vs the music beat grid and vs the group, early/late in ms.
+4. **Wave / canon:** order errors, lag evenness, total sweep time.
+5. **Formation:** floor positions from 3D feet, spacing evenness, line straightness, arrival count after a transition, path.
+6. **Head direction and hands:** yaw/pitch vs group on holds; wrist bend and thumb angle only when visible.
+7. **Audience view:** the same deviations weighted by how visible they are from the front (a 10° error in depth reads less than one in the image plane).
+8. **Validation:** pilot-club leaders mark errors on 2-3 clips; synthetic perturbations (delay one member, mirror error) for detection thresholds.
+
+## Stage G — generation (after E1-E2)
+
+Not LLM-only and no paid API. Learn the cheer grammar from data, realise with real motion:
+
+1. **Move vocabulary:** segment the 3D pose stream on the beat grid into count-level units, cluster, fold left/right mirrors into one token + flag, label clusters with club names for moves (high V, T, punch, clasp, ...). This also serves evaluation (move-level feedback).
+2. **Sequence model:** baseline n-gram / grammar, then a small Transformer over move tokens conditioned on beats, song section and a group-relation template (unison / mirror / canon / level); trained on the local corpus on the A6000, constrained decoding for symmetry and 8-count closure. LLMs only optional for naming/explaining.
+3. **Realisation:** motion matching over real 3D phrases, piecewise time-warp that pins hits/holds to counts (keeps snap speed), learned or graph-based transitions with a "beats remaining" cost, foot anchoring.
+4. **Looks like a person, cheaply:** drive a skinned human mesh (MHR from SAM 3D Body, exported for three.js) from the joint rotations in the browser; neutral mannequin style, no costumes. Optional offline pose-to-video only for demos.
 5. Handoff: a generated routine is the reference for Stage E comparison (kept from v3).
 
 ## Order and rules
 
-P1 -> P2 -> P3 -> P4 -> P5 -> E1..E6 -> G1..G5, one step at a time, each committed separately with its check in `LOG.md`. UI work runs in parallel only where it does not touch the same files.
+P1 -> P4 (speed) -> pilot clips (1-2, few members) end to end -> P2/P3 on what the pilot shows -> E1-E2 -> G1 -> review with the user -> more data / E3-E7 / G2-G4. One step at a time, each committed separately with its check in `LOG.md`. UI work runs in parallel only where it does not touch the same files.
