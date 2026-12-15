@@ -104,3 +104,44 @@ No uppercase eyebrows with letter-spacing; labels are plain Korean in 12px `fain
 | 6 | Create library (`/create/library`) | review grid and filters consistent with the rest |
 | 7 | Logo, favicon, nav mark | simple geometric mark + wordmark, single colour, works at 16px |
 | 8 | README (`README.md`, `README.ko.md`) | rewritten, new screenshots from the redesigned UI, only verified claims |
+
+## Round 2: first-time clarity
+
+Goal: someone opening a page for the first time knows within five seconds what the page is and what
+to do first, and the screen reads as a calm research prototype that can be shown anywhere.
+
+### Rules
+
+1. **One primary action per page, one default "simple" view.** Advanced controls move behind a single
+   `도구` menu (player) or `고급 설정` disclosure (create). Nothing is removed; every control stays one
+   click away, and a hidden setting that is switched on stays visible as a small removable status tag.
+2. **Plain Korean.** Unavoidable terms (팀 싱크, 구간, 판정) get one line of helper text or a `?` tip
+   in place. Empty states say what to do next. At most one guide/onboarding hint per page.
+3. **Notices, not walls.** Long review lists (번호 확인 56곳, 역할 제외 제안) collapse into one short
+   notice row that opens the full list in a side sheet.
+4. **Simple timelines by default.** Show the score strip (player) or 8-count cards (create); detailed
+   lanes sit behind a `자세히` toggle.
+5. **Polish.** Same spacing steps (4/8/12/16/24), aligned column edges, neutral chrome, a single
+   accent, real loading and empty states.
+
+### Per-page acceptance check
+
+Every stage commit records a first-time-user check in its body:
+(a) **5-second test**: what is this page and what do I do first?
+(b) **visible controls**: buttons, links and inputs inside `<main>` at 1440x900, above the fold and on
+the whole page, before vs after (counted with a Playwright script).
+
+Before counts (round 1 end, fold / page at 1440):
+library 11 / 43, analyze index 13 / 40, player 25 / 64, practice card 3 / 4, create 118 / 407,
+create library 36 / 353.
+
+### Plan
+
+| # | Stage | Acceptance check |
+| --- | --- | --- |
+| R2-0 | This plan | committed before any change |
+| R2-1 | Player: header (title, `판정 기준`, `도구`), stage, play bar with status tags, simple score strip with numbered practice marks, right column = team score with helper text, "이번 영상에서 연습할 3가지", one ID/role notice row -> side sheet, member list; detail sections (지금 안무, 지표, 대형, 기준 비교) behind `도구 > 자세히 보기` | fold controls roughly halved; no unexplained term in the default view; the 56-row list is never on screen by default |
+| R2-2 | Create: 3-step bar (1 노래 고르기 -> 2 인원·난이도 -> 3 만들기) with defaults, everything else under `고급 설정`; 8-count card strip by default, the multi-lane timeline behind `자세히` | fold controls under 40; step order is obvious without reading help |
+| R2-3 | Library + analyze index: one primary action, clear empty state, thumbnail fallback (a missing or failed thumbnail shows a neutral placeholder, not a black box) | 5-second test passes on an empty and a full library |
+| R2-4 | Practice card + create library: align with the same patterns (header, one primary action, helper text) | practice card stays as clear as before; review page has one obvious next step |
+| R2-5 | README screenshots, if the UI changed visibly (UI-only, camera frames hidden) | no camera frames in committed images |
