@@ -14,7 +14,7 @@ import sys
 import cv2
 import numpy as np
 
-from clips import FPS, WINDOWS, media_root, window_id, work_root
+from clips import FPS, load_windows, media_root, window_id, work_root
 
 DET_URL = "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_x_8xb8-300e_humanart-a39d44ed.zip"
 
@@ -44,7 +44,7 @@ def main() -> None:
 
     det = YOLOX(DET_URL, model_input_size=(640, 640), backend="onnxruntime", device="cuda")
     only = set(sys.argv[1:])
-    for clip, start, end, _why in WINDOWS:
+    for clip, start, end, _why in load_windows():
         wid = window_id(clip, start, end)
         if only and wid not in only and clip not in only:
             continue

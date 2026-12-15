@@ -22,7 +22,7 @@ import sys
 
 import numpy as np
 
-from clips import WINDOWS, window_id, work_root
+from clips import load_windows, window_id, work_root
 
 PAIRS = [(5, 6), (7, 8), (9, 10), (11, 12), (13, 14), (15, 16)]
 BODY13 = [0] + list(range(5, 17))
@@ -130,7 +130,7 @@ def main() -> None:
     rows, perwin = {}, {}
     for m in models:
         agg = {"spread": [], "pf": 0, "swaps": 0, "blinks": 0, "jit": [], "cvs": [], "drop": [], "hand": [], "crops": 0, "sec": 0.0}
-        for clip, s, e, _ in WINDOWS:
+        for clip, s, e, _ in load_windows():
             wid = window_id(clip, s, e)
             f = work_root() / wid / f"pose_{m}.npz"
             if not f.exists():

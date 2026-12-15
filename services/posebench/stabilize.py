@@ -19,7 +19,7 @@ import warnings
 import numpy as np
 from scipy.signal import savgol_filter
 
-from clips import WINDOWS, window_id, work_root
+from clips import load_windows, window_id, work_root
 
 THR = 0.3
 MAX_GAP = 6  # samples at 15 fps = 0.4 s
@@ -122,7 +122,7 @@ def main() -> None:
     from metrics import box_heights
     model = sys.argv[1]
     only = set(sys.argv[2:])
-    for clip, s, e, _ in WINDOWS:
+    for clip, s, e, _ in load_windows():
         wid = window_id(clip, s, e)
         if only and wid not in only and clip not in only:
             continue

@@ -1,4 +1,9 @@
-"""Benchmark windows: frontal, fixed-camera action-song clips (hard spans: turns, crossings, kneels)."""
+"""Benchmark windows: frontal, fixed-camera action-song clips (hard spans: turns, crossings, kneels).
+
+The window list is private (which clips were used is not published). It lives in
+``<KC_MEDIA_ROOT>/posebench/windows.tsv`` with tab-separated columns
+``clip_id  start_s  end_s  note``; lines starting with ``#`` are ignored.
+"""
 
 from __future__ import annotations
 
@@ -6,16 +11,6 @@ import os
 from pathlib import Path
 
 FPS = 15.0
-
-# (clip id, start s, end s, why)
-WINDOWS: list[tuple[str, float, float, str]] = [
-    ("85lm83M1ydM", 36.0, 46.0, "member 2 genuine 180-degree back turn (39.5-42.5 s)"),
-    ("85lm83M1ydM", 85.0, 95.0, "member 5 front/back flips under the old model (89.4-90.2 s)"),
-    ("C9er8zlV03g", 30.0, 45.0, "gym, many members, arms crossing"),
-    ("CVdP0_X7ME4", 40.0, 55.0, "stage, worst flip rate in the old corpus run"),
-    ("GTIhu4Flc6k", 60.0, 75.0, "outdoor field, small dancers"),
-    ("2NNv1uZhQdk", 60.0, 75.0, "stage turns"),
-]
 
 
 def media_root() -> Path:
@@ -25,6 +20,19 @@ def media_root() -> Path:
 
 def work_root() -> Path:
     return media_root() / "posebench"
+
+
+def load_windows() -> list[tuple[str, float, float, str]]:
+    path = work_root() / "windows.tsv"
+    if not path.exists():
+        raise SystemExit(f"missing {path}: list benchmark windows there (clip_id, start_s, end_s, note)")
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        clip, start, end, *note = line.split("\t")
+        rows.append((clip, float(start), float(end), note[0] if note else ""))
+    return rows
 
 
 def window_id(clip: str, start: float, end: float) -> str:

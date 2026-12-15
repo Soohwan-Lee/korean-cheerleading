@@ -20,7 +20,7 @@ import torch  # noqa: F401  (load CUDA/cuDNN DLLs before onnxruntime on Windows)
 import cv2
 import numpy as np
 
-from clips import WINDOWS, window_id, work_root
+from clips import load_windows, window_id, work_root
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "analyzer" / "src"))
 
@@ -211,7 +211,7 @@ def main() -> None:
     name = sys.argv[1]
     only = set(sys.argv[2:])
     runner = make(name)
-    for clip, start, end, _ in WINDOWS:
+    for clip, start, end, _ in load_windows():
         wid = window_id(clip, start, end)
         if only and wid not in only and clip not in only:
             continue
