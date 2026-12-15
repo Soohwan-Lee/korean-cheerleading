@@ -4,6 +4,78 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 
 Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are not named; the alias-to-video list stays in the private local folder (`KC-local/corpus/private/aliases.tsv`), never in this repo. The local library folders still use the original video ids.
 
+## 2026-12-16 (2) · E3 evaluation v2, G1 vocabulary v2, G2b phrase-unit generation (services/posebench)
+
+Data: four clips — clip-36, clip-37, plus clip-100 (7 members, studio) and clip-101 (10 members, outdoor stage), all frontal fixed camera. The two new clips went through the same pipeline: detection, SAM 3D Body, stabiliser.
+
+**Evaluation v2** — design, thresholds and numbers in [EVAL-v2.md](EVAL-v2.md).
+
+`eval_selftest.py` plants errors into a real member and re-runs the evaluation. It drove these fixes:
+
+- Wrong-side poses passed as unison: grouping now links the same pose only.
+- A one-arm error was diluted by the other arm: grading is now per arm.
+- One wrong member flagged the others (18% false alarms on clip-37): the group reference is now robust per segment, and the group landing offset is a rolling median. False alarms are now 0-7%.
+- Long mistakes were absorbed as habits: a habit must now be voted by 3 or more 8-counts.
+
+Results:
+
+- Arms off by 30 deg or more are caught 96-100%.
+- 20 deg is caught 62-96%, depending on how tight the team is.
+- Lateness of 50-200 ms is recovered by the motion-curve lag within about 10%.
+- One-count canons are read correctly in 67-100% of pairs.
+
+New checks:
+
+- Arm plane (forward / back) where the group holds the arm in the body plane.
+- Anatomical plausibility: bone length and knee direction. 0-5% of counts are not graded because of it.
+- Arm circles: size as the wrist's traced area on screen, elbow bend and plane, all vs the group.
+
+Independent check with a multimodal model on a 10 s excerpt: the step labels and the arm-circle size rankings agree (3 of 4 rankings identical). Not validated against human labels.
+
+**Vocabulary v2** (6,082 member-counts, 4 clips):
+
+- Arm positions: 18 named, 48 fine states.
+- Paths into each landing: direct 4,201, stay 3,150, via 2,245, roll 789, circle 665, punch 126.
+- Steps: jump 966, kneel 960, close 903, plant 893, step out 806, kick 605, squat 375, lunge 226, step 191, tap 105, knee up 20.
+- The commonest 4-count step pattern with movement is step out > close > step out > close (step-touch), seen 137 times.
+
+**Generation**
+
+The v1 preview was reviewed by eye and by the multimodal model. Two causes of "does not look like the videos":
+
+- **Mirroring bug:** mirrored meshes kept their vertex labels, so blending a mirrored pose with a plain one flattened the figure to a sliver for a few frames. Fixed with a left/right vertex correspondence (exact to 0.5 mm).
+- **Per-count stitching:** every count was a different person and song, joined mid-motion.
+
+`recon_check.py`: the real dancers' own motion as meshes beside the video matches well, so the estimates are usable. `generate2.py` instead uses real 4-count units that are:
+
+- one person's own motion;
+- anatomically plausible on every frame;
+- danced in the group's main part, not a lead, support or front-row kneel part.
+
+Units are chained by boundary pose, time-warped to the target beats, and joined only at landings. Jump height comes from the video's feet.
+
+Demo, 8 bars, 5 members:
+
+- 13 source units;
+- held-count share 0.09-0.16 (data 0.19);
+- mean join gap 0.30 torso lengths.
+
+Multimodal-model review of v1 vs v2:
+
+| | cheer-likeness | smoothness |
+|---|---|---|
+| v1 | 2/5 | 1/5 |
+| v2 | 4/5 | 4/5 |
+
+The flattening and levitating-kneel issues are gone. Remaining: some jumps float (no crouch before take-off), a few soft arm transitions and long holds.
+
+Next:
+
+- review interface (EVAL-v2.md);
+- jump take-off and landing from the source;
+- per-member formation parts (canon / wave) in generation;
+- human-labelled check of the evaluation.
+
 ## 2026-12-16 · v4 pilots E1-E2, G1-G4 · evaluation prototype, move vocabulary, first generated routine (services/posebench)
 
 Data: two pilot clips, frontal fixed camera, action songs, few members: clip-36 (129 s, 4 members) and clip-37 (172 s, 5 members). SAM 3D Body body mode + stabiliser, 15 fps. Beats from the analyzer.

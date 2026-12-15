@@ -1,6 +1,6 @@
 # Generation plan (Stage G) — basic moves from 3D, then routines that look like people
 
-Status (2026-12-16): G1-G4 baseline implemented on two pilot clips (`moves.py`, `generate.py`, `avatar.py`; results in `LOG.md`). Still to do: learned G2, relation templates, formation travel, browser mesh, G5.
+Status (2026-12-16): G1-G4 baseline implemented on two pilot clips (`moves.py`, `generate.py`, `avatar.py`; results in `LOG.md`). G1 v2 adds connecting motions and steps; G2b (`generate2.py`) replaces per-count stitching with real 4-count units joined at landings, after the v1 preview did not look like the videos. Still to do: jump take-off/landing, learned G2, relation templates (canon / wave parts per member), formation travel, browser mesh, G5.
 
 ## What we have to learn from
 
