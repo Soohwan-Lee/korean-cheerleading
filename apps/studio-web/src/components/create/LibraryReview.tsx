@@ -505,7 +505,7 @@ export function LibraryReview() {
       </header>
 
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:gap-6">
-        <aside className="w-full shrink-0 space-y-3 lg:sticky lg:top-[68px] lg:w-[230px]">
+        <aside className="w-full shrink-0 space-y-3 lg:sticky lg:top-16 lg:w-[230px]">
           <nav className="-mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:block lg:max-h-[calc(100dvh-220px)] lg:overflow-y-auto lg:px-0 lg:pb-0" aria-label="동작 목록">
             {moveList.map((m) => {
               const p = progress.get(m.id);

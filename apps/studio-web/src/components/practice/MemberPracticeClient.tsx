@@ -97,7 +97,7 @@ export function MemberPracticeClient({ clipId, memberId }: { clipId: string; mem
   }
   if (!bundle || !baseModel) {
     return (
-      <div className="grid h-[calc(100dvh-52px)] place-items-center">
+      <div className="grid h-[calc(100dvh-48px)] place-items-center">
         <div className="flex items-center gap-3 text-[13px] text-muted">
           <span className="size-4 animate-spin rounded-full border-2 border-line2 border-t-accent" />
           분석 결과를 불러오는 중…
