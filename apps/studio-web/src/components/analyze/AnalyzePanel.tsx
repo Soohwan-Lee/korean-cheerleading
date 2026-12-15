@@ -275,7 +275,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
                 </select>
               </label>
             )}
-            {pickedFile?.analysed && <p className="-mt-2 text-[12px] text-good">이 영상은 이미 분석돼 있어요. 다시 분석하려면 아래 "고급"에서 저장 이름을 새로 적어 주세요.</p>}
+            {pickedFile?.analysed && <p className="-mt-2 text-[12px] text-warn">이 영상은 이미 분석돼 있어요. 다시 분석하려면 아래 "고급"에서 저장 이름을 새로 적어 주세요.</p>}
 
             <div className="grid grid-cols-[1fr_96px] gap-3">
               <label className="flex flex-col gap-1.5 text-[12.5px] text-muted">
