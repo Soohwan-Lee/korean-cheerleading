@@ -1,0 +1,194 @@
+"""Stage G4: a person-like preview. Drive the MHR body mesh (the human model inside SAM 3D Body) with the
+pose parameters SAM 3D Body estimated for real dancers, on a neutral average body (shape and scale
+zero, no face, no costume), and render it offscreen with OpenGL (moderngl).
+
+Needs the `sam3d` dependency group and PYTHONPATH=<sam-3d-body repo>.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import torch
+from scipy.signal import savgol_filter
+
+MHR_L_SHO, MHR_R_SHO, MHR_L_HIP, MHR_R_HIP = 5, 6, 9, 10  # MHR70 keypoint order
+
+
+def smooth_params(x: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """(F, D) per-frame Euler parameters of one member: unwrap angles, fill short gaps, Savitzky-Golay."""
+    y = x.copy()
+    idx = np.arange(len(y))
+    if valid.sum() < 7:
+        return y
+    for d in range(y.shape[1]):
+        v = np.interp(idx, idx[valid], np.unwrap(y[valid, d]))
+        y[:, d] = savgol_filter(v, 7, 2)
+    return y
+
+
+class MHRBody:
+    def __init__(self, device: str = "cuda"):
+        import contextlib
+        import io
+
+        from sam_3d_body import load_sam_3d_body_hf
+        with contextlib.redirect_stdout(io.StringIO()):
+            model, _ = load_sam_3d_body_hf("facebook/sam-3d-body-dinov3")
+        self.head = model.head_pose.to(device).eval()
+        del model
+        torch.cuda.empty_cache()
+        self.device = device
+        f = self.head.faces.cpu().numpy().astype(np.int32)
+        self.faces = f
+        self.faces_mirrored = f[:, [0, 2, 1]].copy()
+
+    @torch.inference_mode()
+    def posed(self, global_rot: np.ndarray, body_pose: np.ndarray, shape=None, scale=None, batch: int = 128):
+        """(B,3), (B,133) -> vertices (B, V, 3) and MHR70 keypoints (B, 70, 3), metres, model frame.
+        shape (45,) / scale (28,): one body for every frame (default: the model's mean body)."""
+        vs, ks = [], []
+        for s in range(0, len(global_rot), batch):
+            g = torch.as_tensor(global_rot[s:s + batch], dtype=torch.float32, device=self.device)
+            b = torch.as_tensor(body_pose[s:s + batch], dtype=torch.float32, device=self.device)
+            n = len(g)
+            z = lambda k: torch.zeros(n, k, device=self.device)  # noqa: E731
+            sh = z(45) if shape is None else torch.as_tensor(shape, dtype=torch.float32, device=self.device).expand(n, -1)
+            sc = z(self.head.scale_comps.shape[0]) if scale is None else torch.as_tensor(scale, dtype=torch.float32, device=self.device).expand(n, -1)
+            v, kp = self.head.mhr_forward(global_trans=z(3), global_rot=g, body_pose_params=b, hand_pose_params=None,
+                                          scale_params=sc, shape_params=sh, expr_params=z(72), return_keypoints=True)
+            vs.append(v.float().cpu().numpy())
+            ks.append(kp[:, :70].float().cpu().numpy())
+        return np.concatenate(vs), np.concatenate(ks)
+
+
+def to_front(verts: np.ndarray, kp: np.ndarray, up: np.ndarray) -> np.ndarray:
+    """Turn every frame to face the viewer (x = dancer's left, y = up, z = forward), hips at x = z = 0,
+    lowest point on the floor (y = 0)."""
+    side = kp[:, MHR_L_HIP] - kp[:, MHR_R_HIP] + kp[:, MHR_L_SHO] - kp[:, MHR_R_SHO]
+    side = side - (side @ up)[:, None] * up
+    x = side / np.linalg.norm(side, axis=-1, keepdims=True)
+    zf = np.cross(x, up)
+    R = np.stack([x, np.broadcast_to(up, x.shape), zf], axis=1)
+    hip = (kp[:, MHR_L_HIP] + kp[:, MHR_R_HIP]) / 2
+    out = np.einsum("fij,fvj->fvi", R, verts - hip[:, None])
+    out[..., 1] -= out[..., 1].min(axis=1, keepdims=True)
+    return out
+
+
+def mirror_verts(v: np.ndarray) -> np.ndarray:
+    m = v.copy()
+    m[..., 0] *= -1
+    return m
+
+
+def vertex_normals(v: np.ndarray, f: np.ndarray) -> np.ndarray:
+    n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    vn = np.zeros_like(v)
+    for k in range(3):
+        np.add.at(vn, f[:, k], n)
+    return vn / (np.linalg.norm(vn, axis=-1, keepdims=True) + 1e-9)
+
+
+VS = """
+#version 330
+uniform mat4 mvp;
+in vec3 in_pos; in vec3 in_nrm;
+out vec3 v_nrm; out vec3 v_pos;
+void main() { v_nrm = in_nrm; v_pos = in_pos; gl_Position = mvp * vec4(in_pos, 1.0); }
+"""
+FS = """
+#version 330
+uniform vec3 color; uniform vec3 eye; uniform int floor_mode;
+in vec3 v_nrm; in vec3 v_pos;
+out vec4 f_color;
+void main() {
+    if (floor_mode == 1) { f_color = vec4(color, 1.0); return; }
+    vec3 n = normalize(v_nrm);
+    if (dot(n, normalize(eye - v_pos)) < 0.0) n = -n;  // two-sided: mirrored bodies have flipped winding
+    vec3 key = normalize(vec3(0.35, 0.8, 0.6));
+    vec3 fill = normalize(vec3(-0.6, 0.3, 0.4));
+    vec3 vdir = normalize(eye - v_pos);
+    float d = max(dot(n, key), 0.0) * 0.75 + max(dot(n, fill), 0.0) * 0.25;
+    float rim = pow(1.0 - max(dot(n, vdir), 0.0), 3.0) * 0.18;
+    vec3 c = color * (0.32 + 0.68 * d) + rim;
+    f_color = vec4(c, 1.0);
+}
+"""
+
+
+def _perspective(fovy, aspect, near, far):
+    f = 1 / np.tan(np.radians(fovy) / 2)
+    return np.array([[f / aspect, 0, 0, 0], [0, f, 0, 0],
+                     [0, 0, (far + near) / (near - far), 2 * far * near / (near - far)], [0, 0, -1, 0]], np.float32)
+
+
+def _look_at(eye, target, up=(0, 1, 0)):
+    eye, target, up = map(lambda a: np.asarray(a, np.float32), (eye, target, up))
+    f = target - eye
+    f /= np.linalg.norm(f)
+    s = np.cross(f, up)
+    s /= np.linalg.norm(s)
+    u = np.cross(s, f)
+    m = np.eye(4, dtype=np.float32)
+    m[0, :3], m[1, :3], m[2, :3] = s, u, -f
+    m[:3, 3] = -m[:3, :3] @ eye
+    return m
+
+
+class Renderer:
+    def __init__(self, faces: np.ndarray, width=1280, height=720, eye=(0, 1.9, 7.5), target=(0, 0.95, 0)):
+        import moderngl
+        self.ctx = moderngl.create_standalone_context()
+        self.W, self.H = width, height
+        self.ms = self.ctx.framebuffer(self.ctx.renderbuffer((width, height), samples=8),
+                                       self.ctx.depth_renderbuffer((width, height), samples=8))
+        self.fbo = self.ctx.simple_framebuffer((width, height))
+        self.prog = self.ctx.program(vertex_shader=VS, fragment_shader=FS)
+        self.mvp = _perspective(30, width / height, 0.1, 50) @ _look_at(eye, target)
+        self.prog["mvp"].write(self.mvp.T.astype(np.float32).tobytes())
+        self.prog["eye"].value = tuple(float(v) for v in eye)
+        self.faces = faces
+        self.ibo = self.ctx.buffer(faces.astype(np.int32).tobytes())
+        self.ibo_m = self.ctx.buffer(faces[:, [0, 2, 1]].astype(np.int32).tobytes())
+        nv = int(faces.max()) + 1
+        self.vbo = self.ctx.buffer(reserve=nv * 6 * 4, dynamic=True)
+        self.vao = self.ctx.vertex_array(self.prog, [(self.vbo, "3f 3f", "in_pos", "in_nrm")], self.ibo)
+        self.vao_m = self.ctx.vertex_array(self.prog, [(self.vbo, "3f 3f", "in_pos", "in_nrm")], self.ibo_m)
+        g = np.array([[-8, 0, -4], [8, 0, -4], [8, 0, 4], [-8, 0, -4], [8, 0, 4], [-8, 0, 4]], np.float32)
+        self.floor = self.ctx.buffer(np.hstack([g, np.tile([0, 1, 0], (6, 1))]).astype(np.float32).tobytes())
+        self.floor_vao = self.ctx.vertex_array(self.prog, [(self.floor, "3f 3f", "in_pos", "in_nrm")])
+        self.shadow = self.ctx.buffer(reserve=64 * 3 * 6 * 4)
+        self.shadow_vao = self.ctx.vertex_array(self.prog, [(self.shadow, "3f 3f", "in_pos", "in_nrm")])
+
+    def frame(self, bodies: list[tuple[np.ndarray, bool]], color=(0.80, 0.81, 0.83)) -> np.ndarray:
+        """bodies: (vertices (V, 3) in metres placed in the scene, mirrored flag) -> BGR image."""
+        import moderngl
+        self.ms.use()
+        self.ctx.clear(0.965, 0.965, 0.955)
+        self.ctx.enable(moderngl.DEPTH_TEST)
+        self.prog["floor_mode"].value = 1
+        self.prog["color"].value = (0.925, 0.925, 0.915)
+        self.floor_vao.render()
+        # soft contact shadows: a dark ellipse under each body, slightly above the floor
+        self.ctx.enable(moderngl.BLEND)
+        for v, _ in bodies:
+            cx, cz = float(v[:, 0].mean()), float(v[:, 2].mean())
+            ang = np.linspace(0, 2 * np.pi, 33)
+            pts = [[cx + 0.32 * np.cos(a), 0.002, cz + 0.2 * np.sin(a)] for a in ang]
+            tri = []
+            for a, b in zip(pts, pts[1:]):
+                tri += [[cx, 0.002, cz], a, b]
+            data = np.hstack([np.array(tri, np.float32), np.tile([0, 1, 0], (len(tri), 1))]).astype(np.float32)
+            self.shadow.write(data.tobytes())
+            self.prog["color"].value = (0.86, 0.86, 0.85)
+            self.shadow_vao.render(vertices=len(tri))
+        self.prog["floor_mode"].value = 0
+        for v, mirrored in bodies:
+            f = self.faces[:, [0, 2, 1]] if mirrored else self.faces
+            n = vertex_normals(v, f)
+            self.vbo.write(np.hstack([v, n]).astype(np.float32).tobytes())
+            self.prog["color"].value = color
+            (self.vao_m if mirrored else self.vao).render()
+        self.ctx.copy_framebuffer(self.fbo, self.ms)
+        img = np.frombuffer(self.fbo.read(components=3), np.uint8).reshape(self.H, self.W, 3)
+        return np.ascontiguousarray(img[::-1, :, ::-1])

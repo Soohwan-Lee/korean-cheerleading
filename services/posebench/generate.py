@@ -71,7 +71,7 @@ def build_clips(vocab: dict) -> tuple[dict, list]:
             v = (k[:, L_SHO] + k[:, R_SHO]) / 2 - (k[:, L_HIP] + k[:, R_HIP]) / 2
             torso.append(v[~np.isnan(v).any(1)])
         up = unit(np.median(np.concatenate(torso), axis=0))
-        sessions[wid] = {"S": S, "norm": [normalise(S["k3"][:, m], up) for m in range(S["M"])]}
+        sessions[wid] = {"S": S, "model": model, "norm": [normalise(S["k3"][:, m], up) for m in range(S["M"])]}
     clips = defaultdict(list)
     for seq in vocab["sequences"]:
         sess = sessions[seq["clip"]]
@@ -87,10 +87,11 @@ def build_clips(vocab: dict) -> tuple[dict, list]:
             key = (b["arms_LR"][0], b["arms_LR"][1], b["legs"])
             prev = (a["arms_LR"][0], a["arms_LR"][1], a["legs"])
             src = {"clip": seq["clip"], "member": seq["member"], "bar": b["bar"], "count": b["count"]}
-            clips[key].append({"frames": fr, "from": prev, "src": src, "mirrored": False})
+            ref = {"wid": seq["clip"], "m": seq["member"] - 1, "fa": a["frame"], "fb": b["frame"]}
+            clips[key].append({"frames": fr, "from": prev, "src": src, "mirrored": False, **ref})
             mk, mp = (key[1], key[0], key[2]), (prev[1], prev[0], prev[2])
-            clips[mk].append({"frames": mirror_pose(fr), "from": mp, "src": src, "mirrored": True})
-    return clips, list(sessions)
+            clips[mk].append({"frames": mirror_pose(fr), "from": mp, "src": src, "mirrored": True, **ref})
+    return clips, sessions
 
 
 # ---------------------------------------------------------------- grammar
@@ -131,6 +132,25 @@ class Grammar:
         return keys[rng.choice(len(keys), p=w / w.sum())]
 
 
+def regularise_counts(counts: list[dict], lo_bpm=110.0, hi_bpm=190.0) -> list[dict]:
+    """Beat trackers sometimes switch metrical level inside a song (e.g. 83 <-> 166 BPM). Put the count
+    grid on one level: the period is the median interval inside the usual cheer count tempo range, and an
+    interval of k periods gets k-1 counts inserted. Counts are renumbered from the first count 1."""
+    t = np.array([c["t"] for c in counts], float)
+    d = np.diff(t)
+    ok = (d >= 60 / hi_bpm) & (d <= 60 / lo_bpm)
+    if ok.sum() < 8:
+        return counts
+    p = float(np.median(d[ok]))
+    out = [t[0]]
+    for a, b in zip(t, t[1:]):
+        k = max(1, int(round((b - a) / p)))
+        out += [a + (b - a) * j / k for j in range(1, k + 1)]
+    first1 = next((c["t"] for c in counts if c["count"] == 1), t[0])
+    i1 = int(np.argmin(np.abs(np.array(out) - first1)))
+    return [{"t": round(float(x), 3), "bar": (i - i1) // 8, "count": (i - i1) % 8 + 1} for i, x in enumerate(out)]
+
+
 def mirror_key(t):
     return (t[1], t[0], t[2])
 
@@ -169,42 +189,125 @@ def generate(grammar: Grammar, clips: dict, n_bars: int, sections: list[str], rn
     return seq[: n_bars * 8]
 
 
-def realise(seq: list[tuple], clips: dict, beat_times: np.ndarray, rng, start_pose=None, top_k=3):
-    """Pick a real clip per count and time-warp it so its landing hits the beat; returns (frames, picks)."""
-    t_out = np.arange(beat_times[0], beat_times[-1], 1 / OUT_FPS)
-    out = np.zeros((len(t_out), 25, 3))
-    cur = start_pose
-    picks = []
-    prev_key = None
-    for k in range(1, len(beat_times)):
+def choose(seq: list[tuple], clips: dict, rng, start_pose=None, top_k=3, mirror_cost=0.05):
+    """Pick a real clip per count (counts 1..n of seq): start pose closest to where the dancer is, the
+    clip's own previous pose matching the previous token, plain clips slightly preferred over mirrored."""
+    cur, prev_key, plan = start_pose, None, []
+    for k in range(1, len(seq)):
         key = seq[k]
-        cands = clips[key]
+
         def cost(c):
             d = 0.0 if cur is None else float(np.linalg.norm(c["frames"][0, :17] - cur[:17], axis=-1).mean())
-            return d + (0.3 if prev_key is not None and c["from"] != prev_key else 0.0)
-        ranked = sorted(cands, key=cost)[:top_k]
+            return d + (0.3 if prev_key is not None and c["from"] != prev_key else 0.0) + (mirror_cost if c["mirrored"] else 0.0)
+        ranked = sorted(clips[key], key=cost)[:top_k]
         c = ranked[rng.integers(len(ranked))]
-        fr = c["frames"]
-        cur_before = cur
-        # time-warp: the clip's first frame -> previous beat, last frame -> this beat
-        sel = (t_out >= beat_times[k - 1]) & (t_out < beat_times[k] + (1e-9 if k == len(beat_times) - 1 else 0))
+        gap = 0.0 if cur is None else float(np.linalg.norm(c["frames"][0, :17] - cur[:17], axis=-1).mean())
+        plan.append((c, gap))
+        cur, prev_key = c["frames"][-1], key
+    return plan
+
+
+def apply(plan, beat_times: np.ndarray, get, start=None, blend=0.4):
+    """Lay the chosen clips on the beat grid: each clip's first frame -> previous beat, last frame -> its
+    beat (piecewise time-warp), the join blended by a start offset that decays over `blend` of the count.
+    `get(clip)` returns the clip's per-frame data (n, X, 3): keypoints or mesh vertices."""
+    t_out = np.arange(beat_times[0], beat_times[-1], 1 / OUT_FPS)
+    out, cur = None, start
+    for k, (c, _) in enumerate(plan, start=1):
+        fr = get(c)
+        if out is None:
+            out = np.zeros((len(t_out),) + fr.shape[1:], np.float32)
+        sel = (t_out >= beat_times[k - 1]) & (t_out < beat_times[k])
         u = (t_out[sel] - beat_times[k - 1]) / (beat_times[k] - beat_times[k - 1])
         x = u * (len(fr) - 1)
         i0 = np.floor(x).astype(int).clip(0, len(fr) - 1)
         i1 = (i0 + 1).clip(0, len(fr) - 1)
         w = (x - i0)[:, None, None]
         seg = fr[i0] * (1 - w) + fr[i1] * w
-        if cur is not None:  # blend the join: the start offset decays over the first 40% of the count
-            off = cur - fr[0]
-            decay = np.clip(1 - u / 0.4, 0, 1)[:, None, None]
-            seg = seg + off[None] * decay * (0.5 - 0.5 * np.cos(np.pi * decay))
+        if cur is not None:
+            decay = np.clip(1 - u / blend, 0, 1)[:, None, None]
+            seg = seg + (cur - fr[0])[None] * decay * (0.5 - 0.5 * np.cos(np.pi * decay))
         out[sel] = seg
         cur = fr[-1]
-        prev_key = key
-        gap = 0.0 if cur_before is None else float(np.linalg.norm(fr[0, :17] - cur_before[:17], axis=-1).mean())
-        picks.append({**c["src"], "mirrored": c["mirrored"], "join_gap": round(gap, 3)})
-    return t_out, out, picks
+    return t_out, out
 
+
+def jittered(track: np.ndarray, delta_s: float, fi: int) -> np.ndarray:
+    """The track at frame fi shifted by delta_s seconds (linear interpolation)."""
+    x = float(np.clip(fi - delta_s * OUT_FPS, 0, len(track) - 1))
+    i0 = int(np.floor(x))
+    i1 = min(i0 + 1, len(track) - 1)
+    w = x - i0
+    return track[i0] * (1 - w) + track[i1] * w
+
+
+class MeshSource:
+    """Per-frame MHR pose parameters of the source dancers -> neutral-body mesh vertices per clip."""
+
+    def __init__(self, sessions: dict):
+        from avatar import MHRBody, smooth_params
+        self.body = MHRBody()
+        self.params, self.up, shapes, scales = {}, {}, [], []
+        for wid, sess in sessions.items():
+            S = sess["S"]
+            z = np.load(S["d"] / f"pose_{sess['model'].replace('+stab', '')}.npz")
+            G, B = z["mhr_global_rot"], z["mhr_body_pose_params"]
+            per = []
+            for m, cols in enumerate(S["member_cols"]):
+                col = np.full(len(G), -1)
+                for cc in cols:  # same precedence as members_from_tracks: later fragments win
+                    col[~np.isnan(z["kp3d"][:, cc, 0, 0])] = cc
+                ok = col >= 0
+                g = np.full((len(G), 3), np.nan, np.float32)
+                b = np.full((len(G), B.shape[2]), np.nan, np.float32)
+                g[ok], b[ok] = G[ok, col[ok]], B[ok, col[ok]]
+                valid = ok & ~np.isnan(g[:, 0])
+                per.append((smooth_params(g, valid), smooth_params(b, valid)))
+                shapes.append(z["mhr_shape_params"][ok, col[ok]])
+                scales.append(z["mhr_scale_params"][ok, col[ok]])
+            self.params[wid] = per
+            g_all = np.concatenate([p[0][~np.isnan(p[0][:, 0])][::15] for p in per])
+            b_all = np.concatenate([p[1][~np.isnan(p[0][:, 0])][::15] for p in per])
+            _, kp = self.body.posed(g_all, b_all)
+            up = np.median((kp[:, 5] + kp[:, 6]) / 2 - (kp[:, 9] + kp[:, 10]) / 2, axis=0)
+            self.up[wid] = up / np.linalg.norm(up)
+        # one neutral body for everyone: the median estimated dancer
+        self.shape = np.nanmedian(np.concatenate(shapes), axis=0)
+        self.scale = np.nanmedian(np.concatenate(scales), axis=0)
+        self.cache: dict = {}
+
+    def __call__(self, c) -> np.ndarray:
+        from avatar import mirror_verts, to_front
+        key = (c["wid"], c["m"], c["fa"], c["fb"], c["mirrored"])
+        if key not in self.cache:
+            g, b = self.params[c["wid"]][c["m"]]
+            sl = slice(c["fa"], c["fb"] + 1)
+            v, kp = self.body.posed(g[sl], b[sl], self.shape, self.scale)
+            v = to_front(v, kp, self.up[c["wid"]])
+            self.cache[key] = mirror_verts(v) if c["mirrored"] else v
+        return self.cache[key]
+
+
+def render_mesh(path, t_out, track, deltas, labels, beat_times, bar_of, count_of, faces):
+    from avatar import Renderer
+    n = len(deltas)
+    xs = (np.arange(n) - (n - 1) / 2) * 1.25
+    zs = np.where(np.arange(n) % 2 == 1, -0.9, 0.0)
+    r = Renderer(faces, eye=(0, 1.55, 7.0), target=(0, 0.9, -0.4))
+    vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), OUT_FPS, (r.W, r.H))
+    order = np.argsort(zs)  # draw back row first (depth test handles it; order only matters for shadows)
+    for fi, t in enumerate(t_out):
+        bodies = []
+        for m in order:
+            v = jittered(track, deltas[m], fi) + np.array([xs[m], 0, zs[m]], np.float32)
+            bodies.append((v, False))
+        img = r.frame(bodies)
+        k = int(np.searchsorted(beat_times, t, side="right"))
+        idx = min(max(k, 1), len(labels) - 1)
+        cv2.putText(img, f"{bar_of[idx]} - {count_of[idx]}", (28, 46), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (50, 50, 50), 2, cv2.LINE_AA)
+        cv2.putText(img, labels[idx], (28, r.H - 32), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (80, 80, 80), 1, cv2.LINE_AA)
+        vw.write(img)
+    vw.release()
 
 # ---------------------------------------------------------------- render
 
@@ -284,16 +387,18 @@ def main() -> None:
     ap.add_argument("--out", default="demo")
     ap.add_argument("--other-side", type=float, default=0.2)
     ap.add_argument("--jitter-ms", type=float, default=20.0)
+    ap.add_argument("--mesh", action="store_true", help="render the MHR body (needs the sam3d group)")
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
 
     vocab = json.loads((work_root() / "moves" / "vocab.json").read_text(encoding="utf-8"))
     pos = {p["id"]: p for p in vocab["arm_positions"]}
-    clips, train = build_clips(vocab)
+    clips, sessions = build_clips(vocab)
+    train = list(sessions)
     grammar = Grammar(vocab)
 
     audio = load_audio(a.audio)
-    counts = audio["counts"]
+    counts = regularise_counts(audio["counts"])
     bars_idx = [i for i, c in enumerate(counts) if c["count"] == 1]
     start = bars_idx[min(a.start_bar, len(bars_idx) - 1)]
     n_counts = min(a.bars * 8, len(counts) - start - 1)
@@ -309,18 +414,18 @@ def main() -> None:
     seq = [seq[0]] + seq  # the pose held before the first count
     seq = seq[: len(beat_times)]
 
-    # unison: one realisation (the same real clip per count) for the group; each member gets a small
-    # constant timing offset (people never hit together to the millisecond; ~20 ms spread)
-    first = clips[seq[0]][0]["frames"][-1]
-    t_out, frames, picks0 = realise(seq, clips, beat_times, rng, start_pose=first)
-    members = []
-    for m in range(a.members):
-        delta = float(rng.normal(0, a.jitter_ms / 1000)) if m else 0.0
-        idx = np.clip(np.arange(len(t_out)) - delta * OUT_FPS, 0, len(t_out) - 1)
-        i0 = np.floor(idx).astype(int)
-        i1 = np.minimum(i0 + 1, len(t_out) - 1)
-        w = (idx - i0)[:, None, None]
-        members.append(frames[i0] * (1 - w) + frames[i1] * w)
+    # unison: one plan (the same real clip per count) for the group; each member gets a small constant
+    # timing offset (people never hit together to the millisecond; ~20 ms spread)
+    first = clips[seq[0]][0]
+    plan = choose(seq, clips, rng, start_pose=first["frames"][-1])
+    picks0 = [{**c["src"], "mirrored": c["mirrored"], "join_gap": round(g, 3)} for c, g in plan]
+    deltas = [0.0] + [float(rng.normal(0, a.jitter_ms / 1000)) for _ in range(a.members - 1)]
+    if a.mesh:
+        src = MeshSource(sessions)
+        t_out, track = apply(plan, beat_times, src, start=src(first)[-1])
+    else:
+        t_out, track = apply(plan, beat_times, lambda c: c["frames"], start=first["frames"][-1])
+    members = [np.stack([jittered(track, d, fi) for fi in range(len(t_out))]) for d in deltas] if not a.mesh else None
     def name(t):
         l, r, legs = t
         cheer = None
@@ -353,7 +458,11 @@ def main() -> None:
                            "source": picks0[k - 1] if k else None} for k in range(len(seq))]}
     (out / "routine.json").write_text(json.dumps(routine, ensure_ascii=False, indent=1), encoding="utf-8")
     raw = out / "preview_raw.mp4"
-    render(raw, t_out, members, labels, beat_times, [c["bar"] for c in sel], [c["count"] for c in sel])
+    bar_of, count_of = [c["bar"] for c in sel], [c["count"] for c in sel]
+    if a.mesh:
+        render_mesh(raw, t_out, track, deltas, labels, beat_times, bar_of, count_of, src.body.faces)
+    else:
+        render(raw, t_out, members, labels, beat_times, bar_of, count_of)
     final = out / "preview.mp4"
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw)]
     if a.video:

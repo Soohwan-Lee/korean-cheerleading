@@ -40,6 +40,7 @@ sam3d = [
     "iopath>=0.1.10",
     "jsonlines>=4.0.0",
     "loguru>=0.8.0",
+    "moderngl>=5.13.0",
     "omegaconf>=2.3.1",
     "optree>=0.20.0",
     "pyrootutils>=1.0.4",
