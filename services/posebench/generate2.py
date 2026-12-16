@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import subprocess
 from collections import Counter, defaultdict
 
@@ -42,6 +43,8 @@ MIRROR_JOIN_S = 0.24  # root-aligned blend for mirrored joins
 MAX_MIRROR_JOIN_GAP = 0.40  # reject other-side mirror repeats whose boundary gap exceeds this (torso lengths)
 MIN_GRADED_IN_UNIT = 1  # require at least this many majority-verified graded counts per unit
 LOW_W = 0.3  # floor work (kneel / squat for most of a unit) is used sparingly, never twice in a row
+REST_W = 0.15  # per count standing at rest (hands on hips / arms down, no step): waiting, not dancing
+REST_ARMS = {"hand on hip", "down straight"}
 HOLD_W = 0.4  # keep the routine's share of held counts near the data's (cheer is hits AND holds)
 SHOULDER_TO_ANKLE_M = 1.30  # average dancer, for jump height from the on-screen lift
 
@@ -98,7 +101,7 @@ def build_units(vocab: dict, require_graded: bool = True) -> tuple[list[dict], d
             torso.append(v[~np.isnan(v).any(1)])
         up = unit(np.median(np.concatenate(torso), axis=0))
         z2 = np.load(S["d"] / f"pose_{model}.npz")
-        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"])
+        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])
         lift = [jump_height(np.nan_to_num(foot_tracks(k2[:, m], S["k3"][:, m], S["fps"])["low_foot_lift"]), S["fps"])
                 for m in range(S["M"])]
         ev_path = S["d"] / f"eval_{model}.json"
@@ -106,6 +109,7 @@ def build_units(vocab: dict, require_graded: bool = True) -> tuple[list[dict], d
         sessions[wid] = {"S": S, "model": model, "norm": [normalise(S["k3"][:, m], up) for m in range(S["M"])],
                          "lift": lift, "pattern": {round(r["t"], 2): r["pattern"] for r in ev["per_count"]},
                          "own_part": set(ev.get("own_part_members", []))}
+    pos_name = {p["id"]: p["name"] for p in vocab["arm_positions"]}
     units = []
     for seq in vocab["sequences"]:
         sess = sessions[seq["clip"]]
@@ -131,10 +135,15 @@ def build_units(vocab: dict, require_graded: bool = True) -> tuple[list[dict], d
             n_verified = sum(x is True for x in side)
             if require_graded and n_verified < MIN_GRADED_IN_UNIT:
                 continue  # ungraded / unclear unit: cannot verify it is the main part
+            arms = {(x["arms_LR"][0], x["arms_LR"][1]) for x in cs[1:]}
+            if len(arms) == 1 and all(x.get("step") in (None, "plant") for x in cs[1:]):
+                continue  # four counts of the same pose without a step: waiting (intro, outro, other part), not a phrase
             units.append({"wid": seq["clip"], "m": m, "L": L, "half": 0 if c["count"] == 1 else 1, "bar": c["bar"],
                           "tokens": [(x["arms_LR"][0], x["arms_LR"][1], x["legs"]) for x in cs[1:]],
                           "steps": [x.get("step") for x in cs[1:]], "motion": [x["motion"] for x in cs[1:]],
                           "verified_counts": n_verified,
+                          "rest": sum(pos_name.get(x["arms_LR"][0]) in REST_ARMS and pos_name.get(x["arms_LR"][1]) in REST_ARMS
+                                      and x.get("step") in (None, "plant") for x in cs[1:]),
                           "start": P[0], "end": P[-1], "mirrored": False})
     # every unit can also be done on the other side
     mirrored = []
@@ -163,7 +172,8 @@ def plan_routine(
             holds = sum(x == "hold" for x in u["motion"]) / 4
             low = sum(t[2] in ("kneel", "squat") for t in u["tokens"]) >= 3
             return (g + 0.25 * used[(u["wid"], u["m"], u["L"][0])] + (0.1 if u["half"] != half else 0.0)
-                    + HOLD_W * abs(holds - hold_target) + (LOW_W if low else 0.0) + (9.0 if low and prev_low[0] else 0.0))
+                    + HOLD_W * abs(holds - hold_target) + (LOW_W if low else 0.0) + (9.0 if low and prev_low[0] else 0.0)
+                    + REST_W * u.get("rest", 0))
         cands = [u for u in units if (u["wid"], u["m"], u["L"][0], u["mirrored"]) not in avoid]
         ranked = sorted(cands, key=cost)[:top_k]
         u = ranked[rng.integers(len(ranked))]
@@ -336,7 +346,30 @@ def realise_root_preserving(plan, beat_times: np.ndarray, mesh: UnitMesh) -> tup
         out[sel] = seg
         prev_last_v = seg[-1].copy()
         prev_end_params = (g_seg[-1].copy(), b_seg[-1].copy(), bool(u["mirrored"]), str(u["wid"]))
-    return t_out, out
+    return t_out, keep_on_slot(out)
+
+
+SLOT_WINDOW_S = 3.0  # travel slower than this is drift (the source dancer changing place), not a step
+SLOT_MAX_M = 0.6  # a step or a jump may take the dancer this far from the formation spot
+
+
+def keep_on_slot(track: np.ndarray) -> np.ndarray:
+    """Keep each dancer on the formation spot: steps and jumps stay, slow drift of the body centre
+    (inherited from where the source dancer was walking) is removed and the rest is soft-limited."""
+    if track is None:
+        return track
+    c = track[:, :, [0, 2]].mean(axis=1)  # (T, 2) body centre on the floor
+    w = max(1, int(SLOT_WINDOW_S * OUT_FPS / 2))
+    pad = np.pad(c, ((w, w), (0, 0)), mode="edge")
+    k = np.ones(2 * w + 1) / (2 * w + 1)
+    slow = np.stack([np.convolve(pad[:, j], k, mode="valid") for j in range(2)], axis=1)
+    fast = c - slow
+    limited = SLOT_MAX_M * np.tanh(fast / SLOT_MAX_M)
+    shift = limited - c  # move the centre to the limited fast part around the spot (0, 0)
+    out = track.copy()
+    out[:, :, 0] += shift[:, None, 0]
+    out[:, :, 2] += shift[:, None, 1]
+    return out
 
 
 def main() -> None:
@@ -398,8 +431,9 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     join_gaps = [g for _, g in plan[1:]]
     mirror_gaps = [g for u, g in plan[1:] if u["mirrored"]]
-    routine = {"audio": a.audio.split("\\")[-1], "bars": n_bars, "members": a.members, "seed": a.seed,
-               "legacy": a.legacy,
+    routine = {"audio": Path(a.audio).name, "bars": n_bars, "members": a.members, "seed": a.seed,
+               "legacy": a.legacy, "first_bar": int(sel[1]["bar"]),
+               "t_units": [round(float(beat_times[4 * k] - beat_times[0]), 3) for k in range(len(plan))],
                "units": [{"source": {"clip": u["wid"], "member": u["m"] + 1, "bar": u["bar"], "half": u["half"] + 1},
                           "mirrored": u["mirrored"], "join_gap": round(g, 3),
                           "verified_counts": u.get("verified_counts", 0),

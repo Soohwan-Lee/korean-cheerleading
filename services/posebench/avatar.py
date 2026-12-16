@@ -140,7 +140,36 @@ def align_unit_motion(
     # Prevent below-floor penetration while keeping airborne jump frames above y=0
     pen = np.minimum(v_rot[..., 1].min(axis=1), 0.0)
     v_rot[..., 1] -= pen[:, None]
-    return v_rot
+    return ground_long_airtime(v_rot)
+
+
+def ground_long_airtime(v: np.ndarray, fps: float = 15.0, air_m: float = 0.04, max_air_s: float = 0.6) -> np.ndarray:
+    """A dancer is off the floor only briefly (a jump). Where the lowest point stays above the floor for
+    longer than `max_air_s` (a kneel or squat whose root drop the camera translation missed), lower the
+    body back onto the floor, with a short ramp so it does not snap."""
+    h = v[..., 1].min(axis=1)
+    up = h > air_m
+    drop = np.zeros(len(h), np.float32)
+    f = 0
+    while f < len(up):
+        if not up[f]:
+            f += 1
+            continue
+        g = f
+        while g < len(up) and up[g]:
+            g += 1
+        if (g - f) / fps > max_air_s:
+            drop[f:g] = h[f:g]
+        f = g
+    if not drop.any():
+        return v
+    k = np.ones(5, np.float32) / 5
+    drop = np.convolve(np.pad(drop, 2, mode="edge"), k, mode="valid")
+    out = v.copy()
+    out[..., 1] -= drop[:, None]
+    pen = np.minimum(out[..., 1].min(axis=1), 0.0)
+    out[..., 1] -= pen[:, None]
+    return out
 
 
 def mirror_verts(v: np.ndarray, perm: np.ndarray | None = None) -> np.ndarray:
