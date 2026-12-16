@@ -21,6 +21,7 @@ import sys
 
 import numpy as np
 
+from avatar import WRIST_PARAMS  # straight wrists (see avatar.py)
 from clips import work_root
 from run_pose import G_MAP
 
@@ -33,10 +34,6 @@ SMOOTH_W = 2e-3  # second difference of the parameters over frames
 CHUNK = 240
 
 
-# body_pose parameters that turn only the hand about the wrist (right 31-33, left 41-43): found by setting each
-# of the 133 parameters to 0.6 rad alone and keeping those that move the finger points but neither the wrist nor
-# the elbow point (MHR70: right wrist 41, left wrist 62). Zero = the wrist straight in line with the forearm.
-WRIST_PARAMS = [31, 32, 33, 41, 42, 43]
 # the parameters that move the elbow / wrist points but neither the head, hips, knees nor ankles (same search):
 # right arm 24-30, left arm 34-40, two shoulder-girdle ones; with the wrists, the only ones a canonical arm fit may
 # change (fitting everything let the spine fold over to meet the arm targets)
@@ -175,7 +172,7 @@ def main() -> None:
     if a.canon:
         b_start[:, WRIST_PARAMS] = 0.0  # cheer canon: the wrist is straight (fist on the hip, T to the fingertips)
     g1, b1 = fit_sequence(body, tgt, g0, b_start, valid=ok, free=ARM_PARAMS if a.canon else None)
-    v_raw, k_raw = body.posed(g0, b0)
+    v_raw, k_raw = body.posed(g0, b0, straight_wrists=False)  # the estimate as it came
     v_fit, k_fit = body.posed(g1, b1)
     up = np.median((k_raw[:, 5] + k_raw[:, 6]) / 2 - (k_raw[:, 9] + k_raw[:, 10]) / 2, axis=0)
     v_raw, v_fit = place(v_raw, k_raw, up), place(v_fit, k_fit, up)

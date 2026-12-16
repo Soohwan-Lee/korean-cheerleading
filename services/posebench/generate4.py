@@ -517,10 +517,6 @@ def main() -> None:
     arms = {s: arm_track(flat, beat_t, t_out, vocab, s, signs, shape_fn) for s in "LR"}
     K = compose(J, arms, ref)
     body = MHRBody()
-    if a.writer == "learned":
-        from mhr_fit import WRIST_PARAMS
-        B0 = B0.copy()
-        B0[:, WRIST_PARAMS] = 0.0  # cheer canon: straight wrists (the reference dancer's sleeves bend them)
     free = None
     if a.writer == "learned":
         from mhr_fit import ARM_PARAMS

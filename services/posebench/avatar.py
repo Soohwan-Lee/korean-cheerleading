@@ -111,6 +111,12 @@ def smooth_params(x: np.ndarray, valid: np.ndarray) -> np.ndarray:
     return y
 
 
+# body_pose parameters that turn only the hand about the wrist (right 31-33, left 41-43): found by setting each of
+# the 133 parameters to 0.6 rad alone and keeping those that move the finger points but neither the wrist nor the
+# elbow point (MHR70: right wrist 41, left wrist 62). Zero = the wrist straight in line with the forearm.
+WRIST_PARAMS = [31, 32, 33, 41, 42, 43]
+
+
 class MHRBody:
     def __init__(self, device: str = "cuda"):
         import contextlib
@@ -141,9 +147,15 @@ class MHRBody:
         return self._mirror_perm
 
     @torch.inference_mode()
-    def posed(self, global_rot: np.ndarray, body_pose: np.ndarray, shape=None, scale=None, batch: int = 128):
+    def posed(self, global_rot: np.ndarray, body_pose: np.ndarray, shape=None, scale=None, batch: int = 128,
+              straight_wrists: bool = True):
         """(B,3), (B,133) -> vertices (B, V, 3) and MHR70 keypoints (B, 70, 3), metres, model frame.
-        shape (45,) / scale (28,): one body for every frame (default: the model's mean body)."""
+        shape (45,) / scale (28,): one body for every frame (default: the model's mean body).
+        straight_wrists: in cheer the wrist stays in line with the forearm in every move (fist or open hand), so
+        the wrist parameters are zeroed; pass False only to show the estimate exactly as it came."""
+        if straight_wrists:
+            body_pose = np.array(body_pose, copy=True)
+            body_pose[:, WRIST_PARAMS] = 0.0
         vs, ks = [], []
         for s in range(0, len(global_rot), batch):
             g = torch.as_tensor(global_rot[s:s + batch], dtype=torch.float32, device=self.device)
