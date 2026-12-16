@@ -17,7 +17,7 @@ judged against the group / reference dancer instead (canon_eval.py).
 
 usage:
   python form_checks.py calibrate <model> <window>...   spread of each measure (median / p75 / p90) per shape
-  python form_checks.py check <model> <window> <member> per count: the tips this dancer's arms break
+  python form_checks.py check <model> <window> <member> per count: the tips this dancer's arms and legs break
 """
 
 from __future__ import annotations
@@ -38,8 +38,11 @@ HALF = 2  # frames either side of the landing averaged into one measurement
 # clip-54's centre dancer, 50 flagged + 50 random unflagged arm crops: at 40 deg the AI calls 30 of 50 flagged arms
 # bent (0.60) and 1 of 50 unflagged; at 50 deg 26 of 34 (0.76). 50 was picked on that same set (not held out).
 ELBOW_MAX = 50.0
+# heel to the buttock: on a heel-kick count the knee folds 108 deg (median; p10 84) for tutorial demonstrators,
+# 98 (p10 73) for the costumed squad clip-54
+HEEL_MIN = 85.0
 BEHIND_MAX = 20.0
-TIPS_KO = {"elbow": "팔꿈치를 끝까지 펴기", "grid": "정확한 각도(T는 수평, 대각은 45도)", "behind": "팔이 몸 뒤로 빠지지 않게"}
+TIPS_KO = {"heel": "뒤꿈치를 엉덩이 쪽으로 더 차기", "elbow": "팔꿈치를 끝까지 펴기", "grid": "정확한 각도(T는 수평, 대각은 45도)", "behind": "팔이 몸 뒤로 빠지지 않게"}
 
 
 def measure(S: dict, m: int, dec: dict | None = None) -> list[dict]:
@@ -72,9 +75,35 @@ def measure(S: dict, m: int, dec: dict | None = None) -> list[dict]:
     return out
 
 
+def measure_legs(S: dict, m: int, dec: dict | None = None) -> list[dict]:
+    """Per count landing: leg pose, how far the more-bent knee folds during the count (heel towards the buttock:
+    ~120+ deg), and the stance width at the landing (ankles apart, in standing body heights; feet together ~0.1)."""
+    from motion_units import foot_tracks
+    from moves import leg_state
+    from pilot_eval import members_from_tracks
+    dec = dec or decode_member(S, m)
+    model = S.get("model") or next(p.name[5:-4] for p in S["d"].glob("pose_*+stab.npz"))
+    z2 = np.load(S["d"] / f"pose_{model}.npz")
+    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"], app=S.get("app"))
+    ft = foot_tracks(k2[:, m], S["k3"][:, m], S["fps"])
+    out, prev = [], None
+    for c in dec["counts"]:
+        f = c["fi"]
+        if prev is not None:
+            kb = np.fmax(ft["L"]["knee_bend"][prev:f + 1], ft["R"]["knee_bend"][prev:f + 1])
+            width = abs(ft["L"]["x"][f] - ft["R"]["x"][f])
+            out.append({"t": c["t"], "legs": leg_state(S["dirs"][m], f),
+                        "knee_max": float(np.nanmax(kb)) if np.isfinite(kb).any() else np.nan,
+                        "width": float(width) if np.isfinite(width) else np.nan})
+        prev = f
+    return out
+
+
 def check(S: dict, m: int) -> list[dict]:
-    """Counts where an arm breaks a usable tip: elbow not locked, arm drifting behind the body."""
-    out = []
+    """Counts where an arm or a leg breaks a usable tip: elbow not locked, arm drifting behind the body, heel
+    kick that does not fold the knee."""
+    out = [{"t": round(r["t"], 3), "legs": "heel kick", "knee_max": round(r["knee_max"], 1), "tips": [TIPS_KO["heel"]]}
+           for r in measure_legs(S, m) if r["legs"] == "heel kick" and r["knee_max"] < HEEL_MIN]
     for r in measure(S, m):
         broken = [k for k, lim in (("elbow", ELBOW_MAX), ("behind", BEHIND_MAX)) if r.get(k, 0.0) > lim]
         if broken:
@@ -113,6 +142,19 @@ def calibrate(model: str, wids: list[str]) -> dict:
         if len(v) >= 5:
             by[shape] = [round(float(np.median(v)), 1), len(v)]
     res["grid by shape (median, n)"] = by
+    legs = []
+    for wid in wids:
+        S = session(wid, model)
+        S["model"] = model
+        for m in range(S["M"]):
+            legs += measure_legs(S, m)
+    kick = np.array([r["knee_max"] for r in legs if r["legs"] == "heel kick" and np.isfinite(r["knee_max"])])
+    width = np.array([r["width"] for r in legs if np.isfinite(r["width"])])
+    if len(kick):
+        res["heel kick: knee fold (median, p10, p25, n)"] = [round(float(np.median(kick)), 1), round(float(np.percentile(kick, 10)), 1),
+                                                           round(float(np.percentile(kick, 25)), 1), len(kick)]
+    if len(width):
+        res["stance width at landings (p10, p25, median, p75)"] = [round(float(np.percentile(width, q)), 3) for q in (10, 25, 50, 75)]
     return res
 
 
@@ -121,10 +163,11 @@ def main() -> None:
         print(json.dumps(calibrate(sys.argv[2], sys.argv[3:]), ensure_ascii=False))
     elif sys.argv[1] == "check":
         S = session(sys.argv[3], sys.argv[2])
-        rows = check(S, int(sys.argv[4]) - 1)
+        S["model"] = sys.argv[2]
+        rows = sorted(check(S, int(sys.argv[4]) - 1), key=lambda r: r["t"])
         for r in rows:
             print(json.dumps(r, ensure_ascii=False))
-        print(f"{len(rows)} arm-counts break a tip")
+        print(f"{len(rows)} arm- or leg-counts break a tip")
 
 
 if __name__ == "__main__":
