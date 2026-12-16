@@ -491,32 +491,3 @@ body {
     print-color-adjust: exact;
   }
 }
-
-/* count sheet cells (components/sheet): a coach's marks, only where something is off */
-.sheet-cell[data-mark='off']::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 52px;
-  height: 52px;
-  transform: translate(-50%, -50%);
-  border: 2px solid var(--color-off);
-  border-radius: 50%;
-}
-.sheet-cell[data-mark='near']::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: 5px;
-  width: 30px;
-  height: 2px;
-  transform: translateX(-50%);
-  background: #c98a1b;
-}
-.sheet-unsure {
-  background: repeating-linear-gradient(135deg, transparent 0 6px, #eef0f4 6px 8px);
-}
-.sheet-cell:hover {
-  background-color: rgba(26, 33, 48, 0.04);
-}
