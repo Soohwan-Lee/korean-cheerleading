@@ -65,3 +65,53 @@
 9. **생성기 `MeshSource`의 비안정화 원본 파라미터 로드 (`generate.py:253`) 및 정점 선형 블렌딩 (`generate2.py:228-231`)**:
    - `+stab`이 아닌 원본 `pose_*.npz` 파라미터를 사용하며, 연결부 0.25초 동안 3D 정점 좌표를 선형 보간해 큰 전환 시 뼈 길이가 줄어든다.
 10. **기타 사소한 결함**: `pilot_eval.py:495-496` 중복 `return`, `pilot_eval.py:113` `20 * 15` FPS 하드코딩, `pilot_eval.py:303` 전 클립 `All-NaN slice` 런타임 경고, `pilot_eval.py:304` `hold_thr`의 40 백분위 고정.
+
+---
+
+## 2단계. 정답(정석) 평가 층 구현 및 체형·거리 불변성 검증
+
+### 사전 성공·실패 기준
+- **성공 기준**:
+  1. 팔·다리 뼈 길이를 `±15%` 변경하고, 2D 카메라 스케일을 전반부 `0.75x`→후반부 `1.35x`로 바꿔도 팀 일치·정석·팔 돌리기·스텝 판정이 일치(각도/크기 오차 무시 수준, 판정 불일치 0건).
+  2. 합성 정석 자세(7종) 오탐 0%, 심은 오류(팔꿈치 굽힘 45°·높이 30°·평면 이탈 35°·와이퍼 팔 돌리기·무릎 굽힌 킥) 검출 100% + 정확한 부위·원인 태그 일치.
+  3. 팀 전원 동시 오류(48° 팔꿈치 굽힘)에서 `team_sync=ok(0)`과 `standard_form=off(2)`가 서로 가리지 않고 분리 출력.
+  4. 무릎 꿇기 시 정규화 신장(`standing_bh`)이 축소되지 않으며, 4클립 지속 무릎 꿇기 구간의 거짓 점프가 85% 이상 감소.
+- **실패 기준**: 위 테스트 중 하나라도 실패하거나, 기존 `eval_*.json` 호환 필드가 깨지는 경우.
+
+### 2.1 구현 내역 [구현 사실]
+1. **정석 평가 층 (`services/posebench/standard_form.py` [NEW])**:
+   - `StandardProfile` 데이터클래스 + 동아리별 프리셋(`strict`, `default`, `relaxed`) + JSON 저장/로드 + 향후 튜토리얼 영상(`clip-01/02/03/09`) 캘리브레이션용 `calibrate_profile_from_clips()` 인터페이스.
+   - **기본 임계값 근거**: 직선 팔꿈치 `ok ≤ 20° / off > 35°`(SAM 3D Body 직선 팔 추정 잔여 굽힘 6–10° 감안), 고도 오차 `T 15/25° · V/대각선 18/28°`(45° 응원 격자의 절반인 22.5° 기준), 몸 평면 `18/30°`(단안 깊이 노이즈 `FLOOR_DEG=15°` + 여유 3°), 팔 돌리기 3D 정면 면적 `ok ≥ 0.45 / off < 0.30`, **와이퍼 팔 돌리기 감지기**(`elbow > 35°` AND (`upper_sweep < 110°` OR `upper_sweep / forearm_sweep < 0.55`)).
+   - **정석 점수 vs 팀 일치 점수 분리 (`pilot_eval.py`)**: `per_count`에 `standard_status` / `standard_shape` / `standard_worst`를, `members_summary`에 `team_sync`와 `standard_form`을 병렬 출력.
+2. **예상 외로 발견해 고친 3번째 체형 구멍 (`pilot_eval.py:185-198`)**:
+   - `±15%` 체형 테스트 실행 중, 기존 `wrist_speed()`가 손목 이동을 자기 팔 길이가 아닌 **몸통 길이(`torso`)**로 나누고 있어 팔이 15% 긴 멤버의 홀드/착지 판정이 23건이나 뒤집히는 숨은 결함을 최초 발견했다.
+   - 각 멤버의 3D 팔 길이(`상완 + 전완`) 기준으로 정규화하도록 수정해 불일치를 **23건 → 0건**으로 완전히 제거했다.
+3. **팔 돌리기·스텝 거리/자세 구멍 수정 (`technique.py`, `motion_units.py`)**:
+   - `technique.py`: 클립 전체 95백분위 2D 픽셀 `reach`를 제거하고, 3D 몸 정면 평면 정규화 크기(`size_3d`, 팔 길이·카메라 거리 완전 불변)를 기본 크기로 채택(`size_2d_local` 병기) + `standard_flags`(`wiper_circle` 포함) 출력.
+   - `motion_units.py`: `shoulder→ankle` 2D 거리 대신 `ppm(2D/3D 상체 비) × 3D 직립 신장`으로 `standing_bh`를 계산하고, 최저 접지점에 발목과 무릎을 함께 포함(`max(양발목 y, 양무릎 y)`) + 무릎 꿇기 가드 추가.
+4. **창의적 추가 기능 A — 타이밍 vs 자세 이중감점 분리 (`pilot_eval.py:diagnose_timing_vs_pose`)**:
+   - 홀드에서 `slight`/`off`로 잡힌 멤버에 대해 `±0.25s` 로컬 시간 이동 시 팔 편차가 `ok` 안으로 들어오면 `timing_shift (+Δms)`로, 그렇지 않으면 `pose_error`로 원인을 분리 기록.
+5. **1단계 확인 버그 수정 (`pilot_eval.py`, `eval_selftest.py`)**:
+   - 이웃 홀드 최대 간격 상한(`MAX_NEIGH_HOLD_BEATS = 2`), `arm plane` `worst` 표기 수정, 유효 다중 그룹(2+ vs 2+)의 `outside` 오누적 제거, `implausible_share` 가시 프레임 분모 보정, 중복 `return`·`20*fps`·`All-NaN` 경고 정리, `eval_selftest.py`에 부위 일치율(`part_ok`) 열 추가.
+
+### 2.2 검증 결과 [직접 측정]
+
+재현 명령:
+```powershell
+$env:KC_MEDIA_ROOT="$env:USERPROFILE\Desktop\github\KC-local"
+uv --project services/posebench run python -u services/posebench/test_invariance_and_standard.py
+```
+
+| 테스트 항목 | 측정 결과 | 기준 대비 |
+|---|---|---|
+| 정석 기본 자세 7종 (T, High V, Low V, Touchdown, Diagonal, Punch front, Dagger) | **7/7 ok (오탐 0건)** | 통과 |
+| 합성 정석 오류 7종 (팔꿈치 45°, 높이 30°, 평면 35° 등) | **7/7 off + 정확한 부위·원인 태그 일치** | 통과 |
+| 프리셋 민감도 (팔꿈치 22° 굽힘) | `strict=1`, `default=1`, `relaxed=0` (단조 감소) | 통과 |
+| 와이퍼 팔 돌리기 감지기 | 정석 원 `size_3d=0.989` (팔 ±15% 차 `0.000`), 와이퍼 원 `wiper_circle` 적발 (`wiper_ratio=0.03`, `bend=86.1°`) | 통과 |
+| 스텝 정석 (킥) | 직선 무릎(12°) `ok`, 굽힌 무릎(55°) `off (bent_kick_knee)` | 통과 |
+| 실제 클립(`clip-36`) 팔·다리 뼈 길이 `±15%` (3조합: `+15/+15`, `-15/-15`, `+15/-15`) | 수정 전: 팀 일치 23건·정석 22건 불일치 → **`wrist_speed` 수정 후: 불일치 0건, `size_3d` 최대 오차 `0.00000`** | 통과 |
+| 카메라 거리 변화 시뮬레이션 (`0.75x → 1.35x` 2D 스케일 전환) | `size_3d` 차 `0.00000`, `size_2d_local` 최대 차 `0.0000`, 스텝 판정 불일치 **0/289** | 통과 |
+| 팀 전원 동시 48° 팔꿈치 굽힘 (`clip-36` t=8.74s) | `team_sync=[0,0,0,0]` (전원 ok) / `standard_form=[2,2,2,2]` (전원 off: `R elbow bent 56deg`) | 통과 |
+| 타이밍 vs 자세 분리 (추가 A) | 133 ms 지연 시 신규 지적 26건 중 **92%를 `timing_shift`로 분리**, 40° 정적 자세 오차는 `pose_error`로 분류 | 통과 |
+| 이웃 홀드 간격 제한 (4클립 전수) | 전 클립 `off` 최대 이웃 간격 **2박** (기존 5박 결합 제거) | 통과 |
+| 무릎 꿇기 키 정규화 및 거짓 점프 감소 (합성 + 4클립) | 합성 `bh` 비율 `1.000`; 4클립 지속 무릎 꿇기 거짓 점프 **84 → 1건 (-98.8%)**, 무릎 꿇기 착지 카운트 **173 → 54건 (-68.8%)** | 통과 |

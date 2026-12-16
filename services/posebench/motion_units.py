@@ -113,15 +113,50 @@ def classify_path(v: np.ndarray) -> dict | None:
 # ---------------------------------------------------------------- feet
 
 def foot_tracks(k2m: np.ndarray, k3m: np.ndarray, fps: float) -> dict:
-    """Per frame for one member: ankle image positions normalised by body height on screen, lift above the
-    local floor line, and 3D leg measures (knee bend, thigh raise)."""
+    """Per frame for one member: ankle image positions normalised by posture-invariant standing body
+    height on screen, lift above the local floor line, and 3D leg measures (knee bend, thigh raise).
+
+    Standing body height on screen is estimated from the local 2D/3D torso scale multiplied by the
+    dancer's own 3D standing shoulder-to-ankle length (torso + thigh + shin), so kneeling or
+    squatting does NOT shrink the normaliser and inflate foot lift.
+    """
     T = len(k2m)
-    bh = np.linalg.norm((k2m[:, 5, :2] + k2m[:, 6, :2]) / 2 - (k2m[:, 15, :2] + k2m[:, 16, :2]) / 2, axis=-1)  # shoulder->ankle
-    good = np.isfinite(bh) & (bh > 1)
+    # 2D torso height (shoulder midpoint -> hip midpoint) stays stable when kneeling or squatting
+    sh2 = (k2m[:, L_SHO, :2] + k2m[:, R_SHO, :2]) / 2
+    hp2 = (k2m[:, L_HIP, :2] + k2m[:, R_HIP, :2]) / 2
+    t2 = np.linalg.norm(sh2 - hp2, axis=-1)
+
+    sh3 = (k3m[:, L_SHO] + k3m[:, R_SHO]) / 2
+    hp3 = (k3m[:, L_HIP] + k3m[:, R_HIP]) / 2
+    t3 = np.linalg.norm(sh3 - hp3, axis=-1)
+
+    # 3D standing shoulder-to-ankle length from this dancer's own median bone lengths
+    lt3 = np.linalg.norm(k3m[:, 13] - k3m[:, L_HIP], axis=-1)
+    rt3 = np.linalg.norm(k3m[:, 14] - k3m[:, R_HIP], axis=-1)
+    ls3 = np.linalg.norm(k3m[:, 15] - k3m[:, 13], axis=-1)
+    rs3 = np.linalg.norm(k3m[:, 16] - k3m[:, 14], axis=-1)
+    with np.errstate(all="ignore"):
+        l_torso3 = float(np.nanmedian(t3)) if np.isfinite(t3).any() else np.nan
+        l_leg3 = float(0.5 * (
+            (np.nanmedian(lt3) if np.isfinite(lt3).any() else np.nan)
+            + (np.nanmedian(rt3) if np.isfinite(rt3).any() else np.nan)
+            + (np.nanmedian(ls3) if np.isfinite(ls3).any() else np.nan)
+            + (np.nanmedian(rs3) if np.isfinite(rs3).any() else np.nan)
+        ))
+        h3 = l_torso3 + l_leg3
+
+    if np.isfinite(h3) and np.isfinite(l_torso3) and l_torso3 > 1e-6:
+        # Local pixels-per-meter from 2D/3D torso ratio, multiplied by 3D standing height
+        ppm = t2 / np.where(t3 > 1e-6, t3, np.nan)
+        bh_raw = ppm * h3
+    else:
+        bh_raw = np.linalg.norm(sh2 - (k2m[:, 15, :2] + k2m[:, 16, :2]) / 2, axis=-1)
+
+    good = np.isfinite(bh_raw) & (bh_raw > 1)
     bh_s = np.full(T, np.nan)
     if good.any():
-        med = np.nanmedian(bh[good])
-        bh_s = np.where(good, bh, med)
+        med = np.nanmedian(bh_raw[good])
+        bh_s = np.where(good, bh_raw, med)
         # slow-moving scale (people walk forward/back): rolling median over 2 s
         w = int(2 * fps)
         bh_s = np.array([np.nanmedian(bh_s[max(0, f - w):f + w + 1]) for f in range(T)])
@@ -136,15 +171,26 @@ def foot_tracks(k2m: np.ndarray, k3m: np.ndarray, fps: float) -> dict:
         return (floor - y) / bh_s
     for side, a in (("L", 15), ("R", 16)):
         out[side] = {"x": k2m[:, a, 0] / bh_s, "lift": lift_above_floor(k2m[:, a, 1])}
-    # the LOWER foot: outside a jump at least one foot is on the floor, so this only leaves the floor line
-    # when both feet are in the air (crouching, kneeling and heel kicks keep it down)
-    out["low_foot_lift"] = lift_above_floor(np.fmax(k2m[:, 15, 1], k2m[:, 16, 1]))
+    # Lowest leg contact point (ankles AND knees): outside a jump, either a foot or a knee is on the
+    # floor. Including knees prevents kneeling down (where ankles fold up behind while knees rest on
+    # the floor) from being misread as a jump, while true jumps lift both ankles and knees.
+    y_contact = np.fmax(np.fmax(k2m[:, 15, 1], k2m[:, 16, 1]), np.fmax(k2m[:, 13, 1], k2m[:, 14, 1]))
+    out["low_foot_lift"] = lift_above_floor(y_contact)
     R = body_frame(k3m)
+    sh_body = {}
     for side, (h, kn, an) in {"L": (L_HIP, 13, 15), "R": (R_HIP, 14, 16)}.items():
         th = unit(k3m[:, kn] - k3m[:, h])
         sh = unit(k3m[:, an] - k3m[:, kn])
         out[side]["knee_bend"] = angle(th, sh)
         out[side]["thigh_raise"] = np.degrees(np.arcsin(np.clip(np.einsum("fi,fi->f", R[:, 2], th), -1, 1)))  # + = forward
+        sh_body[side] = unit(np.einsum("fij,fj->fi", R, k3m[:, an] - k3m[:, kn]))
+    # Kneeling mask: shin folded nearly horizontal backward with both knees bent (cannot be a jump)
+    kneel = np.zeros(T, bool)
+    for side, other in (("L", "R"), ("R", "L")):
+        sh_elev = np.degrees(np.arcsin(np.clip(sh_body[side][:, 1], -1, 1)))
+        k_s = (np.abs(sh_elev) < 35) & (sh_body[side][:, 2] < -0.3) & (out[side]["knee_bend"] > 60) & (out[other]["knee_bend"] > 50)
+        kneel |= np.nan_to_num(k_s, nan=False).astype(bool)
+    out["kneeling"] = kneel
     return out
 
 
@@ -169,14 +215,20 @@ def step_in_count(ft: dict, f0: int, f1: int) -> dict:
         up = lift > LIFT_ON
         air[side] = up
         x = ft[side]["x"]
+        with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
+            __import__("warnings").simplefilter("ignore", RuntimeWarning)
+            kb_min = float(np.nanmin(ft[side]["knee_bend"][f0:f1 + 1])) if np.isfinite(ft[side]["knee_bend"][f0:f1 + 1]).any() else np.nan
+            tr_max = float(np.nanmax(ft[side]["thigh_raise"][f0:f1 + 1])) if np.isfinite(ft[side]["thigh_raise"][f0:f1 + 1]).any() else np.nan
         res[side] = {"lifted": bool(up.any()), "max_lift": round(float(np.nanmax(lift)), 3),
                      "moved": round(float(x[f1] - x[f0]), 3) if np.isfinite([x[f0], x[f1]]).all() else np.nan,
-                     "knee_bend_min": round(float(np.nanmin(ft[side]["knee_bend"][f0:f1 + 1])), 1),
-                     "thigh_raise_max": round(float(np.nanmax(ft[side]["thigh_raise"][f0:f1 + 1])), 1)}
+                     "knee_bend_min": round(kb_min, 1) if np.isfinite(kb_min) else np.nan,
+                     "thigh_raise_max": round(tr_max, 1) if np.isfinite(tr_max) else np.nan}
     gap0 = ft["L"]["x"][f0] - ft["R"]["x"][f0]
     gap1 = ft["L"]["x"][f1] - ft["R"]["x"][f1]
     low = ft["low_foot_lift"][f0:f1 + 1]
-    if (low > JUMP_LIFT).sum() >= 2:
+    kneel_mask = ft.get("kneeling")
+    is_kneeling = bool(kneel_mask is not None and kneel_mask[f0:f1 + 1].mean() >= 0.4)
+    if not is_kneeling and (low > JUMP_LIFT).sum() >= 2:
         kind = "jump"
     else:
         # a foot that slid sideways also stepped (step-touch is often done without a visible lift)
