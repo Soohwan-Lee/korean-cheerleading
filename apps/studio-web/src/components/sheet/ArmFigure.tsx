@@ -1,12 +1,17 @@
 import type { SheetShape } from '@kc/shared-domain';
-import { armPath, shapeKo } from '@/lib/sheet/shapes';
+import { armPath, FIG, shapeKo } from '@/lib/sheet/shapes';
 import s from './sheet.module.css';
 
 export type ArmTone = 'plain' | 'off' | 'near';
 
+const { cx, shoulderX, shoulderY } = FIG;
+// sports-pictogram body: separate head, tapered torso, two legs; drawn pale so the arms carry the information
+const TORSO = `M${cx - shoulderX - 1} ${shoulderY - 1.5} H${cx + shoulderX + 1} L${cx + 4.5} ${shoulderY + 15} H${cx - 4.5} Z`;
+const LEGS = `M${cx - 3} ${shoulderY + 15} L${cx - 4} ${shoulderY + 31} M${cx + 3} ${shoulderY + 15} L${cx + 4} ${shoulderY + 31}`;
+
 /**
- * A small front-view pictogram of both arms, drawn like a coach's sketch on a count sheet. An arm that is off is
- * drawn in red (one grid step off: amber) with the arm it should be shown dashed; `quiet` greys the figure out.
+ * One count of one dancer, front view. Arms in ink on a pale body; an arm that is off is red (one grid step off:
+ * amber) with the arm it should be drawn dashed; `quiet` greys the whole figure (it matches, nothing to see).
  */
 export function ArmFigure({
   L,
@@ -29,17 +34,18 @@ export function ArmFigure({
     ghost: tone[side] !== 'plain' && should?.[side] ? armPath(should[side] ?? null, side) : null,
   }));
   return (
-    <svg viewBox="0 0 46 52" className={`${className} ${quiet ? s.quiet : ''}`} role="img" aria-label={`왼팔 ${shapeKo(L)}, 오른팔 ${shapeKo(R)}`}>
+    <svg viewBox="0 0 60 56" className={`${className} ${quiet ? s.quiet : ''}`} role="img" aria-label={`왼팔 ${shapeKo(L)}, 오른팔 ${shapeKo(R)}`}>
       <g className={s.body}>
-        <path d="M17 19h12M23 19v16M23 35l-5 13M23 35l5 13" />
+        <circle cx={cx} cy={shoulderY - 11} r={5.6} />
+        <path d={TORSO} className={s.torso} />
+        <path d={LEGS} className={s.legs} />
       </g>
-      <circle cx={23} cy={9} r={5} className={s.head} />
       {sides.map(({ side, ghost }) => ghost && <path key={`g${side}`} d={ghost.d} className={s.ghost} />)}
       {sides.map(({ side, arm }) =>
         arm ? (
           <g key={side} className={tone[side] === 'off' ? s.armOff : tone[side] === 'near' ? s.armNear : s.arm}>
             <path d={arm.d} />
-            {arm.dot && <circle cx={arm.dot[0]} cy={arm.dot[1]} r={2.6} className={s.dot} />}
+            {arm.dot && <circle cx={arm.dot[0]} cy={arm.dot[1]} r={3.3} />}
           </g>
         ) : null,
       )}

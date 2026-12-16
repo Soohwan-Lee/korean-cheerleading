@@ -40,27 +40,30 @@ const STRAIGHT: Record<string, [number, number]> = {
   'across low': [-45, 180],
 };
 
-/** Folded arms: shoulder -> elbow -> hand offsets for the arm on the viewer's right (mirrored for the other). */
+/** Folded arms: shoulder -> elbow -> hand offsets, x pointing away from the body (mirrored for the other arm). */
 const FOLD: Record<string, [[number, number], [number, number]]> = {
-  'hand on hip': [[8, 7], [-3, 9]],
-  'hand on opposite shoulder': [[2, 9], [-10, -8]],
-  'hand at neck': [[7, 4], [-6, -9]],
-  'hand beside own ear / back of head': [[7, -6], [-5, -8]],
-  'hand beside opposite ear / back of head': [[3, -10], [-13, 0]],
-  'over face': [[5, 2], [-6, -8]],
-  'fist at chest': [[6, 8], [-6, -3]],
+  'hand on hip': [[10, 8], [-13.5, 8]],
+  'hand on opposite shoulder': [[1, 10], [-17, -9]],
+  'hand at neck': [[8, 4], [-12, -9]],
+  'hand beside own ear / back of head': [[9, -5], [-8, -8]],
+  'hand beside opposite ear / back of head': [[3, -10], [-16, -1]],
+  'over face': [[6, 3], [-10, -10]],
+  'fist at chest': [[7, 9], [-9, -4]],
 };
 
+/** Pictogram geometry (60x56 box): body centre line, shoulder joints, arm length (folded arms scale with it). */
+export const FIG = { cx: 30, shoulderX: 8, shoulderY: 22, arm: 19 } as const;
+
 /**
- * SVG path data of one arm in the 46x52 pictogram (front view). "L" is the dancer's left arm, which the viewer
+ * SVG path data of one arm in the 60x56 pictogram (front view). "L" is the dancer's left arm, which the viewer
  * sees on the right. Returns the line path and, for arms pointing at the camera, the hand dot.
  */
 export function armPath(shape: SheetShape | null, side: 'L' | 'R'): { d: string; dot?: [number, number] } | null {
   if (!shape || shape === 'moving') return null;
   const s = side === 'L' ? 1 : -1;
-  const sx = 23 + s * 6;
-  const sy = 19;
-  const len = 15;
+  const sx = FIG.cx + s * FIG.shoulderX;
+  const sy = FIG.shoulderY;
+  const len = FIG.arm;
   const st = STRAIGHT[shape];
   if (st) {
     const r = (st[0] * Math.PI) / 180;
@@ -76,7 +79,9 @@ export function armPath(shape: SheetShape | null, side: 'L' | 'R'): { d: string;
   }
   const f = FOLD[shape];
   if (!f) return null;
-  return { d: `M${sx} ${sy} l${s * f[0][0]} ${f[0][1]} l${s * f[1][0]} ${f[1][1]}` };
+  const k = len / 16;
+  const n = (v: number) => (v * k).toFixed(1);
+  return { d: `M${sx} ${sy} l${n(s * f[0][0])} ${n(f[0][1])} l${n(s * f[1][0])} ${n(f[1][1])}` };
 }
 
 export type CellMark = 'off' | 'near' | 'unsure' | 'ok';
@@ -230,4 +235,21 @@ export function offInBar(sheet: KcSheetV1, bar: Bar, member: string | null): num
       n += Number(c?.relL === 'off') + Number(c?.relR === 'off');
     }
   return n;
+}
+
+/** Where each member mostly stands in the frame: median box centre x and feet y, scaled to 0..1 across the squad. */
+export function stagePositions(sheet: KcSheetV1): Record<string, [number, number]> {
+  const med = (v: number[]) => (v.length ? [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] : 0.5);
+  const raw: Record<string, [number, number]> = {};
+  for (const m of sheet.members) {
+    const boxes = sheet.counts.flatMap((c) => (c.cells[m]?.box ? [c.cells[m].box!] : []));
+    raw[m] = [med(boxes.map((b) => (b[0] + b[2]) / 2)), med(boxes.map((b) => b[3]))];
+  }
+  const xs = Object.values(raw).map((p) => p[0]);
+  const ys = Object.values(raw).map((p) => p[1]);
+  const span = (v: number[]) => Math.max(1e-6, Math.max(...v) - Math.min(...v));
+  const out: Record<string, [number, number]> = {};
+  for (const m of sheet.members)
+    out[m] = [(raw[m][0] - Math.min(...xs)) / span(xs), ys.length > 1 && span(ys) > 0.04 ? (raw[m][1] - Math.min(...ys)) / span(ys) : 0.5];
+  return out;
 }
