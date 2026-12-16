@@ -26,27 +26,27 @@ Status keys: `[ ]` not started · `[~]` in progress · `[x]` done and verified (
 
 ## B. Canonical playback (library and generation only)
 - [x] B1 Straight arms exactly straight, in the body plane, on the snapped direction (T: hand line = shoulder line).
-- [x] B2 Folds by two-bone IK (wrist not yet forced straight on the mesh hand): hand placed on its body target, elbow out (hip) or up (head), wrist straight.
+- [x] B2 Folds by two-bone IK (mesh wrists straight: MHR wrist parameters zeroed, `dfa41cd`): hand placed on its body target, elbow out (hip) or up (head), wrist straight.
 - [x] B3 Holds held still; between holds a rule transition (min-jerk snap; straight-arm circle in the body plane).
 - [~] B4 Re-render (stick + mesh done; AI check pending) the centre dancer: video | measured | canonical; AI blind check of faithfulness and crispness.
 
 ## C. Pose / tracking quality
-- [ ] C1 Re-render the clean-vs-raw comparison after the rotation fix (old one predates it).
-- [ ] C2 Find why the skeleton stands still while the dancer moves (over-long holds, filled gaps, ID swap).
+- [x] C1 Re-render (replaced by video | 3D estimate | canonical mesh, `mhr_fit --canon`) the clean-vs-raw comparison after the rotation fix (old one predates it).
+- [~] C2 (decoder side done: a fast-moving arm can no longer be read as a hold — held frames moving >400°/s 12% → ~1%; estimator side not changed) Find why the skeleton stands still while the dancer moves (over-long holds, filled gaps, ID swap).
 - [~] C3 Survey (done: SAM-Body4D, GVHMR, SAM 3.1 tracking shortlisted; nothing tried yet) of better pose / tracking models (background research) → try the top one on clip-54 if feasible.
 - [x] C4 30 fps (implausible frames, centre: 13.4% → 4.3%; one member's occlusion 72% → 0.2%; label agreement not better) vs 15 fps on clip-54.
 
 ## D. Evaluation algorithm
 - [x] D1 Literature notes (SyncUp, How Animals Dance, HMM key-pose papers; proposal in LOG) (SyncUp-style sync scoring, cheer papers, DTW, HMM segmentation).
-- [ ] D2 Symbolic per-count comparison against the exact shapes and the group: shape correct / wrong direction /
+- [x] D2 (`canon_eval.py`; clip-54 at 30 fps: members match the group's shape on 67–82% of judged arm-counts, 73–88% counting one grid step as near) Symbolic per-count comparison against the exact shapes and the group: shape correct / wrong direction /
       wrong fold, plus timing; a member whose shape matches is not called different for joint jitter.
-- [ ] D3 DTW / lag on the token or feature sequence for canon and late / early.
+- [x] D3 (banded alignment ±2 counts per 8-count + left/right swap; the self-test's one-count-late bar is found) DTW / lag on the token or feature sequence for canon and late / early.
 
 ## E. Generation as a grammar
-- [ ] E1 Transition statistics from the recognised notation: which hold follows which, through which transition
+- [x] E1 (`canon_grammar.py`; leave-one-window-out perplexity 23.9 → 16.6) Transition statistics from the recognised notation: which hold follows which, through which transition
       (circle, snap, punch); what never happens (e.g. hip straight into a jump with arms up).
-- [ ] E2 Chunks: 8-count phrases aligned to the song (downbeats, sections); repetition structure.
-- [ ] E3 Generator draws holds from the learned transition model inside chunk templates, with feasibility rules,
+- [~] E2 (second-half repeat rate learned: 0.15; mirror halves never seen in the group votes; chorus repeats by section; no audio-chunk matching yet) Chunks: 8-count phrases aligned to the song (downbeats, sections); repetition structure.
+- [~] E3 (`generate4 --writer learned`; AI blind check below) Generator draws holds from the learned transition model inside chunk templates, with feasibility rules,
       and plays them back canonically (B). AI blind check against the retrieval generator.
 
 ## F. Legs (earlier request)
