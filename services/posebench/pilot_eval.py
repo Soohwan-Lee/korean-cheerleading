@@ -100,6 +100,10 @@ REID_W = 20  # frames of link cost per unit of appearance distance above REID_MI
 REID_MID = 0.38  # clip-101: same person 8-sample means median 0.33, different people 0.45 (weak, so soft)
 LINK_SPEED = 0.5  # box heights per second a dancer can plausibly travel while unseen (walk / formation change)
 HANDOVER_OVERLAP = 2  # max frames two linked track ids may both have a box in (tracker ID hand-over)
+# Edited solo tutorial videos (n_members == 1) use short crossfade dissolves (~0.1-0.35 s, 4-10 frames at 30 fps)
+# between cuts where the outgoing and incoming boxes of the same solo dancer coexist; keep HANDOVER_OVERLAP = 2
+# for multi-dancer videos so two dancers' overlapping tracklets still cannot pile onto one member.
+SOLO_CROSSFADE_S = 0.35
 # A new track id may start up to this long before the old one's last box, as long as they share at most
 # HANDOVER_OVERLAP frames: the old id often flickers on for a few frames after the tracker has already switched
 # (clip-37: 0.2-0.7 s, no shared frame). Longer than this, the two ids are two people standing together.
@@ -173,6 +177,7 @@ def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | No
 
     spans = sorted(spans, key=lambda s: s["first"])
     span_tol = round(HANDOVER_SPAN_S * fps)
+    ov_tol = max(HANDOVER_OVERLAP, round(SOLO_CROSSFADE_S * fps)) if n_members == 1 else HANDOVER_OVERLAP
     G = nx.DiGraph()
     G.add_node("S", demand=-n_members)
     G.add_node("T", demand=n_members)
@@ -184,9 +189,9 @@ def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | No
         e = np.array(a["end_box"][:4], float)
         for j in range(i + 1, len(spans)):
             b = spans[j]
-            if b["first"] < a["last"] - span_tol or b["last"] <= a["last"] + HANDOVER_OVERLAP:
+            if b["first"] < a["last"] - span_tol or b["last"] <= a["last"] + ov_tol:
                 continue  # forbid long overlaps and nested tracklets (allow a short hand-over)
-            if len(a["frames"] & b["frames"]) > HANDOVER_OVERLAP:
+            if len(a["frames"] & b["frames"]) > ov_tol:
                 continue
             gap = max((b["first"] - a["last"]) / fps, 0.0)
             if gap > 20:

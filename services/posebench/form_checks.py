@@ -112,16 +112,16 @@ def check(S: dict, m: int) -> list[dict]:
     return out
 
 
-def session(wid: str, model: str) -> dict:
+def session(wid: str, model: str, n_members: int | None = None) -> dict:
     """A listed window (moves/sources.tsv) with its audio and member count; otherwise a tutorial window, whose
-    beat grid is posebench/audio/<video id>.json and whose dancers are all tracked people."""
+    beat grid is posebench/audio/<video id>.json and whose dancers are `n_members` (or all tracked people)."""
     from clips import media_root, work_root
     base = re.sub(r"_f\d+(\.\d+)?$", "", wid)
     try:
         r = source_row(base)
         return load_session(wid, model, str(media_root() / r["audio"].replace("\\", "/")), r["members"])
     except SystemExit:
-        return load_session(wid, model, str(work_root() / "audio" / f"{base.rsplit('_', 1)[0]}.json"), None)
+        return load_session(wid, model, str(work_root() / "audio" / f"{base.rsplit('_', 1)[0]}.json"), n_members)
 
 
 def calibrate(model: str, wids: list[str]) -> dict:

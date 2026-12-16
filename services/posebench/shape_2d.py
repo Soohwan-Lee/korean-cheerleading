@@ -266,13 +266,17 @@ def _print_eval(title: str, pairs: list[tuple[str, str]]) -> None:
 
 
 def evaluate_windows(wids: list[str]) -> None:
+    import form_checks
     from cheer_canon import arm_evidence, decode_member, member_2d
 
     all_single: list[tuple[str, str]] = []
     all_hold: list[tuple[str, str]] = []
     for wid in wids:
-        row = source_row(wid)
-        S = load_session(wid, row["model"], str(media_root() / row["audio"].replace("\\", "/")), row["members"])
+        try:
+            row = source_row(wid)
+            S = load_session(wid, row["model"], str(media_root() / row["audio"].replace("\\", "/")), row["members"])
+        except SystemExit:
+            S = form_checks.session(wid, "sam3d-body-fast+stab")
         reach = max(1, round(0.14 * S["fps"]))
         w_single: list[tuple[str, str]] = []
         w_hold: list[tuple[str, str]] = []

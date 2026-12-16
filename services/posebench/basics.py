@@ -281,10 +281,10 @@ def fragments(seq: list, n: int = UNIT) -> list[tuple]:
     return [tuple(seq[i:i + n]) for i in range(len(seq) - n + 1) if None not in seq[i:i + n]]
 
 
-def squad_tracks(wid: str, model: str) -> dict:
+def squad_tracks(wid: str, model: str, n_members: int | None = None) -> dict:
     """Group (majority) arm shapes per arm and leg pose / step per count of a squad window."""
     import form_checks
-    S = form_checks.session(wid, model)
+    S = form_checks.session(wid, model, n_members)
     S["model"] = model
     decs = [decode_member(S, m) for m in range(S["M"])]
     rows = [count_table_from(S, model, d, m) for m, d in enumerate(decs)]
@@ -298,7 +298,12 @@ def decompose(model: str = "sam3d-body-fast+stab") -> dict:
     separately) also occur in the tutorial basics, against how many occur in the OTHER squads' choreography."""
     from generate4 import base_windows
     # whole tutorial videos (intros are short and mostly hand-on-hip bouncing, itself a basic)
-    basics_tr = [squad_tracks(window_of(a), model) for a in sorted(aliases()) if analysis(a) and window_of(a)]
+    basics_tr = []
+    for a in sorted(aliases()):
+        doc, wid = analysis(a), window_of(a)
+        if doc and wid:
+            n = doc.get("dancers") if isinstance(doc.get("dancers"), int) else None
+            basics_tr.append(squad_tracks(wid, model, n))
     squads = {w: squad_tracks(w, model) for w in base_windows()}
 
     def frag_set(tracks: list[dict], kind: str) -> Counter:

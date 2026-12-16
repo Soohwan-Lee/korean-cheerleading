@@ -27,12 +27,14 @@ soft. Practice-clothes tutorials show the same moves clearly, often slowly, with
   arms ~35 deg). Still to turn into checks: feet together on gather counts, heel to buttock, 45-degree step.
 
 ## 2. Pose on the tutorials
-- [~] 2.1 Windows for the tutorial videos; run the current pipeline (tracks, SAM 3D Body, RTMW 2D, stabiliser).
-  Running in order; finished videos are used as they come.
-- [~] 2.2 Practice clothes vs costumes, same metrics: implausible frames, elbow straightness on straight holds,
+- [x] 2.1 Windows for the tutorial videos; run the current pipeline (tracks, SAM 3D Body, RTMW 2D, stabiliser).
+  All 13 tutorial windows (`clip-67`, `clip-108` … `clip-119`, 30 fps) finished.
+- [x] 2.2 Practice clothes vs costumes, same metrics: implausible frames, elbow straightness on straight holds,
   hold wobble, decoder agreement with AI labels (labels on sampled moments of the tutorials, like clip-54).
-  First three tutorials: elbows read straighter (bend median 13.5 vs 20 deg), angle error the same (19.8 vs
-  19.6 deg); decoder vs AI 0.627 -> 0.699 after the side-on hidden-arm rule (clip-54: 0.724, unchanged).
+  All 13 tutorials vs costumed `clip-54` (both 30 fps, SAM 3D Body): implausible frames 1.1% vs 10.1% pooled
+  (per-member median 0.7% vs 9.2%), hold wobble 0.43 vs 0.76 deg/frame, elbow bend median 13.2 (p90 47.0) vs
+  20.0 (p90 62.3) deg, grid error median 17.5 vs 19.6 deg (`up` 27.7 vs 31.4 deg); decoder vs AI labels
+  0.693 exact / 0.730 coarse across 13 tutorials (3,418 arms; 0.798 / 0.829 on the first three; `clip-54`: 0.724).
 
 ## 3. Other pose models (free, local)
 - [x] 3.1 Check availability / licence / Windows feasibility of the shortlist (NLF, GVHMR, SAM-Body4D,
@@ -44,22 +46,27 @@ soft. Practice-clothes tutorials show the same moves clearly, often slowly, with
   No winner: SAM 3D Body stays. GVHMR-family models need a body-model registration (user) and Linux builds.
 
 ## 4. Basic-move dictionary
-- [~] 4.1 Cut the tutorials at the AI move boundaries; decode arms with the cheer vocabulary per count.
-- [~] 4.2 Steps on their own: a small leg vocabulary (feet together / apart, step out, tap, knee up, heel to
+- [x] 4.1 Cut the tutorials at the AI move boundaries; decode arms with the cheer vocabulary per count (all 13
+  tutorials, 139 AI-marked moves).
+- [x] 4.2 Steps on their own: a small leg vocabulary (feet together / apart, step out, tap, knee up, heel to
   buttock, lunge, squat) from foot and knee positions relative to the pelvis, checked against the AI's step
-  descriptions. Leg pose and step per count from the existing detectors are in the dictionary; the check
-  against the AI step text is not done.
+  descriptions (`basics.py steps` on 139 moves: heel kick 122/139, lunge 116/139, kneel 129/139, squat 112/139,
+  jump 100/139 with 50/82 AI-named jumps caught).
 - [~] 4.3 Dictionary: per basic move, arm tokens per count, step tokens per count, the tips that apply,
-  example frames (private). Summary of what basic cheer moves look like (which shapes, which transitions,
-  which steps) in plain words.
+  example frames (private). Full 13-tutorial dictionary (`dictionary.json`: 139 moves, 17 caption-named moves,
+  25 tips; `decompose`: 49.2% of squad 4-count arm fragments and 72.0% of step fragments appear in basics) and
+  plain-language summary in private notes done; per-move example frames not exported yet.
 
 ## 5. Use it
 - [~] 5.1 Evaluation: the measurable tips become checks on held counts (e.g. straight elbow on straight
   shapes, arm not behind the body plane, full extension); report them per member and count.
-  `form_checks.py check`; blind AI check of the elbow flags running.
+  `form_checks.py calibrate` on all 13 tutorials (3,052 straight arms, 1,336 heel-kick counts): elbow p90 46.8 deg
+  (threshold 50 stays), behind p90 5.8 deg (20 stays), heel-kick knee fold median 113.6 / p10 90.9 deg (85 stays,
+  slightly below p10). Feet-together and 45-degree step checks still open.
 - [~] 5.2 Generation: basic-move arm transitions and step patterns added to the learned grammar (weighted
-  against the performance data); the step library from the tutorials. Code in place; first held-out test:
-  basics do not help predict squad choreography (perplexity 62 -> 70), so not mixed in by default.
+  against the performance data); the step library from the tutorials. Code in place; full 13-tutorial held-out
+  test (138 sequences, 2,689 counts) still worsens squad choreography prediction (LOOCV perplexity at `1e-4` floor
+  59.35 -> 67.57, top-1 0.357 -> 0.324), so basics stay excluded by default; tutorial step library not wired in.
 - [ ] 5.3 AI blind check of a routine written with the basics vs without.
 
 ## 6. Straight wrists everywhere
@@ -71,6 +78,6 @@ soft. Practice-clothes tutorials show the same moves clearly, often slowly, with
   the floor. Shapes should keep their elevation against the vertical, not the torso.
 
 ## 7. Docs
-- [ ] 7.1 Plain-language guide (private research notes, Korean): what the system does, what was learned from
-  the tutorials, how to read the outputs.
-- [ ] 7.2 LOG entries per stage with what was verified and what was not.
+- [~] 7.1 Plain-language guide (private research notes, Korean): tutorial analysis refreshed with all 13 videos
+  (what basic moves look like, tips, what the system can/cannot check); full studio output guide still open.
+- [~] 7.2 LOG entries per stage with what was verified and what was not (13-tutorial rerun logged; 5.3 and 6.2 open).
