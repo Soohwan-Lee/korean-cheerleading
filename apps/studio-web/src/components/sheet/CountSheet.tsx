@@ -89,6 +89,12 @@ export function CountSheet({ sheet, bar, ci, who, onPick }: { sheet: KcSheetV1; 
           <span className={s.legendUnseen}>안 보임</span>
           영상에서 안 잡힘
         </span>
+        <span>
+          <span className={s.inferTag} data-static>
+            추정
+          </span>
+          3D가 안 잡혀 실루엣(2D)으로 읽은 팔
+        </span>
       </div>
     </section>
   );
@@ -163,6 +169,7 @@ function PartRows({
                   ) : (
                     <ArmFigure L={c?.L ?? null} R={c?.R ?? null} tone={{ L: toneOf(c, 'L'), R: toneOf(c, 'R') }} should={{ L: c?.refL, R: c?.refR }} quiet={mark === 'ok' || mark === 'unsure'} />
                   )}
+                  {(c?.inferL || c?.inferR) && <span className={s.inferTag}>추정</span>}
                 </button>
               </td>
             );
