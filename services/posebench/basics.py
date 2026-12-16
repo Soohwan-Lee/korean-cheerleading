@@ -103,6 +103,22 @@ def evaluate(alias: str, model: str = "sam3d-body-fast+stab") -> dict:
             "confusions": conf.most_common(6)}
 
 
+# move names as the tutorials caption them (several clubs use the same words); a move whose caption contains one
+# of these keys is filed under it. Spelling variants map to one name.
+MOVE_NAMES = {"기본 스텝": ("기본 스텝", "기본스텝"), "V 스텝": ("v 스텝", "브이 스텝", "v스텝"), "Y 스텝": ("y 스텝",),
+              "이동 스텝": ("이동 스텝",), "머리 위로 박수": ("머리 위로 박수",), "박수": ("박수",),
+              "원 암 스윙": ("원 암 스윙",), "투 암 스윙": ("투 암 스윙",), "윙": ("윙 (", "윙(", "윙 "),
+              "찌르기": ("찌르기",), "팔돌리기": ("팔돌리기", "팔 돌리기"), "머리 감기": ("머리 감기", "머리감기"),
+              "손치기": ("손치기",), "망치": ("망치",), "턴": ("턴",), "가운데로 모으며 차기": ("가운데로 모으면서 차기",),
+              "45도 찍으며 앉기": ("45도에 찍으면서 앉기",)}
+
+
+def move_names(caption: str | None) -> list[str]:
+    c = (caption or "").lower()
+    found = [n for n, keys in MOVE_NAMES.items() if any(k in c for k in keys)]
+    return [n for n in found if not (n == "박수" and "머리 위로 박수" in found)]
+
+
 def count_table(S: dict, model: str) -> list[list[dict]]:
     """Per member, per count landing: t, L, R (cheer vocabulary), legs (leg pose), step (feet in the count)."""
     from cheer_canon import decode_member
@@ -180,7 +196,22 @@ def dictionary(model: str = "sam3d-body-fast+stab") -> dict:
                           "description": mv.get("description"), "arms_ai": mv.get("arms"), "steps_ai": mv.get("steps"),
                           "speed": mv.get("speed"), "ai_arm_shapes": mv.get("arm_shapes"), "ours": seq,
                           "tips": [tp.get("text_ko") for tp in tips]})
-    doc = {"moves": moves, "tips": tips_all,
+    by_name: dict[str, dict] = {}
+    for mv in moves:
+        for n in move_names(mv["name_ko"]):
+            e = by_name.setdefault(n, {"videos": set(), "moves": 0, "pairs": Counter(), "legs": Counter(), "steps": Counter()})
+            e["videos"].add(mv["alias"])
+            e["moves"] += 1
+            for c in mv["ours"]:
+                if c["L"] and c["R"]:
+                    e["pairs"][f"{c['L']} / {c['R']}"] += 1
+                e["legs"][c["legs"]] += 1
+                e["steps"][c["step"]] += 1
+    names = {n: {"videos": len(e["videos"]), "moves": e["moves"], "pairs": e["pairs"].most_common(5),
+                 "legs": e["legs"].most_common(3), "steps": e["steps"].most_common(4)} for n, e in by_name.items()}
+    for n, e in sorted(names.items(), key=lambda x: -x[1]["moves"]):
+        print(f"  [{n}] {e['videos']} videos, {e['moves']} moves; arms {e['pairs'][:3]}; legs {e['legs']}; steps {e['steps'][:3]}")
+    doc = {"moves": moves, "tips": tips_all, "names": names,
            "stats": {k: [[list(x) if isinstance(x, tuple) else x, n] for x, n in v.most_common()] for k, v in stats.items()}}
     p = work_root() / "basics" / "dictionary.json"
     p.parent.mkdir(parents=True, exist_ok=True)
