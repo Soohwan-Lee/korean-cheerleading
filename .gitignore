@@ -70,3 +70,6 @@ kc-studio-8count*.md
 
 # Next.js app
 next-env.d.ts
+
+# Playwright MCP screenshots, console logs and snapshots (local review only)
+.playwright-mcp/
