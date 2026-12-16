@@ -190,6 +190,32 @@ def dictionary(model: str = "sam3d-body-fast+stab") -> dict:
     return doc
 
 
+def sequences(model: str = "sam3d-body-fast+stab") -> list[list[tuple]]:
+    """Per AI-marked move of every finished tutorial: [(bar, count, L, R)] with the dancers' per-count majority
+    (tutorial dancers all dance the same thing), in the form canon_grammar.learn takes as `extra`."""
+    from cheer_canon import decode_member
+    from pilot_eval import load_session
+    out = []
+    for alias in sorted(aliases()):
+        doc, wid = analysis(alias), window_of(alias)
+        if doc is None or wid is None:
+            continue
+        n = doc.get("dancers") if isinstance(doc.get("dancers"), int) else None
+        S = load_session(wid, model, str(work_root() / "audio" / f"{aliases()[alias]}.json"), n)
+        decs = [decode_member(S, m)["counts"] for m in range(S["M"])]
+        for mv in doc.get("moves", []):
+            t0, t1 = float(mv["start"]), float(mv["end"])
+            seq = []
+            for i, c in enumerate(decs[0]):
+                if not t0 - 0.1 <= c["t"] < t1:
+                    continue
+                at = [d[i] for d in decs if i < len(d)]
+                seq.append((c["bar"], c["count"], majority([a["L"] for a in at]), majority([a["R"] for a in at])))
+            if len(seq) >= 4:
+                out.append(seq)
+    return out
+
+
 def main() -> None:
     cmd = sys.argv[1]
     model = sys.argv[3] if cmd == "eval" and len(sys.argv) > 3 else (sys.argv[2] if cmd == "eval-all" and len(sys.argv) > 2 else "sam3d-body-fast+stab")

@@ -65,11 +65,13 @@ def one_step_apart(L: str, R: str) -> bool:
     return a1 == a2 and abs(e1 - e2) == 45
 
 
-def learn(windows: list[str]) -> dict:
+def learn(windows: list[str], extra: list[list[tuple]] | None = None) -> dict:
+    """Arm steps, pair steps, held pairs and repeat rate from the squads' windows (plus `extra` sequences in the
+    same (bar, count, L, R) form, e.g. tutorial basics from basics.sequences())."""
     step: dict[str, Counter] = defaultdict(Counter)
     pair_step: dict[tuple, Counter] = defaultdict(Counter)
     pairs, halves = Counter(), Counter()
-    for seq in group_sequences(windows):
+    for seq in group_sequences(windows) + list(extra or []):
         for (_, _, L0, R0), (_, _, L1, R1) in itertools.pairwise(seq):
             for a, b in ((L0, L1), (R0, R1)):
                 if a and b:
@@ -124,6 +126,12 @@ def bridge(model: dict, a: str, b: str) -> list[str]:
 
 
 def next_pair(rng, model: dict, cur: tuple | None, hold_ok: bool = True) -> tuple:
+    cands, w = pair_weights(model, cur, hold_ok)
+    return cands[rng.choice(len(cands), p=w)]
+
+
+def pair_weights(model: dict, cur: tuple | None, hold_ok: bool = True) -> tuple[list[tuple], np.ndarray]:
+    """The writer's distribution over the next held pair (candidates, probabilities)."""
     cands = list(model["pairs"])
     w = np.array([model["pairs"][p] ** PAIR_POWER for p in cands], float)
     if cur is not None:
@@ -145,7 +153,7 @@ def next_pair(rng, model: dict, cur: tuple | None, hold_ok: bool = True) -> tupl
             w = (1 - lam) * w / w.sum() + (lam * big / big.sum() if big.sum() > 0 else 0.0)
         else:  # nothing allowed from here (a shape the squads barely use): restart from the pair counts
             w = np.array([model["pairs"][p] for p in cands], float)
-    return cands[rng.choice(len(cands), p=w / w.sum())]
+    return cands, w / w.sum()
 
 
 def reach(model: dict, cur: tuple, target: tuple) -> list[tuple]:
