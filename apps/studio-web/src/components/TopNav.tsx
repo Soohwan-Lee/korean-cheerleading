@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { CheerSyncMark } from './CheerSyncMark';
 
 const ITEMS = [
   { href: '/', label: '연습 영상', match: (p: string) => p === '/' },
@@ -9,24 +10,10 @@ const ITEMS = [
   { href: '/create', label: '안무 만들기', match: (p: string) => p.startsWith('/create') },
 ];
 
-/** The CheerSync mark: one dancer mid-move, single colour (currentColor), drawn on a 32 px grid so it holds at 16 px. */
-export function CheerSyncMark({ className = 'size-5' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 32 32" aria-hidden="true" className={className}>
-      <circle cx="17.5" cy="6" r="3.2" fill="currentColor" />
-      <path d="M26.5 3.5 18.5 12 7 10.5M18.5 12 16 19.5l-6 8.5M16 19.5l7.5 2.5-1 6.5" fill="none" stroke="currentColor" strokeWidth="3.1" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-/** The composer is still the old dark room; every other page is light (the analysis page moved to the count sheet). */
-export const isPlayerPath = (p: string) => /^\/create\/?$/.test(p);
-
 export function TopNav() {
   const pathname = usePathname();
-  const dark = isPlayerPath(pathname);
   return (
-    <header className={`sticky top-0 z-40 h-12 border-b border-line bg-bg print:hidden ${dark ? 'theme-dark' : ''}`}>
+    <header className="sticky top-0 z-40 h-12 border-b border-line bg-bg print:hidden">
       <div className="flex h-full items-center gap-2 px-3 sm:gap-7 sm:px-5">
         <Link href="/" className="flex shrink-0 items-center gap-2 rounded-md text-fg" aria-label="CheerSync 홈">
           <CheerSyncMark className="size-[22px]" />
