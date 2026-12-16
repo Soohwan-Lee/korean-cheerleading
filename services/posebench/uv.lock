@@ -664,6 +664,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "accelerate" },
     { name = "huggingface-hub" },
+    { name = "networkx" },
     { name = "numpy" },
     { name = "onnxruntime-gpu" },
     { name = "opencv-python-headless" },
@@ -707,6 +708,7 @@ sam3d = [
 requires-dist = [
     { name = "accelerate" },
     { name = "huggingface-hub" },
+    { name = "networkx", specifier = ">=3.4" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "onnxruntime-gpu", specifier = ">=1.20,<1.24" },
     { name = "opencv-python-headless", specifier = ">=4.10" },

@@ -12,6 +12,7 @@ typical spread set the bands, and joint groups get different weights (see TOL be
 from __future__ import annotations
 
 import json
+import os
 from collections import defaultdict
 import sys
 from itertools import combinations
@@ -94,17 +95,14 @@ def mirrored(dirs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
 
 # ---------------------------------------------------------------- members from tracks
 
-def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids, n_members: int | None, fps: float = 15.0):
-    """Stitch track fragments into members (no time overlap, close in space), keep the n longest."""
-    F = kp3.shape[0]
-    spans = []
-    for j, t in enumerate(tids):
-        fr = sorted(boxes[t])
-        if len(fr) < 5:
-            continue
-        spans.append({"cols": [j], "frames": set(fr), "first": fr[0], "last": fr[-1],
-                      "start_box": boxes[t][fr[0]], "end_box": boxes[t][fr[-1]]})
-    spans.sort(key=lambda s: -len(s["frames"]))
+STITCH = os.environ.get("KC_STITCH", "flow")  # "greedy" = the earlier stitching, kept for comparison
+REID_W = 20  # frames of link cost per unit of appearance distance above REID_MID (negative below: a bonus)
+REID_MID = 0.38  # clip-101: same person 8-sample means median 0.33, different people 0.45 (weak, so soft)
+LINK_SPEED = 0.5  # box heights per second a dancer can plausibly travel while unseen (walk / formation change)
+
+
+def greedy_stitch(spans: list[dict], n_members: int, fps: float) -> list[dict]:
+    """Earlier stitching: join the closest end->start pair first, then keep the n longest chains."""
     # Greedy global stitching: always join the closest (end of one fragment -> start of a later one)
     # pair first. Dancers hidden behind others in a formation change reappear several seconds later,
     # so long gaps are allowed, with a reach that grows with the gap (up to 2.5 body heights).
@@ -131,10 +129,114 @@ def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids
         first["frames"] |= second["frames"]
         first["last"], first["end_box"] = second["last"], second["end_box"]
         spans.remove(second)
+    return sorted(spans, key=lambda s: -len(s["frames"]))[:n_members]
+
+
+def load_appearance(d) -> dict[int, tuple]:
+    """Track column -> (mean descriptor of its first 8 samples, of its last 8), from reid.py."""
+    f = d / "appearance.npz"
+    if not f.exists():
+        return {}
+    z = np.load(f)
+    by: dict[int, list] = {}
+    for (fi, c), x in zip(z["rows"], z["feats"]):
+        by.setdefault(int(c), []).append(x)
+    import warnings
+    out = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        for c, xs in by.items():
+            xs = np.array(xs)
+            out[c] = (np.nanmean(xs[:8], axis=0), np.nanmean(xs[-8:], axis=0))
+    return out
+
+
+def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | None = None) -> list[dict]:
+    """Choose n member paths through the track fragments together, not one join at a time.
+
+    Offline multi-object tracking as min-cost flow (one unit of flow per member): every fragment can be
+    used by one member and is worth its length in frames; a member may go from fragment i to a later
+    fragment j when j starts where i ended, allowing for the time in between (LINK_SPEED box heights per
+    second, at most 20 s); the link costs up to 15 frames for the distance and 1 frame per second of gap.
+    The greedy version joined the closest pair first and then kept the n longest chains, so an early
+    wrong join could leave long fragments (up to 48 s on the 10-member clip) with no member at all.
+    With `app` (costume/hair colour, reid.py) a link also costs REID_W per unit of colour distance above
+    REID_MID (and gains below it): position alone swaps two dancers who cross."""
+    import networkx as nx
+
+    from reid import distance as app_distance
+
+    spans = sorted(spans, key=lambda s: s["first"])
+    G = nx.DiGraph()
+    G.add_node("S", demand=-n_members)
+    G.add_node("T", demand=n_members)
+    G.add_edge("S", "T", weight=0, capacity=n_members)  # fewer members than slots is allowed
+    for i, a in enumerate(spans):
+        G.add_edge(("in", i), ("out", i), weight=-len(a["frames"]), capacity=1)
+        G.add_edge("S", ("in", i), weight=0, capacity=1)
+        G.add_edge(("out", i), "T", weight=0, capacity=1)
+        e = np.array(a["end_box"][:4], float)
+        for j in range(i + 1, len(spans)):
+            b = spans[j]
+            gap = (b["first"] - a["last"]) / fps
+            if b["first"] <= a["first"] or len(a["frames"] & b["frames"]) > 2:
+                continue  # a hand-over between two track ids may share a frame or two
+            gap = max(gap, 0.0)
+            if gap > 20:
+                break  # sorted by start: later ones are further away in time
+            st = np.array(b["start_box"][:4], float)
+            h = max(e[3] - e[1], st[3] - st[1], 1.0)
+            dist = np.linalg.norm((e[:2] + e[2:]) / 2 - (st[:2] + st[2:]) / 2) / h
+            reach = 0.8 + LINK_SPEED * gap
+            if dist < reach:
+                w = 15 * dist / reach + gap
+                if app:
+                    ea, sb = app.get(a["cols"][-1]), app.get(b["cols"][0])
+                    if ea is not None and sb is not None:
+                        da = app_distance(ea[1], sb[0])
+                        if da == da:
+                            w += REID_W * (da - REID_MID)
+                G.add_edge(("out", i), ("in", j), weight=int(round(w)), capacity=1)
+    flow = nx.min_cost_flow(G)
+    members = []
+    for i, a in enumerate(spans):
+        if flow["S"].get(("in", i), 0) != 1:
+            continue
+        path, k = [a], i
+        while True:
+            nxt = [node[1] for node, f in flow.get(("out", k), {}).items() if isinstance(node, tuple) and f == 1]
+            if not nxt:
+                break
+            k = nxt[0]
+            path.append(spans[k])
+        if sum(len(x["frames"]) for x in path) == 0:
+            continue
+        m = {"cols": [c for x in path for c in x["cols"]], "frames": set().union(*[x["frames"] for x in path]),
+             "first": path[0]["first"], "last": path[-1]["last"],
+             "start_box": path[0]["start_box"], "end_box": path[-1]["end_box"]}
+        members.append(m)
+    return sorted(members, key=lambda m: -len(m["frames"]))[:n_members]
+
+
+def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids, n_members: int | None, fps: float = 15.0,
+                        app: dict | None = None):
+    """Stitch track fragments into members (no time overlap, close in space), keep the n longest."""
+    F = kp3.shape[0]
+    spans = []
+    for j, t in enumerate(tids):
+        fr = sorted(boxes[t])
+        if len(fr) < 5:
+            continue
+        spans.append({"cols": [j], "frames": set(fr), "first": fr[0], "last": fr[-1],
+                      "start_box": boxes[t][fr[0]], "end_box": boxes[t][fr[-1]]})
+    spans.sort(key=lambda s: -len(s["frames"]))
     if n_members is None:
         counts = np.bincount([f for s in spans for f in s["frames"]], minlength=F)
         n_members = int(np.median(counts[counts > 0]))
-    spans = sorted(spans, key=lambda s: -len(s["frames"]))[:n_members]
+    # off by default: on clip-101 an AI review counted 17 vs 18 identity switches without / with it, at the
+    # same moments: the swaps happen inside the tracker's own fragments at crossings, before stitching
+    use_app = app if os.environ.get("KC_REID", "0") == "1" else None
+    spans = link_tracklets(spans, n_members, fps, use_app) if STITCH == "flow" else greedy_stitch(spans, n_members, fps)
     out = np.full((F, len(spans), kp3.shape[2], 3), np.nan, np.float32)
     xs = []
     for m, s in enumerate(spans):
@@ -301,13 +403,14 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     for fi, f in enumerate(tr["frames"]):
         for r in f["boxes"]:
             boxes[int(r[5])][fi] = r
-    k3, M, member_cols = members_from_tracks(z["kp3d"], boxes, tids, n_members, fps=fps)
+    app = load_appearance(d)
+    k3, M, member_cols = members_from_tracks(z["kp3d"], boxes, tids, n_members, fps=fps, app=app)
     # Visibility, per joint: a joint covered by the body of a dancer in front (feet lower = closer to the
     # camera) is hidden; the 3D model still returns it, but as a guess, so it is not graded. The front
     # dancer's body is their skeleton drawn thick (torso, limbs, head), not their box: a box also covers
     # the gaps beside their arms and legs, where the dancer behind is in plain view. Only hidden joints
     # are dropped (an arm on the free side is still graded); a hidden torso drops the whole member.
-    k2m, _, _ = members_from_tracks(z["kp"], boxes, tids, n_members, fps=fps)
+    k2m, _, _ = members_from_tracks(z["kp"], boxes, tids, n_members, fps=fps, app=app)
     col_of = {tid: i for i, tid in enumerate(tids)}
     kp2_all = z["kp"]  # loaded once (indexing the npz itself decompresses the array again every time)
     hidden = np.zeros(k3.shape[:3], bool)
@@ -349,7 +452,7 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     occluded = hidden[:, :, [L_SHO, R_SHO, L_HIP, R_HIP]].sum(-1) >= 2
     hidden[occluded] = True
     k3[hidden] = np.nan
-    S = {"d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols, "tids": tids,
+    S = {"app": app, "d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols, "tids": tids,
          "boxes": boxes, "occluded": occluded, "hidden": hidden, "straightened": straightened,
          "elbow2d": elbow2d, "reach2d": reach2d, "audio": load_audio(audio_path)}
     return derive(S)
@@ -934,7 +1037,7 @@ def main() -> None:
     # technique between landings (arm circles): needs the image keypoints of the fixed frontal camera
     from technique import circle_events  # local import: technique builds on this module
     z2 = np.load(S["d"] / f"pose_{model}.npz")
-    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])
+    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"], app=S.get("app"))
     if S.get("hidden") is not None:
         k2[S["hidden"]] = np.nan
     report["technique"] = {"arm_circles": circle_events(S, k2)}

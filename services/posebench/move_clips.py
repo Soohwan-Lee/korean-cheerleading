@@ -68,7 +68,7 @@ def main() -> None:
         # A: the source video around the dancer
         if wid not in k2_cache:
             z = np.load(S["d"] / f"pose_{sessions[wid]['model']}.npz")
-            k2_cache[wid] = members_from_tracks(z["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])[0]
+            k2_cache[wid] = members_from_tracks(z["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"], app=S.get("app"))[0]
         vid = media_root() / "corpus" / f"{wid.rsplit('_', 1)[0]}.mp4"
         cap = cv2.VideoCapture(str(vid))
         vwh = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))

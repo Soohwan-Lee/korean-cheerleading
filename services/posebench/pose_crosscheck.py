@@ -32,7 +32,7 @@ import sys
 import numpy as np
 
 from clips import load_windows, window_id, work_root
-from pilot_eval import members_from_tracks
+from pilot_eval import load_appearance, members_from_tracks
 
 MODEL3D = "sam3d-body-fast+stab"
 MODEL2D = "rtmw-x"
@@ -63,7 +63,7 @@ def crosscheck(wid: str) -> dict:
             boxes[int(r[5])][fi] = r
     ev = json.loads((d / f"eval_{MODEL3D}.json").read_text(encoding="utf-8"))
     M = ev["members"]
-    k3, _, cols = members_from_tracks(z3["kp3d"], boxes, tids, M, fps=fps)
+    k3, _, cols = members_from_tracks(z3["kp3d"], boxes, tids, M, fps=fps, app=load_appearance(d))
     kp2 = z2["kp"]  # loaded once: indexing the npz decompresses it on every access
     # the 2D model's points follow the same member stitching (same tracks, same columns)
     k2 = np.full(k3.shape[:3] + (3,), np.nan, np.float32)

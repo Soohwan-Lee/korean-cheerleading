@@ -204,7 +204,7 @@ def test_real_clip_invariance() -> None:
     S0 = load_session(wid, model, str(media_root() / audio), members)
     rep0 = evaluate(S0, "clip-36", model)
     z2 = np.load(S0["d"] / f"pose_{model}.npz")
-    k2_0, _, _ = members_from_tracks(z2["kp"], S0["boxes"], S0["tids"], S0["M"], fps=S0["fps"])
+    k2_0, _, _ = members_from_tracks(z2["kp"], S0["boxes"], S0["tids"], S0["M"], fps=S0["fps"], app=S0.get("app"))
     k2_0[S0["occluded"]] = np.nan
     circ0 = circle_events(S0, k2_0)
 
@@ -424,7 +424,7 @@ def test_kneel_jump_fix_across_corpus() -> None:
     for (wid, model, audio, members), al in zip(sources, aliases):
         S = load_session(wid, model, str(media_root() / audio), members)
         z2 = np.load(S["d"] / f"pose_{model}.npz")
-        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])
+        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"], app=S.get("app"))
         bi = S["beat_idx"]
         idx = np.where(S["beats_in"])[0]
         old_j = new_j = old_dur = new_dur = old_sust = new_sust = old_near = new_near = 0

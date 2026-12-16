@@ -176,7 +176,7 @@ def main() -> None:
     wid, model, audio_rel, n_members = sources[0]  # clip-36 (4 members, clean frontal full-body)
     S = load_session(wid, model, str(media_root() / audio_rel), n_members)
     z2 = np.load(S["d"] / f"pose_{model}.npz")
-    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])
+    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"], app=S.get("app"))
     raw_z = np.load(S["d"] / f"pose_{model.replace('+stab', '')}.npz")
 
     # Find an 8-count bar for one member with: 100% plausible frames, real jump + steps + arm movement

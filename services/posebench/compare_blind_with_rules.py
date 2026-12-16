@@ -71,7 +71,7 @@ def main() -> None:
         S = load_session(wid, model, str(media_root() / audio_rel), members)
         rep = evaluate(S, alias, model)
         z2 = np.load(S["d"] / f"pose_{model}.npz")
-        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])
+        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"], app=S.get("app"))
         fts = [foot_tracks(k2[:, m], S["k3"][:, m], S["fps"]) for m in range(S["M"])]
         eval_cache[alias] = {"S": S, "rep": rep, "k2": k2, "fts": fts, "rows": {r["t"]: r for r in rep["per_count"]}}
 

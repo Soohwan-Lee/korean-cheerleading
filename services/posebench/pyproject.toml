@@ -18,6 +18,7 @@ dependencies = [
     "huggingface_hub",
     "pillow",
     "scipy>=1.18.1",
+    "networkx>=3.4",
 ]
 
 [tool.uv.sources]

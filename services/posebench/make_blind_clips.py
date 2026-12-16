@@ -24,7 +24,7 @@ import numpy as np
 
 from clips import media_root, work_root
 from moves import load_sources
-from pilot_eval import load_audio, members_from_tracks
+from pilot_eval import load_appearance, load_audio, members_from_tracks
 
 ALIASES = ["clip-36", "clip-37", "clip-100", "clip-101"]
 
@@ -86,7 +86,7 @@ def main() -> None:
             for fi, f in enumerate(tr["frames"]):
                 for r in f["boxes"]:
                     boxes[int(r[5])][fi] = r
-            _, M, member_cols = members_from_tracks(z["kp3d"], boxes, tids, n_members, fps=fps)
+            _, M, member_cols = members_from_tracks(z["kp3d"], boxes, tids, n_members, fps=fps, app=load_appearance(d))
             audio = load_audio(str(media_root() / audio_rel))
             cache[src_idx] = {
                 "d": d, "fps": fps, "t0": t0, "t": t, "tids": tids, "boxes": boxes,
