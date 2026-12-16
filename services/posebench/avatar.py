@@ -147,25 +147,64 @@ class MHRBody:
         return self._mirror_perm
 
     @torch.inference_mode()
+    def _hand_params(self) -> list[int]:
+        """body_pose indices of the finger joints (the head's hand joint indices are into [trans 3, rot 3, body])."""
+        h = self.head
+        idx = torch.cat([h.hand_joint_idxs_left, h.hand_joint_idxs_right]).tolist()
+        return sorted({i - 6 for i in idx if 0 <= i - 6 < 130})
+
+    def _straighten(self, fwd, b: torch.Tensor, steps: int = 40) -> torch.Tensor:
+        """Turn the six wrist parameters until each hand points along its forearm (MHR70: elbows 7/8, wrists
+        62/41, middle-finger knuckles 53/32, middle-finger tips 50/29)."""
+        lines = ((8, 41, 32, 29), (7, 62, 53, 50))
+        wi = torch.tensor(WRIST_PARAMS, device=self.device)
+        w = torch.zeros(len(b), len(WRIST_PARAMS), device=self.device, requires_grad=True)
+        opt = torch.optim.Adam([w], lr=0.08)
+        cos = torch.nn.functional.cosine_similarity
+        with torch.enable_grad():
+            for _ in range(steps):
+                bb = b.clone()
+                bb[:, wi] = w
+                kp = fwd(bb)[1]
+                loss = 0.0
+                for el, wr, mcp, tip in lines:
+                    fa = kp[:, wr] - kp[:, el]
+                    loss = loss + (1 - cos(fa, kp[:, mcp] - kp[:, wr], dim=-1)).sum() + (1 - cos(fa, kp[:, tip] - kp[:, mcp], dim=-1)).sum()
+                opt.zero_grad()
+                loss.backward()
+                opt.step()
+        out = b.clone()
+        out[:, wi] = w.detach()
+        return out
+
+
     def posed(self, global_rot: np.ndarray, body_pose: np.ndarray, shape=None, scale=None, batch: int = 128,
               straight_wrists: bool = True):
         """(B,3), (B,133) -> vertices (B, V, 3) and MHR70 keypoints (B, 70, 3), metres, model frame.
         shape (45,) / scale (28,): one body for every frame (default: the model's mean body).
-        straight_wrists: in cheer the wrist stays in line with the forearm in every move (fist or open hand), so
-        the wrist parameters are zeroed; pass False only to show the estimate exactly as it came."""
-        if straight_wrists:
-            body_pose = np.array(body_pose, copy=True)
-            body_pose[:, WRIST_PARAMS] = 0.0
+        straight_wrists: in cheer the wrist stays in line with the forearm in every move (fist or knife hand), so
+        the hand is drawn as a flat knife hand (finger joints at rest; the estimate's finger joints also carry a
+        backward tilt of the whole hand) and the wrist is turned until the hand points along the forearm
+        (wrist -> middle-finger knuckle -> fingertip on the elbow -> wrist line). Zeroing the wrist parameters
+        alone left ~10 deg. Pass False only to show the estimate exactly as it came."""
         vs, ks = [], []
         for s in range(0, len(global_rot), batch):
             g = torch.as_tensor(global_rot[s:s + batch], dtype=torch.float32, device=self.device)
-            b = torch.as_tensor(body_pose[s:s + batch], dtype=torch.float32, device=self.device)
+            b = torch.as_tensor(np.array(body_pose[s:s + batch]), dtype=torch.float32, device=self.device).clone()
             n = len(g)
-            z = lambda k: torch.zeros(n, k, device=self.device)  # noqa: E731
+            z = lambda k, n=n: torch.zeros(n, k, device=self.device)
             sh = z(45) if shape is None else torch.as_tensor(shape, dtype=torch.float32, device=self.device).expand(n, -1)
             sc = z(self.head.scale_comps.shape[0]) if scale is None else torch.as_tensor(scale, dtype=torch.float32, device=self.device).expand(n, -1)
-            v, kp = self.head.mhr_forward(global_trans=z(3), global_rot=g, body_pose_params=b, hand_pose_params=None,
-                                          scale_params=sc, shape_params=sh, expr_params=z(72), return_keypoints=True)
+
+            def fwd(bb, g=g, sh=sh, sc=sc, z=z):
+                return self.head.mhr_forward(global_trans=z(3), global_rot=g, body_pose_params=bb, hand_pose_params=None,
+                                             scale_params=sc, shape_params=sh, expr_params=z(72), return_keypoints=True)
+            if straight_wrists:
+                b[:, self._hand_params()] = 0.0
+                b[:, WRIST_PARAMS] = 0.0
+                b = self._straighten(fwd, b)
+            with torch.no_grad():
+                v, kp = fwd(b)
             vs.append(v.float().cpu().numpy())
             ks.append(kp[:, :70].float().cpu().numpy())
         return np.concatenate(vs), np.concatenate(ks)

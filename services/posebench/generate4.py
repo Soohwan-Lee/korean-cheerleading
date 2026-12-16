@@ -538,6 +538,7 @@ def main() -> None:
            "notation": [[{k: (list(v) if isinstance(v, tuple) else v) for k, v in c.items()} for c in bar] for bar in routine]}
     (out / "routine.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "sheet.txt").write_text(sheet(routine, bars), encoding="utf-8")
+    np.savez_compressed(out / "params.npz", global_rot=g1, body_pose=b1, t=t_out)  # to re-render or inspect
     n = a.members
     xs = (np.arange(n) - (n - 1) / 2) * 1.45
     back = max(1.0, ((n - 1) * 1.45 + 1.8) / (4 * 1.45 + 1.8))
