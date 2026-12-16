@@ -35,6 +35,14 @@ another club had small figures (~200 px tall at 1080p) under strong stage light;
 fitted practice shirts) has figures ~600–800 px tall. One candidate could not be downloaded (HTTP 403). clip-75
 window 12–160 s at 30 fps is being processed; results are not available yet.
 
+**Refresh.** The clip-54 parts numbers above were measured on a cached decode made before later `cheer_canon.py`
+changes. Re-decoding all 7 members with current `cheer_canon.py` changed 8–16 arm-counts per member (83/3332
+total). On `canon_eval.py` (reference member 4), member 4 now has 350 judged arm-counts (was 358), exact match
+0.777 (was 0.796), and match-or-near 0.837 (was 0.860). Parts are now found on bars 9, 20, and 21–24: bar 9
+(`different`, share 0.0: members 1, 2, 3, 4 vs 5, 6, 7), bar 20 (`canon`, 4 counts ahead, share 0.93: 1, 3, 5, 7
+vs 2, 4, 6), and bars 21–24 (`different`: 1, 2, 6, 7 vs 3, 4, 5 in bars 21 and 23, vs 3, 5 in bar 22, vs 3, 4 in
+bar 24). The bar 9 split is likely a false part: the blind AI check above saw unison there (open).
+
 ## 2026-12-16 (8) · tutorial basics, other pose models, form checks (services/posebench)
 
 Plan with checkboxes: `PLAN-basics.md`. 13 tutorial / audition videos of basic moves (practice clothes; aliases
