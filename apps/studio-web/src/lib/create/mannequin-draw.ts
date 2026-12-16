@@ -122,7 +122,7 @@ export function drawMannequin(
     ctx.arc(cx, fy, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.font = `600 ${Math.round(r * 1.15)}px 'Pretendard Variable', Pretendard, -apple-system, sans-serif`;
+    ctx.font = `600 ${Math.round(r * 1.15)}px 'Wanted Sans Variable', -apple-system, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(opts.label, cx, fy + 0.5);

@@ -118,7 +118,7 @@ export function SegmentLoop({
         ctx.lineTo(bx, by);
         ctx.stroke();
       }
-      ctx.font = '700 12px Pretendard Variable, sans-serif';
+      ctx.font = "700 12px 'Wanted Sans Variable', sans-serif";
       const w = ctx.measureText(s.name).width + 14;
       ctx.fillStyle = s.color;
       ctx.beginPath();

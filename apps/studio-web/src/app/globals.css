@@ -1,24 +1,33 @@
 @import 'tailwindcss';
 
-/* Design tokens: see DESIGN.md. Light by default; .theme-dark below is the player's review room. */
+/* Design tokens (docs/rebuild/PLAN-redesign.md): practice-room paper, ink, one floor-tape accent for "now".
+   .theme-dark below is the old review room, kept until those pages are rebuilt. */
 @theme {
-  --font-sans: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', 'Malgun Gothic', sans-serif;
+  --font-sans: 'Wanted Sans Variable', 'Wanted Sans', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Segoe UI', 'Malgun Gothic', sans-serif;
+  /* member and count numerals, set like jersey numbers */
+  --font-num: 'Barlow Condensed', 'Wanted Sans Variable', sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
 
-  --color-bg: #f7f7f8;
+  --color-bg: #f6f7f9;
   --color-surface: #ffffff;
   --color-raised: #ffffff;
-  --color-subtle: #f1f1f3;
-  --color-hover: #ebebee;
-  --color-line: #e5e5e9;
-  --color-line2: #d4d4da;
-  --color-fg: #17171a;
-  --color-muted: #5b5b66;
-  --color-faint: #8b8b96;
-  --color-accent: #3451d1;
-  --color-accent-hover: #2b45b8;
-  --color-accent-soft: #eef1fc;
-  --color-accent-ink: #2a40a8;
+  --color-subtle: #eef0f4;
+  --color-hover: #e7eaef;
+  --color-line: #e3e6eb;
+  --color-line2: #d9dde4;
+  --color-fg: #1a2130;
+  --color-muted: #4a5263;
+  --color-faint: #8a92a3;
+  /* actions are ink; colour is kept for meaning */
+  --color-accent: #1a2130;
+  --color-accent-hover: #2c3547;
+  --color-accent-soft: #eef0f4;
+  --color-accent-ink: #1a2130;
+  /* floor marking tape: the playhead and the selected count only */
+  --color-tape: #f2c230;
+  --color-tape-soft: #fffbea;
+  --color-off: #d2463a;
+  --color-right: #3e8e5e;
   --color-stage: #111113;
   --color-warn: #a8670a;
   --color-warn-soft: #fdf4e3;
@@ -29,7 +38,7 @@
   --color-good: #b0640f;
   --color-miss: #c23b3b;
 
-  --radius-panel: 12px;
+  --radius-panel: 8px;
   --shadow-pop: 0 12px 32px -8px rgba(17, 17, 19, 0.16), 0 0 0 1px rgba(17, 17, 19, 0.06);
 }
 
@@ -55,7 +64,7 @@ body {
 }
 
 ::selection {
-  background: rgba(52, 81, 209, 0.18);
+  background: rgba(242, 194, 48, 0.35);
 }
 
 :focus-visible {

@@ -8,7 +8,7 @@ import { SECTION_LABELS_KO } from '@/lib/analysis/hud';
 import { memberName } from '@/lib/analysis/ids';
 import { GRADE_LABELS_KO, GRADE_PAINT, gradeInk, scoreInk, withAlpha } from '@/lib/overlay/grades';
 
-const FONT = "'Pretendard Variable', Pretendard, sans-serif";
+const FONT = "'Wanted Sans Variable', sans-serif";
 const H_RULER = 22;
 const H_SECTION = 18;
 const H_PATTERN = 14;

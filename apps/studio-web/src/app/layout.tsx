@@ -1,5 +1,8 @@
 import type { Metadata } from 'next';
-import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
+import 'wanted-sans/fonts/webfonts/variable/split/WantedSansVariable.css';
+import '@fontsource/barlow-condensed/500.css';
+import '@fontsource/barlow-condensed/600.css';
+import '@fontsource/barlow-condensed/700.css';
 import './globals.css';
 import { TopNav } from '@/components/TopNav';
 

@@ -64,7 +64,7 @@ export interface OverlayState {
   stage: boolean;
 }
 
-const FONT = "'Pretendard Variable', Pretendard, -apple-system, 'Apple SD Gothic Neo', sans-serif";
+const FONT = "'Wanted Sans Variable', -apple-system, 'Apple SD Gothic Neo', sans-serif";
 
 // Overlay chrome on the dark video: white annotations, near-black label chips, one amber for "check this".
 const INK = '#F4F4F6';

@@ -20,7 +20,7 @@ interface Props {
 
 const STAGE_BG = '#111113';
 const STAGE_FLOOR = '#1a1a1d';
-const FONT = "'Pretendard Variable', Pretendard, -apple-system, 'Apple SD Gothic Neo', sans-serif";
+const FONT = "'Wanted Sans Variable', -apple-system, 'Apple SD Gothic Neo', sans-serif";
 
 export function SilhouetteStage({ real, timeRef, subscribe, skeleton, numbers, topView, formationLabel }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
