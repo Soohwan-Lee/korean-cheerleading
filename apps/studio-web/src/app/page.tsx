@@ -1,7 +1,10 @@
 import { AnalyzeLauncher } from '@/components/analyze/AnalyzePanel';
 import { LibraryCard } from '@/components/LibraryCard';
 import { LibraryGrid } from '@/components/LibraryGrid';
-import { readLibrary } from '@/lib/server/media';
+import { SheetShelf } from '@/components/SheetShelf';
+import shelf from '@/components/shelf.module.css';
+import { readLibrary, type LibraryEntry } from '@/lib/server/media';
+import { digestOf } from '@/lib/server/sheet-digest';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,24 +13,56 @@ const DOCS = 'https://github.com/Soohwan-Lee/korean-cheerleading/blob/main/docs/
 export default async function LibraryPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const [entries, query] = await Promise.all([readLibrary(), searchParams]);
   const onlyDemo = entries.length === 1 && entries[0].demo;
-  // videos with a count sheet first (they open on the new analysis page), then the newest analysis
-  const sorted = [...entries].sort((a, b) => Number(Boolean(b.sheet)) - Number(Boolean(a.sheet)) || (b.modified ?? 0) - (a.modified ?? 0));
+  const newest = [...entries].sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0));
+  const digests = await Promise.all(newest.map(digestOf));
+  // three shelves: videos with a count sheet (they open on the new analysis page), team videos, solo tutorials
+  const withSheet = newest.flatMap((entry, i) => (digests[i] ? [{ entry, digest: digests[i] }] : []));
+  const rest = newest.filter((_, i) => !digests[i]);
+  const solo = rest.filter(isSolo);
+  const team = rest.filter((entry) => !isSolo(entry));
+  const row = (entry: LibraryEntry) => ({ id: entry.clipId, text: [entry.title, entry.school, entry.song, entry.clipId].filter(Boolean).join(' '), node: <LibraryCard entry={entry} /> });
   return (
     <div className="mx-auto max-w-[1240px] px-4 pb-20 pt-10 sm:px-10">
       <header className="mb-8">
         <h1 className="m-0 text-[34px] font-[800] leading-tight tracking-[-0.03em]">연습 영상</h1>
         <p className="mt-2 max-w-[62ch] text-[15px] text-muted">
-          열어 보면 8카운트마다 누가 자기 파트와 어긋났는지 보여줘요. 노란 표시가 붙은 영상은 카운트 악보까지 준비돼 있어요.
+          영상을 열면 8카운트마다 누가 자기 파트와 어긋났는지 보여줘요. 새 연습 영상을 올리면 분석해서 여기에 추가해요.
         </p>
       </header>
 
       <AnalyzeLauncher initialOpen={query.analyze === '1'} />
 
+      {withSheet.length > 0 && (
+        <section aria-labelledby="with-sheet">
+          <div className={shelf.heading}>
+            <h2 id="with-sheet">카운트 악보로 볼 수 있는 영상</h2>
+            <p>색 띠 한 칸이 8카운트 하나예요. 초록은 잘 맞고, 노랑·주황·빨강으로 갈수록 많이 어긋나요.</p>
+          </div>
+          <SheetShelf items={withSheet} />
+        </section>
+      )}
+
+      {withSheet.length > 0 && team.length > 0 && (
+        <div className={shelf.heading}>
+          <h2>다른 팀 영상</h2>
+          <p>아직 카운트 악보가 없어서 예전 분석 화면으로 열려요. 팀 싱크는 멤버들이 얼마나 같은 동작을 했는지예요.</p>
+        </div>
+      )}
       <LibraryGrid
-        label={onlyDemo ? '아직 내 영상이 없어요. 데모만 있어요' : `영상 ${entries.length}개`}
-        items={sorted.map((entry) => ({ id: entry.clipId, text: [entry.title, entry.school, entry.song, entry.clipId].filter(Boolean).join(' '), node: <LibraryCard entry={entry} /> }))}
+        label={onlyDemo ? '아직 내 영상이 없어요. 데모만 있어요' : `영상 ${team.length}개 · 최근 분석 순`}
+        items={team.map(row)}
         extra={onlyDemo ? <HowTo /> : undefined}
       />
+
+      {solo.length > 0 && (
+        <section aria-labelledby="solo" className="mt-14">
+          <div className={shelf.heading}>
+            <h2 id="solo">기본 동작 튜토리얼</h2>
+            <p>한 사람이 기본 동작을 보여 주는 영상이에요. 맞춰 볼 팀원이 없어서 팀 싱크 점수는 없어요.</p>
+          </div>
+          <LibraryGrid label={`영상 ${solo.length}개`} items={solo.map(row)} />
+        </section>
+      )}
       {!onlyDemo && (
         <p className="mt-12 border-t border-line pt-5 text-[12.5px] leading-relaxed text-faint">
           터미널에서 <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[12px] text-muted">uv run kc-analyze video &lt;video.mp4&gt;</code>로 분석해도 이 목록에 자동으로 추가돼요.{' '}
@@ -38,6 +73,11 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
       )}
     </div>
   );
+}
+
+/** One dancer on screen: a tutorial, not a squad video. */
+function isSolo(entry: LibraryEntry): boolean {
+  return entry.members !== null && entry.members <= 1;
 }
 
 function HowTo() {

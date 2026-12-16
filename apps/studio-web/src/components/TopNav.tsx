@@ -5,8 +5,7 @@ import { usePathname } from 'next/navigation';
 import { CheerSyncMark } from './CheerSyncMark';
 
 const ITEMS = [
-  { href: '/', label: '연습 영상', match: (p: string) => p === '/' },
-  { href: '/analyze', label: '분석', match: (p: string) => p.startsWith('/analyze') },
+  { href: '/', label: '연습 영상', match: (p: string) => p === '/' || p.startsWith('/analyze') },
   { href: '/create', label: '안무 만들기', match: (p: string) => p.startsWith('/create') },
 ];
 
