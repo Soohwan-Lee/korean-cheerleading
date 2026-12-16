@@ -22,6 +22,8 @@ import argparse
 import json
 from collections import Counter
 
+import numpy as np
+
 from cheer_canon import FOLDS, STRAIGHT, TRANSIT
 from clips import work_root
 from notation import source_row
@@ -29,6 +31,14 @@ from notation import source_row
 MIN_VOTERS = 3
 SHIFTS = (-2, -1, 1, 2)
 SHIFT_GAIN = 2  # a shift must match this many more arm-counts of the 8-count than no shift
+# Parts: squads often split an 8-count between two groups doing different arms. Members whose held arm shapes agree
+# on at least PART_AGREE of the 8-count are grouped (average linkage); a group of PART_MIN or more is a part, and its
+# members are judged against their own part. A member in no part is judged against the whole team.
+USE_PARTS = True
+PART_AGREE, PART_MIN = 0.6, 2
+MIRROR_MIN = 3
+PART_DIFFER = 0.5  # a part is kept apart only if its shapes match the first part's on at most this share (or it is
+                   # the first part's canon / mirror); otherwise the split is noise and everyone is one team
 
 
 def kind(lab: str | None) -> str:
@@ -49,14 +59,14 @@ def relation(mine: str, ref: str) -> str:
     return "other fold"
 
 
-def references(members: dict, ref_member: str | None) -> list[dict]:
+def references(members: dict, ref_member: str | None, min_voters: int = MIN_VOTERS) -> list[dict]:
     n = min(len(v) for v in members.values())
     refs = []
     for i in range(n):
         r = {}
         for side in "LR":
             votes = Counter(v[i][side] for v in members.values() if kind(v[i][side]) != "none")
-            if sum(votes.values()) < MIN_VOTERS:
+            if sum(votes.values()) < min_voters:
                 r[side] = None
                 continue
             top = votes.most_common()
@@ -67,11 +77,108 @@ def references(members: dict, ref_member: str | None) -> list[dict]:
     return refs
 
 
+def agreement(a: list[dict], b: list[dict], idx: list[int]) -> float:
+    same = n = 0
+    for i in idx:
+        for side in "LR":
+            x, y = a[i][side], b[i][side]
+            if kind(x) != "none" and kind(y) != "none":
+                n += 1
+                same += x == y
+    return same / n if n else 0.0
+
+
+def parts_of_bar(members: dict, idx: list[int]) -> list[list[str]]:
+    """Groups of members dancing the same arms over these counts (average-linkage clustering)."""
+    groups = [[m] for m in members]
+    while len(groups) > 1:
+        best, pair = -1.0, None
+        for gi in range(len(groups)):
+            for gj in range(gi + 1, len(groups)):
+                a = np.mean([agreement(members[x], members[y], idx) for x in groups[gi] for y in groups[gj]])
+                if a > best:
+                    best, pair = a, (gi, gj)
+        if best < PART_AGREE:
+            break
+        gi, gj = pair
+        groups[gi] += groups.pop(gj)
+    return sorted((sorted(g, key=int) for g in groups), key=lambda g: (-len(g), int(g[0])))
+
+
+def part_relation(members: dict, a: list[str], b: list[str], idx: list[int], all_n: int) -> dict:
+    """How part b relates to part a over this 8-count: the same arms some counts later (canon / wave), the same
+    arms left-right swapped (mirror), or different choreography."""
+    ra = references({m: members[m] for m in a}, None, min(MIN_VOTERS, len(a))) if len(a) >= 2 else None
+    rb = references({m: members[m] for m in b}, None, min(MIN_VOTERS, len(b))) if len(b) >= 2 else None
+    if ra is None or rb is None:
+        return {"kind": "different"}
+
+    def hits(shift: int, swap: bool) -> tuple[int, int]:
+        k = n = 0
+        for i in idx:
+            j = i - shift
+            if not 0 <= j < all_n:
+                continue
+            for side in "LR":
+                x, y = rb[i][side], ra[j]["R" if side == "L" else "L"] if swap else ra[j][side]
+                if x is not None and y is not None:
+                    n += 1
+                    k += x == y
+        return k, n
+    k0, n0 = hits(0, False)
+    best = {"kind": "different", "share": round(k0 / max(n0, 1), 2)}
+    for shift in (1, -1, 2, -2, 3, -3, 4, -4):  # b this many counts later (negative: earlier) than a
+        k, n = hits(shift, False)
+        if n and k / n >= 0.7 and k / n > best["share"] + 0.2:
+            best = {"kind": "canon", "counts_later": shift, "share": round(k / n, 2)}
+            break
+    k, n = hits(0, True)
+    if best["kind"] == "different" and n and k / n >= 0.7 and k / n > best["share"] + 0.2:
+        best = {"kind": "mirror", "share": round(k / n, 2)}
+    return best
+
+
+def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
+    """Per member, the reference shapes per count (own part's most common shape, else the team's), and the
+    parts found per 8-count."""
+    team = references(members, ref_member)
+    refs = {m: list(team) for m in members}
+    found = {}
+    first = next(iter(members.values()))
+    bars: dict[int, list[int]] = {}
+    for i in range(len(team)):
+        bars.setdefault(first[i]["bar"], []).append(i)
+    for bar, idx in bars.items():
+        parts = [p for p in parts_of_bar(members, idx) if len(p) >= PART_MIN]
+        if len(parts) < 2:
+            continue
+        rels = [part_relation(members, parts[0], q, idx, len(team)) for q in parts[1:]]
+        # a two-member "mirror" part is usually the pose model swapping left and right, not choreography (an AI
+        # blind check on clip-54 saw unison where such a part was found); mirror parts need MIRROR_MIN members
+        keep = [0] + [k + 1 for k, r in enumerate(rels)
+                      if (r["kind"] == "canon") or (r["kind"] == "mirror" and len(parts[k + 1]) >= MIRROR_MIN)
+                      or (r["kind"] == "different" and r["share"] <= PART_DIFFER)]
+        if len(keep) < 2:
+            continue
+        parts = [parts[k] for k in keep]
+        found[bar] = {"parts": parts, "relations": [rels[k - 1] for k in keep[1:]]}
+        for p in parts:
+            sub_refs = references({m: members[m] for m in p}, ref_member if ref_member in p else None, min(MIN_VOTERS, len(p)))
+            for m in p:
+                for i in idx:
+                    refs[m][i] = {side: sub_refs[i][side] if sub_refs[i][side] is not None else team[i][side]
+                                  for side in "LR"}
+    return refs, found
+
+
 def evaluate(doc: dict, ref_member: int | None) -> dict:
     members = doc["members"]
-    refs = references(members, str(ref_member) if ref_member else None)
+    ref_key = str(ref_member) if ref_member else None
+    if USE_PARTS:
+        part_refs, parts = part_references(members, ref_key)
     out = {}
     for m, counts in members.items():
+        refs = part_refs[m] if USE_PARTS else references(members, ref_key)
         rel = Counter()
         per_count = []
         for i, ref in enumerate(refs):
@@ -90,7 +197,7 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
             bars.setdefault(c["bar"], []).append(i)
         timing = []
         for bar, idx in sorted(bars.items()):
-            def score(shift: int, swap: bool = False, idx=idx, counts=counts) -> int:
+            def score(shift: int, swap: bool = False, idx=idx, counts=counts, refs=refs) -> int:
                 k = 0
                 for i in idx:
                     j = i - shift
@@ -110,6 +217,8 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
         out[m] = {"judged_arm_counts": judged, "match": round(rel["match"] / max(judged, 1), 3),
                   "match_or_near": round((rel["match"] + rel["near (one grid step)"]) / max(judged, 1), 3),
                   "relations": dict(rel.most_common()), "timing": timing, "per_count": per_count}
+    if USE_PARTS:
+        out["_parts"] = {str(b): p for b, p in parts.items()}
     return out
 
 
@@ -122,7 +231,11 @@ def main() -> None:
     res = evaluate(doc, ref)
     p = work_root() / "notation" / f"{a.wid}_canon_eval.json"
     p.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+    for b, part in res.get("_parts", {}).items():
+        print(f"8-count {b}: parts {part['parts']}, vs the first part: {part['relations']}")
     for m, r in res.items():
+        if m == "_parts":
+            continue
         tm = [(t["bar"], t.get("shift_counts", "mirror")) for t in r["timing"]]
         print(f"member {m}: {r['judged_arm_counts']} arm-counts judged, match {r['match']}, with near {r['match_or_near']}, "
               f"{dict(list(r['relations'].items())[:4])}, shifted bars {tm}")
