@@ -34,8 +34,10 @@ from pilot_eval import load_session
 
 IN_PLANE = {k for k, (_el, az) in STRAIGHT.items() if az == 0}
 HALF = 2  # frames either side of the landing averaged into one measurement
-# thresholds: about the demonstrators' 90th percentile (see the calibration above)
-ELBOW_MAX = 40.0
+# thresholds: past the demonstrators' 90th percentile (see the calibration above). Blind AI (Gemini) check on
+# clip-54's centre dancer, 50 flagged + 50 random unflagged arm crops: at 40 deg the AI calls 30 of 50 flagged arms
+# bent (0.60) and 1 of 50 unflagged; at 50 deg 26 of 34 (0.76). 50 was picked on that same set (not held out).
+ELBOW_MAX = 50.0
 BEHIND_MAX = 20.0
 TIPS_KO = {"elbow": "팔꿈치를 끝까지 펴기", "grid": "정확한 각도(T는 수평, 대각은 45도)", "behind": "팔이 몸 뒤로 빠지지 않게"}
 
