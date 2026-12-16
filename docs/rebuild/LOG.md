@@ -49,6 +49,10 @@ tracked shifts the centre line; feet in the air during a jump project too far ba
 clip-76 parts checked on frames (AI): bar 2 (a part that briefly appeared before the final tracking fix) is a false split (everyone does the same move; fold labels such as
 over face / fist at chest / hand on hip were confused and counted as different), bars 17 and 18 are real
 half-squad splits, though bar 17's halves were broken into three small groups by noisy shoulder-to-shoulder arms.
+Follow-up: the centre line is steadied by the neighbouring +-2 bars (full-squad, still ones first), and feet are
+taken from ground-contact frames only (within 0.4 m of the bar's lowest depth). The same 12 bars: 11 right, 1
+borderline (clip-37 bar 10, 6 mm inside tolerance). Pairs that hold: clip-54 94%, clip-75 87%, clip-76 96%,
+clip-37 88%, clip-36 97%.
 
 **Swaps inside one tracklet** (`track_split.py`, `pilot_eval.py`). At multi-row crossings ByteTrack can keep one
 track id while it moves from one dancer to another, which linking cannot undo. The tracklet is now cut where the

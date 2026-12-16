@@ -57,11 +57,20 @@ TOL_CENTER_X_FLOOR_M = 0.25
 # dancers or intentional asymmetry do not pull the centre line off-axis).
 PAIR_MATCH_MAX_NORM = 1.8
 CENTER_MATCH_MAX_NORM = 1.5
-# Gentle centre-line prior weight (in tolerance units per tol_x away from the squad's x midpoint)
-# to break ties when a depth-split row leaves symmetric candidates off-axis.
+# Gentle centre-line prior weight (in tolerance units per tol_x away from the local prior)
+# to break ties when a depth-split row leaves symmetric candidates off-axis, plus a stronger
+# weight when one or more squad members are missing so an untracked outer dancer cannot pull xc.
 CENTRE_PRIOR_W = 0.35
+CENTRE_PRIOR_MISS_W = 1.0
+CENTRE_NEIGHBOUR_RADIUS = 2  # +-2 bars: steadies xc against missing dancers while tracking handheld pans
 # Same-side guard: two members both clearly on the same side of the centre line cannot mirror each other.
 SAME_SIDE_GUARD_M = 0.20
+
+# Ground-contact frame filter: jumps and leg lifts only push homography-projected feet toward +y
+# (farther back). Keep frames within `ground_band_m = max(GROUND_BAND_FLOOR_M, SIGMA_MULT * std_y_p50)`
+# of a member's 10th-percentile depth when at least GROUND_MIN_FRAC of frames lie in that band.
+GROUND_BAND_FLOOR_M = 0.40
+GROUND_MIN_FRAC = 0.25
 
 # Cross-row depth-broken pair recovery: if two unpaired members in adjacent rows mirror each other
 # laterally within tol_x and differ in depth by at most this much, treat them as a depth-broken pair
@@ -260,16 +269,19 @@ def fit_centre_line(
     tol_y: float,
     tol_cx: float,
     max_norm: float = PAIR_MATCH_MAX_NORM,
+    xc_prior: float | None = None,
+    prior_weight: float = CENTRE_PRIOR_W,
 ) -> tuple[float, list[tuple[list[tuple[int, int]], int | None, list[int]]]]:
     """Find the formation centre line `x = xc` minimizing total tolerance-normalized row-wise mirror
-    matching cost (with a gentle tie-breaker toward the squad's horizontal midpoint), then refine
-    `xc` as the median of matched pair midpoints and centre-member positions."""
+    matching cost (steadied by `xc_prior` from neighbouring bars when given, else the squad's
+    horizontal midpoint), then refine `xc` as the median of matched pair midpoints and centre-member
+    positions."""
     all_x = [p[1] for row in rows for p in row]
     if not all_x:
         return 0.0, []
-    x_mid = 0.5 * (min(all_x) + max(all_x))
+    x_ref = xc_prior if xc_prior is not None else 0.5 * (min(all_x) + max(all_x))
 
-    cands: set[float] = set()
+    cands: set[float] = {round(xc_prior, 4)} if xc_prior is not None else set()
     for row in rows:
         for i in range(len(row)):
             cands.add(round(row[i][1], 4))
@@ -277,10 +289,10 @@ def fit_centre_line(
                 cands.add(round(0.5 * (row[i][1] + row[j][1]), 4))
 
     best_cost = float("inf")
-    best_xc = x_mid
+    best_xc = x_ref
     best_match: list[tuple[list[tuple[int, int]], int | None, list[int]]] = []
     for xc in sorted(cands):
-        tot = CENTRE_PRIOR_W * abs(xc - x_mid) / tol_x
+        tot = prior_weight * abs(xc - x_ref) / tol_x
         cur: list[tuple[list[tuple[int, int]], int | None, list[int]]] = []
         for row in rows:
             c, pairs, ctr, unp = _match_row_about_xc(row, xc, tol_x, tol_y, tol_cx, max_norm=max_norm)
@@ -348,6 +360,62 @@ def _direction_ko(axis: str, signed_offset: float) -> str:
     return "앞쪽" if signed_offset < 0 else "뒤쪽"
 
 
+def _direction_en(axis: str, signed_offset: float) -> str:
+    if axis == "x":
+        return "left" if signed_offset < 0 else "right"
+    return "front" if signed_offset < 0 else "back"
+
+
+def ground_contact_xy(
+    sub_member_xy: np.ndarray,
+    ok: np.ndarray,
+    band_m: float = GROUND_BAND_FLOOR_M,
+    min_frac: float = GROUND_MIN_FRAC,
+) -> tuple[float, float]:
+    """Estimate one member's floor `(x, y)` from ground-contact frames only.
+
+    Because jumps and leg lifts raise the bounding-box bottom off the floor plane (pushing projected
+    `y` farther back toward `+y`), ground-contact frames cluster near the 10th-percentile depth
+    `y_base`. Retain all frames within `y_base + band_m` when at least `min_frac` of observed frames
+    sit in that band; otherwise fall back to all frames (avoiding brief walk-in outliers before a
+    dancer stands on a raised tier).
+    """
+    pts = sub_member_xy[ok]
+    if len(pts) < 4:
+        return float(np.median(pts[:, 0])), float(np.median(pts[:, 1]))
+    y_base = float(np.percentile(pts[:, 1], 10))
+    gc = pts[pts[:, 1] <= y_base + band_m]
+    if len(gc) >= max(MIN_MEMBER_BAR_FRAMES, math.ceil(min_frac * len(pts))):
+        return float(np.median(gc[:, 0])), float(np.median(gc[:, 1]))
+    return float(np.median(pts[:, 0])), float(np.median(pts[:, 1]))
+
+
+def _extract_bar_positions(
+    fis: list[int],
+    xy: np.ndarray,
+    ground_band_m: float,
+) -> tuple[list[tuple[int, float, float]], list[int], float, bool]:
+    """Extract ground-contact `(member_id, x, y)` per observed member, missing IDs, and bar drift."""
+    M = xy.shape[1]
+    f0, f1 = min(fis), max(fis) + 1
+    sub = xy[f0:f1]
+    pts: list[tuple[int, float, float]] = []
+    drifts: list[float] = []
+    observed_ids: set[int] = set()
+    for m in range(M):
+        ok = np.where(np.isfinite(sub[:, m, 0]))[0]
+        if len(ok) >= MIN_MEMBER_BAR_FRAMES:
+            observed_ids.add(m + 1)
+            gx, gy = ground_contact_xy(sub[:, m], ok, band_m=ground_band_m)
+            pts.append((m + 1, gx, gy))
+            q = max(1, len(ok) // 4)
+            drifts.append(float(np.linalg.norm(np.median(sub[ok[-q:], m], axis=0) - np.median(sub[ok[:q], m], axis=0))))
+    missing = [m + 1 for m in range(M) if (m + 1) not in observed_ids]
+    med_drift = float(np.median(drifts)) if drifts else 0.0
+    moving = med_drift >= MOVING_BAR_DRIFT_M
+    return pts, missing, med_drift, moving
+
+
 def _format_offender_ko(member: int, partner: int | None, ambiguous: bool, direction: str, dist_m: float) -> str:
     if ambiguous and partner is not None:
         return f"대형 대칭이 깨졌어요: {member}·{partner}번 쌍이 {direction}으로 {dist_m:.1f} m"
@@ -361,24 +429,13 @@ def evaluate_bar(
     t: np.ndarray,
     noise: dict,
     gap_m: float = ROW_GAP_M,
+    xc_prior: float | None = None,
+    ground_band_m: float | None = None,
 ) -> dict:
     """Evaluate row-aware floor symmetry for a single 8-count bar."""
-    M = xy.shape[1]
     f0, f1 = min(fis), max(fis) + 1
-    sub = xy[f0:f1]
-    pts: list[tuple[int, float, float]] = []
-    drifts: list[float] = []
-    observed_ids: set[int] = set()
-    for m in range(M):
-        ok = np.where(np.isfinite(sub[:, m, 0]))[0]
-        if len(ok) >= MIN_MEMBER_BAR_FRAMES:
-            observed_ids.add(m + 1)
-            pts.append((m + 1, float(np.median(sub[ok, m, 0])), float(np.median(sub[ok, m, 1]))))
-            q = max(1, len(ok) // 4)
-            drifts.append(float(np.linalg.norm(np.median(sub[ok[-q:], m], axis=0) - np.median(sub[ok[:q], m], axis=0))))
-
-    missing = [m + 1 for m in range(M) if (m + 1) not in observed_ids]
-    med_drift = float(np.median(drifts)) if drifts else 0.0
+    band_m = ground_band_m if ground_band_m is not None else max(GROUND_BAND_FLOOR_M, SIGMA_MULT * noise["std_y_p50_m"])
+    pts, missing, med_drift, moving = _extract_bar_positions(fis, xy, ground_band_m=band_m)
     fi_mid = int(fis[len(fis) // 2])
     base = {
         "bar": int(bar),
@@ -388,7 +445,7 @@ def evaluate_bar(
         "n_observed": len(pts),
         "missing_members": missing,
         "median_drift_m": round(med_drift, 3),
-        "moving": med_drift >= MOVING_BAR_DRIFT_M,
+        "moving": moving,
     }
     if len(pts) < MIN_BAR_MEMBERS:
         return {
@@ -408,7 +465,16 @@ def evaluate_bar(
     tol_cx = noise["tol_center_x_m"]
 
     rows = cluster_rows_by_depth(pts, gap_m=gap_m)
-    xc, match = fit_centre_line(rows, tol_x, tol_y, tol_cx, max_norm=PAIR_MATCH_MAX_NORM)
+    prior_w = CENTRE_PRIOR_MISS_W if (xc_prior is not None and missing) else CENTRE_PRIOR_W
+    xc, match = fit_centre_line(
+        rows,
+        tol_x,
+        tol_y,
+        tol_cx,
+        max_norm=PAIR_MATCH_MAX_NORM,
+        xc_prior=xc_prior,
+        prior_weight=prior_w,
+    )
 
     rows_out: list[dict] = []
     pairs_out: list[dict] = []
@@ -458,6 +524,7 @@ def evaluate_bar(
                         "blame_ambiguous": amb,
                         "axis": axis,
                         "offset_m": round(abs(signed), 3),
+                        "direction": _direction_en(axis, signed),
                         "direction_ko": direction,
                         "dx_m": round(dx, 3),
                         "dy_m": round(dy, 3),
@@ -486,6 +553,7 @@ def evaluate_bar(
                         "blame_ambiguous": False,
                         "axis": "x",
                         "offset_m": round(abs(dc), 3),
+                        "direction": _direction_en("x", dc),
                         "direction_ko": direction,
                         "dx_m": round(dc, 3),
                         "dy_m": 0.0,
@@ -562,6 +630,7 @@ def evaluate_bar(
                         "blame_ambiguous": amb,
                         "axis": "y",
                         "offset_m": round(abs(signed), 3),
+                        "direction": _direction_en("y", signed),
                         "direction_ko": direction,
                         "dx_m": round(dx, 3),
                         "dy_m": round(dy, 3),
@@ -604,6 +673,7 @@ def evaluate_bar(
                 "blame_ambiguous": False,
                 "axis": "unpaired",
                 "offset_m": round(abs(dx_c), 3),
+                "direction": _direction_en("x", dx_c),
                 "direction_ko": direction,
                 "dx_m": round(dx_c, 3),
                 "dy_m": 0.0,
@@ -640,25 +710,78 @@ def evaluate_bar(
     }
 
 
-def analyze_window(wid: str, analysis_path: Path | None = None, gap_m: float = ROW_GAP_M) -> dict:
-    """Run row-aware floor symmetry analysis across every 8-count bar of a posebench window."""
-    row = source_row(wid)
-    audio_path = str(media_root() / row["audio"].replace("\\", "/"))
-    S = load_session(wid, row["model"], audio_path, row["members"])
-    tr = json.loads((S["d"] / "tracks.json").read_text(encoding="utf-8"))
-    width, height = float(tr["size"][0]), float(tr["size"][1])
+def _steady_centre_priors(
+    bars_map: dict[int, list[int]],
+    xy: np.ndarray,
+    noise: dict,
+    gap_m: float,
+    ground_band_m: float,
+    radius: int = CENTRE_NEIGHBOUR_RADIUS,
+) -> dict[int, float]:
+    """Pass 1 raw centre lines -> per-bar `+-radius` neighbouring-bar median prior.
 
-    if analysis_path is None:
-        vid = video_id_from_window(wid)
-        analysis_path = media_root() / "library" / vid / "analysis.json"
+    Prefers full-squad, non-moving neighbours so consecutive bars with an untracked outer dancer
+    cannot pull the prior sideways; falls back to any non-moving neighbour in the local window so
+    handheld panning with persistent partial occlusion still tracks smoothly.
+    """
+    tol_x, tol_y, tol_cx = noise["tol_x_m"], noise["tol_y_m"], noise["tol_center_x_m"]
+    raw_info: dict[int, tuple[float, bool, bool]] = {}
+    for bar, fis in sorted(bars_map.items()):
+        pts, missing, _, moving = _extract_bar_positions(fis, xy, ground_band_m=ground_band_m)
+        if len(pts) < MIN_BAR_MEMBERS:
+            continue
+        rows = cluster_rows_by_depth(pts, gap_m=gap_m)
+        xc_raw, _ = fit_centre_line(rows, tol_x, tol_y, tol_cx, max_norm=PAIR_MATCH_MAX_NORM)
+        raw_info[bar] = (xc_raw, len(missing) == 0, moving)
+
+    priors: dict[int, float] = {}
+    for bar in sorted(bars_map):
+        nbr_full = [
+            info[0]
+            for nb in range(bar - radius, bar + radius + 1)
+            if nb != bar and (info := raw_info.get(nb)) is not None and info[1] and not info[2]
+        ]
+        if nbr_full:
+            priors[bar] = float(np.median(nbr_full))
+            continue
+        nbr_any = [
+            info[0]
+            for nb in range(bar - radius, bar + radius + 1)
+            if nb != bar and (info := raw_info.get(nb)) is not None and not info[2]
+        ]
+        if nbr_any:
+            priors[bar] = float(np.median(nbr_any))
+    return priors
+
+
+def analyze_session(
+    wid: str,
+    S: dict,
+    width: float,
+    height: float,
+    analysis_path: Path,
+    gap_m: float = ROW_GAP_M,
+) -> dict:
+    """Run row-aware floor symmetry analysis on an already-loaded posebench session."""
     H, floor_meta = load_floor_homography(analysis_path)
 
     xy = project_members_to_floor(S, H, width, height)
     bars_map = bars_from_session(S)
     noise = estimate_standing_noise(xy, bars_map)
+    ground_band_m = max(GROUND_BAND_FLOOR_M, SIGMA_MULT * noise["std_y_p50_m"])
+    priors = _steady_centre_priors(bars_map, xy, noise, gap_m=gap_m, ground_band_m=ground_band_m)
 
     bar_reports = [
-        evaluate_bar(bar, fis, xy, S["t"], noise, gap_m=gap_m)
+        evaluate_bar(
+            bar,
+            fis,
+            xy,
+            S["t"],
+            noise,
+            gap_m=gap_m,
+            xc_prior=priors.get(bar),
+            ground_band_m=ground_band_m,
+        )
         for bar, fis in sorted(bars_map.items())
     ]
 
@@ -680,6 +803,7 @@ def analyze_window(wid: str, analysis_path: Path | None = None, gap_m: float = R
         "members": S["M"],
         "fps": float(S["fps"]),
         "row_gap_m": gap_m,
+        "ground_band_m": round(ground_band_m, 3),
         "floor_method": floor_meta.get("method"),
         "noise": noise,
         "summary": {
@@ -695,6 +819,20 @@ def analyze_window(wid: str, analysis_path: Path | None = None, gap_m: float = R
         },
         "bars": bar_reports,
     }
+
+
+def analyze_window(wid: str, analysis_path: Path | None = None, gap_m: float = ROW_GAP_M) -> dict:
+    """Run row-aware floor symmetry analysis across every 8-count bar of a posebench window."""
+    row = source_row(wid)
+    audio_path = str(media_root() / row["audio"].replace("\\", "/"))
+    S = load_session(wid, row["model"], audio_path, row["members"])
+    tr = json.loads((S["d"] / "tracks.json").read_text(encoding="utf-8"))
+    width, height = float(tr["size"][0]), float(tr["size"][1])
+
+    if analysis_path is None:
+        vid = video_id_from_window(wid)
+        analysis_path = media_root() / "library" / vid / "analysis.json"
+    return analyze_session(wid, S, width, height, analysis_path, gap_m=gap_m)
 
 
 def main() -> None:
