@@ -2,6 +2,7 @@
 
 import type { KcSheetV1 } from '@kc/shared-domain';
 import { GRADE_STEPS, barScore, gradeOf } from '@/lib/sheet/grade';
+import { formationOf, isSlip } from '@/lib/sheet/formation';
 import type { Bar } from '@/lib/sheet/shapes';
 import s from './sheet.module.css';
 
@@ -27,10 +28,18 @@ export function BarStrip({
   onBar: (b: Bar) => void;
 }) {
   const scores = bars.map((b) => barScore(sheet, b, who));
+  // someone stood off their mirrored partner (for a picked member: only where they were the one off, or the partner)
+  const slips = bars.map((b) => {
+    const f = formationOf(sheet, b.bar);
+    if (!isSlip(f)) return false;
+    const o = f!.worstOffender!;
+    return !who || o.member === who || o.partner === who;
+  });
+  const hasSlips = slips.some(Boolean);
   const label = (k: number) => {
     const sc = scores[k];
     if (sc.score === null) return `${bars[k].bar}번째 8카운트: 판단할 칸 없음`;
-    return `${bars[k].bar}번째 8카운트: ${Math.round(sc.score * 100)}% 맞음, 어긋난 팔 ${sc.off}개`;
+    return `${bars[k].bar}번째 8카운트: ${Math.round(sc.score * 100)}% 맞음, 어긋난 팔 ${sc.off}개${slips[k] ? ', 대형 자리 어긋남' : ''}`;
   };
   // tick labels every 4 bars so the numbers stay readable on a phone
   const tick = (k: number) => k === 0 || (k + 1) % 4 === 0;
@@ -49,6 +58,7 @@ export function BarStrip({
             aria-label={`${label(k)}. 누르면 이동`}
           >
             {sheet.parts[String(b.bar)] && <span className={s.stripSplit} />}
+            {slips[k] && <span className={s.stripForm} />}
             {tick(k) && <span className={s.stripTick}>{b.bar}</span>}
           </button>
         ))}
@@ -68,6 +78,12 @@ export function BarStrip({
           <i className={s.keySplit} />
           파트가 나뉨
         </span>
+        {hasSlips && (
+          <span>
+            <i className={s.keyForm} />
+            대형 자리가 어긋남
+          </span>
+        )}
       </div>
     </div>
   );

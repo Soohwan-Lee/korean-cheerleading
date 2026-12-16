@@ -929,3 +929,127 @@
 .inferTag[data-static] {
   position: static;
 }
+
+/* ---------- this 8-count's formation (FormationCard) ---------- */
+.form {
+  margin-top: 28px;
+  padding-top: 18px;
+  border-top: 1px solid var(--color-line2);
+}
+.formNote {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 2px 0 10px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.formNote::before {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--g-none);
+  transform: translateY(-1px);
+}
+.formNote[data-tone='ok']::before {
+  background: var(--g-good);
+}
+.formNote[data-tone='slip'] {
+  font-weight: 600;
+}
+.formNote[data-tone='slip']::before {
+  background: var(--g-weak);
+}
+.formFloor {
+  position: relative;
+  padding: 8px 8px 22px;
+  border-radius: 4px;
+  background: var(--floor);
+  box-shadow: inset 0 -4px 0 #d3d7de;
+}
+.formFloor svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.formFront {
+  position: absolute;
+  right: 10px;
+  bottom: 7px;
+  font-size: 11.5px;
+  color: var(--color-faint);
+}
+.formCentre {
+  stroke: var(--color-faint);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+.formIdeal {
+  fill: none;
+  stroke: var(--g-weak);
+  stroke-width: 1.6;
+  stroke-dasharray: 3 3;
+}
+.formArrow {
+  stroke: var(--g-weak);
+  stroke-width: 1.6;
+}
+.formDot circle {
+  fill: var(--paper);
+  stroke: var(--color-fg);
+  stroke-width: 1.4;
+}
+.formDot text {
+  font-family: var(--font-num);
+  font-size: 13px;
+  font-weight: 700;
+  fill: var(--color-fg);
+}
+.formDot[data-role='me'] circle {
+  fill: var(--color-fg);
+}
+.formDot[data-role='me'] text {
+  fill: var(--paper);
+}
+.formDot[data-role='off'] circle {
+  fill: var(--g-weak);
+  stroke: var(--g-weak);
+}
+.formDot[data-role='off'] text {
+  fill: #fff;
+}
+.formDot[data-role='mate'] circle {
+  stroke: var(--g-weak);
+  stroke-width: 2.4;
+}
+
+/* a dot on top of an 8-count tile where someone stood off their mirrored partner */
+.stripForm {
+  position: absolute;
+  top: -9px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 50%;
+  background: var(--g-weak);
+}
+.gradeKey i.keyForm {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--g-weak);
+}
+.reportForm {
+  margin-top: 22px;
+}
+
+/* .reportCols is declared after the phone block above, so its one-column override has to come later still */
+@media (max-width: 720px) {
+  .reportCols {
+    grid-template-columns: 1fr;
+  }
+}

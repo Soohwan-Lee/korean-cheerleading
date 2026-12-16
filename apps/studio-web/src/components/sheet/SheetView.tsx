@@ -8,6 +8,7 @@ import { barLead, barsOf, countAt, fixesInBar, stageOrder, stagePositions, type 
 import { BarStrip } from './BarStrip';
 import { CountSheet } from './CountSheet';
 import { FixList } from './FixList';
+import { FormationCard } from './FormationCard';
 import { FreezeLineup } from './FreezeLineup';
 import { MemberReport } from './MemberReport';
 import { StageMap } from './StageMap';
@@ -230,6 +231,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
               {who ? `${who}번이 ` : ''}다음에 어긋난 곳으로 ({nextOff.bar}번째 8카운트)
             </button>
           )}
+          <FormationCard sheet={sheet} bar={bar.bar} who={who} />
         </aside>
       </div>
 
@@ -248,6 +250,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
           팔 모양은 영상에서 추정한 3D 자세를 응원 기본 동작으로 읽은 결과라 틀릴 수 있어요. 대표 동작은 각 파트에서 가장 많은 사람이 한 동작이고
           {sheet.refMember ? `, 표가 갈리면 ${sheet.refMember}번을 따라요.` : '요.'} 일부러 다르게 하는 안무(캐논, 파트)도 어긋남으로 잡힐 수 있으니 영상으로 꼭
           확인하세요.
+          {sheet.formation ? ' 대형 자리는 영상에서 바닥을 추정해 잰 거라 수십 cm는 틀릴 수 있어요.' : ''}
         </p>
         <Link href={`/analyze/${encodeURIComponent(clipId)}?view=classic`} className={s.textLink}>
           예전 분석 화면 보기

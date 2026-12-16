@@ -2,6 +2,7 @@
 
 import type { KcSheetV1 } from '@kc/shared-domain';
 import { GRADE_STEPS, instruction, memberReport } from '@/lib/sheet/grade';
+import { memberSlips } from '@/lib/sheet/formation';
 import { shapeKo, type Bar } from '@/lib/sheet/shapes';
 import { ArmFigure } from './ArmFigure';
 import s from './sheet.module.css';
@@ -26,6 +27,8 @@ export function MemberReport({
   const r = memberReport(sheet, member);
   const label = GRADE_STEPS.find((g) => g.grade === r.grade)?.label ?? '';
   const habits = r.habits.filter((h) => h.times >= 2).slice(0, 3);
+  const slips = memberSlips(sheet, member);
+  const firstCount = (bar: number) => Math.max(0, sheet.counts.findIndex((c) => c.bar === bar));
   return (
     <section className={s.report} aria-label={`${member}번 리포트`}>
       <div className={s.reportHead}>
@@ -83,6 +86,22 @@ export function MemberReport({
                 </li>
               ))}
             </ol>
+          )}
+          {slips.length > 0 && (
+            <div className={s.reportForm}>
+              <p className={s.label}>대형 자리</p>
+              <p className={s.fixDo}>
+                {slips.length >= 2 ? `짝과 거울이 안 맞는 자리에 선 8카운트가 ${slips.length}개 있어요.` : slips[0].text}
+              </p>
+              <p className={s.habitBars}>
+                {slips.map((x) => (
+                  <button key={x.bar} type="button" className={s.chip} title={x.text} onClick={() => onSeek(firstCount(x.bar))}>
+                    {x.bar}번째 · {x.short}
+                  </button>
+                ))}
+              </p>
+              <p className={s.more}>방향은 관객석에서 본 기준이에요.</p>
+            </div>
           )}
         </div>
         <div>

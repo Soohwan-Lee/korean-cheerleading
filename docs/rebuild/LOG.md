@@ -28,6 +28,15 @@ evaluation runs on tutorial windows. Results over 13 tutorials:
   diagonal 0.99, low diagonal 0.89, up 0.99 (4 tutorials not used for tuning: 0.89-1.00). Down and front/across
   stay excluded.
 
+**Formation on the count sheet** (studio, design by Claude). The coaching panel shows "이 8카운트 대형": a top-down
+floor of the current 8-count (audience at the bottom, centre line dashed, one scale for the whole song) and one
+sentence. Only a sideways or front/back slip is blamed ("7번이 왼쪽으로 0.6 m 치우쳤어요"), with the dancer in
+orange, the partner ringed and a dashed circle where they would mirror the partner; "unpaired" verdicts (usually a
+lost dancer or an intentionally lopsided formation) are shown as neutral. The 8-count strip gets an orange dot on
+such bars (for a picked member, only theirs), and the member report lists their bars with direction and distance.
+Checked in the browser on clip-54 (desktop and phone); not checked with club members. Also fixed: the member
+report's phone one-column rule was overridden by a later base rule.
+
 **Parts need structural differences** (`canon_eval.py`). Members who hold fold shapes that the model confuses
 (over face / fist at chest / hand on hip) now agree, and a "different" part needs at least 45% of its held
 shapes to differ structurally (straight vs fold, or wrong direction). On the five sheet windows, unison bars that
