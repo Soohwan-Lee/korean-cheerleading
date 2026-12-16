@@ -201,9 +201,8 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
               <path d="M8 3v10M3 8h10" />
             </svg>
           )}
-          {open ? '닫기' : '영상 분석하기'}
+          {open ? '닫기' : '영상 올리기'}
         </button>
-        {!open && <span className="text-[12.5px] text-faint">연습 영상을 올리면 이 컴퓨터에서 분석해 여기에 추가해요.</span>}
         {active && !open && (
           <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-accent-ink">
             <span className="size-1.5 animate-pulse rounded-full bg-accent" />
@@ -213,9 +212,8 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
       </div>
 
       {open && (
-        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)]">
-          <div className="panel flex flex-col gap-4 p-5" data-testid="analyze-form">
-            <h2 className="text-[15px] font-semibold tracking-[-0.01em]">분석할 영상을 고르세요</h2>
+        <div className={`mt-4 grid gap-4 ${shown.length ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)]' : ''}`}>
+          <div className="grid gap-x-8 gap-y-4 rounded-[4px] border border-line2 bg-white p-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" data-testid="analyze-form">
 
             <div
               role="button"
@@ -232,7 +230,7 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
                 setDrag(false);
                 choose(e.dataTransfer.files[0] ?? null);
               }}
-              className={`grid cursor-pointer place-items-center rounded-xl border border-dashed px-4 py-8 text-center transition-colors ${drag ? 'border-accent bg-accent-soft' : 'border-line2 bg-bg hover:border-faint hover:bg-subtle'}`}
+              className={`grid min-h-[180px] cursor-pointer place-items-center rounded-[4px] px-6 py-8 text-center transition-colors md:row-span-4 ${drag ? 'bg-tape-soft shadow-[inset_0_0_0_2px_var(--color-tape)]' : 'bg-bg shadow-[inset_0_0_0_1px_var(--color-line2)] hover:shadow-[inset_0_0_0_1px_var(--color-faint)]'}`}
               data-testid="analyze-drop"
             >
               <input ref={input} type="file" accept={ACCEPT} className="hidden" data-testid="analyze-file" onChange={(e) => choose(e.target.files?.[0] ?? null)} />
@@ -243,8 +241,9 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
                 </div>
               ) : (
                 <div>
-                  <div className="text-[14px] font-medium text-fg">영상 파일을 여기에 끌어다 놓거나 눌러서 고르세요</div>
-                  <div className="mt-1 text-[12px] text-muted">mp4, mov, webm · 최대 {MAX_GB}GB · 삼각대, 무대 촬영본, 유튜브 클립 모두 가능</div>
+                  <div className="text-[17px] font-bold tracking-[-0.01em] text-fg">영상 파일을 여기로 끌어다 놓기</div>
+                  <div className="mt-1.5 text-[13px] text-muted">또는 눌러서 고르기. mp4, mov, webm, 최대 {MAX_GB}GB</div>
+                  <div className="mt-3 text-[12.5px] text-faint">삼각대 연습 영상, 무대 촬영본, 유튜브 클립 모두 돼요</div>
                 </div>
               )}
             </div>
@@ -317,18 +316,11 @@ export function AnalyzeLauncher({ initialOpen = false }: { initialOpen?: boolean
               <button type="button" className="btn btn-primary" disabled={!canStart} onClick={() => void start()} data-testid="analyze-start">
                 분석 시작
               </button>
-              <span className="text-[12px] text-faint">{canStart ? '분석은 한 번에 하나씩, 순서대로 진행돼요.' : upload ? '' : '먼저 위에서 영상을 고르세요.'}</span>
+              <span className="text-[12.5px] text-faint">{canStart ? '보통 영상 길이의 2~4배 걸려요. 다른 화면으로 가도 계속돼요.' : upload ? '' : '먼저 왼쪽에서 영상을 고르세요.'}</span>
             </div>
           </div>
 
-          <div className="flex flex-col gap-4" data-testid="analyze-jobs">
-            {shown.length === 0 && (
-              <div className="rounded-xl border border-dashed border-line2 p-5 text-[13px] leading-relaxed text-muted">
-                <div className="mb-1.5 text-[13.5px] font-semibold text-fg">진행 상황</div>
-                분석을 시작하면 여기에 단계별 진행 상황이 나타나요. 페이지를 새로고침하거나 다른 화면으로 갔다 와도 분석은 계속돼요.
-                <p className="mt-2 text-faint">걸리는 시간은 이 컴퓨터에서 이전에 분석한 속도를 바탕으로 한 추정이에요. 보통 영상 길이의 2~4배 정도 걸려요.</p>
-              </div>
-            )}
+          <div className={`flex flex-col gap-4 ${shown.length ? '' : 'hidden'}`} data-testid="analyze-jobs">
             {shown.map((job) => (
               <JobCard key={job.id} job={job} onCancel={() => void cancel(job.id)} onDismiss={() => setDismissed((d) => new Set(d).add(job.id))} />
             ))}
