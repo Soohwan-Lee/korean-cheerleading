@@ -4,6 +4,28 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 
 Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are not named; the alias-to-video list stays in the private local folder (`KC-local/corpus/private/aliases.tsv`), never in this repo. The local library folders still use the original video ids.
 
+## 2026-12-16 (7) · cheer arm vocabulary, symbolic evaluation, learned routine writer, straight hands (services/posebench)
+
+Plan with checkboxes: `PLAN-canon.md`. "AI" = Gemini (gemini-4-neon-high) watching videos; not a person.
+
+**Recognition** (`cheer_canon.py`, `1ef1dfd`). Arms are read as a closed vocabulary: 11 straight directions on the cheer grid, 7 body-contact folds (hip, opposite shoulder, neck, own ear / back of head, opposite ear, face, chest) and a transit state. Per arm a Viterbi decoder with a switching cost, a speed term (a fast arm is not a hold) and a hip prior (an arm that is not extended is on the hip).
+- Against AI labels of the reference squad's centre dancer (clip-54, 118 counts, 192 arms): 0.724 exact (the earlier angle notation: 0.49); hand on hip 24/24; hand beside own ear / back of head 3/12 (the 3D hand of these folds sits far out and forward). A second AI pass agrees with the first on 0.905 of arms (the ceiling for this check).
+- Held frames moving faster than 400°/s: 12% → ~1% (the "skeleton stands still while the dancer moves" complaint, decoder side).
+- Negative: SAM 3D Body compresses elevation (AI up / high / T / low / down measure 49 / 26 / −2 / −38 / −54°); calibrating it, and 2D image evidence for frontal dancers, both lowered agreement (0.65–0.72), so both are off.
+- 30 fps vs 15 fps on clip-54: implausible frames of the centre 13.4% → 4.3%, one member's occluded share 72% → 0.2%; label agreement not better (0.62–0.66 on fewer matched arms).
+
+**Canonical playback** (`canonical_arms`, `mhr_fit --canon`). Straight holds exactly on the grid, folds by two-bone IK, straight-arm travel kept straight and in the body plane between body-plane holds; the mesh fit may change only the arm parameters (`c5d0eed`; fitting everything let the spine fold over).
+
+**Symbolic evaluation** (`canon_eval.py`, `47f1f2d`). Per count and arm, each member's decoded shape vs the group's most common shape: match / one grid step / other direction / fold instead of straight; per 8-count a ±2-count banded alignment and a left-right swap name late, early, canon and mirrored parts. clip-54 at 30 fps: members match the group on 67–82% of judged arm-counts (73–88% counting one grid step as near). Joint wobble inside a shape no longer counts.
+
+**Learned routine writer** (`canon_grammar.py`, `generate4 --writer learned`, `0d2f3e2`, `c5d0eed`). From the group's per-count shapes in the base windows: per-arm one-count steps, pair steps (interpolated with the arm steps), held pairs, second-half repeat rate (0.15; mirrored halves never seen). Steps an arm almost never takes in one count (P < 0.03, e.g. hip straight to up) are not written; reaching such a shape goes through the most likely connecting shape. Pairs of two straight arms one grid step apart are not written.
+- Leave-one-window-out perplexity of the next pair: 23.9 (pair counts) → 18.4 (arm steps) → 16.6 (with pair steps); top-1 0.24 → 0.43. 14.8% of held-out steps are ones the writer forbids.
+- AI blind checks (3 videos each, letters shuffled between rounds; 1–5): round 1 learned 1 (fists in the belly on hip holds, spine folding, a new shape every count), retrieval 4, rules 1–2. After arm-only fit, coach folds and holds up to 4 counts: learned 3 (snap-and-hold 4, the best of the three), retrieval 4, rules 1. Remaining AI complaints for the learned writer: bent wrists, too many hip holds late in the routine, one arm passing behind the torso.
+
+**Straight hands** (`3426038`, `437c2bc`). Cheer wrists stay in line with the forearm in every move. Zeroing MHR's six wrist parameters was not enough: a close-up showed hands still bent back, because the estimate's finger joints also tilt the whole hand. `MHRBody.posed` now draws a flat knife hand and turns the wrist parameters until wrist → middle knuckle → fingertip lies on the elbow → wrist line: 3.2° median, 3.6° 99th percentile on a 560-frame routine (was ~10° with zeroed wrists). Only the "estimate as is" panel shows raw hands.
+
+**Not done**: own-ear fold recognition; a second labelled dancer; audio-chunk matching for generation; step rules; models other than SAM 3D Body (started next: `PLAN-basics.md`).
+
 ## 2026-12-16 (6) · cheer notation, rotation fix, waves, notation-based generation (services/posebench)
 
 Focus this round: the reference squad's centre dancer (clip-54, member 4). "AI" below means a blind side-by-side by Gemini (labels shuffled, key kept privately), not a person.
