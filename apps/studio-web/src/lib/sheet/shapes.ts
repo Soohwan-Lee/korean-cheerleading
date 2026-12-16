@@ -42,7 +42,7 @@ const STRAIGHT: Record<string, [number, number]> = {
 
 /** Folded arms: shoulder -> elbow -> hand offsets, x pointing away from the body (mirrored for the other arm). */
 const FOLD: Record<string, [[number, number], [number, number]]> = {
-  'hand on hip': [[10, 8], [-13.5, 8]],
+  'hand on hip': [[8, 10], [-8, 6]],
   'hand on opposite shoulder': [[1, 10], [-17, -9]],
   'hand at neck': [[8, 4], [-12, -9]],
   'hand beside own ear / back of head': [[9, -5], [-8, -8]],
@@ -251,5 +251,11 @@ export function stagePositions(sheet: KcSheetV1): Record<string, [number, number
   const out: Record<string, [number, number]> = {};
   for (const m of sheet.members)
     out[m] = [(raw[m][0] - Math.min(...xs)) / span(xs), ys.length > 1 && span(ys) > 0.04 ? (raw[m][1] - Math.min(...ys)) / span(ys) : 0.5];
+  // keep neighbours far enough apart that their discs never overlap, then fit back into 0..1 (order is kept)
+  const gap = Math.min(0.09, 1 / Math.max(1, sheet.members.length - 1));
+  const byX = [...sheet.members].sort((a, b) => out[a][0] - out[b][0]);
+  for (let i = 1; i < byX.length; i++) out[byX[i]][0] = Math.max(out[byX[i]][0], out[byX[i - 1]][0] + gap);
+  const hi = Math.max(1, out[byX[byX.length - 1]]?.[0] ?? 1);
+  for (const m of byX) out[m][0] /= hi;
   return out;
 }
