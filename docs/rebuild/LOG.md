@@ -4,6 +4,31 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 
 Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are not named; the alias-to-video list stays in the private local folder (`KC-local/corpus/private/aliases.tsv`), never in this repo. The local library folders still use the original video ids.
 
+## 2026-12-16 (5) · tracking, motion realism, reference squads for basic moves (services/posebench)
+
+**Review pages.** The skeleton overlay was drawn into a canvas that kept its default 150 px height, so it was squashed out of sight; rebuilding one page also overwrote the index with that page alone. Both fixed (`57ffed9`); pages now carry readable titles (alias · squad · song, method and try for generated routines).
+
+**Tracking** (`9128c8d`).
+- Members are stitched from tracker fragments by min-cost flow instead of greedy joins. Mean member coverage: clip-101 0.60 → 0.79, clip-100 0.63 → 0.81, clip-37 0.75 → 0.83, clip-36 0.93 → 0.93.
+- Identity switches are not fixed. An AI (Gemini) blind count on clip-101 20–80 s: greedy 7, flow 10 (flow numbers about twice as many dancers), flow + colour re-identification 18 vs 17 at the same moments. The swaps happen inside the tracker's own fragments at crossings, before stitching. Colour re-id (`reid.py`) stays off by default; same-person and different-person colour distances overlap (median 0.33 vs 0.45).
+- Detection keeps real scores down to 0.1 for ByteTrack (every box used to enter as 0.9). Applies to windows prepped from now on.
+- Not done: cutting fragments where two dancers overlap and re-linking them; an ID-switch metric that does not need an AI viewer.
+
+**Generated motion** (`107c251`). Height now comes from ground contact, not from monocular depth: outside a flight the lowest point is on the floor; a flight (both ankles off their floor lines in the source, 0.12–0.6 s) follows a projectile arc between take-off and landing. Units start in the previous unit's facing and turn to their own over 0.5 s. One- or two-frame parameter spikes are rejected before smoothing. Same fixed-seed routine, v2 → v3: frames below the floor 1.2% → 0%; runs with the feet >3 cm up 44 → 3, each a two-footed jump (0.27–0.43 s, peak 0.11–0.27 m). AI blind side-by-side (first v3 version vs v2): jumps 3 vs 1, smoothness 4 vs 2 of 5, no snap turns. Not rated by a person.
+
+**Reference squads for basic moves** (`21735d0`, `debac5c`).
+- The user named the squads whose basic moves are the reference; their action-song videos were added: clip-54 (front camera, 1080p60, 7 dancers, the centre dancer named as the cleanest), clip-102, clip-104, clip-105 and two from a squad that learned the same style, clip-76 and clip-107. Cheer songs were excluded. Analysis spans were chosen with an AI segmentation (fixed camera, all dancers in frame); clip-102's span is lit green and only about 4 of 11 dancers are detected per frame.
+- `sources.tsv` marks these windows `base` and names a reference member (clip-54: member 4, the centre dancer, checked on frames at 20, 60 and 85 s). Representatives prefer clean, base, then the reference member; `generate3 --style base` uses only moves danced by base squads. The earlier dictionary is kept in the private folder.
+- Wide stage sleeves: on clip-54 a quarter of the centre dancer's frames failed the bone-length check. Where an arm bone was >25% short, its image direction also disagreed with the independent 2D model (median 34° vs 7°), so the rejection is right; 81% of the failing frames are runs of at most 4 frames. Those runs are now bridged by interpolation for the dictionary and the mannequin, never graded.
+- Dictionary now: 175 danced group 8-counts → 39 recurring moves (97 occurrences); 19 were danced by base squads (15 only by them), all with a representative.
+- Unison measured per window (typical arm deviation from the group at holds; hit-time spread vs the group; share of member pairs dancing the same 8-count): clip-54 8.9° / 101 ms / 0.88; clip-101 8.2° / 102 ms / 0.54; clip-76 9.5° / 100 ms / 0.62; earlier practice clips clip-36 10.5° / 110 ms / 0.82, clip-37 5.7° / 124 ms / 0.62. These mix dancer precision with camera distance, stage light and costume, so they do not show which squad is cleaner.
+
+**Advice asked of Codex** (prioritised): reject spikes before smoothing (done); per-foot contact and explicit jump reconstruction (jumps done, per-foot locking not yet); facing-aware joins (done as a turn-out, not as join cost); fixed-skeleton fitting to the 2D keypoints (not done); learned global-motion models to compare offline (GVHMR, WHAM; licences differ, not tried). Its bug list is still open: `keep_on_slot` can re-introduce foot sliding, `_lowest_xz` averages both feet, elbow corrections in `load_session` do not reach the mannequin.
+
+**Why the reference evaluation video (ref-05) looks steady** (from its frames, not its code): 2D keypoints only, smoothed; a fixed practice room; members identified by clothing; spans with occlusion or floor work excluded by hand. Our 3D-per-frame pipeline jitters more and still swaps identities at crossings (above).
+
+**Verified:** `test_invariance_and_standard.py` all pass; `eval_selftest.py` on clip-37 passes; analyzer pytest 162 passed.
+
 ## 2026-12-16 (4) · external review follow-up: move dictionary, whole-move generation, pose reliability (services/posebench)
 
 An external code review (Codex) put generation first. Its main claims, checked against the outputs before any change:
