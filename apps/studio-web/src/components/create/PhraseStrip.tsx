@@ -133,10 +133,10 @@ export function PhraseStrip(p: Props) {
               data-bar={i}
               data-real={kind.real}
               onClick={() => p.onSeekBar(i)}
-              className={`group relative flex shrink-0 cursor-pointer flex-col border-l border-bg pt-2.5 transition-colors duration-100 ${active ? 'bg-hover' : 'bg-subtle hover:bg-raised'}`}
-              style={{ width: CLIP_W, boxShadow: active ? 'inset 0 0 0 1px var(--color-muted)' : undefined }}
+              className={`group relative flex shrink-0 cursor-pointer flex-col border-y border-r border-line2 pt-2.5 transition-colors duration-100 first:rounded-l-[4px] first:border-l last:rounded-r-[4px] ${active ? 'bg-tape-soft' : 'bg-surface hover:bg-subtle'}`}
+              style={{ width: CLIP_W }}
             >
-              <span className="absolute inset-x-0 top-0 h-[3px]" style={{ background: color, opacity: active ? 1 : 0.7 }} />
+              <span className="absolute inset-x-0 top-0" style={{ height: active ? 4 : 3, background: active ? 'var(--color-tape)' : color }} />
               <button
                 type="button"
                 onClick={(e) => {
@@ -147,7 +147,7 @@ export function PhraseStrip(p: Props) {
                 title="이 8카운트로 이동"
                 data-testid="phrase-seek"
               >
-                <span className={`text-[13px] font-[650] tabular-nums ${active ? 'text-fg' : 'text-muted'}`}>{i + 1}</span>
+                <span className={`font-[family-name:var(--font-num)] text-[18px] font-bold leading-none ${active ? 'text-fg' : 'text-muted'}`}>{i + 1}</span>
                 {sectionStart && <span className="truncate text-[11px] text-faint">{SECTION_LABELS[bar.section].replace(/\(.*\)/, '')}</span>}
                 <span className="ml-auto text-[10.5px] tabular-nums text-faint">{clock(p.countTimes[i * BAR_COUNTS] ?? 0)}</span>
               </button>
@@ -157,7 +157,7 @@ export function PhraseStrip(p: Props) {
               <div className="relative mt-1">
                 {wave ? (
                   <svg width={CLIP_W} height={18} className="block" aria-hidden>
-                    <path d={wave} style={{ fill: active ? 'var(--color-muted)' : 'var(--color-line2)' }} />
+                    <path d={wave} style={{ fill: active ? 'var(--color-fg)' : 'var(--color-line2)' }} />
                   </svg>
                 ) : (
                   <div style={{ height: 18 }} />
@@ -173,7 +173,7 @@ export function PhraseStrip(p: Props) {
       </div>
 
       {/* the selected 8-count: where its motion comes from and what you can do with it */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line px-4 py-2" data-testid="phrase-detail">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line2 bg-surface px-4 py-2" data-testid="phrase-detail">
         <span className="text-[13px] font-[600] tabular-nums">{cur + 1}번째</span>
         <span className="flex items-center gap-1.5 text-[12px] text-muted">
           <span className="size-1.5 rounded-full" style={{ background: curKind.real ? 'var(--color-perfect)' : 'var(--color-faint)' }} />
@@ -233,17 +233,17 @@ function ComparePanel(p: Props) {
     return { c, slot, source, generated, label: slot.labels[beat] };
   });
   return (
-    <div className="border-t border-line px-4 py-3" data-testid="phrase-compare">
+    <div className="border-t border-line2 bg-surface px-4 py-3" data-testid="phrase-compare">
       <div className="mb-2 flex flex-wrap items-center gap-x-4 text-[12px] font-medium text-muted">
         <span>{bar + 1}번째 8카운트 · 위는 영상 속 실제 사람, 아래는 만들어진 동작</span>
         {bp.slots.some((s) => s.pick.flipped) && <span className="text-faint">좌우 반전된 구절이라 아래가 위의 거울상이에요</span>}
       </div>
-      <div className="grid grid-cols-8 gap-px">
+      <div className="grid grid-cols-8 gap-px overflow-hidden rounded-[4px] border border-line2 bg-line2">
         {cells.map((cell) => (
-          <div key={cell.c} className="flex flex-col items-center bg-subtle py-1">
-            <span className="text-[11px] font-semibold tabular-nums text-faint">{cell.c + 1}</span>
-            {cell.source ? <FrameFigure frame={cell.source} size={92} dark /> : <div style={{ height: 92 }} />}
-            {cell.generated ? <FrameFigure frame={cell.generated} size={92} dark /> : <div style={{ height: 92 }} />}
+          <div key={cell.c} className="flex flex-col items-center bg-surface py-1">
+            <span className="font-[family-name:var(--font-num)] text-[14px] font-bold text-faint">{cell.c + 1}</span>
+            {cell.source ? <FrameFigure frame={cell.source} size={92} /> : <div style={{ height: 92 }} />}
+            {cell.generated ? <FrameFigure frame={cell.generated} size={92} /> : <div style={{ height: 92 }} />}
           </div>
         ))}
       </div>

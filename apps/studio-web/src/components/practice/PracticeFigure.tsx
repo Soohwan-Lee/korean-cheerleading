@@ -3,26 +3,26 @@
 import { memo, useEffect, useRef } from 'react';
 import type { LimbKey, MotionFrame } from '@kc/shared-domain';
 import { LIMB_JOINTS } from '@/lib/analysis/figure';
-import { TONE_ON_LIGHT, drawMannequin } from '@/lib/create/mannequin-draw';
+import { drawPictogram } from '@/lib/create/pictogram-draw';
 
 /** canvas width / height: a standing figure with arms out needs ~3.6 torso units across and ~4.6 up */
 export const FIGURE_ASPECT = 0.85;
 const ASPECT = FIGURE_ASPECT;
 
 /**
- * One silhouette (from keypoints only, never video pixels) with the limbs under discussion marked.
+ * One sports pictogram (from keypoints only, never video pixels) with the limbs under discussion marked.
  * Torso units, hip-mid at the origin, y up; the canvas is sized so raised arms and both feet fit.
  */
 export const PracticeFigure = memo(function PracticeFigure({
   frame,
-  color,
   highlight = [],
-  mark = '#E04F4F',
+  mark = '#d2463a',
   size = 200,
   label,
 }: {
   frame: MotionFrame;
-  color: string;
+  /** kept optional for existing callers; figures no longer use member colours */
+  color?: string;
   highlight?: readonly LimbKey[];
   mark?: string;
   size?: number;
@@ -44,7 +44,7 @@ export const PracticeFigure = memo(function PracticeFigure({
     const oy = size * 0.5;
     const X = (x: number) => ox + x * px;
     const Y = (y: number) => oy - y * px;
-    drawMannequin(ctx, frame, (p) => [X(p.x), Y(p.y)], px, TONE_ON_LIGHT, { ring: color });
+    drawPictogram(ctx, frame, (p) => [X(p.x), Y(p.y)], px);
     // the limbs in question: a bright line along shoulder/hip - elbow/knee - wrist/ankle
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -60,6 +60,6 @@ export const PracticeFigure = memo(function PracticeFigure({
         ctx.stroke();
       }
     }
-  }, [frame, color, highlight, mark, size]);
+  }, [frame, highlight, mark, size]);
   return <canvas ref={ref} width={Math.round(size * ASPECT)} height={size} style={{ width: '100%', maxWidth: size * ASPECT, aspectRatio: `${ASPECT}` }} role="img" aria-label={label} />;
 });

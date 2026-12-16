@@ -45,9 +45,9 @@ const arrivalTime = (s: MotionSnippet) => s.t0 + viewFraction(s) * (s.t1 - s.t0)
 const stillUrl = (s: MotionSnippet) => `/api/motion-library/frame?clip=${encodeURIComponent(s.clipId)}&member=${encodeURIComponent(s.member)}&t=${arrivalTime(s).toFixed(3)}`;
 
 const VERDICT_STYLE: Record<SnippetVerdict, string> = {
-  approved: 'border-perfect/50 bg-perfect/[0.04]',
-  rejected: 'border-line bg-surface opacity-50',
-  pending: 'border-line bg-surface',
+  approved: 'border-right/60 bg-surface',
+  rejected: 'border-line2 bg-surface opacity-50',
+  pending: 'border-line2 bg-surface',
 };
 
 /** `1`..`9`, then `1`+`0..7`: pose numbers are typed like phone extensions; returns what to do with the next digit. */
@@ -68,7 +68,7 @@ function nextDigit(buffer: string, digit: string): { buffer: string; commit: num
 function StillImage({ snippet }: { snippet: MotionSnippet }) {
   const [failed, setFailed] = useState(false);
   return (
-    <div className="grid aspect-square min-w-0 max-w-[176px] flex-1 place-items-center overflow-hidden rounded-lg bg-subtle">
+    <div className="grid aspect-square min-w-0 max-w-[176px] flex-1 place-items-center overflow-hidden rounded-[4px] bg-subtle">
       {failed ? (
         <span className="px-4 text-center text-[12px] leading-snug text-faint" title="원본 영상이 이 컴퓨터에 없거나 그 순간을 잘라내지 못했어요. 오른쪽 실루엣으로 판단해 주세요.">
           원본 장면 없음
@@ -106,11 +106,11 @@ function Card({ snippet, move, curation, focused, onFocus, onApprove, onReject, 
       data-sid={snippet.id}
       data-focus={focused}
       onClick={() => onFocus(snippet.id)}
-      className={`rounded-xl border p-3 transition-colors ${VERDICT_STYLE[verdict]} ${focused ? 'outline-2 outline-offset-2 outline-accent' : ''}`}
+      className={`rounded-[4px] border p-3 transition-colors ${VERDICT_STYLE[verdict]} ${focused ? 'outline-2 outline-offset-2 outline-fg' : ''}`}
     >
       <div className="flex gap-2">
         <StillImage snippet={snippet} />
-        <div className="grid aspect-square min-w-0 max-w-[176px] flex-1 place-items-center overflow-hidden rounded-lg bg-bg">
+        <div className="grid aspect-square min-w-0 max-w-[176px] flex-1 place-items-center overflow-hidden rounded-[4px] bg-[#eaecf0]">
           <SnippetFigure snippet={snippet} frame={viewFraction(snippet) * (snippet.kp.length - 1)} />
         </div>
       </div>
@@ -126,7 +126,7 @@ function Card({ snippet, move, curation, focused, onFocus, onApprove, onReject, 
           onChange={(e) => onRelabel(snippet.id, e.target.value as RoutinePose)}
           onClick={(e) => e.stopPropagation()}
           onKeyDown={(e) => e.stopPropagation()}
-          className="field !h-8 min-w-0 flex-1 !px-2 !text-[12.5px]"
+          className="field !h-8 min-w-0 flex-1 !rounded-[4px] !px-2 !text-[12.5px]"
           title="이 조각이 실제로 보여주는 동작으로 바꿔요"
         >
           {ROUTINE_POSES.map((p, i) => (
@@ -136,10 +136,10 @@ function Card({ snippet, move, curation, focused, onFocus, onApprove, onReject, 
             </option>
           ))}
         </select>
-        <button type="button" className="btn !h-8 !px-2.5 !text-[12.5px] !text-perfect hover:!bg-perfect/10" onClick={(e) => (e.stopPropagation(), onApprove(snippet.id))} title="승인 (A)">
+        <button type="button" className="btn !h-8 !rounded-[4px] !px-2.5 !text-[12.5px] !text-right hover:!bg-subtle" onClick={(e) => (e.stopPropagation(), onApprove(snippet.id))} title="승인 (A)">
           승인
         </button>
-        <button type="button" className="btn !h-8 !px-2.5 !text-[12.5px] !text-miss hover:!bg-miss/10" onClick={(e) => (e.stopPropagation(), onReject(snippet.id))} title="제외 (X)">
+        <button type="button" className="btn !h-8 !rounded-[4px] !px-2.5 !text-[12.5px] !text-off hover:!bg-subtle" onClick={(e) => (e.stopPropagation(), onReject(snippet.id))} title="제외 (X)">
           제외
         </button>
       </div>
@@ -517,11 +517,11 @@ export function LibraryReview() {
                   type="button"
                   data-on={on}
                   onClick={() => selectMove(m.id)}
-                  className="flex shrink-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left lg:w-full transition-colors hover:bg-subtle data-[on=true]:bg-accent-soft"
+                  className="flex shrink-0 items-center gap-2.5 rounded-[4px] px-2 py-1.5 text-left transition-colors hover:bg-subtle data-[on=true]:bg-subtle lg:w-full"
                 >
-                  {m.pose && <PoseGlyph pose={m.pose} size={28} color={on ? '#2a40a8' : '#8b8b96'} />}
+                  {m.pose && <PoseGlyph pose={m.pose} size={28} color={on ? 'var(--color-fg)' : 'var(--color-faint)'} />}
                   <span className="min-w-0 flex-1">
-                    <span className={`block truncate text-[13px] font-medium ${on ? 'text-accent-ink' : 'text-fg'}`}>{m.pose ? ROUTINE_POSE_LABELS[m.pose] : m.label}</span>
+                    <span className={`block truncate text-[13px] font-medium ${on ? 'text-fg' : 'text-muted'}`}>{m.pose ? ROUTINE_POSE_LABELS[m.pose] : m.label}</span>
                     <span className="block text-[11.5px] tabular-nums text-faint">
                       {done}/{p?.total ?? m.snippets.length} 검수
                     </span>
@@ -567,7 +567,7 @@ export function LibraryReview() {
             </div>
           </div>
           {visible.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-line2 p-10 text-center text-muted">{filter === 'pending' ? '이 동작은 모두 검수했어요. 다른 동작을 골라 주세요.' : '해당하는 조각이 없어요.'}</div>
+            <div className="rounded-[4px] border border-dashed border-line2 bg-surface p-10 text-center text-muted">{filter === 'pending' ? '이 동작은 모두 검수했어요. 다른 동작을 골라 주세요.' : '해당하는 조각이 없어요.'}</div>
           ) : (
             <div ref={gridRef} className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(400px, 100%), 1fr))' }}>
               {move &&
@@ -605,27 +605,27 @@ export function LibraryReview() {
       </div>
 
       {relabel && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-stage/50" onClick={() => setRelabel(null)}>
-          <div className="panel-raised w-[min(720px,92vw)] p-5" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-fg/40" onClick={() => setRelabel(null)}>
+          <div className="panel-raised w-[min(720px,92vw)] !rounded-[4px] !border-line2 p-5" onClick={(e) => e.stopPropagation()}>
             <div className="mb-3 flex items-baseline gap-2">
               <h3 className="text-[15px] font-semibold">이 조각은 어떤 동작인가요?</h3>
               <span className="text-[12px] text-muted">번호를 누르세요 (10 이상은 두 자리, 또는 Enter) · Esc 닫기</span>
-              <span className="ml-auto font-mono text-[15px] font-semibold text-accent">{relabel.buffer || '_'}</span>
+              <span className="ml-auto font-mono text-[15px] font-semibold text-fg">{relabel.buffer || '_'}</span>
             </div>
             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
               {ROUTINE_POSES.map((p, i) => (
                 <button
                   key={p}
                   type="button"
-                  className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2 py-1.5 text-left hover:bg-subtle data-[hit=true]:bg-accent-soft"
+                  className="flex items-center gap-2 rounded-[4px] border border-line2 bg-surface px-2 py-1.5 text-left hover:bg-subtle data-[hit=true]:bg-tape-soft"
                   data-hit={relabel.buffer !== '' && String(i + 1).startsWith(relabel.buffer)}
-                  style={relabel.buffer !== '' && String(i + 1).startsWith(relabel.buffer) ? { borderColor: '#3451d1' } : undefined}
+                  style={relabel.buffer !== '' && String(i + 1).startsWith(relabel.buffer) ? { borderColor: 'var(--color-fg)' } : undefined}
                   onClick={() => {
                     if (focusId) relabelTo(focusId, p);
                     setRelabel(null);
                   }}
                 >
-                  <PoseGlyph pose={p} size={30} color="#6f6f7a" />
+                  <PoseGlyph pose={p} size={30} color="var(--color-muted)" />
                   <span className="min-w-0">
                     <span className="block font-mono text-[11px] text-faint">{i + 1}</span>
                     <span className="block truncate text-[12.5px] font-medium">{ROUTINE_POSE_LABELS[p]}</span>

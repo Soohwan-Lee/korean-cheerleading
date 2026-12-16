@@ -138,11 +138,11 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
   const laneTop = (key: string) => LANES.slice(0, LANES.findIndex((l) => l.key === key)).reduce((a, l) => a + l.h, 22);
 
   return (
-    <div className="overflow-hidden border-t border-line">
+    <div className="overflow-hidden border-t border-line2 bg-surface">
       <div ref={scroller} className="relative overflow-x-auto overflow-y-hidden" style={{ scrollbarGutter: 'stable' }}>
         <div className="relative" style={{ width: width + LABEL_W, height: LANES.reduce((a, l) => a + l.h, 22) + 6 }}>
           {/* lane labels */}
-          <div className="sticky left-0 z-30 float-left h-full border-r border-line bg-surface" style={{ width: LABEL_W }}>
+          <div className="sticky left-0 z-30 float-left h-full border-r border-line2 bg-surface" style={{ width: LABEL_W }}>
             <div style={{ height: 22 }} />
             {LANES.map((l) => (
               <div key={l.key} className="flex items-center px-3 text-[11.5px] font-medium text-faint" style={{ height: l.h }}>
@@ -158,11 +158,11 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                 key={i}
                 type="button"
                 onClick={() => onSeekBar(i)}
-                className="absolute top-0 flex items-center gap-1 border-l border-line px-1.5 text-[11px] font-medium tabular-nums text-faint transition-colors hover:text-fg"
+                className="absolute top-0 flex items-center gap-1 border-l border-line2 px-1.5 text-[11px] font-medium tabular-nums text-faint transition-colors hover:text-fg"
                 style={{ left: i * BAR_W, width: BAR_W, height: 22 }}
                 title={`${i + 1}번째 8카운트로 이동`}
               >
-                <span className={i === currentBar ? 'font-semibold text-accent' : 'font-semibold'}>{i + 1}</span>
+                <span className={i === currentBar ? 'font-bold text-fg underline decoration-tape decoration-2 underline-offset-2' : 'font-semibold'}>{i + 1}</span>
                 <span className="opacity-80">{clock(model.countTimes[i * BAR_COUNTS])}</span>
                 {views?.[i] ? (
                   <span className="ml-auto rounded bg-perfect/10 px-1 text-[10px] font-medium text-perfect" title="영상 속 사람의 실제 구절">실제</span>
@@ -178,12 +178,12 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
               return (
                 <div
                   key={i}
-                  className="pointer-events-none absolute top-[22px] bottom-0 border-l border-line"
+                  className="pointer-events-none absolute top-[22px] bottom-0 border-l border-line2"
                   style={{
                     left: i * BAR_W,
                     width: BAR_W,
-                    background: selected ? 'rgba(128,128,140,0.12)' : i === currentBar ? 'rgba(128,128,140,0.06)' : undefined,
-                    boxShadow: selected ? 'inset 0 0 0 1px rgba(128,128,140,0.5)' : undefined,
+                    background: selected ? 'var(--color-subtle)' : i === currentBar ? 'var(--color-tape-soft)' : undefined,
+                    boxShadow: selected ? 'inset 0 0 0 1px var(--color-fg)' : undefined,
                   }}
                 />
               );
@@ -198,7 +198,7 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
             {sections.map((run) => (
               <div
                 key={`${run.start}-${run.section}`}
-                className="absolute flex items-center gap-1.5 overflow-hidden rounded-md bg-subtle px-2 text-[11.5px] font-medium text-fg"
+                className="absolute flex items-center gap-1.5 overflow-hidden rounded-[4px] bg-subtle px-2 text-[11.5px] font-medium text-fg"
                 style={{
                   left: run.start * BAR_W + 2,
                   width: (run.end - run.start) * BAR_W - 4,
@@ -229,7 +229,7 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
               return (
                 <div
                   key={`${run.start}-${run.key}`}
-                  className="absolute flex items-center overflow-hidden rounded-md border border-line px-2 text-[11px] font-medium text-muted"
+                  className="absolute flex items-center overflow-hidden rounded-[4px] border border-line2 px-2 text-[11px] font-medium text-muted"
                   style={{ left: run.start * BAR_W + 2, width: (run.end - run.start) * BAR_W - 4, top: laneTop('pattern') + 2, height: 20 }}
                   title={ROUTINE_PATTERN_LABELS[bar.pattern]}
                 >
@@ -252,20 +252,20 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
                     type="button"
                     onClick={() => onSelect({ bar: i, count: c + 1, track: 'upper' })}
                     title={`${i + 1}번째 8카운트 ${c + 1}카운트 · ${ROUTINE_POSE_LABELS[pose]}${view ? ` · ${legsText(view.legs)} (실제 구절)` : ''}${locked ? ' (잠김)' : ''}`}
-                    className="absolute grid place-items-center rounded-md transition-colors hover:bg-subtle"
+                    className="absolute grid place-items-center rounded-[4px] transition-colors hover:bg-subtle"
                     style={{
                       left: i * BAR_W + c * CELL_W + 1,
                       top: laneTop('upper') + 2,
                       width: CELL_W - 2,
                       height: 40,
-                      background: sel ? 'var(--color-hover)' : playingNow ? 'var(--color-subtle)' : undefined,
-                      boxShadow: sel ? 'inset 0 0 0 1px var(--color-fg)' : undefined,
+                      background: sel ? 'var(--color-hover)' : playingNow ? 'var(--color-tape-soft)' : undefined,
+                      boxShadow: sel ? 'inset 0 0 0 1px var(--color-fg)' : playingNow ? 'inset 0 3px 0 var(--color-tape)' : undefined,
                     }}
                   >
                     {view ? (
-                      <FrameGlyph frame={view.frame} size={32} color={sel || playingNow ? 'var(--color-fg)' : 'var(--color-faint)'} />
+                      <FrameGlyph frame={view.frame} size={32} color={sel || playingNow ? 'var(--color-fg)' : 'var(--color-muted)'} />
                     ) : (
-                      <PoseGlyph pose={pose} size={32} color={sel || playingNow ? 'var(--color-fg)' : 'var(--color-faint)'} />
+                      <PoseGlyph pose={pose} size={32} color={sel || playingNow ? 'var(--color-fg)' : 'var(--color-muted)'} />
                     )}
                     {locked && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-warn" />}
                     <span className="absolute bottom-0 left-1 text-[8.5px] font-medium text-faint">{c + 1}</span>
@@ -305,10 +305,10 @@ export function Timeline({ routine, model, peaks, locks, selection, currentBar, 
               }),
             )}
 
-            {/* playhead */}
+            {/* playhead: floor-tape yellow */}
             <div ref={head} className="pointer-events-none absolute top-0 z-20 will-change-transform" style={{ left: 0, height: '100%' }}>
-              <div className="absolute -left-px top-0 h-full w-[2px] bg-fg" />
-              <div className="absolute -left-[5px] top-0 size-[10px] rotate-45 rounded-[2px] bg-fg" />
+              <div className="absolute -left-[1.5px] top-0 h-full w-[3px] bg-tape" />
+              <div className="absolute -left-[5px] top-0 size-[10px] rotate-45 rounded-[2px] bg-tape" />
             </div>
           </div>
         </div>

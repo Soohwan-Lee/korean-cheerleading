@@ -34,7 +34,7 @@ export function ExportMenu({ disabled, onSheet, onReference }: { disabled: boole
     <button
       type="button"
       role="menuitem"
-      className="flex w-full flex-col rounded-md px-3 py-2.5 text-left transition-colors hover:bg-subtle"
+      className="flex w-full flex-col rounded-[4px] px-3 py-2.5 text-left transition-colors hover:bg-subtle"
       onClick={() => {
         run();
         setOpen(false);
@@ -51,7 +51,7 @@ export function ExportMenu({ disabled, onSheet, onReference }: { disabled: boole
         내보내기
       </button>
       {open && (
-        <div className="panel-raised animate-pop absolute right-0 top-full z-40 mt-2 w-[300px] p-1.5 max-sm:fixed max-sm:inset-x-3 max-sm:top-16 max-sm:mt-0 max-sm:w-auto" role="menu">
+        <div className="panel-raised animate-pop absolute right-0 top-full z-40 mt-2 w-[300px] !rounded-[4px] !border-line2 p-1.5 max-sm:fixed max-sm:inset-x-3 max-sm:top-16 max-sm:mt-0 max-sm:w-auto" role="menu">
           {item('8카운트표 받기', '연습 때 나눠 줄 8카운트별 동작표예요 (.md)', onSheet, 'export-sheet')}
           {item('기준 안무 파일 받기', '분석 화면의 "기준 안무와 비교"에서 불러와 단원별로 비교해요 (.json)', onReference, 'export-reference')}
         </div>

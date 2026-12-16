@@ -1,11 +1,11 @@
 import type { SectionType } from '@kc/shared-domain';
 
 export const SECTION_COLORS: Record<SectionType, string> = {
-  intro: '#6F7180',
-  verse: '#3F6CC9',
-  'pre-chorus': '#7A57C6',
-  chorus: '#C2558B',
-  outro: '#1F8FA3',
+  intro: 'var(--color-line2)',
+  verse: 'var(--color-faint)',
+  'pre-chorus': 'var(--color-muted)',
+  chorus: 'var(--color-fg)',
+  outro: 'var(--color-line2)',
 };
 
 export const STEP_SHORT: Record<string, string> = {

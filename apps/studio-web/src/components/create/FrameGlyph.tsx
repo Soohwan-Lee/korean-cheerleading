@@ -7,7 +7,7 @@ import type { MotionFrame } from '@kc/shared-domain';
  * Front-view stick thumbnail of one real COCO-17 frame (torso units, hip-mid at the origin, y up), drawn in the same
  * language as `PoseGlyph` but from the recorded person's keypoints instead of an angle table.
  */
-export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color = '#8b8b96' }: { frame: MotionFrame; size?: number; color?: string }) {
+export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color = 'var(--color-fg)' }: { frame: MotionFrame; size?: number; color?: string }) {
   const P = (i: number): [number, number] => [f[i][0], -f[i][1]];
   const line = (a: number, b: number, w: number) => {
     const [x1, y1] = P(a);
@@ -20,23 +20,21 @@ export const FrameGlyph = memo(function FrameGlyph({ frame: f, size = 36, color 
   const torso = `M ${sh[0][0]} ${sh[0][1]} L ${sh[1][0]} ${sh[1][1]} L ${hp[1][0]} ${hp[1][1]} L ${hp[0][0]} ${hp[0][1]} Z`;
   return (
     <svg viewBox="-1.95 -2.15 3.9 4.2" width={size * (3.9 / 4.2)} height={size} aria-hidden style={{ overflow: 'visible', color }}>
-      {line(11, 13, 0.2)}
-      {line(13, 15, 0.16)}
-      {line(12, 14, 0.2)}
-      {line(14, 16, 0.16)}
-      <path d={torso} fill="currentColor" stroke="currentColor" strokeWidth={0.16} strokeLinejoin="round" opacity={0.92} />
-      <ellipse cx={nx} cy={ny - 0.06} rx={0.22} ry={0.27} fill="currentColor" />
-      {line(5, 7, 0.17)}
-      {line(7, 9, 0.14)}
-      {line(6, 8, 0.17)}
-      {line(8, 10, 0.14)}
+      <g opacity={0.3}>
+        {line(11, 13, 0.22)}
+        {line(13, 15, 0.22)}
+        {line(12, 14, 0.22)}
+        {line(14, 16, 0.22)}
+        <path d={torso} fill="currentColor" stroke="currentColor" strokeWidth={0.14} strokeLinejoin="round" />
+        <circle cx={nx} cy={ny - 0.06} r={0.24} fill="currentColor" />
+      </g>
+      {line(5, 7, 0.2)}
+      {line(7, 9, 0.2)}
+      {line(6, 8, 0.2)}
+      {line(8, 10, 0.2)}
       {[9, 10].map((i) => {
         const [x, y] = P(i);
-        return (
-          <g key={i}>
-            <circle cx={x} cy={y} r={0.1} fill="currentColor" />
-          </g>
-        );
+        return <circle key={i} cx={x} cy={y} r={0.11} fill="currentColor" />;
       })}
     </svg>
   );

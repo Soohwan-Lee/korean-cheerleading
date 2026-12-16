@@ -89,7 +89,7 @@ export function BeatsJob({ songId, title, onReady, canEstimate, onEstimate, flas
   const command = job?.command;
 
   return (
-    <div className="panel mx-auto flex w-full max-w-[860px] flex-col gap-5 p-8" data-testid="beats-job">
+    <div className="mx-auto flex w-full max-w-[860px] flex-col gap-5 rounded-[4px] border border-line2 bg-surface p-8" data-testid="beats-job">
       <div>
         <div className="label mb-2">박자 분석</div>
         <h2 className="text-[20px] font-semibold tracking-[-0.015em]">{running ? `${title}의 박자를 찾고 있어요` : `${title}의 박자 분석이 필요해요`}</h2>
@@ -112,15 +112,15 @@ export function BeatsJob({ songId, title, onReady, canEstimate, onEstimate, flas
       )}
 
       {failed && (
-        <div className="rounded-xl border border-miss/40 bg-miss/10 p-4 text-[13.5px] leading-relaxed">
-          <div className="font-semibold text-miss">분석하지 못했어요</div>
+        <div className="rounded-[4px] border border-off/40 bg-off/10 p-4 text-[13.5px] leading-relaxed">
+          <div className="font-semibold text-off">분석하지 못했어요</div>
           <div className="mt-1 text-muted">{startError ?? job?.error}</div>
           {job?.tail.length ? <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[11.5px] text-faint">{job.tail.join('\n')}</pre> : null}
         </div>
       )}
 
       {(failed || !running) && command && (
-        <div className="rounded-xl border border-line2 bg-subtle p-4">
+        <div className="rounded-[4px] border border-line2 bg-subtle p-4">
           <div className="mb-2 flex items-center justify-between text-[11.5px] font-semibold text-faint">
             <span>직접 실행하려면 (저장소 폴더에서)</span>
             <button type="button" className="rounded-md px-2 py-0.5 text-muted hover:bg-hover hover:text-fg" onClick={() => void navigator.clipboard?.writeText(command).then(() => flash('명령을 복사했어요.'))}>
@@ -133,16 +133,16 @@ export function BeatsJob({ songId, title, onReady, canEstimate, onEstimate, flas
 
       <div className="flex flex-wrap items-center gap-2">
         {!running && (
-          <button type="button" className="btn btn-primary" onClick={() => void start()}>
+          <button type="button" className="btn btn-primary !rounded-[4px]" onClick={() => void start()}>
             {failed ? '다시 분석하기' : '박자 분석하기'}
           </button>
         )}
         {failed && (
-          <button type="button" className="btn" onClick={onReady} title="명령을 직접 실행한 뒤 눌러 보세요">
+          <button type="button" className="btn !rounded-[4px]" onClick={onReady} title="명령을 직접 실행한 뒤 눌러 보세요">
             직접 실행했어요 · 다시 확인
           </button>
         )}
-        <button type="button" className="btn" onClick={onEstimate} disabled={!canEstimate} title="브라우저에서 박자를 간단히 추정해요. 정확하지 않을 수 있어요.">
+        <button type="button" className="btn !rounded-[4px]" onClick={onEstimate} disabled={!canEstimate} title="브라우저에서 박자를 간단히 추정해요. 정확하지 않을 수 있어요.">
           임시 추정으로 미리 보기
         </button>
       </div>

@@ -71,13 +71,14 @@ function LockButton({ on, onClick, label }: { on: boolean; onClick: () => void; 
   );
 }
 
-// count cells and pickers: selection by brightness, colours from the theme tokens
+// count cells and pickers: light paper cards, ink border for selection, floor-tape yellow for the live count
 const CELL = {
-  on: { borderColor: 'var(--color-fg)', background: 'var(--color-hover)' },
-  live: { borderColor: 'var(--color-line2)', background: 'var(--color-subtle)' },
-  idle: { borderColor: 'var(--color-line)', background: 'transparent' },
+  onLive: { borderColor: 'var(--color-fg)', background: 'var(--color-tape-soft)', boxShadow: 'inset 0 3px 0 var(--color-tape)' },
+  on: { borderColor: 'var(--color-fg)', background: 'var(--color-subtle)' },
+  live: { borderColor: 'var(--color-tape)', background: 'var(--color-tape-soft)', boxShadow: 'inset 0 3px 0 var(--color-tape)' },
+  idle: { borderColor: 'var(--color-line2)', background: 'var(--color-surface)' },
 } as const;
-const GLYPH = { on: 'var(--color-fg)', live: 'var(--color-fg)', idle: 'var(--color-faint)' } as const;
+const GLYPH = { on: 'var(--color-fg)', live: 'var(--color-fg)', idle: 'var(--color-muted)' } as const;
 
 export function Inspector(p: Props) {
   const spec = p.routine.bars[p.bar];
@@ -88,7 +89,7 @@ export function Inspector(p: Props) {
 
   return (
     <aside className="flex min-h-0 flex-col overflow-hidden" data-testid="inspector">
-      <div className="flex items-center gap-2 border-b border-line px-5 py-3.5">
+      <div className="flex items-center gap-2 border-b border-line2 px-5 py-3.5">
         <span className="size-2 rounded-full" style={{ background: color }} />
         <div className="min-w-0 flex-1 leading-tight">
           <div className="truncate text-[14px] font-[600]">
@@ -145,10 +146,10 @@ export function Inspector(p: Props) {
                     p.onSelect({ bar: p.bar, count, track: sel?.track ?? 'upper' });
                     p.onSeekCount(p.bar, count);
                   }}
-                  className="relative flex flex-col items-center rounded-lg border px-0.5 pb-1 pt-1.5 transition-colors"
-                  style={on ? CELL.on : live ? CELL.live : CELL.idle}
+                  className="relative flex flex-col items-center rounded-[4px] border px-0.5 pb-1 pt-1.5 transition-colors"
+                  style={on && live ? CELL.onLive : on ? CELL.on : live ? CELL.live : CELL.idle}
                 >
-                  <span className={`text-[10.5px] font-semibold tabular-nums ${on ? 'text-accent-ink' : live ? 'text-fg' : 'text-faint'}`}>{count}</span>
+                  <span className={`font-[family-name:var(--font-num)] text-[15px] font-bold leading-none ${on || live ? 'text-fg' : 'text-faint'}`}>{count}</span>
                   {view ? <FrameGlyph frame={view.frame} size={40} color={on ? GLYPH.on : live ? GLYPH.live : GLYPH.idle} /> : <PoseGlyph pose={pose} size={40} color={on ? GLYPH.on : live ? GLYPH.live : GLYPH.idle} />}
                   <span className="mt-0.5 text-[10px] font-medium leading-none text-muted" title={view ? `${ROUTINE_POSE_LABELS[pose]}${view.weak ? ' (불확실한 박: 이웃 박 동작으로 채움)' : ''}` : undefined}>
                     {view ? legsText(view.legs) : STEP_SHORT[spec.lower[c]].slice(0, 3)}
@@ -199,7 +200,7 @@ export function Inspector(p: Props) {
                         type="button"
                         onClick={() => p.onPose(p.bar, sel.count, pose)}
                         title={POSE_KINEMATICS_HINT[pose]}
-                        className={`flex flex-col items-center rounded-lg border px-1 pb-1.5 pt-1 transition-colors ${active ? '' : 'hover:!bg-subtle'}`}
+                        className={`flex flex-col items-center rounded-[4px] border px-1 pb-1.5 pt-1 transition-colors ${active ? '' : 'hover:!bg-subtle'}`}
                         style={active ? CELL.on : CELL.idle}
                       >
                         <PoseGlyph pose={pose} size={50} color={active ? GLYPH.on : 'var(--color-muted)'} />
@@ -219,7 +220,7 @@ export function Inspector(p: Props) {
                       key={step}
                       type="button"
                       onClick={() => p.onStep(p.bar, sel.count, step)}
-                      className={`rounded-lg border px-1 py-2.5 text-[12.5px] font-medium transition-colors ${active ? 'text-fg' : 'text-muted hover:!bg-subtle'}`}
+                      className={`rounded-[4px] border px-1 py-2.5 text-[12.5px] font-medium transition-colors ${active ? 'text-fg' : 'text-muted hover:!bg-subtle'}`}
                       style={active ? CELL.on : CELL.idle}
                     >
                       {ROUTINE_STEP_LABELS[step]}
@@ -287,8 +288,8 @@ export function Inspector(p: Props) {
         )}
       </div>
 
-      <div className="flex items-center gap-2 border-t border-line px-5 py-3">
-        <button type="button" className="btn flex-1" onClick={() => p.onRegenerate(p.bar)} disabled={locks.bar} title="이 8카운트만 다른 동작으로 바꿔요">
+      <div className="flex items-center gap-2 border-t border-line2 px-5 py-3">
+        <button type="button" className="btn flex-1 !rounded-[4px]" onClick={() => p.onRegenerate(p.bar)} disabled={locks.bar} title="이 8카운트만 다른 동작으로 바꿔요">
           {locks.bar ? '전체 잠김' : '이 8카운트 다시 만들기'}
         </button>
       </div>

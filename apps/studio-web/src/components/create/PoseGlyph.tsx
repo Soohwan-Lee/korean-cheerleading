@@ -9,7 +9,7 @@ const NEUTRAL_FEET = { x: BODY.hipHalf + 0.05, z: 0, lift: 0 };
 /** Front-view pose thumbnail built from the same skeleton solver as the 3D preview. */
 export const PoseGlyph = memo(function PoseGlyph({
   pose,
-  color = '#8b8b96',
+  color = 'var(--color-fg)',
   size = 36,
   strong = false,
 }: {
@@ -53,20 +53,20 @@ export const PoseGlyph = memo(function PoseGlyph({
   const shY = geo.lShoulder[1];
   return (
     <svg viewBox="0 0 100 120" width={size * (100 / 120)} height={size} aria-hidden style={{ overflow: 'visible', color }}>
-      {line(geo.lHip, geo.lKnee, 6.4)}
-      {line(geo.lKnee, geo.lAnkle, 5)}
-      {line(geo.rHip, geo.rKnee, 6.4)}
-      {line(geo.rKnee, geo.rAnkle, 5)}
-      <path
-        d={`M ${geo.lShoulder[0] - 2} ${shY - 2} L ${geo.rShoulder[0] + 2} ${shY - 2} L ${geo.rHip[0] + 6} ${hipY + 3} L ${geo.lHip[0] - 6} ${hipY + 3} Z`}
-        fill="currentColor"
-        stroke="currentColor"
-        strokeWidth={4}
-        strokeLinejoin="round"
-        opacity={strong ? 1 : 0.92}
-      />
-      {line(geo.neck, [geo.neck[0], geo.neck[1] + 4], 4)}
-      <ellipse cx={geo.head[0]} cy={geo.head[1]} rx={5.6} ry={6.6} fill="currentColor" />
+      <g opacity={strong ? 0.36 : 0.28}>
+        {line(geo.lHip, geo.lKnee, 6.4)}
+        {line(geo.lKnee, geo.lAnkle, 6)}
+        {line(geo.rHip, geo.rKnee, 6.4)}
+        {line(geo.rKnee, geo.rAnkle, 6)}
+        <path
+          d={`M ${geo.lShoulder[0] - 2} ${shY - 2} L ${geo.rShoulder[0] + 2} ${shY - 2} L ${geo.rHip[0] + 4} ${hipY + 2} L ${geo.lHip[0] - 4} ${hipY + 2} Z`}
+          fill="currentColor"
+          stroke="currentColor"
+          strokeWidth={3.5}
+          strokeLinejoin="round"
+        />
+        <circle cx={geo.head[0]} cy={geo.head[1] - 2} r={6.4} fill="currentColor" />
+      </g>
       {arm('l')}
       {arm('r')}
     </svg>
