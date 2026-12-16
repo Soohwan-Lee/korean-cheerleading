@@ -421,6 +421,51 @@ def covered_by_bodies(pts: np.ndarray, bodies: np.ndarray) -> np.ndarray:
     return out
 
 
+FUSE_MIN_SCORE = 0.4  # both ends of a limb at least this confident in the 2D model
+FUSE_MIN_LEN = 0.2  # limb at least this long on screen (torso lengths): shorter, its image direction is noise
+FUSE_CHAINS = ((L_SHO, L_ELB, L_WRI), (R_SHO, R_ELB, R_WRI), (L_HIP, L_KNE, L_ANK), (R_HIP, R_KNE, R_ANK))
+HAND = {L_WRI: list(range(17, 21)), R_WRI: list(range(21, 25))}
+
+
+def fuse_2d_inplane(k3: np.ndarray, k2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Limb directions in the image plane from an independent 2D model, depth from the 3D model.
+
+    From a front camera, where an arm points ON the image (up, down, out to the side) is exactly what a
+    2D keypoint model sees, and wide sleeves or blur mislead the per-frame 3D model there more than the
+    2D one (clip-54: a held T read as an arm overhead for a frame). Only the part the image cannot show,
+    how far the limb leans towards / away from the camera, is kept from 3D: each limb is turned about the
+    viewing axis until its projection points where the 2D limb points, keeping its 3D length and its
+    depth component. Chains are rebuilt from the shoulder / hip outwards (hand points move with the wrist).
+    k3 (F, M, 25, 3) camera frame (x right, y down); k2 (F, M, 25, 3) pixels + score, same members.
+    Returns (fused k3, (F, M, 4, 2) bool: which limbs were turned)."""
+    out = k3.copy()
+    used = np.zeros(k3.shape[:2] + (4, 2), bool)
+    torso2 = np.linalg.norm((k2[..., L_SHO, :2] + k2[..., R_SHO, :2]) / 2 - (k2[..., L_HIP, :2] + k2[..., R_HIP, :2]) / 2,
+                            axis=-1)
+    for c, (a, b, e) in enumerate(FUSE_CHAINS):
+        for j, (p, q) in enumerate(((a, b), (b, e))):
+            v = k3[..., q, :] - k3[..., p, :]
+            L = np.linalg.norm(v, axis=-1)
+            zc = np.clip(v[..., 2] / np.maximum(L, 1e-9), -1, 1)
+            d2 = k2[..., q, :2] - k2[..., p, :2]
+            l2 = np.linalg.norm(d2, axis=-1)
+            ok = ((np.minimum(k2[..., p, 2], k2[..., q, 2]) >= FUSE_MIN_SCORE) & (l2 >= FUSE_MIN_LEN * torso2)
+                  & np.isfinite(L) & np.isfinite(l2))
+            u2 = d2 / np.maximum(l2, 1e-9)[..., None]
+            r = np.sqrt(1 - zc ** 2)
+            nv = np.stack([u2[..., 0] * r, u2[..., 1] * r, zc], -1) * L[..., None]
+            new_q = out[..., p, :] + nv
+            keep_q = out[..., p, :] + v  # unfused limbs still follow a moved parent
+            moved = np.where(ok[..., None], new_q, keep_q) - out[..., q, :]
+            out[..., q, :] += moved
+            used[..., c, j] = ok
+            if j == 0:  # the chain's end and hand points ride along with the middle joint
+                out[..., e, :] += moved
+            if q in HAND or (j == 0 and e in HAND):
+                out[..., HAND[e], :] += moved[..., None, :]
+    return out, used
+
+
 def load_session(wid: str, model: str, audio_path: str, n_members: int | None = None) -> dict:
     """Members' 3D poses on the beat grid: stitched members (occluded frames NaN), body-frame segment
     directions, wrist speeds, hit offsets and the frame where the group lands on every beat."""
@@ -481,12 +526,22 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
                 fixed = k3[..., s_, :] + (k3[..., w_, :] - k3[..., s_, :]) * share
                 k3[..., e_, :] = np.where(fm[..., None], fixed, k3[..., e_, :])
                 straightened += fm / 2
+    fused = None
+    rt = d / "pose_rtmw-x.npz"
+    if os.environ.get("KC_FUSE2D", "0") == "1" and rt.exists():
+        kr = np.load(rt)["kp"]
+        k2r = np.full(k3.shape[:3] + (3,), np.nan, np.float32)
+        for m, cs in enumerate(member_cols):  # the 3D model's stitching: same tracks, later fragments win
+            for c in cs:
+                has = ~np.isnan(kr[:, c, 0, 0]) & ~np.isnan(k3[:, m, 0, 0])
+                k2r[has, m] = kr[has, c]
+        k3, fused = fuse_2d_inplane(k3, k2r)
     occluded = hidden[:, :, [L_SHO, R_SHO, L_HIP, R_HIP]].sum(-1) >= 2
     hidden[occluded] = True
     k3[hidden] = np.nan
     S = {"app": app, "d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols, "tids": tids,
          "boxes": boxes, "occluded": occluded, "hidden": hidden, "straightened": straightened,
-         "elbow2d": elbow2d, "reach2d": reach2d, "audio": load_audio(audio_path)}
+         "elbow2d": elbow2d, "reach2d": reach2d, "fused2d": fused, "audio": load_audio(audio_path)}
     return derive(S)
 
 
