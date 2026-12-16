@@ -441,8 +441,17 @@ function PartRows({ label, gist, members, sheet, idx, ci, who, onPick }: { label
             const mark = cellMark(c);
             return (
               <td key={i} className={s.cell} data-now={i === ci}>
-                <button type="button" onClick={() => onPick(i)} className={`${s.cellBtn} ${mark === 'unsure' ? s.unsure : ''}`} aria-label={`${m}번 ${sheet.counts[i].count}카운트: 왼팔 ${shapeKo(c?.L)}, 오른팔 ${shapeKo(c?.R)}`}>
-                  <ArmFigure L={c?.L ?? null} R={c?.R ?? null} tone={{ L: toneOf(c, 'L'), R: toneOf(c, 'R') }} should={{ L: c?.refL, R: c?.refR }} quiet={mark === 'ok' || mark === 'unsure'} />
+                <button
+                  type="button"
+                  onClick={() => onPick(i)}
+                  className={`${s.cellBtn} ${mark === 'unsure' ? s.unsure : ''}`}
+                  aria-label={mark === 'unseen' ? `${m}번 ${sheet.counts[i].count}카운트: 화면에서 안 보임` : `${m}번 ${sheet.counts[i].count}카운트: 왼팔 ${shapeKo(c?.L)}, 오른팔 ${shapeKo(c?.R)}`}
+                >
+                  {mark === 'unseen' ? (
+                    <span className={s.unseen}>안 보임</span>
+                  ) : (
+                    <ArmFigure L={c?.L ?? null} R={c?.R ?? null} tone={{ L: toneOf(c, 'L'), R: toneOf(c, 'R') }} should={{ L: c?.refL, R: c?.refR }} quiet={mark === 'ok' || mark === 'unsure'} />
+                  )}
                 </button>
               </td>
             );

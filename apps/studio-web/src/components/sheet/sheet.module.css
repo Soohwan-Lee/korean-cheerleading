@@ -718,3 +718,15 @@
 .video[data-mirror='true'] {
   cursor: pointer;
 }
+
+/* the member was not found in the frame at this count */
+.unseen {
+  display: grid;
+  place-items: center;
+  height: 52px;
+  color: var(--color-faint);
+  font-size: 12px;
+}
+.shot[data-unseen='true'] canvas {
+  background: repeating-linear-gradient(135deg, #eef0f3 0 7px, #f6f7f9 7px 8.5px);
+}

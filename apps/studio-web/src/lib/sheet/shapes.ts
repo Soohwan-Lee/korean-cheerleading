@@ -84,11 +84,12 @@ export function armPath(shape: SheetShape | null, side: 'L' | 'R'): { d: string;
   return { d: `M${sx} ${sy} l${n(s * f[0][0])} ${n(f[0][1])} l${n(s * f[1][0])} ${n(f[1][1])}` };
 }
 
-export type CellMark = 'off' | 'near' | 'unsure' | 'ok';
+/** unseen: the member was not found in the frame at this count (no box), so nothing is judged or drawn */
+export type CellMark = 'off' | 'near' | 'unsure' | 'unseen' | 'ok';
 
 /** How a cell is marked: off (differs from the member's part), near (one grid step), unsure (not judged). */
 export function cellMark(c: SheetCell | undefined): CellMark {
-  if (!c) return 'unsure';
+  if (!c || !c.box) return 'unseen';
   const rel = [c.relL, c.relR];
   if (rel.includes('off')) return 'off';
   if (rel.includes('near')) return 'near';

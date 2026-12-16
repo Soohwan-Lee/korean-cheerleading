@@ -70,17 +70,20 @@ export function FreezeLineup({ sheet, src, countIndex, order, mine }: { sheet: K
       <div className={s.lineup} style={{ '--n': order.length, opacity: ready ? 1 : 0.6 } as React.CSSProperties}>
         {order.map((m) => {
           const c = count.cells[m];
-          const off = cellMark(c) === 'off';
-          const note = off
+          const mark = cellMark(c);
+          const off = mark === 'off';
+          const note = mark === 'unseen'
+            ? '안 보여요'
+            : off
             ? (['L', 'R'] as const)
                 .filter((side) => (side === 'L' ? c?.relL : c?.relR) === 'off')
                 .map((side) => `${side === 'L' ? '왼팔' : '오른팔'}이 ${shapeKo(c?.[side])}`)
                 .join(', ')
-            : c?.L || c?.R
-              ? `${shapeKo(c?.L)} / ${shapeKo(c?.R)}`
+            : c?.L && c?.R && !(c.L === 'moving' && c.R === 'moving')
+              ? `${shapeKo(c.L)} / ${shapeKo(c.R)}`
               : '움직이는 중';
           return (
-            <figure key={m} className={s.shot} data-off={off} data-mine={m === mine}>
+            <figure key={m} className={s.shot} data-off={off} data-unseen={mark === 'unseen'} data-mine={m === mine}>
               <canvas ref={(el) => void (canvases.current[m] = el)} width={W} height={H} aria-label={`${m}번 ${note}`} />
               <figcaption>
                 <span className={s.shotNum}>{m}</span>
