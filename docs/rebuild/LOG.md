@@ -69,6 +69,26 @@ added, keeping bars 15, 18, 19, 24, 25, 27, 28), 0 on clip-36 (parts bars 22, 26
 clip-37 (bars 29–31 missing stretch cleared; bar 35 part kept). All four `sheet.json` exports pass `parseKcSheetV1`,
 and `ruff check --line-length 130` passes on both edited Python files.
 
+**2D fallback for unobserved 3D counts** (`services/posebench/shape_2d.py`, `services/posebench/cheer_canon.py`,
+`services/posebench/sheet_export.py`, `packages/shared-domain/src/sheet.ts`). Added a rule-based 2D arm-shape reader
+over RTMW-x whole-body keypoints (normalised by image shoulder width and torso length, requiring confidence >= 0.50
+and a 3-frame hold across `fi-1, fi, fi+1`). Rules were tuned only on valid 3D counts of the 9 finished tutorial
+windows plus clip-54 (9,188 arm-counts) using 3D-decoded labels as targets, and evaluated without further tuning on
+held-out clip-76 and clip-37 (7,047 valid 3D arm-counts including `moving` and other folds; these 3D/heuristic labels
+are model outputs, not human ground truth). Held-out 3-frame-hold precision / recall: `hand on hip` 0.989 / 0.445,
+`T side` 0.918 / 0.181, `high diagonal out` 0.947 / 0.120, `low diagonal out` 0.960 / 0.345 (clip-76 0.994, clip-37
+0.788), `up` 0.961 / 0.186 — all five pass `>= 0.85` and enter `FILL_CLASSES`; `down` (0.217 / 0.034) and ambiguous
+`front/across` (0.255 / 0.401) are excluded. In `decode_member()`, counts masked as 3D-unobserved are filled when the
+2D reader returns a class in `FILL_CLASSES`, tagged with `"src": {"L": "2d"|"3d"|null, "R": ...}` in `*_canon.json`
+and optional `inferL` / `inferR` booleans in `sheet.json` (accepted and tested in `parseKcSheetV1`). Re-running the
+four exported clips filled 4 arm-counts on clip-54 (m3 +1, m5 +3; parts unchanged on bars 20–24, none on bar 9; m5
+judged 350 -> 353, match 0.789 -> 0.790), 70 on clip-76 (m1 7, m2 19, m3 6, m4 1, m7 11, m8 3, m9 23; all 9 members'
+match rose, e.g. m2 0.773 -> 0.822, m9 0.731 -> 0.763; parts 7 -> 9 bars, adding bars 17 and 26 and updating bar 19
+canon to -4 counts, share 0.92), 0 on clip-36, and 5 on clip-37 (m4 judged 607 -> 612, match 0.830 -> 0.832; bar 35
+kept). Stretches with lost person tracking still have no 2D boxes and remain `moving`. Verified: `ruff check
+--line-length 130` passes, `packages/shared-domain` tests pass (40/40), and all four `sheet.json` exports pass
+`parseKcSheetV1`.
+
 ## 2026-12-16 (8) · tutorial basics, other pose models, form checks (services/posebench)
 
 Plan with checkboxes: `PLAN-basics.md`. 13 tutorial / audition videos of basic moves (practice clothes; aliases

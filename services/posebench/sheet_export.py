@@ -122,7 +122,7 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str]:
                 box = keypoint_box(k2[m_fi, m_idx], width, height)
             else:
                 box = None
-            cells[m_id] = {
+            cell: dict = {
                 "L": rec["L"],
                 "R": rec["R"],
                 "refL": ref["L"],
@@ -131,6 +131,12 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str]:
                 "relR": rels["R"],
                 "box": box,
             }
+            src = rec.get("src") or {}
+            if src.get("L") == "2d":
+                cell["inferL"] = True
+            if src.get("R") == "2d":
+                cell["inferR"] = True
+            cells[m_id] = cell
         counts_out.append({"t": t_sec, "bar": int(base["bar"]), "count": int(base["count"]), "cells": cells})
 
     parts_out = {str(bar): found_parts[bar] for bar in sorted(found_parts)}

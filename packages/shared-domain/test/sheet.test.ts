@@ -107,6 +107,17 @@ test('accepts null refMember and empty parts', () => {
   assert.deepEqual(parsed.parts, {});
 });
 
+test('accepts optional inferL and inferR flags on cells and preserves them', () => {
+  const input = validSheet();
+  input.counts[0].cells['1'].inferL = true;
+  input.counts[0].cells['2'].inferR = true;
+  const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(input)));
+  assert.deepEqual(parsed, input);
+  assert.equal(parsed.counts[0].cells['1'].inferL, true);
+  assert.equal(parsed.counts[0].cells['1'].inferR, undefined);
+  assert.equal(parsed.counts[0].cells['2'].inferR, true);
+});
+
 test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
   const clone = (): Record<string, unknown> => JSON.parse(JSON.stringify(validSheet())) as Record<string, unknown>;
   const cases: [() => unknown, RegExp][] = [
@@ -147,6 +158,18 @@ test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
       cells['1'].box = [0.1, 0.2, 1.2, 0.8];
       return s;
     }, /^counts\[0\]\.cells\.1\.box\[2\]:/],
+    [() => {
+      const s = clone();
+      const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;
+      cells['1'].inferL = '2d';
+      return s;
+    }, /^counts\[0\]\.cells\.1\.inferL:/],
+    [() => {
+      const s = clone();
+      const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;
+      cells['1'].inferR = null;
+      return s;
+    }, /^counts\[0\]\.cells\.1\.inferR:/],
     [() => {
       const s = clone();
       const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;

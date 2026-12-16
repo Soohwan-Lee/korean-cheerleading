@@ -132,10 +132,19 @@ FRONTAL = 0.45  # 2D shoulder width over 2D torso height above which the dancer 
 
 def member_2d(S: dict, m: int) -> np.ndarray | None:
     """The member's 2D whole-body keypoints (F, 25, 3: x, y, score), same track stitching as the 3D."""
-    p = S["d"] / "pose_rtmw-x.npz"
-    if not p.exists():
+    if "_rtmw_kp" not in S:
+        p = S["d"] / "pose_rtmw-x.npz"
+        if not p.exists():
+            S["_rtmw_kp"] = None
+        else:
+            z = np.load(p)
+            if "tids" in z.files and [int(x) for x in z["tids"]] != [int(x) for x in S["tids"]]:
+                S["_rtmw_kp"] = None
+            else:
+                S["_rtmw_kp"] = z["kp"]
+    kr = S["_rtmw_kp"]
+    if kr is None:
         return None
-    kr = np.load(p)["kp"]
     k2 = np.full((kr.shape[0], 25, 3), np.nan, np.float32)
     for c in S["member_cols"][m]:
         has = ~np.isnan(kr[:, c, 0, 0])
@@ -325,10 +334,20 @@ def decode_member(S: dict, m: int) -> dict:
             rec[side] = lab
         counts.append(rec)
     # Do not carry Viterbi held labels across missing 3D stretches; only short (<= MAX_GAP_COUNTS) occlusions
-    # bounded by the same held shape on both sides may keep that shape.
+    # bounded by the same held shape on both sides may keep that shape. Masked unobserved counts with confident
+    # 2D keypoints that hold a validated coarse shape (shape_2d.FILL_CLASSES) are filled from 2D and tagged.
+    from shape_2d import FILL_CLASSES, classify_2d_arms, hold_label_2d
+
     n = len(counts)
+    src: dict[str, list[str | None]] = {"L": [None] * n, "R": [None] * n}
+    k2_cached: np.ndarray | None = None
+    k2_loaded = False
+    p2: dict[str, list[str]] = {}
     for side in "LR":
         v = obs[side]
+        for k in range(n):
+            if v[k] and counts[k][side] != TRANSIT:
+                src[side][k] = "3d"
         i = 0
         while i < n:
             if v[i]:
@@ -340,11 +359,24 @@ def decode_member(S: dict, m: int) -> dict:
             keep = (j - i <= MAX_GAP_COUNTS and i > 0 and j < n
                     and counts[i - 1][side] != TRANSIT and counts[i - 1][side] == counts[j][side])
             for k in range(i, j):
-                if not keep or counts[k][side] != counts[i - 1][side]:
+                if keep and counts[k][side] == counts[i - 1][side]:
+                    src[side][k] = "3d"
+                else:
                     counts[k][side] = TRANSIT
+                    if not k2_loaded:
+                        k2_cached = member_2d(S, m)
+                        k2_loaded = True
+                    if k2_cached is not None:
+                        if side not in p2:
+                            p2[side] = classify_2d_arms(k2_cached, side)
+                        lab2 = hold_label_2d(p2[side], counts[k]["fi"])
+                        if lab2 in FILL_CLASSES:
+                            counts[k][side] = lab2
+                            src[side][k] = "2d"
             i = j
-    for rec in counts:
+    for k, rec in enumerate(counts):
         rec["pair"] = PAIRS.get((rec["L"], rec["R"]))
+        rec["src"] = {"L": src["L"][k], "R": src["R"][k]}
     return {"paths": {s: [VOCAB[i] for i in paths[s]] for s in "LR"}, "counts": counts}
 
 

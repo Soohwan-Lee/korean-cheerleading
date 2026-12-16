@@ -52,6 +52,10 @@ export interface SheetCell {
   relR: SheetRelation | null;
   /** Normalised `[x0, y0, x1, y1]` in `0..1` around the member's 2D keypoints (padded 15%), or `null` if missing. */
   box: [number, number, number, number] | null;
+  /** Present and `true` when `L` was filled from 2D keypoints because 3D was unobserved at this count. */
+  inferL?: boolean;
+  /** Present and `true` when `R` was filled from 2D keypoints because 3D was unobserved at this count. */
+  inferR?: boolean;
 }
 
 export interface SheetCount {
@@ -176,9 +180,15 @@ function parseBox(value: unknown, path: string): [number, number, number, number
   return [x0, y0, x1, y1];
 }
 
+function optionalBool(value: unknown, path: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') fail(path, `must be a boolean (got ${value === null ? 'null' : typeof value})`);
+  return value;
+}
+
 function parseCell(value: unknown, path: string): SheetCell {
   const o = obj(value, path);
-  return {
+  const cell: SheetCell = {
     L: nullableShape(o.L, `${path}.L`),
     R: nullableShape(o.R, `${path}.R`),
     refL: nullableShape(o.refL, `${path}.refL`),
@@ -187,6 +197,11 @@ function parseCell(value: unknown, path: string): SheetCell {
     relR: nullableOneOf(o.relR, SHEET_RELATIONS, `${path}.relR`),
     box: parseBox(o.box, `${path}.box`),
   };
+  const inferL = optionalBool(o.inferL, `${path}.inferL`);
+  const inferR = optionalBool(o.inferR, `${path}.inferR`);
+  if (inferL !== undefined) cell.inferL = inferL;
+  if (inferR !== undefined) cell.inferR = inferR;
+  return cell;
 }
 
 function parseCounts(value: unknown, memberIds: Set<string>): SheetCount[] {
