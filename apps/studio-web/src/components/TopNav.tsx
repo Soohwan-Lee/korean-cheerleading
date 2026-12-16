@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
 const ITEMS = [
-  { href: '/', label: '라이브러리', match: (p: string) => p === '/' },
+  { href: '/', label: '연습 영상', match: (p: string) => p === '/' },
   { href: '/analyze', label: '분석', match: (p: string) => p.startsWith('/analyze') },
   { href: '/create', label: '안무 만들기', match: (p: string) => p.startsWith('/create') },
 ];
