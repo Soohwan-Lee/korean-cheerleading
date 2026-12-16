@@ -39,6 +39,11 @@ PART_AGREE, PART_MIN = 0.6, 2
 MIRROR_MIN = 3
 PART_DIFFER = 0.4  # a part is kept apart only if its shapes match the first part's on at most this share (or it is
                    # the first part's canon / mirror); otherwise the split is noise and everyone is one team
+# Structural disagreement floor for "different" parts: ignores fold-label confusion ("other fold") and 1-step
+# straight wobble ("near (one grid step)"), counting only straight-vs-fold and wrong-direction differences.
+# Justified on the five sheet windows (clip-54/76/36/37/75): false unison splits sit at 0.08-0.38 (clip-76 bar 2
+# 0.08, clip-37 bar 35 0.18, clip-76 bar 3 0.38), while real different-arm splits sit at 0.50-1.00.
+PART_STRUCT_DIFF = 0.45
 PART_MAX_OUTSIDE = 1 / 3  # drop a bar's split when more than this share of members sit outside every part
 MIN_OVERLAP = 4  # fewest shared held arm-counts in an 8-count needed for reliable agreement or part comparison
 
@@ -59,6 +64,11 @@ def relation(mine: str, ref: str) -> str:
     if km != kr:
         return f"{km} instead of {kr}"
     return "other fold"
+
+
+def is_structural_diff(mine: str, ref: str) -> bool:
+    """True for straight-vs-fold or wrong-direction differences; False for match, 1-step near, or other fold."""
+    return relation(mine, ref) not in ("match", "near (one grid step)", "other fold")
 
 
 def references(members: dict, ref_member: str | None, min_voters: int = MIN_VOTERS, tie_none: bool = False) -> list[dict]:
@@ -87,13 +97,15 @@ def held_count(counts: list[dict], idx: list[int]) -> int:
 
 
 def agreement(a: list[dict], b: list[dict], idx: list[int]) -> float | None:
+    """Share of shared held arm-counts where two members hold compatible shapes (exact match or same fold family,
+    so fold-label confusion does not split unison dancers while 45-deg straight steps still separate canons)."""
     same = n = 0
     for i in idx:
         for side in "LR":
             x, y = a[i][side], b[i][side]
             if kind(x) != "none" and kind(y) != "none":
                 n += 1
-                same += x == y
+                same += relation(x, y) in ("match", "other fold")
     return same / n if n >= MIN_OVERLAP else None
 
 
@@ -150,6 +162,15 @@ def part_relation(members: dict, a: list[str], b: list[str], idx: list[int], all
     k, n = hits(0, True)
     if best["kind"] == "different" and n >= MIN_OVERLAP and k / n >= 0.7 and k / n > best["share"] + 0.2:
         best = {"kind": "mirror", "share": round(k / n, 2)}
+    if best["kind"] == "different":
+        sd = sum(
+            is_structural_diff(rb[i][side], ra[i][side])
+            for i in idx
+            for side in "LR"
+            if rb[i][side] is not None and ra[i][side] is not None
+        )
+        if sd / n0 < PART_STRUCT_DIFF:
+            return {"kind": "similar", "share": best["share"]}
     return best
 
 

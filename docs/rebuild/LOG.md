@@ -28,6 +28,15 @@ evaluation runs on tutorial windows. Results over 13 tutorials:
   diagonal 0.99, low diagonal 0.89, up 0.99 (4 tutorials not used for tuning: 0.89-1.00). Down and front/across
   stay excluded.
 
+**Parts need structural differences** (`canon_eval.py`). Members who hold fold shapes that the model confuses
+(over face / fist at chest / hand on hip) now agree, and a "different" part needs at least 45% of its held
+shapes to differ structurally (straight vs fold, or wrong direction). On the five sheet windows, unison bars that
+were split sat at 0.08-0.38 and real splits at 0.50-1.00 (threshold chosen on these same windows, not held out).
+clip-54 keeps exactly bars 20-24 and regains members on 22 and 24; false splits removed on clip-36 bar 26 and
+clip-37 bar 35 (frames: unison, AI); clip-76 gains a real split at bar 16, bar 17 becomes two halves (1-3 vs
+6-8; 4, 5, 9 still outside) and loses a real kneeling-vs-dancing split at bar 26 (the arm shapes differ by only
+one grid step; the legs would tell).
+
 **Floor symmetry by rows** (`formation_check.py`). Per 8-count, members' feet are put on the floor (the
 window's homography), split into rows where depth jumps by 0.5 m or more (single-row windows never have such a
 gap; multi-row ones always do), and mirrored within each row about a centre line fitted per bar, so a handheld
