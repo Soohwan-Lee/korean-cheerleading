@@ -68,7 +68,7 @@ def sort_member_ids(member_ids: list[str]) -> list[str]:
     return sorted(member_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
 
 
-def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str]:
+def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, list[int]]:
     row = source_row(wid)
     audio_path = str(media_root() / row["audio"].replace("\\", "/"))
     S = load_session(wid, row["model"], audio_path, row["members"])
@@ -161,7 +161,7 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str]:
         "parts": parts_out,
         "summary": summary_out,
     }
-    return sheet, source_kind
+    return sheet, source_kind, S["dup_frames"]
 
 
 def main() -> None:
@@ -170,7 +170,7 @@ def main() -> None:
     ap.add_argument("--ref", type=int, default=None, help="1-based reference member id (default: sources.tsv ref)")
     args = ap.parse_args()
 
-    sheet, source_kind = export_sheet(args.wid, args.ref)
+    sheet, source_kind, dup_frames = export_sheet(args.wid, args.ref)
     # YouTube ids may contain "_" themselves: strip the window suffix (_SSS-EEE, optional _fNN) instead
     video_id = re.sub(r"_\d+-\d+(?:_f\d+(?:\.\d+)?)?$", "", args.wid)
     out_path = media_root() / "library" / video_id / "sheet.json"
@@ -179,6 +179,7 @@ def main() -> None:
 
     bars_with_parts = sorted(sheet["parts"].keys(), key=int)
     print(f"{args.wid} ({source_kind}): {len(sheet['counts'])} counts, {len(sheet['members'])} members, parts on bars {bars_with_parts}")
+    print(f"  duplicate frames per member: {dup_frames} (total {sum(dup_frames)})")
     for m_id in sheet["members"]:
         s = sheet["summary"][m_id]
         print(f"  member {m_id}: judged={s['judged']}, match={s['match']}, matchOrNear={s['matchOrNear']}")

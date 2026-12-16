@@ -309,29 +309,46 @@ def decode_member(S: dict, m: int) -> dict:
     ev = arm_evidence(S, m)
     # evidence per second, not per frame: at a higher frame rate each frame counts for less, so the switching
     # costs (set at 15 fps) mean the same thing
-    paths = {side: viterbi(emissions(ev[side]) * (15.0 / S["fps"])) for side in "LR"}
+    em_ll = {side: emissions(ev[side]) for side in "LR"}
+    em_best = {side: np.argmax(em_ll[side], axis=1) for side in "LR"}
+    paths = {side: viterbi(em_ll[side] * (15.0 / S["fps"])) for side in "LR"}
     if USE_OCC and OCC_MODE == "bridge":
         for side in "LR":
             paths[side] = bridge_hidden(paths[side], ev[side]["hidden"], round(BRIDGE_MAX_S * S["fps"]))
     reach = max(1, round(0.14 * S["fps"]))
     near = [d for k in range(1, reach + 1) for d in (k, -k)]
     inside = np.where(S["beats_in"])[0]
+    occluded = S["occluded"][:, m]
     counts = []
     obs = {"L": [], "R": []}
     for b in inside:
         fi = int(S["beat_idx"][b])
         rec = {"t": round(float(S["t"][fi]), 3), "bar": S["counts"][b]["bar"], "count": S["counts"][b]["count"], "fi": fi}
+        lo, hi = max(0, fi - reach), min(len(occluded), fi + reach + 1)
         for side in "LR":
             ok = ev[side]["ok"]
-            obs[side].append(bool(ok[max(0, fi - reach):min(len(ok), fi + reach + 1)].any()))
             p = paths[side]
-            lab = VOCAB[p[fi]]
-            if lab == TRANSIT:  # landing a frame early / late: the nearest held state
-                for d in near:
-                    if 0 <= fi + d < len(p) and VOCAB[p[fi + d]] != TRANSIT:
-                        lab = VOCAB[p[fi + d]]
-                        break
-            rec[side] = lab
+            if occluded[fi]:
+                # Landing frame is occluded: require >=2 unmasked valid 3D frames in +-0.14 s whose per-frame
+                # emissions and decoded states all agree on the same held shape, else let 2D fallback try it.
+                good = [f for f in range(lo, hi) if ok[f] and not occluded[f]]
+                e_set = {VOCAB[em_best[side][f]] for f in good}
+                v_set = {VOCAB[p[f]] for f in good}
+                if len(good) >= 2 and len(e_set) == 1 and TRANSIT not in e_set and v_set == e_set:
+                    obs[side].append(True)
+                    rec[side] = next(iter(e_set))
+                else:
+                    obs[side].append(False)
+                    rec[side] = TRANSIT
+            else:
+                obs[side].append(bool(ok[lo:hi].any()))
+                lab = VOCAB[p[fi]]
+                if lab == TRANSIT:  # landing a frame early / late: the nearest held state
+                    for d in near:
+                        if 0 <= fi + d < len(p) and VOCAB[p[fi + d]] != TRANSIT:
+                            lab = VOCAB[p[fi + d]]
+                            break
+                rec[side] = lab
         counts.append(rec)
     # Do not carry Viterbi held labels across missing 3D stretches; only short (<= MAX_GAP_COUNTS) occlusions
     # bounded by the same held shape on both sides may keep that shape. Masked unobserved counts with confident
@@ -568,7 +585,8 @@ def main() -> None:
             doc["members"][str(mm + 1)] = decode_member(S, mm)["counts"]
         p = work_root() / "notation" / f"{a.wid}_canon.json"
         p.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-        print(f"{a.wid}: {S['M']} members ->", p)
+        dups = S["dup_frames"]
+        print(f"{a.wid}: {S['M']} members (dup frames/member: {dups}, total {sum(dups)}) ->", p)
         return
     m = (a.member or row["ref"] or 1) - 1
     res = decode_member(S, m)

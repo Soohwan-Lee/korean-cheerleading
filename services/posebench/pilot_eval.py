@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import json
 import os
-from collections import defaultdict
 import sys
-from itertools import combinations
+from collections import defaultdict
+from itertools import combinations, pairwise
 
 import numpy as np
 
@@ -99,6 +99,11 @@ STITCH = os.environ.get("KC_STITCH", "flow")  # "greedy" = the earlier stitching
 REID_W = 20  # frames of link cost per unit of appearance distance above REID_MID (negative below: a bonus)
 REID_MID = 0.38  # clip-101: same person 8-sample means median 0.33, different people 0.45 (weak, so soft)
 LINK_SPEED = 0.5  # box heights per second a dancer can plausibly travel while unseen (walk / formation change)
+HANDOVER_OVERLAP = 2  # max frames two linked track ids may both have a box in (tracker ID hand-over)
+# A new track id may start up to this long before the old one's last box, as long as they share at most
+# HANDOVER_OVERLAP frames: the old id often flickers on for a few frames after the tracker has already switched
+# (clip-37: 0.2-0.7 s, no shared frame). Longer than this, the two ids are two people standing together.
+HANDOVER_SPAN_S = 1.0
 
 
 def greedy_stitch(spans: list[dict], n_members: int, fps: float) -> list[dict]:
@@ -167,6 +172,7 @@ def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | No
     from reid import distance as app_distance
 
     spans = sorted(spans, key=lambda s: s["first"])
+    span_tol = round(HANDOVER_SPAN_S * fps)
     G = nx.DiGraph()
     G.add_node("S", demand=-n_members)
     G.add_node("T", demand=n_members)
@@ -178,10 +184,11 @@ def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | No
         e = np.array(a["end_box"][:4], float)
         for j in range(i + 1, len(spans)):
             b = spans[j]
-            gap = (b["first"] - a["last"]) / fps
-            if b["first"] <= a["first"] or len(a["frames"] & b["frames"]) > 2:
-                continue  # a hand-over between two track ids may share a frame or two
-            gap = max(gap, 0.0)
+            if b["first"] < a["last"] - span_tol or b["last"] <= a["last"] + HANDOVER_OVERLAP:
+                continue  # forbid long overlaps and nested tracklets (allow a short hand-over)
+            if len(a["frames"] & b["frames"]) > HANDOVER_OVERLAP:
+                continue
+            gap = max((b["first"] - a["last"]) / fps, 0.0)
             if gap > 20:
                 break  # sorted by start: later ones are further away in time
             st = np.array(b["start_box"][:4], float)
@@ -194,9 +201,9 @@ def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | No
                     ea, sb = app.get(a["cols"][-1]), app.get(b["cols"][0])
                     if ea is not None and sb is not None:
                         da = app_distance(ea[1], sb[0])
-                        if da == da:
+                        if np.isfinite(da):
                             w += REID_W * (da - REID_MID)
-                G.add_edge(("out", i), ("in", j), weight=int(round(w)), capacity=1)
+                G.add_edge(("out", i), ("in", j), weight=round(w), capacity=1)
     flow = nx.min_cost_flow(G)
     members = []
     for i, a in enumerate(spans):
@@ -216,6 +223,22 @@ def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | No
              "start_box": path[0]["start_box"], "end_box": path[-1]["end_box"]}
         members.append(m)
     return sorted(members, key=lambda m: -len(m["frames"]))[:n_members]
+
+
+def duplicate_frames(member_cols: list[list[int]], tids: list[int], boxes: dict[int, dict[int, list]]) -> list[int]:
+    """Per member, count frames where more than one assigned tracklet has a box."""
+    out = []
+    for cols in member_cols:
+        seen: set[int] = set()
+        dups: set[int] = set()
+        for c in cols:
+            for fi in boxes[tids[c]]:
+                if fi in seen:
+                    dups.add(fi)
+                else:
+                    seen.add(fi)
+        out.append(len(dups))
+    return out
 
 
 def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids, n_members: int | None, fps: float = 15.0,
@@ -364,7 +387,8 @@ def hit_offsets(speed: np.ndarray, t: np.ndarray, beats: np.ndarray, beat_s: flo
 
 def load_audio(path: str) -> dict:
     """The analyzer's `audio` block, from a library analysis.json or a `kc-analyze audio` output."""
-    an = json.loads(open(path, encoding="utf-8").read())
+    with open(path, encoding="utf-8") as fh:
+        an = json.loads(fh.read())
     return an.get("audio", an)
 
 
@@ -539,7 +563,8 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     occluded = hidden[:, :, [L_SHO, R_SHO, L_HIP, R_HIP]].sum(-1) >= 2
     hidden[occluded] = True
     k3[hidden] = np.nan
-    S = {"app": app, "d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols, "tids": tids,
+    S = {"app": app, "d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols,
+         "dup_frames": duplicate_frames(member_cols, tids, boxes), "tids": tids,
          "boxes": boxes, "occluded": occluded, "hidden": hidden, "straightened": straightened,
          "elbow2d": elbow2d, "reach2d": reach2d, "fused2d": fused, "audio": load_audio(audio_path)}
     return derive(S)
@@ -603,7 +628,7 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
     """Relation-aware team sync, absolute standard-form grading, hit timing and hold quality -> report dict."""
     from standard_form import get_profile, grade_hold_standard
     std_prof = get_profile(standard_profile)
-    d, t, fps, M, member_cols, occluded = S["d"], S["t"], S["fps"], S["M"], S["member_cols"], S["occluded"]
+    t, fps, M, member_cols, occluded = S["t"], S["fps"], S["M"], S["member_cols"], S["occluded"]
     beats, counts, beat_s, beats_in = S["beats"], S["counts"], S["beat_s"], S["beats_in"]
     dirs, mdirs, noise = S["dirs"], S["mdirs"], S["noise"]
     offsets, group_off, beat_idx, is_hold = S["offsets"], S["group_off"], S["beat_idx"], S["is_hold"]
@@ -624,7 +649,7 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
     # curve of the other members (cross-correlation, sub-frame peak). Uses the whole movement, not one
     # stop point per count, so it resolves steady lateness well below the frame interval.
     speeds = S["speeds"]
-    max_lag = int(round(0.5 * beat_s * fps))
+    max_lag = round(0.5 * beat_s * fps)
     lag_ms = np.full((len(bars), M), np.nan)
     for bi, (bar, idxs) in enumerate(sorted(bars.items())):
         f0, f1 = int(beat_idx[idxs[0]]) - max_lag, int(beat_idx[idxs[-1]]) + max_lag
@@ -658,10 +683,11 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
             cand = {"same": pose_dist(dirs[a], dirs[b], fi, fi),
                     "mirror": pose_dist(dirs[a], mdirs[b], fi, fi)}
             for lag in (1, 2):
-                ok = fi + int(round(lag * beat_s * fps)) < len(t)
+                lag_f = round(lag * beat_s * fps)
+                ok = fi + lag_f < len(t)
                 if ok.sum() >= 5:
-                    cand[f"b +{lag} count"] = pose_dist(dirs[a], dirs[b], fi[ok], fi[ok] + int(round(lag * beat_s * fps)))
-                    cand[f"a +{lag} count"] = pose_dist(dirs[b], dirs[a], fi[ok], fi[ok] + int(round(lag * beat_s * fps)))
+                    cand[f"b +{lag} count"] = pose_dist(dirs[a], dirs[b], fi[ok], fi[ok] + lag_f)
+                    cand[f"a +{lag} count"] = pose_dist(dirs[b], dirs[a], fi[ok], fi[ok] + lag_f)
             best = min(cand, key=lambda k: cand[k] if not np.isnan(cand[k]) else 1e9)
             residual = cand[best]
             if residual > DIFFERENT_DEG:
@@ -900,8 +926,8 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
     typical = float(np.nanmean([typical_by_kind["upper arm"], typical_by_kind["forearm"]]))
 
     hold_list = list(np.where(beats_in & is_hold)[0])
-    nxt = {a: b for a, b in zip(hold_list, hold_list[1:]) if (b - a) <= MAX_NEIGH_HOLD_BEATS}
-    prv = {b: a for a, b in zip(hold_list, hold_list[1:]) if (b - a) <= MAX_NEIGH_HOLD_BEATS}
+    nxt = {a: b for a, b in pairwise(hold_list) if (b - a) <= MAX_NEIGH_HOLD_BEATS}
+    prv = {b: a for a, b in pairwise(hold_list) if (b - a) <= MAX_NEIGH_HOLD_BEATS}
 
     def status(n: str, v: float, i: int, m: int) -> int:
         """0 ok, 1 slight, 2 off. 'Off' needs the same part to be off on a nearby neighbouring hold
@@ -920,7 +946,7 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
         f0 = int(beat_idx[i])
         # at most +-TIME_SHIFT_DIAG_S and under half a beat (beyond that the next count's pose starts);
         # a 1-frame shift is within landing-frame noise, so it does not count as a timing error
-        w = int(round(min(TIME_SHIFT_DIAG_S, 0.45 * beat_s) * fps))
+        w = round(min(TIME_SHIFT_DIAG_S, 0.45 * beat_s) * fps)
         # Only test members who have valid group arm references at count i
         ref_arms = {n: ref_v[n][i, m] for n in arm_names}
         if any(np.isnan(v).any() for v in ref_arms.values()):
@@ -1001,7 +1027,7 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
             lo, hi = bands[n.split(" ", 1)[1]]
             segs[n] = {"median_deg": round(float(np.median(v)), 1) if len(v) else None,
                        "off_counts": int((v > hi).sum()), "slight_counts": int(((v > lo) & (v <= hi)).sum()),
-                       "graded_counts": int(len(v))}
+                       "graded_counts": len(v)}
         # vs group: against the median of the OTHER members (including oneself halves a lone late member)
         with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
             __import__("warnings").simplefilter("ignore", RuntimeWarning)
