@@ -167,7 +167,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
             </thead>
             <tbody>
               {rows.map((g) => (
-                <PartRows key={g.label ?? 'all'} label={g.label} gist={g.label ? partGist(sheet, bar, g.members) : null} members={g.members} sheet={sheet} idx={bar.idx} ci={ci} onPick={(i) => seek(sheet.counts[i].t)} />
+                <PartRows key={g.label ?? 'all'} label={g.label} gist={g.label === '파트 밖' ? '어느 파트와도 잘 맞지 않아 가장 비슷한 파트와 비교했어요' : g.label ? partGist(sheet, bar, g.members) : null} members={g.members} sheet={sheet} idx={bar.idx} ci={ci} onPick={(i) => seek(sheet.counts[i].t)} />
               ))}
             </tbody>
           </table>

@@ -142,8 +142,8 @@ def part_relation(members: dict, a: list[str], b: list[str], idx: list[int], all
 
 
 def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
-    """Per member, the reference shapes per count (own part's most common shape, else the team's), and the
-    parts found per 8-count."""
+    """Per member, the reference shapes per count (own part's most common shape; in a bar without parts the
+    team's; a member outside every part takes the part they agree with most), and the parts found per 8-count."""
     team = references(members, ref_member)
     refs = {m: list(team) for m in members}
     found = {}
@@ -165,12 +165,21 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
             continue
         parts = [parts[k] for k in keep]
         found[bar] = {"parts": parts, "relations": [rels[k - 1] for k in keep[1:]]}
-        for p in parts:
-            sub_refs = references({m: members[m] for m in p}, ref_member if ref_member in p else None,
-                                  min(MIN_VOTERS, len(p)), tie_none=True)
+        part_refs = [references({m: members[m] for m in p}, ref_member if ref_member in p else None,
+                                min(MIN_VOTERS, len(p)), tie_none=True) for p in parts]
+        for p, sub_refs in zip(parts, part_refs, strict=True):
             for m in p:
                 for i in idx:
                     refs[m][i] = {side: sub_refs[i][side] for side in "LR"}
+        # a member in no part is judged against the part they dance most like, not the whole team (whose majority
+        # may be the other part): their own deviations show, the other part's choreography does not
+        inside = {m for p in parts for m in p}
+        for m, counts in members.items():
+            if m in inside:
+                continue
+            k = max(range(len(parts)), key=lambda j, c=counts: np.mean([agreement(c, members[x], idx) for x in parts[j]]))
+            for i in idx:
+                refs[m][i] = {side: part_refs[k][i][side] for side in "LR"}
     return refs, found
 
 
