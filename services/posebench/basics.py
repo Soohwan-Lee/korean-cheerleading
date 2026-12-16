@@ -10,6 +10,7 @@ Inputs (all private, in the media folder; the repo names videos only by alias):
 usage:
   python basics.py eval <alias> [model]      decoder (cheer_canon) vs the AI's per-count arm shapes
   python basics.py eval-all [model]          the same over every analysed alias, pooled
+  python basics.py decompose                 squads' 4-count arm / step fragments that also occur in the basics
   python basics.py steps                     AI step text vs our leg pose / step tokens, per move and kind
   python basics.py dictionary [model]        per AI move: our per-count arm shapes (cheer vocabulary), leg pose
                                              and step, the tips that apply; pooled statistics (shapes, arm steps,
@@ -26,6 +27,7 @@ from collections import Counter
 
 import numpy as np
 
+from cheer_canon import decode_member
 from clips import media_root, work_root
 
 ALIGN_S = 0.25
@@ -271,9 +273,91 @@ def step_check(model: str = "sam3d-body-fast+stab") -> dict:
     return {k: dict(v) for k, v in res.items()}
 
 
+UNIT = 4  # counts per fragment: half an 8-count, the size coaches teach in
+
+
+def fragments(seq: list, n: int = UNIT) -> list[tuple]:
+    """Every run of n consecutive known tokens."""
+    return [tuple(seq[i:i + n]) for i in range(len(seq) - n + 1) if None not in seq[i:i + n]]
+
+
+def squad_tracks(wid: str, model: str) -> dict:
+    """Group (majority) arm shapes per arm and leg pose / step per count of a squad window."""
+    import form_checks
+    S = form_checks.session(wid, model)
+    S["model"] = model
+    decs = [decode_member(S, m) for m in range(S["M"])]
+    rows = [count_table_from(S, model, d, m) for m, d in enumerate(decs)]
+    n = min(len(r) for r in rows)
+    out = {k: [majority([r[i][k] for r in rows]) for i in range(n)] for k in ("L", "R", "legs", "step")}
+    return out
+
+
+def decompose(model: str = "sam3d-body-fast+stab") -> dict:
+    """Real choreography as a sum of basics: what share of the squads' 4-count fragments (arms per arm, legs
+    separately) also occur in the tutorial basics, against how many occur in the OTHER squads' choreography."""
+    from generate4 import base_windows
+    # whole tutorial videos (intros are short and mostly hand-on-hip bouncing, itself a basic)
+    basics_tr = [squad_tracks(window_of(a), model) for a in sorted(aliases()) if analysis(a) and window_of(a)]
+    squads = {w: squad_tracks(w, model) for w in base_windows()}
+
+    def frag_set(tracks: list[dict], kind: str) -> Counter:
+        c = Counter()
+        for tr in tracks:
+            if kind == "arms":
+                for side in "LR":
+                    c.update(fragments(tr[side]))
+            else:
+                c.update(fragments(tr["step"]))
+        return c
+    res = {}
+    for kind in ("arms", "steps"):
+        bset = frag_set(basics_tr, kind)
+        cov_b = cov_o = tot = 0
+        named = Counter()
+        for w, tr in squads.items():
+            others = frag_set([t for v, t in squads.items() if v != w], kind)
+            for f in frag_set([tr], kind).elements():
+                tot += 1
+                cov_b += f in bset
+                cov_o += f in others
+                if f in bset:
+                    named[f] += 1
+        res[kind] = {"squad fragments": tot, "also in basics": round(cov_b / max(tot, 1), 3),
+                     "also in other squads": round(cov_o / max(tot, 1), 3),
+                     "most used basic fragments": [[" > ".join(f), k] for f, k in named.most_common(8)]}
+    p = work_root() / "basics" / "decompose.json"
+    p.write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+    return res
+
+
+def count_table_from(S: dict, model: str, dec: dict, m: int) -> list[dict]:
+    """count_table for one member with a decode already made."""
+    from motion_units import foot_tracks, step_in_count
+    from moves import leg_state
+    from pilot_eval import members_from_tracks
+    if "_k2" not in S:
+        z2 = np.load(S["d"] / f"pose_{model}.npz")
+        S["_k2"], _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"], app=S.get("app"))
+    feet = foot_tracks(S["_k2"][:, m], S["k3"][:, m], S["fps"])
+    rows, prev = [], None
+    for c in dec["counts"]:
+        f = c["fi"]
+        legs = leg_state(S["dirs"][m], f)
+        step = step_in_count(feet, prev, f)["step"] if prev is not None else "unknown"
+        if legs in ("kneel", "squat", "lunge") and step != "jump":
+            step = legs
+        rows.append({"t": c["t"], "L": c["L"], "R": c["R"], "legs": legs, "step": step})
+        prev = f
+    return rows
+
+
 def main() -> None:
     cmd = sys.argv[1]
     model = sys.argv[3] if cmd == "eval" and len(sys.argv) > 3 else (sys.argv[2] if cmd == "eval-all" and len(sys.argv) > 2 else "sam3d-body-fast+stab")
+    if cmd == "decompose":
+        print(json.dumps(decompose(), ensure_ascii=False, indent=1))
+        return
     if cmd == "steps":
         print(json.dumps(step_check(), ensure_ascii=False, indent=1))
         return
