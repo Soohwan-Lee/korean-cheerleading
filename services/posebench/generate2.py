@@ -40,6 +40,7 @@ BODY_KP = list(range(5, 17))  # shoulders .. ankles: the boundary pose
 JOIN_S = 0.25
 PARAM_JOIN_S = 0.24  # MHR parameter-space blend duration at non-mirrored joins
 MIRROR_JOIN_S = 0.24  # root-aligned blend for mirrored joins
+TURN_JOIN_S = 0.5  # a facing difference at a join is turned out over this long (instead of a snap)
 MAX_MIRROR_JOIN_GAP = 0.40  # reject other-side mirror repeats whose boundary gap exceeds this (torso lengths)
 MIN_GRADED_IN_UNIT = 1  # require at least this many majority-verified graded counts per unit
 LOW_W = 0.3  # floor work (kneel / squat for most of a unit) is used sparingly, never twice in a row
@@ -73,6 +74,29 @@ def jump_height(lift: np.ndarray, fps: float) -> np.ndarray:
     return out
 
 
+def flight_frames(ft: dict, fps: float) -> np.ndarray:
+    """Frames in the air, for the jump arc: a run where the lowest leg point (ankles and knees) is above
+    its floor line by JUMP_LIFT/2, that somewhere reaches JUMP_LIFT with BOTH ankles above JUMP_LIFT/2
+    (a one-leg kick or a raised heel is not a flight), and lasts at most JUMP_MAX_S. Hysteresis (half the
+    threshold for the edges) keeps take-off and landing in the run without padding it."""
+    low = np.nan_to_num(ft["low_foot_lift"])
+    both = (np.nan_to_num(ft["L"]["lift"]) > JUMP_LIFT / 2) & (np.nan_to_num(ft["R"]["lift"]) > JUMP_LIFT / 2)
+    up = low > JUMP_LIFT / 2
+    out = np.zeros(len(low), bool)
+    f = 0
+    while f < len(up):
+        if not up[f]:
+            f += 1
+            continue
+        g = f
+        while g < len(up) and up[g]:
+            g += 1
+        if (g - f) / fps <= JUMP_MAX_S and ((low[f:g] > JUMP_LIFT) & both[f:g]).any():
+            out[f:g] = True
+        f = g
+    return out
+
+
 def build_units(vocab: dict, require_graded: bool = True) -> tuple[list[dict], dict]:
     sessions = {}
     for wid, model, audio, members in load_sources():
@@ -84,13 +108,16 @@ def build_units(vocab: dict, require_graded: bool = True) -> tuple[list[dict], d
             torso.append(v[~np.isnan(v).any(1)])
         up = unit(np.median(np.concatenate(torso), axis=0))
         z2 = np.load(S["d"] / f"pose_{model}.npz")
-        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])
-        lift = [jump_height(np.nan_to_num(foot_tracks(k2[:, m], S["k3"][:, m], S["fps"])["low_foot_lift"]), S["fps"])
-                for m in range(S["M"])]
+        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"], app=S.get("app"))
+        ft = [foot_tracks(k2[:, m], S["k3"][:, m], S["fps"]) for m in range(S["M"])]
+        lift = [jump_height(np.nan_to_num(f["low_foot_lift"]), S["fps"]) for f in ft]
+        # in the air = BOTH ankles above their floor lines and the lowest leg point too (a one-leg kick or
+        # a lifted heel is not a flight); jump_height adds the take-off and landing frames, this does not
+        air = [flight_frames(f, S["fps"]) for f in ft]
         ev_path = S["d"] / f"eval_{model}.json"
         ev = json.loads(ev_path.read_text(encoding="utf-8")) if ev_path.exists() else {"per_count": [], "own_part_members": []}
-        sessions[wid] = {"S": S, "model": model, "norm": [normalise(S["k3"][:, m], up) for m in range(S["M"])],
-                         "lift": lift, "pattern": {round(r["t"], 2): r["pattern"] for r in ev["per_count"]},
+        sessions[wid] = {"S": S, "model": model, "norm": [normalise(S.get("k3_fill", S["k3"])[:, m], up) for m in range(S["M"])],
+                         "lift": lift, "air": air, "pattern": {round(r["t"], 2): r["pattern"] for r in ev["per_count"]},
                          "own_part": set(ev.get("own_part_members", [])),
                          # 8-counts where a member danced their own part (per bar since the per-8-count exemption)
                          "own_part_bars": ({(int(m), int(b)) for m, bs in ev["own_part_bars"].items() for b in bs}
@@ -277,6 +304,7 @@ def realise_root_preserving(plan, beat_times: np.ndarray, mesh: UnitMesh) -> tup
     out = None
     prev_last_v: np.ndarray | None = None
     prev_end_params: tuple[np.ndarray, np.ndarray, bool, str] | None = None  # (g_end, b_end, mirrored, wid)
+    prev_facing: float | None = None
 
     bi = 0  # beat index where the unit starts: units may be 4 counts (half bar) or whole moves (8, 16, ...)
     for k, (u, _) in enumerate(plan):
@@ -311,9 +339,29 @@ def realise_root_preserving(plan, beat_times: np.ndarray, mesh: UnitMesh) -> tup
             used_param_blend = True
 
         v_raw, kp_raw = mesh.src.body.posed(g_seg, b_seg, mesh.src.shape, mesh.src.scale)
-        seg = align_unit_motion(v_raw, kp_raw, up, cam_t=tc_seg)
+        # flight frames from the source's 2D feet (both feet off the floor), on the output timeline
+        air_src = mesh.sessions[u["wid"]]["air"][u["m"]][u["L"][0]:u["L"][-1] + 1]
+        air = air_src[np.clip(np.round(x).astype(int), 0, len(air_src) - 1)]
+        seg, facing = align_unit_motion(v_raw, kp_raw, up, cam_t=tc_seg, air=air, t=t_out[sel], return_facing=True)
         if u["mirrored"]:
             seg = mirror_verts(seg, mesh.src.body.mirror_perm)
+            facing = -facing
+        # Turn-aware join: units are each aligned to their own front, so one that ends turned and the next
+        # that starts square met with a snap (an AI review saw sudden 90-degree turns at joins). The new
+        # unit starts in the previous unit's facing and turns to its own over TURN_JOIN_S, the short way.
+        if prev_facing is not None:
+            dy = float((prev_facing - facing[0] + np.pi) % (2 * np.pi) - np.pi)
+            if abs(dy) > np.radians(10):
+                tt = t_out[sel] - T[0]
+                ang = dy * np.clip(1.0 - tt / TURN_JOIN_S, 0.0, 1.0) ** 2
+                ang = ang * (3 - 2 * np.clip(1.0 - tt / TURN_JOIN_S, 0.0, 1.0))  # smoothstep ease
+                piv = seg[:, :, [0, 2]].mean(axis=1, keepdims=True)
+                c, s_ = np.cos(ang)[:, None], np.sin(ang)[:, None]
+                x0, z0 = seg[:, :, 0] - piv[..., 0], seg[:, :, 2] - piv[..., 1]
+                seg = seg.copy()
+                seg[:, :, 0] = piv[..., 0] + c * x0 - s_ * z0
+                seg[:, :, 2] = piv[..., 1] + s_ * x0 + c * z0
+                facing = facing + ang.astype(np.float32)
 
         # Contact-aware horizontal alignment at unit boundary with smooth recentering toward stage slot
         if prev_last_v is not None:
@@ -332,16 +380,16 @@ def realise_root_preserving(plan, beat_times: np.ndarray, mesh: UnitMesh) -> tup
             seg = seg + (prev_last_v - seg[0])[None] * ease
             # a join falls on a landing: blending two bodies' heights must not lift the feet off the floor
             # there (seen as a float at bar changes); only the blended frames are pinned
-            jf = np.where(d > 0)[0]
+            jf = np.where((d > 0) & ~air)[0]
             if len(jf):
-                lift = seg[jf, :, 1].min(axis=1)
-                seg[jf, :, 1] -= np.clip(lift, 0, None)[:, None]
+                seg[jf, :, 1] -= seg[jf, :, 1].min(axis=1)[:, None]  # feet stay on the floor (no float, no sink)
 
         if out is None:
             out = np.zeros((len(t_out),) + seg.shape[1:], np.float32)
         out[sel] = seg
         prev_last_v = seg[-1].copy()
         prev_end_params = (g_seg[-1].copy(), b_seg[-1].copy(), bool(u["mirrored"]), str(u["wid"]))
+        prev_facing = float(facing[-1])
     return t_out, keep_on_slot(out)
 
 

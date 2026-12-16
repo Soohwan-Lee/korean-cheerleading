@@ -14,15 +14,45 @@ from scipy.signal import savgol_filter
 MHR_L_SHO, MHR_R_SHO, MHR_L_HIP, MHR_R_HIP = 5, 6, 9, 10  # MHR70 keypoint order
 
 
+SPIKE_K = 5.0  # a value this many robust deviations off its local median is a spike...
+SPIKE_MAX = 2  # ...if it lasts at most this many frames (a real snap changes level and stays there)
+
+
+def reject_spikes(v: np.ndarray, k: float = SPIKE_K, max_run: int = SPIKE_MAX) -> np.ndarray:
+    """Frames where a parameter jumps away and straight back (one or two frames) are estimation errors:
+    a body cannot do that. They are found against a 5-frame running median (which follows real level
+    changes, i.e. hits, after two frames) and replaced by interpolation, before any smoothing."""
+    from scipy.ndimage import median_filter
+
+    med = median_filter(v, size=5, mode="nearest")
+    res = v - med
+    mad = np.median(np.abs(res - np.median(res))) * 1.4826 + 1e-6
+    bad = np.abs(res) > k * mad
+    out = v.copy()
+    f = 0
+    while f < len(bad):
+        if not bad[f]:
+            f += 1
+            continue
+        g = f
+        while g < len(bad) and bad[g]:
+            g += 1
+        if g - f <= max_run:
+            out[f:g] = med[f:g]
+        f = g
+    return out
+
+
 def smooth_params(x: np.ndarray, valid: np.ndarray) -> np.ndarray:
-    """(F, D) per-frame Euler parameters of one member: unwrap angles, fill short gaps, light Savitzky-Golay."""
+    """(F, D) per-frame Euler parameters of one member: unwrap angles, fill gaps, reject one- or
+    two-frame spikes, then a light Savitzky-Golay (short window: cheer moves snap, a long one blurs hits)."""
     y = x.copy()
     idx = np.arange(len(y))
     if valid.sum() < 7:
         return y
     for d in range(y.shape[1]):
         v = np.interp(idx, idx[valid], np.unwrap(y[valid, d]))
-        y[:, d] = savgol_filter(v, 5, 2)  # short window: cheer moves snap, a long one blurs the hits
+        y[:, d] = savgol_filter(reject_spikes(v), 5, 2)
     return y
 
 
@@ -95,7 +125,10 @@ def align_unit_motion(
     cam_t: np.ndarray | None = None,
     z_damp: float = 0.20,
     max_xy: float = 0.60,
-) -> np.ndarray:
+    air: np.ndarray | None = None,
+    t: np.ndarray | None = None,
+    return_facing: bool = False,
+):
     """Align a multi-frame unit ONCE by its median horizontal facing direction, preserving natural
     intra-unit yaw turns, lateral weight shift, pre-jump crouch, jump arc and landing compression.
 
@@ -134,6 +167,14 @@ def align_unit_motion(
             dt_unit[:, 1] = np.clip(dt_unit[:, 1], -0.45, 0.65)
             v_rot = v_rot + dt_unit[:, None, :]
 
+    if return_facing:
+        # facing yaw per frame in the unit's aligned frame (from hips + shoulders), for turn-aware joins
+        k_rot = np.einsum("ij,fkj->fki", R0, kp - hip0[None, None, :])
+        sd = k_rot[:, MHR_L_HIP] - k_rot[:, MHR_R_HIP] + k_rot[:, MHR_L_SHO] - k_rot[:, MHR_R_SHO]
+        facing = np.arctan2(sd[:, 2], sd[:, 0]).astype(np.float32)
+        return align_unit_motion(verts, kp, up, cam_t, z_damp, max_xy, air, t, False), facing
+    if air is not None and t is not None and len(air) == len(v_rot):
+        return floor_contact(v_rot, air, t)
     ymin_f = v_rot[..., 1].min(axis=1)
     floor_y = float(np.percentile(ymin_f, 10))
     v_rot[..., 1] -= floor_y
@@ -141,6 +182,41 @@ def align_unit_motion(
     pen = np.minimum(v_rot[..., 1].min(axis=1), 0.0)
     v_rot[..., 1] -= pen[:, None]
     return ground_long_airtime(v_rot)
+
+
+G = 9.81
+FLIGHT_S = (0.12, 0.6)  # a two-footed cheer jump is in the air this long; outside it is not a jump
+
+
+def floor_contact(v: np.ndarray, air: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """Height from contact, not from the monocular camera's depth guess.
+
+    `air` marks the frames where the source video shows both feet off the floor (the lower foot above
+    its floor line, from the 2D feet). Everywhere else the body's lowest point is put on the floor
+    (no floating, no sinking: a crouch or kneel keeps its shape, only the whole body moves). In a flight
+    the lowest point follows the arc a thrown body must follow between take-off and landing,
+    h(t) = g/2 (t - t_off)(t_land - t): a 0.4 s jump peaks at 0.20 m, and rises and falls symmetrically
+    instead of hanging or drifting. Flights shorter or longer than FLIGHT_S are not jumps (noise, or a
+    lift the 2D feet misread) and stay on the floor."""
+    air = np.asarray(air, bool)
+    h = v[..., 1].min(axis=1)
+    target = np.zeros(len(v), np.float32)
+    f = 0
+    while f < len(air):
+        if not air[f]:
+            f += 1
+            continue
+        g = f
+        while g < len(air) and air[g]:
+            g += 1
+        t_off = t[f - 1] if f > 0 else t[f]
+        t_land = t[g] if g < len(t) else t[g - 1]
+        if FLIGHT_S[0] <= t_land - t_off <= FLIGHT_S[1]:
+            target[f:g] = 0.5 * G * (t[f:g] - t_off) * (t_land - t[f:g])
+        f = g
+    out = v.copy()
+    out[..., 1] += (target - h)[:, None]
+    return out
 
 
 def ground_long_airtime(v: np.ndarray, fps: float = 15.0, air_m: float = 0.04, max_air_s: float = 0.6) -> np.ndarray:
