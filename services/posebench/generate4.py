@@ -215,7 +215,12 @@ def write_routine(rng, vocab: dict, grammar: dict, bars: list[int], section_of: 
                 h2 = [dict(c) for c in h1]
             elif r == "mirror":
                 h2 = [mirror_count(c) for c in h1]
-            else:
+            pairs1 = [c["pair"] for c in h1]
+            if r != "new" and (pairs1[:2] == pairs1[2:] or (r == "mirror" and [c["pair"] for c in h2] == pairs1)):
+                # a half that already repeats itself (or mirrors onto itself) would make the 8-count one
+                # 2-count pattern four times over: answer it instead
+                r = "new"
+            if r == "new":
                 h2 = write_half(rng, vocab, grammar, h1[-1]["pair"])
             if h2[0]["pair"] == h1[-1]["pair"] and h2[0]["move"] != "hold":
                 h2[0] = dict(h2[0], move="hold")
