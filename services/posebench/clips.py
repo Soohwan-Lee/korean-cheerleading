@@ -10,7 +10,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-FPS = 15.0
+# Frames sampled per second. 15 is the benchmark default; KC_FPS overrides it for a denser run (fast
+# cheer tempos: at 157 bpm a count is 5.7 frames at 15 fps), whose windows get a "_f<fps>" suffix so both
+# runs of a window live side by side.
+FPS = float(os.environ.get("KC_FPS", "15"))
 
 
 def media_root() -> Path:
@@ -36,4 +39,5 @@ def load_windows() -> list[tuple[str, float, float, str]]:
 
 
 def window_id(clip: str, start: float, end: float) -> str:
-    return f"{clip}_{int(start):03d}-{int(end):03d}"
+    base = f"{clip}_{int(start):03d}-{int(end):03d}"
+    return base if FPS == 15.0 else f"{base}_f{FPS:g}"
