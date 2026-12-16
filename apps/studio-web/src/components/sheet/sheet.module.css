@@ -658,3 +658,63 @@
     gap: 1px;
   }
 }
+
+/* practice tools under the video: loop this 8-count, slow down, mirror */
+.video[data-mirror='true'] {
+  transform: scaleX(-1);
+}
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.toolGroup {
+  display: inline-flex;
+  border: 1px solid var(--color-line2);
+  border-radius: 4px;
+  background: #fff;
+}
+.tool {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--color-line2);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--color-fg);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.toolGroup .tool {
+  border: 0;
+  border-radius: 0;
+}
+.toolGroup .tool + .tool {
+  border-left: 1px solid var(--color-line2);
+}
+.tool:hover {
+  background: var(--color-bg);
+}
+.tool[aria-pressed='true'],
+.tool[aria-checked='true'] {
+  background: var(--color-tape);
+  border-color: var(--color-tape);
+  color: var(--color-fg);
+}
+.tool:focus-visible {
+  outline: 2px solid var(--color-fg);
+  outline-offset: 2px;
+}
+.play {
+  min-width: 64px;
+  background: var(--color-fg);
+  border-color: var(--color-fg);
+  color: #fff;
+}
+.play:hover {
+  background: #2b3447;
+}
+.video[data-mirror='true'] {
+  cursor: pointer;
+}

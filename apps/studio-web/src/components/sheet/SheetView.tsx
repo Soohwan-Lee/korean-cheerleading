@@ -34,6 +34,10 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
   const [t, setT] = useState(sheet.counts[0]?.t ?? 0);
   const [playing, setPlaying] = useState(false);
   const [who, setWho] = useState<string | null>(null);
+  const [loopNo, setLoopNo] = useState<number | null>(null);
+  const [rate, setRate] = useState(1);
+  const [mirror, setMirror] = useState(false);
+  const loopRange = useRef<[number, number] | null>(null);
   const bars = useMemo(() => barsOf(sheet), [sheet]);
   const order = useMemo(() => stageOrder(sheet), [sheet]);
   const spots = useMemo(() => stagePositions(sheet), [sheet]);
@@ -56,7 +60,12 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
     if (!playing) return;
     let raf = 0;
     const tick = () => {
-      if (video.current) setT(video.current.currentTime);
+      const v = video.current;
+      if (v) {
+        const r = loopRange.current;
+        if (r && v.currentTime >= r[1]) v.currentTime = r[0];
+        setT(v.currentTime);
+      }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -80,10 +89,22 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
     return undefined;
   }, [bars, bi, offs]);
 
-  // arrow keys step by count, shift+arrow by 8-count
+  const togglePlay = useCallback(() => {
+    const v = video.current;
+    if (!v) return;
+    if (v.paused) void v.play();
+    else v.pause();
+  }, []);
+
+  // space plays/pauses, arrow keys step by count, shift+arrow by 8-count
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === ' ' && !(e.target instanceof HTMLButtonElement) && !(e.target instanceof HTMLVideoElement)) {
+        e.preventDefault();
+        togglePlay();
+        return;
+      }
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
       const step = e.key === 'ArrowRight' ? 1 : -1;
@@ -92,7 +113,26 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [bars, bi, ci, goBar, seek, sheet]);
+  }, [bars, bi, ci, goBar, seek, sheet, togglePlay]);
+
+  useEffect(() => {
+    if (video.current) video.current.playbackRate = rate;
+  }, [rate]);
+
+  // loop the 8-count that was current when looping was switched on (it does not drift to the next one)
+  useEffect(() => {
+    const k = bars.findIndex((b) => b.bar === loopNo);
+    const lb = bars[k];
+    if (!lb) {
+      loopRange.current = null;
+      return;
+    }
+    const start = sheet.counts[lb.idx[0]].t;
+    const lastT = sheet.counts[lb.idx[lb.idx.length - 1]].t;
+    const next = bars[k + 1];
+    const end = next ? sheet.counts[next.idx[0]].t : lastT + (lastT - start) / Math.max(1, lb.idx.length - 1);
+    loopRange.current = [start, end];
+  }, [bars, loopNo, sheet]);
 
   if (!cur || !bar) return null;
   const { main, sub } = splitTitle(title ?? clipId);
@@ -162,10 +202,12 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
           <video
             ref={video}
             src={src}
-            controls
+            controls={!mirror}
+            onClick={() => mirror && togglePlay()}
             playsInline
             preload="auto"
             className={s.video}
+            data-mirror={mirror}
             onPlay={() => setPlaying(true)}
             onPause={() => {
               setPlaying(false);
@@ -176,6 +218,24 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
               if (video.current) video.current.currentTime = t;
             }}
           />
+          <div className={s.tools} role="group" aria-label="연습 도구">
+            <button type="button" className={`${s.tool} ${s.play}`} onClick={togglePlay} aria-label={playing ? '멈춤 (스페이스)' : '재생 (스페이스)'}>
+              {playing ? '멈춤' : '재생'}
+            </button>
+            <button type="button" className={s.tool} aria-pressed={loopNo !== null} onClick={() => setLoopNo((x) => (x === null ? bar.bar : null))}>
+              {loopNo !== null ? `${loopNo}번째 8카운트 반복 중 (끄기)` : '이 8카운트 반복'}
+            </button>
+            <span className={s.toolGroup} role="radiogroup" aria-label="재생 속도">
+              {[0.5, 0.75, 1].map((r) => (
+                <button key={r} type="button" role="radio" aria-checked={rate === r} className={s.tool} onClick={() => setRate(r)}>
+                  {r === 1 ? '보통' : `${r}배`}
+                </button>
+              ))}
+            </span>
+            <button type="button" className={s.tool} aria-pressed={mirror} onClick={() => setMirror((x) => !x)} title="거울 보듯 좌우를 뒤집어요">
+              거울 모드
+            </button>
+          </div>
           <div className={s.strip}>
             {bars.map((b, k) => (
               <button
