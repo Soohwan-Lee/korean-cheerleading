@@ -127,12 +127,20 @@ def main() -> None:
     ap.add_argument("--from", dest="t_from", type=float, default=None)
     ap.add_argument("--to", dest="t_to", type=float, default=None)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--canon", action="store_true", help="fit the canonical playback of cheer_canon.py instead")
     a = ap.parse_args()
     row = source_row(a.window)
     audio = os.path.join(os.environ.get("KC_MEDIA_ROOT", "."), row["audio"].replace("\\", os.sep))
     S = load_session(a.window, row["model"], audio, row["members"])
     m = (a.member or row["ref"] or 1) - 1
-    res = notate_session(S, [m])[m]
+    if a.canon:
+        from cheer_canon import canonical_arms, decode_member
+        from notation import rebuild
+        dec = decode_member(S, m)
+        res = {"clean": rebuild(S["k3"][:, m], canonical_arms(S, m, dec["paths"])),
+               "counts": [dict(c, L={"shape": c["L"]}, R={"shape": c["R"]}) for c in dec["counts"]]}
+    else:
+        res = notate_session(S, [m])[m]
     t = S["t"]
     sel = np.ones(len(t), bool)
     if a.t_from is not None:
@@ -186,7 +194,7 @@ def main() -> None:
         A = r.frame([(v_raw[j], False)])
         B = r.frame([(v_fit[j], False)], color=(0.72, 0.80, 0.90))
         cv2.putText(A, "3D estimate as is", (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (60, 60, 60), 1, cv2.LINE_AA)
-        cv2.putText(B, "cleaned (held shapes snapped)", (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (60, 60, 60), 1, cv2.LINE_AA)
+        cv2.putText(B, "canonical (cheer shapes)" if a.canon else "cleaned (held shapes snapped)", (10, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (60, 60, 60), 1, cv2.LINE_AA)
         i = int(np.argmin(np.abs(ct - t[fi]))) if len(ct) else -1
         if i >= 0 and abs(ct[i] - t[fi]) < 0.2:
             c = counts[i]
