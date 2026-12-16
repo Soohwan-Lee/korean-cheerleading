@@ -4,6 +4,30 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 
 Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are not named; the alias-to-video list stays in the private local folder (`KC-local/corpus/private/aliases.tsv`), never in this repo. The local library folders still use the original video ids.
 
+## 2026-12-16 (6) · cheer notation, rotation fix, waves, notation-based generation (services/posebench)
+
+Focus this round: the reference squad's centre dancer (clip-54, member 4). "AI" below means a blind side-by-side by Gemini (labels shuffled, key kept privately), not a person.
+
+**Body flips were a rotation bug** (`be621d8`). MHR's root rotation is extrinsic xyz Euler. When a dancer is sideways the estimator jumps between the two equivalent Euler readings; smoothing, interpolating and join-blending the three angles one by one then turned the whole body over in mid-air. Root rotations are now handled as quaternions (slerp, sign-aligned, spikes rejected). clip-54, all member tracks: frames turning faster than 900°/s after smoothing 52 → 15. The fixed-seed base routine's two mid-air flips (8.1 s, 17.2 s, both called out by AI) are gone on frames.
+
+**Cheer notation** (`cb20538`). Per count and arm: the hold around the landing, straight arms snapped to the grid (elevation −90…90 by 45°, heading side / front / across / back), bent shapes named. clip-54 centre: 238 counts, arm holds found on 446 of 476; median distance to the nearest grid shape 16.7° (p90 25.9°). Playback keeps the measured motion and only pins holds of ≥ 0.12 s to their snapped shape.
+- A first version also re-drew every transition from rules. AI (15–45 s): steadier but less faithful than the raw estimate, so it was dropped.
+- The minimal version vs raw, AI: match per 5 s block equal or better in all six blocks (e.g. 20–25 s 4 vs 3, 35–40 s 3 vs 2), steadiness 4 vs 3, crispness 5 vs 3. Both miss arms in profile and back-facing turns.
+
+**2D fusion is off** (`5225480`). Rotating each 3D limb in the image plane to follow the 2D whole-body keypoints (keeping depth) changed limbs on 82–88% of frames, left the plausibility share unchanged (0.854 → 0.853) and raised hold noise (0.99 → 1.66). AI rated it below the plain 3D estimate on every block. Kept behind `KC_FUSE2D=1`.
+
+**Body fitting** (`fb22cab`). The MHR body is fitted to cleaned bone directions by gradient descent: arm bones within 0.0° median, p90 0.7° of the target.
+
+**Waves** (`a42167a`). Per 8-count, members ordered on screen, each neighbour pair's best delay. Over 10 windows 2 waves were found: clip-36 (left to right, 4 dancers, ~1.2 beat step) and clip-100 (right to left, 7 dancers, ~0.8 beat step). AI on the same three clips (blind, one with no wave): both waves confirmed with the same direction and dancer count, and no wave on clip-54. Earlier pairwise "+1/+2 count" relations cannot tell a wave from two people out of step.
+
+**Silhouette right, joints jumping.** On holds, member arms whose snapped shape matches the group majority were still flagged by the angle check 23% of the time on clip-54 (146 of 645), 29% on clip-101, 25% on clip-36; arms with a different shape were flagged 65%, 45%, 47%. Not yet verified which flags are right; a notation-level comparison is the next evaluation step.
+
+**Generator G5 from notation** (`72b536e`, experimental). Routine written as notation (half-bar templates, second half repeats / mirrors / answers, shape pairs weighted by the base squads; no repeat after a whole-bar hold), every count lands on its grid or textbook bent shape and holds, snaps by min-jerk or circles in the body plane, legs and torso borrowed per 8-count from the reference dancer and turned to face the audience. AI vs the retrieval generator (generate3, base style): first version 2 vs 4 overall (slumped bent shapes, bodies sideways at joins); after textbook bent shapes and facing correction 1 vs 3 (waist twisted 180°: the Euler bug above). After the rotation fix, AI: G5 2 vs retrieval 3 overall; retrieval's physical plausibility rose from 2 (before the fix) to 4. G5 still shows spine hyperextension and torso self-intersection at a few counts, most likely from fitting the whole body to the composed skeleton (only bone directions, weak prior); the next try freezes spine and legs in the fit. A half that repeats itself is no longer repeated or mirrored (one 2-count pattern four times over).
+
+**Verified:** `test_invariance_and_standard.py` all pass; `eval_selftest.py` on clip-54 passes; new modules ruff-clean.
+
+**Not done:** 30 fps re-run of clip-54 (pose running); identity switches at crossings; a better 3D model than SAM 3D Body (candidates seen, none tried: DanceHMR, SAM-Body4D, CADENCE); per-foot locking; heel-to-buttock and foot-to-centre step rules.
+
 ## 2026-12-16 (5) · tracking, motion realism, reference squads for basic moves (services/posebench)
 
 **Review pages.** The skeleton overlay was drawn into a canvas that kept its default 150 px height, so it was squashed out of sight; rebuilding one page also overwrote the index with that page alone. Both fixed (`57ffed9`); pages now carry readable titles (alias · squad · song, method and try for generated routines).
