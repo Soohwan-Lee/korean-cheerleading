@@ -28,7 +28,8 @@ import numpy as np
 
 from clips import media_root, work_root
 
-ALIGN_S = 0.25  # a label and a decoded count are the same count when their times differ by less than this
+ALIGN_S = 0.25
+LAND_AFTER_S = 0.15
 
 
 def aliases() -> dict[str, str]:
@@ -59,7 +60,9 @@ def count_labels(doc: dict, beats: np.ndarray) -> list[dict]:
         shapes = mv.get("arm_shapes") or []
         if not shapes:
             continue
-        first = int(np.searchsorted(beats, float(mv["start"]) - 0.15))
+        # the AI's start time is when the move begins; its count 1 is the first beat landed after that (placing
+        # count 1 on the beat at the start put the labels one beat early: 0.748 -> 0.795 agreement when moved)
+        first = int(np.searchsorted(beats, float(mv["start"]) + LAND_AFTER_S))
         for s in shapes:
             k = first + int(s.get("count", 1)) - 1
             if k >= len(beats) or beats[k] > float(mv["end"]) + 0.2:

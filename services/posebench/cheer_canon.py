@@ -79,6 +79,13 @@ REACH_MID, REACH_W = 0.78, 0.05
 # the body; the 3D model then guesses it hanging straight. Such an arm is only "probably straight" at most.
 SIDE_ON, OCC_P_STR = 0.6, 0.5
 USE_OCC = True
+# "carry": while the far arm is hidden its estimate is not evidence at all - the decoder carries the shape seen
+# before the turn through the hidden stretch (hip before and hip after -> hip all along), like a viewer would.
+# "cap": the hidden arm is only "probably straight". "both": cap, and carry when the hidden arm is not raised.
+# "bridge": cap, then after decoding, a hidden stretch whose shape is the same just before and just after it takes
+# that shape all along (hip before the turn and hip after it -> hip in between); a change stays as decoded.
+OCC_MODE = "cap"  # "bridge" tested: tutorials 0.748 -> 0.741, clip-54 equal (hidden arms often really move)
+BRIDGE_MAX_S = 2.0  # longer hidden stretches are not bridged (the dancer may really have done something)
 HOLD_FREE, SIGMA_SPEED = 200.0, 140.0  # deg/s: wobble of a held arm costs nothing up to HOLD_FREE
 # Defaults chosen by grid search against AI (Gemini) labels of clip-54's centre dancer (118 counts): exact-label
 # agreement 0.724 on 192 arms (0.578 before tuning). That is one dancer and an AI viewer, not ground truth.
@@ -205,9 +212,16 @@ def arm_evidence(S: dict, m: int) -> dict:
             other = ARM["R" if side == "L" else "L"][0]
             sho = k3m[:, other] - k3m[:, s]  # camera frame: z grows away from the camera
             far = sho[:, 2] / np.maximum(np.linalg.norm(sho, axis=-1), 1e-6) < -SIDE_ON  # this shoulder is the far one
-            p_str = np.where(far, np.minimum(p_str, OCC_P_STR), p_str)
+            if OCC_MODE in ("cap", "both", "bridge"):
+                p_str = np.where(far, np.minimum(p_str, OCC_P_STR), p_str)
+        else:
+            far = np.zeros(len(P), bool)
         out[side] = {"hand": hand * mir, "dir": d, "p_str": np.clip(p_str, 0.02, 0.98), "speed": speed,
-                     "spots": spots(P, side), "ok": np.isfinite(hand).all(-1) & np.isfinite(reach), "e2": e2}
+                     "spots": spots(P, side), "ok": np.isfinite(hand).all(-1) & np.isfinite(reach), "e2": e2,
+                     "hidden": far}
+        if USE_OCC and OCC_MODE in ("carry", "both"):
+            hidden = far if OCC_MODE == "carry" else far & (P[:, w, 1] < P[:, s, 1])  # "both": a raised arm stays visible
+            out[side]["ok"] = out[side]["ok"] & ~hidden
     return out
 
 
@@ -260,11 +274,35 @@ def viterbi(ll: np.ndarray) -> np.ndarray:
     return path
 
 
+def bridge_hidden(path: np.ndarray, hidden: np.ndarray, max_len: int) -> np.ndarray:
+    """Fill each hidden stretch with the held shape seen on both sides of it, when both sides agree."""
+    path = path.copy()
+    tr = VOCAB.index(TRANSIT)
+    F, f = len(path), 0
+    while f < F:
+        if not hidden[f]:
+            f += 1
+            continue
+        g = f
+        while g < F and hidden[g]:
+            g += 1
+        if g - f <= max_len:
+            before = next((path[i] for i in range(f - 1, -1, -1) if path[i] != tr), None)
+            after = next((path[i] for i in range(g, F) if path[i] != tr), None)
+            if before is not None and before == after:
+                path[f:g] = before
+        f = g
+    return path
+
+
 def decode_member(S: dict, m: int) -> dict:
     ev = arm_evidence(S, m)
     # evidence per second, not per frame: at a higher frame rate each frame counts for less, so the switching
     # costs (set at 15 fps) mean the same thing
     paths = {side: viterbi(emissions(ev[side]) * (15.0 / S["fps"])) for side in "LR"}
+    if USE_OCC and OCC_MODE == "bridge":
+        for side in "LR":
+            paths[side] = bridge_hidden(paths[side], ev[side]["hidden"], round(BRIDGE_MAX_S * S["fps"]))
     reach = max(1, round(0.14 * S["fps"]))
     near = [d for k in range(1, reach + 1) for d in (k, -k)]
     inside = np.where(S["beats_in"])[0]
