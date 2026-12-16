@@ -51,8 +51,12 @@ soft. Practice-clothes tutorials show the same moves clearly, often slowly, with
 - [ ] 5.3 AI blind check of a routine written with the basics vs without.
 
 ## 6. Straight wrists everywhere
-- [~] 6.1 Canonical playback and the learned writer: wrist parameters zeroed (done); still to do: the rule
-  writer, the retrieval generator and every other mesh render; the wrist is never scored in evaluation.
+- [x] 6.1 Every mesh render (`avatar.posed`): flat knife hand, wrist turned until wrist -> knuckle -> fingertip
+  lies on the forearm line (3.2 deg median). Checked on a re-rendered canonical playback (clip-54 centre). Only
+  the "estimate as is" panel keeps raw hands. The wrist is never scored in evaluation.
+- [ ] 6.2 Found while checking 6.1: canonical shapes are placed in the torso frame, so when the torso leans
+  (kneel with the upper body pitched forward) a "T side" arm points up on screen and a low diagonal goes into
+  the floor. Shapes should keep their elevation against the vertical, not the torso.
 
 ## 7. Docs
 - [ ] 7.1 Plain-language guide (private research notes, Korean): what the system does, what was learned from
