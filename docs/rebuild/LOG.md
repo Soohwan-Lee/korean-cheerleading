@@ -28,6 +28,19 @@ evaluation runs on tutorial windows. Results over 13 tutorials:
   diagonal 0.99, low diagonal 0.89, up 0.99 (4 tutorials not used for tuning: 0.89-1.00). Down and front/across
   stay excluded.
 
+**Floor symmetry by rows** (`formation_check.py`). Per 8-count, members' feet are put on the floor (the
+window's homography), split into rows where depth jumps by 0.5 m or more (single-row windows never have such a
+gap; multi-row ones always do), and mirrored within each row about a centre line fitted per bar, so a handheld
+camera's pan does not matter. Tolerance comes from how much a standing member's position jitters in that window
+(3 x sqrt 2 x median spread, at least 0.35 m across and 0.45 m in depth). Each bar is symmetric, broken (who,
+which way, how far, e.g. "7 is 0.6 m to the left") or asymmetric (also flagged when the formation is moving).
+Pairs that hold: clip-54 78/90, clip-75 115/136 (front-back pairing gone), clip-76 114/116, clip-37 72/83.
+Three bars per window checked on frames (AI (Gemini)): 9 of 12 right, 1 partly, 2 wrong (an outer dancer not
+tracked shifts the centre line; feet in the air during a jump project too far back).
+clip-76 parts checked on frames (AI): bar 2 is a false split (everyone does the same move; fold labels such as
+over face / fist at chest / hand on hip were confused and counted as different), bars 17 and 18 are real
+half-squad splits, though bar 17's halves were broken into three small groups by noisy shoulder-to-shoulder arms.
+
 **Swaps inside one tracklet** (`track_split.py`, `pilot_eval.py`). At multi-row crossings ByteTrack can keep one
 track id while it moves from one dancer to another, which linking cannot undo. The tracklet is now cut where the
 box centre or height jumps, the RTMW torso centre breaks, or the torso colour changes (thresholds above clip-54's
