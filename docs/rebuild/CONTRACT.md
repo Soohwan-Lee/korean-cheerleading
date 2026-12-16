@@ -254,7 +254,8 @@ Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (
           "L": "T side", "R": "hand on hip",
           "refL": "T side", "refR": "hand on hip",
           "relL": "match", "relR": "match",      // "match" | "near" | "off" | null
-          "box": [0.12, 0.55, 0.24, 0.91]        // normalised 0..1, or null
+          "box": [0.12, 0.55, 0.24, 0.91],       // normalised 0..1, or null
+          "inferL": false, "inferR": false       // optional: arm read from the 2D silhouette (3D not usable)
         }
       }
     }
@@ -263,6 +264,18 @@ Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (
     "20": {
       "parts": [["1", "3"], ["2", "4"]],
       "relations": [{ "kind": "canon", "counts_later": -4, "share": 0.93 }]  // "different" | "canon" | "mirror"
+    }
+  },
+  "formation": {                                 // optional; keyed by bar number (formation_check.py)
+    "27": {
+      "verdict": "broken",                       // "symmetric" | "broken" | "asymmetric"
+      "moving": false,
+      "rows": [["1", "2", "3", "4", "5", "6", "7"]],  // front to back, each left to right
+      "centreX": -0.02,                          // stage metres, audience view (+x = right, +y = back)
+      "positions": { "1": [-2.41, 0.12] },       // ground-contact feet per member, metres
+      "worstOffender": {                         // only on "broken": not moving, nobody missing, >= 0.4 m off
+        "member": "7", "partner": "1", "axis": "x", "direction": "left", "metres": 0.55, "ambiguous": false
+      }
     }
   },
   "summary": {

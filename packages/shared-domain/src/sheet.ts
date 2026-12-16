@@ -38,6 +38,15 @@ export type SheetRelation = (typeof SHEET_RELATIONS)[number];
 export const PART_RELATION_KINDS = ['different', 'canon', 'mirror'] as const;
 export type PartRelationKind = (typeof PART_RELATION_KINDS)[number];
 
+export const FORMATION_VERDICTS = ['symmetric', 'broken', 'asymmetric'] as const;
+export type FormationVerdict = (typeof FORMATION_VERDICTS)[number];
+
+export const FORMATION_AXES = ['x', 'y', 'unpaired'] as const;
+export type FormationAxis = (typeof FORMATION_AXES)[number];
+
+export const FORMATION_DIRECTIONS = ['left', 'right', 'front', 'back'] as const;
+export type FormationDirection = (typeof FORMATION_DIRECTIONS)[number];
+
 export interface SheetVideo {
   width: number;
   height: number;
@@ -78,6 +87,29 @@ export interface SheetBarParts {
   relations: SheetPartRelation[];
 }
 
+export interface SheetFormationOffender {
+  member: string;
+  partner: string | null;
+  axis: FormationAxis;
+  /** Direction of the offset from the audience's view (`left`/`right` along x, `front`/`back` along y). */
+  direction: FormationDirection;
+  metres: number;
+  ambiguous: boolean;
+}
+
+export interface SheetBarFormation {
+  verdict: FormationVerdict;
+  moving: boolean;
+  /** Depth-clustered rows (front-to-back), each listing member IDs left-to-right. */
+  rows: string[][];
+  /** Estimated formation symmetry centre line in stage metres. */
+  centreX: number;
+  /** Per-member ground-contact floor positions `[x, y]` in stage metres (rounded to 2 decimals). */
+  positions: Record<string, [number, number]>;
+  /** Present when `verdict === 'broken'` (only emitted when not moving, nobody missing, offset >= 0.4 m). */
+  worstOffender?: SheetFormationOffender;
+}
+
 export interface SheetMemberSummary {
   judged: number;
   match: number;
@@ -93,6 +125,8 @@ export interface KcSheetV1 {
   members: string[];
   counts: SheetCount[];
   parts: Record<string, SheetBarParts>;
+  /** Optional per-bar floor formation symmetry & member floor positions, keyed by bar number. */
+  formation?: Record<string, SheetBarFormation>;
   summary: Record<string, SheetMemberSummary>;
 }
 
@@ -260,6 +294,66 @@ function parseParts(value: unknown, memberIds: Set<string>): Record<string, Shee
   return out;
 }
 
+function parseFormationOffender(value: unknown, path: string, memberIds: Set<string>): SheetFormationOffender {
+  const o = obj(value, path);
+  const member = nonEmptyStr(o.member, `${path}.member`);
+  if (!memberIds.has(member)) fail(`${path}.member`, 'unknown member id');
+  const partner = o.partner === null || o.partner === undefined ? null : nonEmptyStr(o.partner, `${path}.partner`);
+  if (partner !== null && !memberIds.has(partner)) fail(`${path}.partner`, 'unknown member id');
+  const axis = oneOf(o.axis, FORMATION_AXES, `${path}.axis`);
+  const direction = oneOf(o.direction, FORMATION_DIRECTIONS, `${path}.direction`);
+  const metres = posNum(o.metres, `${path}.metres`);
+  if (typeof o.ambiguous !== 'boolean') {
+    fail(`${path}.ambiguous`, `must be a boolean (got ${o.ambiguous === null ? 'null' : typeof o.ambiguous})`);
+  }
+  return { member, partner, axis, direction, metres, ambiguous: o.ambiguous };
+}
+
+function parseFormation(value: unknown, memberIds: Set<string>): Record<string, SheetBarFormation> {
+  const o = obj(value, 'formation');
+  const out: Record<string, SheetBarFormation> = {};
+  for (const [barKey, rawBar] of Object.entries(o)) {
+    const p = `formation[${JSON.stringify(barKey)}]`;
+    if (!barKey) fail(p, 'bar key must not be empty');
+    const b = obj(rawBar, p);
+    const verdict = oneOf(b.verdict, FORMATION_VERDICTS, `${p}.verdict`);
+    if (typeof b.moving !== 'boolean') {
+      fail(`${p}.moving`, `must be a boolean (got ${b.moving === null ? 'null' : typeof b.moving})`);
+    }
+    const rows = arr(b.rows, `${p}.rows`).map((row, ri) =>
+      arr(row, `${p}.rows[${ri}]`).map((id, mi) => {
+        const m = nonEmptyStr(id, `${p}.rows[${ri}][${mi}]`);
+        if (!memberIds.has(m)) fail(`${p}.rows[${ri}][${mi}]`, 'unknown member id');
+        return m;
+      }),
+    );
+    const centreX = num(b.centreX, `${p}.centreX`);
+    const posRaw = obj(b.positions, `${p}.positions`);
+    const positions: Record<string, [number, number]> = {};
+    for (const [id, rawPos] of Object.entries(posRaw)) {
+      const pp = `${p}.positions.${id}`;
+      if (!memberIds.has(id)) fail(pp, 'unknown member id');
+      const coords = arr(rawPos, pp);
+      if (coords.length !== 2) fail(pp, 'must be [x, y] in metres');
+      positions[id] = [num(coords[0], `${pp}[0]`), num(coords[1], `${pp}[1]`)];
+    }
+    const entry: SheetBarFormation = {
+      verdict,
+      moving: b.moving,
+      rows,
+      centreX,
+      positions,
+    };
+    if (b.worstOffender !== undefined && b.worstOffender !== null) {
+      entry.worstOffender = parseFormationOffender(b.worstOffender, `${p}.worstOffender`, memberIds);
+    } else if (verdict === 'broken') {
+      fail(`${p}.worstOffender`, 'required when verdict is "broken"');
+    }
+    out[barKey] = entry;
+  }
+  return out;
+}
+
 function parseSummary(value: unknown, memberIds: Set<string>): Record<string, SheetMemberSummary> {
   const o = obj(value, 'summary');
   const out: Record<string, SheetMemberSummary> = {};
@@ -303,7 +397,7 @@ export function parseKcSheetV1(input: unknown): KcSheetV1 {
   if (refMember !== null && !memberIds.has(refMember)) {
     fail('refMember', `unknown member id ${JSON.stringify(refMember)}`);
   }
-  return {
+  const sheet: KcSheetV1 = {
     schema: SHEET_SCHEMA,
     window: windowId,
     fps,
@@ -314,4 +408,8 @@ export function parseKcSheetV1(input: unknown): KcSheetV1 {
     parts: parseParts(o.parts, memberIds),
     summary: parseSummary(o.summary, memberIds),
   };
+  if (o.formation !== undefined) {
+    sheet.formation = parseFormation(o.formation, memberIds);
+  }
+  return sheet;
 }

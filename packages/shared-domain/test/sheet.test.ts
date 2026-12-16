@@ -118,6 +118,65 @@ test('accepts optional inferL and inferR flags on cells and preserves them', () 
   assert.equal(parsed.counts[0].cells['2'].inferR, true);
 });
 
+test('accepts optional formation data per bar and round-trips through JSON', () => {
+  const input = validSheet();
+  input.formation = {
+    '1': {
+      verdict: 'symmetric',
+      moving: false,
+      rows: [['1', '4'], ['2', '3']],
+      centreX: 0.05,
+      positions: {
+        '1': [-1.8, -1.2],
+        '2': [-0.7, 0.2],
+        '3': [0.8, 0.15],
+        '4': [1.9, -1.25],
+      },
+    },
+    '2': {
+      verdict: 'broken',
+      moving: false,
+      rows: [['1', '2', '3', '4']],
+      centreX: -0.04,
+      positions: {
+        '1': [-2.5, -0.4],
+        '2': [-0.9, -0.5],
+        '3': [0.8, -0.5],
+        '4': [1.9, -0.35],
+      },
+      worstOffender: {
+        member: '4',
+        partner: '1',
+        axis: 'x',
+        direction: 'left',
+        metres: 0.52,
+        ambiguous: false,
+      },
+    },
+    '3': {
+      verdict: 'asymmetric',
+      moving: true,
+      rows: [['1', '2'], ['3', '4']],
+      centreX: 0.4,
+      positions: {
+        '1': [-2.1, -0.9],
+        '2': [-0.5, -0.9],
+        '3': [0.3, 1.4],
+        '4': [1.8, 1.5],
+      },
+    },
+  };
+  const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(input)));
+  assert.deepEqual(parsed, input);
+  assert.equal(parsed.formation?.['2'].worstOffender?.direction, 'left');
+  assert.equal(parsed.formation?.['1'].worstOffender, undefined);
+});
+
+test('keeps old sheets without formation parsing cleanly', () => {
+  const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(validSheet())));
+  assert.equal(parsed.formation, undefined);
+});
+
 test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
   const clone = (): Record<string, unknown> => JSON.parse(JSON.stringify(validSheet())) as Record<string, unknown>;
   const cases: [() => unknown, RegExp][] = [
@@ -186,6 +245,67 @@ test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
       (s.summary as Record<string, Record<string, unknown>>)['1'].match = 1.5;
       return s;
     }, /^summary\.1\.match:/],
+    [() => ({
+      ...clone(),
+      formation: {
+        '1': {
+          verdict: 'broken_symmetry',
+          moving: false,
+          rows: [['1', '4']],
+          centreX: 0,
+          positions: { '1': [-1, 0], '4': [1, 0] },
+        },
+      },
+    }), /^formation\["1"\]\.verdict:/],
+    [() => ({
+      ...clone(),
+      formation: {
+        '1': {
+          verdict: 'broken',
+          moving: false,
+          rows: [['1', '4']],
+          centreX: 0,
+          positions: { '1': [-1, 0], '4': [1, 0] },
+        },
+      },
+    }), /^formation\["1"\]\.worstOffender:/],
+    [() => ({
+      ...clone(),
+      formation: {
+        '1': {
+          verdict: 'broken',
+          moving: false,
+          rows: [['1', '4']],
+          centreX: 0,
+          positions: { '1': [-1, 0], '4': [1, 0] },
+          worstOffender: { member: '4', partner: '1', axis: 'x', direction: 'up', metres: 0.5, ambiguous: false },
+        },
+      },
+    }), /^formation\["1"\]\.worstOffender\.direction:/],
+    [() => ({
+      ...clone(),
+      formation: {
+        '1': {
+          verdict: 'symmetric',
+          moving: false,
+          rows: [['1', '99']],
+          centreX: 0,
+          positions: { '1': [-1, 0] },
+        },
+      },
+    }), /^formation\["1"\]\.rows\[0\]\[1\]:/],
+    [() => ({
+      ...clone(),
+      formation: {
+        '1': {
+          verdict: 'symmetric',
+          moving: false,
+          rows: [['1', '4']],
+          centreX: 0,
+          positions: { '1': [-1, Number.NaN], '4': [1, 0] },
+        },
+      },
+    }), /^formation\["1"\]\.positions\.1\[1\]:/],
   ];
 
   for (const [make, re] of cases) {

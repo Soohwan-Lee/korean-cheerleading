@@ -19,11 +19,13 @@ import numpy as np
 from canon_eval import kind, part_references, relation
 from cheer_canon import decode_member
 from clips import media_root, work_root
+from formation_check import analyze_session, video_id_from_window
 from notation import source_row
 from pilot_eval import load_session
 
 SCHEMA = "kc-sheet-v1"
 BOX_PAD = 0.15
+FORMATION_BROKEN_MIN_M = 0.40  # guardrail: only emit verdict="broken" when not moving, nobody missing, offset >= 0.4 m
 
 
 def stitch_2d_keypoints(S: dict, model: str) -> np.ndarray:
@@ -70,6 +72,80 @@ def map_relation(raw_rel: str) -> str:
 
 def sort_member_ids(member_ids: list[str]) -> list[str]:
     return sorted(member_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
+
+
+def build_sheet_formation(
+    wid: str,
+    S: dict,
+    width: int,
+    height: int,
+    member_ids: list[str],
+) -> dict[str, dict] | None:
+    """Compute optional per-bar floor formation symmetry & positions when floor homography exists."""
+    vid = video_id_from_window(wid)
+    analysis_path = media_root() / "library" / vid / "analysis.json"
+    if not analysis_path.exists():
+        return None
+    try:
+        report = analyze_session(wid, S, float(width), float(height), analysis_path)
+    except ValueError:
+        return None
+
+    allowed = set(member_ids)
+    out: dict[str, dict] = {}
+    for b in report["bars"]:
+        raw_verdict = b["verdict"]
+        if raw_verdict == "insufficient_data" or b["centre_x_m"] is None:
+            continue
+        moving = bool(b["moving"])
+        missing = b["missing_members"]
+        wo = b["worst_offender"]
+        emit_broken = (
+            raw_verdict == "broken_symmetry"
+            and not moving
+            and len(missing) == 0
+            and wo is not None
+            and float(wo["offset_m"]) >= FORMATION_BROKEN_MIN_M
+        )
+        if raw_verdict == "asymmetric":
+            verdict = "asymmetric"
+        elif emit_broken:
+            verdict = "broken"
+        else:
+            verdict = "symmetric"
+
+        rows: list[list[str]] = []
+        positions: dict[str, list[float]] = {}
+        for r in b["rows"]:
+            row_ids: list[str] = []
+            for m in r["members"]:
+                mid = str(m["id"])
+                if mid not in allowed:
+                    continue
+                row_ids.append(mid)
+                positions[mid] = [round(float(m["x_m"]), 2), round(float(m["y_m"]), 2)]
+            if row_ids:
+                rows.append(row_ids)
+
+        entry: dict = {
+            "verdict": verdict,
+            "moving": moving,
+            "rows": rows,
+            "centreX": round(float(b["centre_x_m"]), 2),
+            "positions": positions,
+        }
+        if verdict == "broken" and wo is not None:
+            partner_id = str(wo["partner"]) if wo["partner"] is not None else None
+            entry["worstOffender"] = {
+                "member": str(wo["member"]),
+                "partner": partner_id if partner_id in allowed else None,
+                "axis": wo["axis"],
+                "direction": wo["direction"],
+                "metres": round(float(wo["offset_m"]), 2),
+                "ambiguous": bool(wo["blame_ambiguous"]),
+            }
+        out[str(b["bar"])] = entry
+    return out or None
 
 
 def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, list[int], int]:
@@ -154,6 +230,7 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
             "matchOrNear": round((c["match"] + c["near"]) / max(judged, 1), 3),
         }
 
+    formation_out = build_sheet_formation(wid, S, width, height, member_ids)
     sheet = {
         "schema": SCHEMA,
         "window": wid,
@@ -165,6 +242,8 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
         "parts": parts_out,
         "summary": summary_out,
     }
+    if formation_out is not None:
+        sheet["formation"] = formation_out
     return sheet, source_kind, S["dup_frames"], len(S.get("track_cuts", []))
 
 
@@ -183,6 +262,12 @@ def main() -> None:
 
     bars_with_parts = sorted(sheet["parts"].keys(), key=int)
     print(f"{args.wid} ({source_kind}): {len(sheet['counts'])} counts, {len(sheet['members'])} members, parts on bars {bars_with_parts}")
+    if "formation" in sheet:
+        f_vals = list(sheet["formation"].values())
+        f_sym = sum(v["verdict"] == "symmetric" for v in f_vals)
+        f_brk = sum(v["verdict"] == "broken" for v in f_vals)
+        f_asym = sum(v["verdict"] == "asymmetric" for v in f_vals)
+        print(f"  formation: {len(f_vals)} bars (symmetric={f_sym}, broken={f_brk}, asymmetric={f_asym})")
     print(f"  tracklet cuts: {n_cuts}, duplicate frames per member: {dup_frames} (total {sum(dup_frames)})")
     for m_id in sheet["members"]:
         s = sheet["summary"][m_id]
