@@ -4,6 +4,37 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 
 Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are not named; the alias-to-video list stays in the private local folder (`KC-local/corpus/private/aliases.tsv`), never in this repo. The local library folders still use the original video ids.
 
+## 2026-12-17 (9) · parts, redesign plan, clearer test video
+
+**Parts** (`services/posebench/canon_eval.py`, `8d364d9`, `c0576b4`). Per 8-count, members whose held arm shapes
+agree on >= 60% of judged arm-counts are grouped by average-linkage clustering. A group of 2+ becomes a part when
+it differs from the first part (shares <= 50% of shapes), is its canon (same shapes 1–4 counts earlier or later,
+>= 70%), or is its mirror (left-right swapped, >= 70%, only for parts of 3+ members). Each member is then judged
+against the most common shape of their own part. A tie inside a part gives no reference (count not judged),
+instead of the reference member winning the tie.
+- clip-54 (7 members, centre member 4 as reference): parts found in bar 20 (canon: members 2, 4, 6 four counts
+  ahead of 1, 3, 5, 7) and bars 21–24 (1, 2, 6, 7 kneel while 3, 4, 5 stand and dance different arms).
+- Member 4 exact match against the reference rose from 0.673 (team majority) to 0.796 (own part). Before, bar 20
+  was misread as members 2, 4, 6 being 2 counts late; it is now read as a canon.
+- Blind AI check (AI judgement by Gemini on numbered member overlays, 8 sampled 8-counts; it did not see our
+  output): parts agreed in 7 of 8 bars. In bar 9 we had found a 2-member mirror part where the AI saw unison;
+  read as a left-right swap of the pose model, hence the 3-member minimum for mirror parts. In bar 20 the AI put
+  member 4 alone, while we put 4 with 2 and 6.
+
+**Screen and report.** A first static mock of the analysis screen (video + three fixes + count sheet grouped by
+part + freeze line-up) was made on private data and kept local. It surfaced the need for parts
+(`PLAN-ui-report.md` 1.6a).
+
+**Redesign** (`docs/rebuild/PLAN-redesign.md`, proposal). The owner judged the app design and the skirted 2D
+figure unusable. A plain 3D mannequin built directly from the 3D landmarks (three.js, capsules between joints,
+hands in line with the forearm) was prototyped outside the app on private data; not in the app yet.
+
+**Clearer test video.** clip-54's source is already 1080p, so resolution alone is not the cause of its poor pose
+quality (which factor is has not been checked yet). Candidates were compared by frame grids: four stage videos of
+another club had small figures (~200 px tall at 1080p) under strong stage light; clip-75 (outdoor, daylight,
+fitted practice shirts) has figures ~600–800 px tall. One candidate could not be downloaded (HTTP 403). clip-75
+window 12–160 s at 30 fps is being processed; results are not available yet.
+
 ## 2026-12-16 (8) · tutorial basics, other pose models, form checks (services/posebench)
 
 Plan with checkboxes: `PLAN-basics.md`. 13 tutorial / audition videos of basic moves (practice clothes; aliases

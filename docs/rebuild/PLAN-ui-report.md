@@ -27,7 +27,8 @@ table.
 - [ ] 1.6a **Parts, not majority**: a first mock (line-up + count sheet, clip-54 bar 24, private) showed the squad
   split into two parts doing different arms (members 1-2-6-7 vs 3-4-5); judged against the team majority, a whole
   part turns red. Members whose counts agree with each other over the 8-count should be grouped into parts first
-  and each member judged against their own part; only a member who matches no part is wrong.
+  and each member judged against their own part; only a member who matches no part is wrong. Evaluation side done
+  (8d364d9, c0576b4); screen pending.
 - [ ] 1.6 **Unsure marks**: counts where an arm was hidden (side-on turn) or blurred are hatched and not
   scored, instead of being judged wrong.
 
