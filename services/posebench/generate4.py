@@ -521,7 +521,11 @@ def main() -> None:
         from mhr_fit import WRIST_PARAMS
         B0 = B0.copy()
         B0[:, WRIST_PARAMS] = 0.0  # cheer canon: straight wrists (the reference dancer's sleeves bend them)
-    g1, b1 = fit_sequence(body, K[:, :17] * CAM_TO_MODEL, G0.astype(np.float32), B0.astype(np.float32))
+    free = None
+    if a.writer == "learned":
+        from mhr_fit import ARM_PARAMS
+        free = ARM_PARAMS  # legs, spine and root stay the reference dancer's: only the arms are written
+    g1, b1 = fit_sequence(body, K[:, :17] * CAM_TO_MODEL, G0.astype(np.float32), B0.astype(np.float32), free=free)
     verts, kp = body.posed(g1, b1)
     up = np.median((kp[:, 5] + kp[:, 6]) / 2 - (kp[:, 9] + kp[:, 10]) / 2, axis=0)
     from mhr_fit import place

@@ -33,7 +33,12 @@ from clips import work_root
 MIN_PAIR = 4  # a (left, right) pair must be held this many times in the data to be written
 MIN_STEP = 0.03  # an arm step a -> b in one count needs at least this probability (and MIN_STEP_N sightings)
 MIN_STEP_N = 5
-PAIR_POWER = 1.0  # weight of the pair frequency against the arms' step probabilities
+PAIR_POWER = 1.0
+MAX_HOLD = 4  # counts one pair may be held at most (a half); the data's pair hold rate is ~0.4
+# folds as a coach teaches them (generate4.BENT_CANON, blind-reviewed before): the reference dancer's own IK folds
+# put the fist inside the belly once the arm is placed on another torso (AI review of the first learned routine)
+COACH_FOLDS = {"hand on hip": "hand on hip", "hand beside own ear / back of head": "hand to head",
+               "fist at chest": "across the chest"}  # weight of the pair frequency against the arms' step probabilities
 
 
 def group_sequences(windows: list[str]) -> list[list[tuple]]:
@@ -167,7 +172,10 @@ def write_routine(rng, model: dict, bars: list[int], section_of: dict) -> list[l
                 if i >= 4 and len(want) == 4 and rng.random() < model["repeat"]:
                     want += want[:4]
                     break
-                c = next_pair(rng, model, c, hold_ok=bool(want) and want[-1] != (want[-2] if len(want) > 1 else None))
+                run = 1
+                while run < len(want) and want[-1 - run] == want[-1]:
+                    run += 1
+                c = next_pair(rng, model, c, hold_ok=bool(want) and run < MAX_HOLD)
                 want.append(c)
         # make every count reachable from the one before it: a jump becomes the connecting shape(s), the
         # written shape lands as soon as the arms can get there
@@ -212,6 +220,10 @@ def shape_table(S: dict, m: int) -> dict:
     for n, v in acc.items():
         if len(v) >= 5 and n != "moving":
             table[n] = (unit(np.median([x[0] for x in v], 0)), unit(np.median([x[1] for x in v], 0)))
+    from generate4 import BENT_CANON
+    for n, c in COACH_FOLDS.items():
+        u, f = BENT_CANON[c]
+        table[n] = (unit(np.array(u, float)), unit(np.array(f, float)))
     return table
 
 

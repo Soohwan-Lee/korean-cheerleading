@@ -37,13 +37,17 @@ CHUNK = 240
 # of the 133 parameters to 0.6 rad alone and keeping those that move the finger points but neither the wrist nor
 # the elbow point (MHR70: right wrist 41, left wrist 62). Zero = the wrist straight in line with the forearm.
 WRIST_PARAMS = [31, 32, 33, 41, 42, 43]
+# the parameters that move the elbow / wrist points but neither the head, hips, knees nor ankles (same search):
+# right arm 24-30, left arm 34-40, two shoulder-girdle ones; with the wrists, the only ones a canonical arm fit may
+# change (fitting everything let the spine fold over to meet the arm targets)
+ARM_PARAMS = [24, 25, 26, 27, 28, 29, 30, 34, 35, 36, 37, 38, 39, 40, 126, 127, *WRIST_PARAMS]
 
 
 def fit_sequence(body, targets: np.ndarray, g0: np.ndarray, b0: np.ndarray, iters: int = 160, lr: float = 0.02,
-                 valid: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+                 valid: np.ndarray | None = None, free: list[int] | None = None) -> tuple[np.ndarray, np.ndarray]:
     """targets (F, 17, 3) in the MHR model frame; g0 (F, 3), b0 (F, 133) start parameters.
     Returns fitted (global_rot, body_pose). Frames with valid=False keep the start parameters' influence
-    only (no bone term)."""
+    only (no bone term). free: only these body_pose parameters change (the root rotation stays too)."""
     import torch
     dev = body.device
     F = len(targets)
@@ -76,6 +80,12 @@ def fit_sequence(body, targets: np.ndarray, g0: np.ndarray, b0: np.ndarray, iter
             opt.zero_grad()
             loss.backward()
             opt.step()
+            if free is not None:
+                with torch.no_grad():
+                    keep = torch.ones(b.shape[1], dtype=torch.bool, device=dev)
+                    keep[free] = False
+                    b[:, keep] = bi[:, keep]
+                    g.copy_(gi)
         g_out[sl], b_out[sl] = g.detach().cpu().numpy(), b.detach().cpu().numpy()
     return g_out, b_out
 
@@ -164,7 +174,7 @@ def main() -> None:
     b_start = b0.copy()
     if a.canon:
         b_start[:, WRIST_PARAMS] = 0.0  # cheer canon: the wrist is straight (fist on the hip, T to the fingertips)
-    g1, b1 = fit_sequence(body, tgt, g0, b_start, valid=ok)
+    g1, b1 = fit_sequence(body, tgt, g0, b_start, valid=ok, free=ARM_PARAMS if a.canon else None)
     v_raw, k_raw = body.posed(g0, b0)
     v_fit, k_fit = body.posed(g1, b1)
     up = np.median((k_raw[:, 5] + k_raw[:, 6]) / 2 - (k_raw[:, 9] + k_raw[:, 10]) / 2, axis=0)
