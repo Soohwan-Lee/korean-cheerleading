@@ -41,7 +41,19 @@ total). On `canon_eval.py` (reference member 4), member 4 now has 350 judged arm
 0.777 (was 0.796), and match-or-near 0.837 (was 0.860). Parts are now found on bars 9, 20, and 21–24: bar 9
 (`different`, share 0.0: members 1, 2, 3, 4 vs 5, 6, 7), bar 20 (`canon`, 4 counts ahead, share 0.93: 1, 3, 5, 7
 vs 2, 4, 6), and bars 21–24 (`different`: 1, 2, 6, 7 vs 3, 4, 5 in bars 21 and 23, vs 3, 5 in bar 22, vs 3, 4 in
-bar 24). The bar 9 split is likely a false part: the blind AI check above saw unison there (open).
+bar 24).
+
+**Bar 9 false split fixed** (`services/posebench/canon_eval.py`). In clip-54 bar 9, member 6 had valid 3D poses on
+10 of 83 frames and 1 held arm-count (count 8 right, `over face`). Because `agreement()` had no minimum overlap,
+member 6 scored 1/1 = 1.0 with members 5 and 7 and pulled them into a separate group whose 3-voter reference
+collapsed to that single arm-count (`part_relation` compared 0/1, giving `different`, share 0.0); an AI visual
+check (Gemini) of the bar 9 count frames saw unison. Added `MIN_OVERLAP = 4`: members with fewer than 4 held
+arm-counts in an 8-count stay out of clustering (keeping the team reference if they have no reliable overlap with
+any part), `agreement()` requires at least 4 shared held arm-counts, and `part_relation()` drops splits with fewer
+than 4 comparable arm-counts. Re-running `canon_eval.py` and `sheet_export.py` on clip-54 (30 fps, ref 4) removes
+the bar 9 split and keeps bars 20–24 unchanged (bar 20 canon 1, 3, 5, 7 vs 2, 4, 6; bars 21–24 different); judged
+arm-counts rose for members 5 (344 -> 357) and 7 (368 -> 380), and member 4 is 348 judged, 0.802 match, 0.862
+match-or-near (was 346 / 0.801 / 0.861).
 
 ## 2026-12-16 (8) · tutorial basics, other pose models, form checks (services/posebench)
 

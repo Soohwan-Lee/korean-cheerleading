@@ -39,6 +39,7 @@ PART_AGREE, PART_MIN = 0.6, 2
 MIRROR_MIN = 3
 PART_DIFFER = 0.5  # a part is kept apart only if its shapes match the first part's on at most this share (or it is
                    # the first part's canon / mirror); otherwise the split is noise and everyone is one team
+MIN_OVERLAP = 4  # fewest shared held arm-counts in an 8-count needed for reliable agreement or part comparison
 
 
 def kind(lab: str | None) -> str:
@@ -80,7 +81,11 @@ def references(members: dict, ref_member: str | None, min_voters: int = MIN_VOTE
     return refs
 
 
-def agreement(a: list[dict], b: list[dict], idx: list[int]) -> float:
+def held_count(counts: list[dict], idx: list[int]) -> int:
+    return sum(kind(counts[i][side]) != "none" for i in idx for side in "LR")
+
+
+def agreement(a: list[dict], b: list[dict], idx: list[int]) -> float | None:
     same = n = 0
     for i in idx:
         for side in "LR":
@@ -88,20 +93,24 @@ def agreement(a: list[dict], b: list[dict], idx: list[int]) -> float:
             if kind(x) != "none" and kind(y) != "none":
                 n += 1
                 same += x == y
-    return same / n if n else 0.0
+    return same / n if n >= MIN_OVERLAP else None
 
 
 def parts_of_bar(members: dict, idx: list[int]) -> list[list[str]]:
     """Groups of members dancing the same arms over these counts (average-linkage clustering)."""
-    groups = [[m] for m in members]
+    groups = [[m] for m in members if held_count(members[m], idx) >= MIN_OVERLAP]
     while len(groups) > 1:
         best, pair = -1.0, None
         for gi in range(len(groups)):
             for gj in range(gi + 1, len(groups)):
-                a = np.mean([agreement(members[x], members[y], idx) for x in groups[gi] for y in groups[gj]])
+                vals = [v for x in groups[gi] for y in groups[gj]
+                        if (v := agreement(members[x], members[y], idx)) is not None]
+                if not vals:
+                    continue
+                a = float(np.mean(vals))
                 if a > best:
                     best, pair = a, (gi, gj)
-        if best < PART_AGREE:
+        if pair is None or best < PART_AGREE:
             break
         gi, gj = pair
         groups[gi] += groups.pop(gj)
@@ -114,7 +123,7 @@ def part_relation(members: dict, a: list[str], b: list[str], idx: list[int], all
     ra = references({m: members[m] for m in a}, None, min(MIN_VOTERS, len(a))) if len(a) >= 2 else None
     rb = references({m: members[m] for m in b}, None, min(MIN_VOTERS, len(b))) if len(b) >= 2 else None
     if ra is None or rb is None:
-        return {"kind": "different"}
+        return {"kind": "unclear"}
 
     def hits(shift: int, swap: bool) -> tuple[int, int]:
         k = n = 0
@@ -129,14 +138,16 @@ def part_relation(members: dict, a: list[str], b: list[str], idx: list[int], all
                     k += x == y
         return k, n
     k0, n0 = hits(0, False)
-    best = {"kind": "different", "share": round(k0 / max(n0, 1), 2)}
+    if n0 < MIN_OVERLAP:
+        return {"kind": "unclear"}
+    best = {"kind": "different", "share": round(k0 / n0, 2)}
     for shift in (1, -1, 2, -2, 3, -3, 4, -4):  # b this many counts later (negative: earlier) than a
         k, n = hits(shift, False)
-        if n and k / n >= 0.7 and k / n > best["share"] + 0.2:
+        if n >= MIN_OVERLAP and k / n >= 0.7 and k / n > best["share"] + 0.2:
             best = {"kind": "canon", "counts_later": shift, "share": round(k / n, 2)}
             break
     k, n = hits(0, True)
-    if best["kind"] == "different" and n and k / n >= 0.7 and k / n > best["share"] + 0.2:
+    if best["kind"] == "different" and n >= MIN_OVERLAP and k / n >= 0.7 and k / n > best["share"] + 0.2:
         best = {"kind": "mirror", "share": round(k / n, 2)}
     return best
 
@@ -177,7 +188,14 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
         for m, counts in members.items():
             if m in inside:
                 continue
-            k = max(range(len(parts)), key=lambda j, c=counts: np.mean([agreement(c, members[x], idx) for x in parts[j]]))
+            scores = []
+            for j, p in enumerate(parts):
+                vals = [v for x in p if (v := agreement(counts, members[x], idx)) is not None]
+                if vals:
+                    scores.append((float(np.mean(vals)), j))
+            if not scores:
+                continue  # no reliable overlap with any part: keep the team reference
+            _, k = max(scores, key=lambda item: (item[0], -item[1]))
             for i in idx:
                 refs[m][i] = {side: part_refs[k][i][side] for side in "LR"}
     return refs, found
