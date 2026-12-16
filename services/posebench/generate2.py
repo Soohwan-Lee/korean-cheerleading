@@ -330,6 +330,12 @@ def realise_root_preserving(plan, beat_times: np.ndarray, mesh: UnitMesh) -> tup
             d = np.clip(1.0 - (t_out[sel] - T[0]) / blend_dur, 0.0, 1.0)
             ease = (0.5 - 0.5 * np.cos(np.pi * d))[:, None, None].astype(np.float32)
             seg = seg + (prev_last_v - seg[0])[None] * ease
+            # a join falls on a landing: blending two bodies' heights must not lift the feet off the floor
+            # there (seen as a float at bar changes); only the blended frames are pinned
+            jf = np.where(d > 0)[0]
+            if len(jf):
+                lift = seg[jf, :, 1].min(axis=1)
+                seg[jf, :, 1] -= np.clip(lift, 0, None)[:, None]
 
         if out is None:
             out = np.zeros((len(t_out),) + seg.shape[1:], np.float32)

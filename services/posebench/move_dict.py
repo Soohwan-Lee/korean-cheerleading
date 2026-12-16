@@ -168,7 +168,27 @@ def representative(b: dict, desc: np.ndarray) -> dict | None:
             "clean": bool(r["clean"])}
 
 
-def build(vocab: dict, sessions: dict) -> dict:
+def stable_ids(groups: list[set], prev: dict | None) -> list[str]:
+    """Move ids that survive a rebuild: a new move keeps the id of the old move it shares most of its
+    occurrences with (Jaccard >= 0.5), so reviewers' names and verdicts (moves/curation.json, keyed by
+    id) stay on the same move; a move with no such match gets a new, never reused, number."""
+    old = {m["id"]: {(o["clip"], o["bar"]) for o in m["occurrences"]} for m in (prev or {}).get("moves", [])}
+    pairs = sorted(((len(g & o) / len(g | o), k, i) for k, g in enumerate(groups) for i, o in old.items()), reverse=True)
+    ids: dict[int, str] = {}
+    taken: set[str] = set()
+    for jac, k, i in pairs:
+        if jac >= 0.5 and k not in ids and i not in taken:
+            ids[k] = i
+            taken.add(i)
+    nxt = max([int(i[1:]) for i in old] + [(prev or {}).get("last_id", 0)] + [0]) + 1
+    for k in range(len(groups)):
+        if k not in ids:
+            ids[k] = f"M{nxt:02d}"
+            nxt += 1
+    return [ids[k] for k in range(len(groups))]
+
+
+def build(vocab: dict, sessions: dict, prev: dict | None = None) -> dict:
     members = {w: s["S"]["M"] for w, s in sessions.items()}
     recs = bar_records(vocab, sessions)
     bars, st = group_bars(recs, members)
@@ -199,6 +219,7 @@ def build(vocab: dict, sessions: dict) -> dict:
             if c is not None:
                 follow[c][bs.get(bar + 1)] += 1
     pos_ko = {p["id"]: p["name_ko"] for p in vocab["arm_positions"]}
+    mid = stable_ids([{(bars[i]["wid"], bars[i]["bar"]) for i in g} for g in rec], prev)
     moves = []
     for k, g in enumerate(rec):
         occ = [bars[i] for i in g]
@@ -214,17 +235,17 @@ def build(vocab: dict, sessions: dict) -> dict:
         mir = [j for j, h in enumerate(rec) if j != k and np.mean([Dm[a, b] for a in g for b in h]) <= same]
         nxt = follow[k]
         moves.append({
-            "id": f"M{k + 1:02d}", "counts": 8, "name": None, "status": "unreviewed",
+            "id": mid[k], "counts": 8, "name": None, "status": "unreviewed",
             "description": summarise(lines), "per_count": lines,
             "tokens": counts,
             "start": stance(desc[0]), "end": stance(desc[-1]),
             "speed": round(float(np.mean([b["speed"] for b in occ])), 3),
             "spread": round(float(np.mean([np.median(b["member_d"]) for b in occ])), 3),
-            "mirror_of": [f"M{j + 1:02d}" for j in mir],
+            "mirror_of": [mid[j] for j in mir],
             "occurrences": [{"clip": b["wid"], "bar": b["bar"], "t0": b["t0"], "t1": b["t1"],
                              "members": [m + 1 for m in b["members"]]} for b in occ],
             "representative": rep,
-            "next": {("M%02d" % (c + 1) if c is not None else "-"): v for c, v in nxt.items()},
+            "next": {(mid[c] if c is not None else "-"): v for c, v in nxt.items()},
         })
     # a move that is always followed by the same move (twice or more) is one 16-count move in the songs
     joins = []
@@ -244,10 +265,11 @@ def build(vocab: dict, sessions: dict) -> dict:
         phrases.append({"id": "P" + "".join(x[1:] for x in chain), "moves": chain, "counts": 8 * len(chain)})
     transitions = [{"from": mv["id"], "to": t, "n": v} for mv in moves for t, v in mv["next"].items() if t != "-"]
     return {"version": 1, "same_move_threshold": round(same, 3), "idle_speed": IDLE_SPEED,
+            "last_id": max([int(i[1:]) for i in mid] + [(prev or {}).get("last_id", 0)]),
             "bars_considered": n, "moves": moves, "transitions": transitions,
             "phrases": phrases,
             "always_followed": [{"first": a, "then": b, "n": v} for a, b, v in joins],
-            "danced_bars": [{"clip": b["wid"], "bar": b["bar"], "move": (f"M{cid[i] + 1:02d}" if i in cid else None),
+            "danced_bars": [{"clip": b["wid"], "bar": b["bar"], "move": (mid[cid[i]] if i in cid else None),
                              "speed": round(b["speed"], 3), "start": stance(b["desc"][0]), "end": stance(b["desc"][-1]),
                              "rep": representative(b, b["desc"])} for i, b in enumerate(bars)],
             "one_off_bars": [{"clip": bars[i]["wid"], "bar": bars[i]["bar"], "t0": bars[i]["t0"], "t1": bars[i]["t1"],
@@ -264,8 +286,11 @@ def mirror_pose_j(desc: np.ndarray) -> np.ndarray:
 def main() -> None:
     vocab = json.loads((work_root() / "moves" / "vocab.json").read_text(encoding="utf-8"))
     _, sessions = build_units(vocab, require_graded=False)
-    d = build(vocab, sessions)
-    (work_root() / "moves" / "dictionary.json").write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    out = work_root() / "moves" / "dictionary.json"
+    prev = json.loads(out.read_text(encoding="utf-8")) if out.exists() else None
+    d = build(vocab, sessions, prev)
+    d["moves"].sort(key=lambda m: m["id"])
+    out.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
     mv = d["moves"]
     occ = sum(len(m["occurrences"]) for m in mv)
     print(f"{d['bars_considered']} danced group bars -> {len(mv)} recurring 8-count moves ({occ} occurrences), "

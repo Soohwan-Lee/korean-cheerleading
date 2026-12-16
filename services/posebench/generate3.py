@@ -86,6 +86,8 @@ def plan_E(d, sessions, n_bars, sections, rng, cur_moves, top_k=3):
         if a in moves and b in moves:
             seen_next[(a, b)] += t["n"]
     phrase_of = {p["moves"][0]: p["moves"] for p in d["phrases"] if all(x in moves for x in p["moves"])}
+    # a move from the middle of a phrase is only danced after the move before it (the phrase continues)
+    inner = {x for ph in phrase_of.values() for x in ph[1:]}
     used, plan, cur, last = Counter(), [], None, None
     by_section: dict = {}
     occ: Counter = Counter()
@@ -109,7 +111,7 @@ def plan_E(d, sessions, n_bars, sections, rng, cur_moves, top_k=3):
                 st = 0.0 if last is None else STANCE_W * (moves[last]["end"]["feet"] != m["start"]["feet"])
                 return (g + st + 0.5 * used[mid] - SEEN_NEXT_BONUS * min(1, seen_next[(last, mid)])
                         + (9.0 if mid == last and not seen_next[(last, mid)] else 0.0))
-            ranked = sorted(moves, key=cost)[:top_k]
+            ranked = sorted([x for x in moves if x not in inner], key=cost)[:top_k]
             mid = ranked[rng.integers(len(ranked))]
             why = "seen next in the songs" if last and seen_next[(last, mid)] else "start meets the previous end"
             if mid in phrase_of:
