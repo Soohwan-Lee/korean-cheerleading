@@ -24,6 +24,10 @@ table.
 - [ ] 1.4 **Form chips** per member: 팔꿈치 n, 팔 뒤로 n, 뒤꿈치 n; tap -> the moments, looped at 0.5x.
 - [ ] 1.5 **Basic-move strip** under the timeline: the 4-count fragments named by the basic they match
   (기본 스텝, V 스텝, 손허리 + 위 대각 ...), so a coach sees which basic a weak passage is made of.
+- [ ] 1.6a **Parts, not majority**: a first mock (line-up + count sheet, clip-54 bar 24, private) showed the squad
+  split into two parts doing different arms (members 1-2-6-7 vs 3-4-5); judged against the team majority, a whole
+  part turns red. Members whose counts agree with each other over the 8-count should be grouped into parts first
+  and each member judged against their own part; only a member who matches no part is wrong.
 - [ ] 1.6 **Unsure marks**: counts where an arm was hidden (side-on turn) or blurred are hatched and not
   scored, instead of being judged wrong.
 
