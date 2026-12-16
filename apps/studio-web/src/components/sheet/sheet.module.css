@@ -1,15 +1,20 @@
 /*
  * The analysis page as a practice room: a light floor where the squad stands as they stood in the video, a count
- * sheet on paper, ink for what matters, grey for what already matches, red only for an arm that is off, and
- * floor-tape yellow only for "now" and "who you are looking at".
+ * sheet on paper, ink for what matters and for "now", grey for what already matches, red only for an arm that is
+ * off. How well something matched uses one four-step scale everywhere (green, yellow, orange, red; see grade.ts).
  */
 
 .page {
   --near: #c98a1b;
   --quiet: #c3c8d1;
   --paper: #fff;
-  --tint: #fff8dc;
+  --tint: #eef0f4;
   --floor: #eaecf0;
+  --g-good: #2e9e5b;
+  --g-fair: #e5b400;
+  --g-weak: #e8761e;
+  --g-bad: #d2463a;
+  --g-none: #dfe2e8;
   max-width: 1240px;
   margin: 0 auto;
   padding: 40px 40px 96px;
@@ -17,11 +22,7 @@
 
 /* ---------- title ---------- */
 .head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px 32px;
+  max-width: 72ch;
 }
 .title {
   margin: 0;
@@ -108,21 +109,20 @@
 .spot[aria-pressed='true'] .disc {
   background: var(--color-fg);
   color: #fff;
-}
-/* whoever you are looking at gets a ring of floor tape */
-.spot[aria-pressed='true'] .disc {
-  box-shadow: 0 0 0 4px var(--color-tape);
+  box-shadow: 0 0 0 5px rgba(26, 33, 48, 0.16);
 }
 .spotPct {
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 3px;
-  background: rgba(255, 255, 255, 0.75);
+  background: var(--g-none);
+  color: var(--color-fg);
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 .spotRef {
-  font-weight: 500;
+  font-size: 11.5px;
+  font-weight: 600;
   color: var(--color-muted);
 }
 
@@ -144,85 +144,55 @@
 .strip {
   position: relative;
   display: flex;
-  align-items: flex-end;
   gap: 2px;
-  height: 44px;
-  padding: 6px 0 0;
-  border-bottom: 1px solid var(--color-line2);
+  height: 30px;
+  margin-top: 16px;
+  margin-bottom: 22px;
 }
 .stripCol {
   position: relative;
   flex: 1;
   height: 100%;
-  display: flex;
-  align-items: flex-end;
+  border-radius: 2px;
+  background: var(--g-none);
   cursor: pointer;
 }
-.stripCol:hover > i {
-  background: var(--color-faint);
-}
-.stripCol > i {
-  display: block;
-  width: 100%;
-  min-height: 2px;
-  border-radius: 1px 1px 0 0;
-  background: var(--quiet);
-}
-.stripCol[data-now='true'] > i {
-  background: var(--color-fg);
+.stripCol[data-now='true'] {
+  box-shadow: inset 0 0 0 2px var(--color-fg);
 }
 .stripSplit {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -5px;
+  bottom: -6px;
   height: 3px;
-  background: var(--color-line2);
+  border-radius: 1px;
+  background: var(--color-fg);
 }
 .playhead {
   position: absolute;
-  top: 0;
-  bottom: -6px;
+  top: -5px;
+  bottom: -5px;
   width: 3px;
   margin-left: -1px;
   border-radius: 1px;
-  background: var(--color-tape);
+  background: var(--color-fg);
+  box-shadow: 0 0 0 2px #fff;
   pointer-events: none;
-}
-.stripFoot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 16px;
-  margin-top: 12px;
-  font-size: 13px;
-  color: var(--color-muted);
 }
 
 .counter {
   display: flex;
-  align-items: stretch;
-  gap: 0;
-}
-.counterCell {
-  padding-right: 20px;
-}
-.counterCell + .counterCell {
-  padding-left: 20px;
-  border-left: 1px solid var(--color-line2);
-}
-.counterLabel {
-  display: block;
-  font-size: 12.5px;
-  color: var(--color-muted);
+  align-items: center;
+  gap: 12px;
 }
 .counterNum {
-  display: block;
+  margin: 0 3px 0 10px;
   font-family: var(--font-num);
-  font-size: 64px;
+  font-size: 40px;
   font-weight: 700;
-  line-height: 0.95;
-  letter-spacing: -0.01em;
+  line-height: 1;
+  color: var(--color-fg);
 }
 .counterNav {
   display: flex;
@@ -268,7 +238,7 @@
 }
 .fix {
   display: grid;
-  grid-template-columns: 30px 1fr auto;
+  grid-template-columns: 1fr auto;
   gap: 12px;
   align-items: center;
   padding: 12px 0;
@@ -277,14 +247,9 @@
 .fix:last-child {
   border-bottom: 1px solid var(--color-line2);
 }
-.fixNum {
-  font-family: var(--font-num);
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 1;
-}
 .fixWhen {
-  font-size: 14px;
+  font-size: 13px;
+  color: var(--color-muted);
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -292,16 +257,6 @@
 .fixWhen:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-.fixText {
-  margin: 2px 0 0;
-  font-size: 13.5px;
-  line-height: 1.45;
-  color: var(--color-muted);
-}
-.fixText b {
-  font-weight: 600;
-  color: var(--color-fg);
 }
 .pair {
   display: flex;
@@ -315,11 +270,6 @@
 .pair figcaption {
   font-size: 11px;
   color: var(--color-faint);
-}
-.figSm {
-  display: block;
-  width: 44px;
-  height: 41px;
 }
 .allClear {
   margin: 0;
@@ -341,8 +291,7 @@
   font-weight: 600;
   color: var(--color-fg);
   text-decoration: underline;
-  text-decoration-color: var(--color-tape);
-  text-decoration-thickness: 3px;
+  text-decoration-thickness: 2px;
   text-underline-offset: 5px;
   cursor: pointer;
 }
@@ -400,7 +349,7 @@
 .cHead[data-now='true'] {
   color: var(--color-fg);
   background: var(--tint);
-  box-shadow: inset 0 4px 0 var(--color-tape);
+  box-shadow: inset 0 3px 0 var(--color-fg);
 }
 .corner {
   width: 76px;
@@ -440,10 +389,10 @@
   border-bottom: 1px dashed var(--color-line2);
 }
 .mine .rowNum {
-  box-shadow: inset 0 -6px 0 var(--color-tape);
+  box-shadow: inset 0 -5px 0 rgba(26, 33, 48, 0.22);
 }
 .mine .cell {
-  background: #fffdf5;
+  background: #f7f8fa;
 }
 .cell {
   border-left: 1px solid var(--color-line2);
@@ -581,7 +530,7 @@
   box-shadow: 0 0 0 1px var(--color-off);
 }
 .shot[data-mine='true'] figcaption {
-  box-shadow: inset 0 -5px 0 var(--color-tape);
+  box-shadow: inset 0 -4px 0 var(--color-fg);
 }
 .shot figcaption {
   display: flex;
@@ -649,7 +598,10 @@
     padding: 0 3px;
   }
   .counterNum {
-    font-size: 52px;
+    font-size: 34px;
+  }
+  .reportCols {
+    grid-template-columns: 1fr;
   }
   .lineup {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -698,9 +650,8 @@
 }
 .tool[aria-pressed='true'],
 .tool[aria-checked='true'] {
-  background: var(--color-tape);
-  border-color: var(--color-tape);
-  color: var(--color-fg);
+  background: var(--tint);
+  box-shadow: inset 0 0 0 2px var(--color-fg);
 }
 .tool:focus-visible {
   outline: 2px solid var(--color-fg);
@@ -729,4 +680,223 @@
 }
 .shot[data-unseen='true'] canvas {
   background: repeating-linear-gradient(135deg, #eef0f3 0 7px, #f6f7f9 7px 8.5px);
+}
+
+/* ---------- the four-step grade colours (lib/sheet/grade.ts) ---------- */
+.page [data-grade='good'] {
+  --g: var(--g-good);
+  --g-ink: #fff;
+}
+.page [data-grade='fair'] {
+  --g: var(--g-fair);
+  --g-ink: var(--color-fg);
+}
+.page [data-grade='weak'] {
+  --g: var(--g-weak);
+  --g-ink: #fff;
+}
+.page [data-grade='bad'] {
+  --g: var(--g-bad);
+  --g-ink: #fff;
+}
+.page [data-grade='none'] {
+  --g: var(--g-none);
+  --g-ink: var(--color-muted);
+}
+.spotPct[data-grade],
+.reportPct[data-grade] {
+  background: var(--g);
+  color: var(--g-ink);
+}
+.stripCol[data-grade] {
+  background: var(--g);
+}
+.stripCol[data-grade='none'] {
+  background: repeating-linear-gradient(135deg, #e3e6eb 0 4px, #eef0f3 4px 6px);
+}
+.stripCol:hover {
+  filter: brightness(0.92);
+}
+.stripTick {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-num);
+  font-size: 12px;
+  color: var(--color-faint);
+  pointer-events: none;
+}
+.gradeKey {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+.gradeKey span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.gradeKey i {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--g);
+}
+.gradeKey i[data-grade='none'] {
+  background: repeating-linear-gradient(135deg, #e3e6eb 0 3px, #eef0f3 3px 5px);
+}
+.gradeKey i.keySplit {
+  height: 3px;
+  background: var(--color-fg);
+}
+
+/* ---------- stage prompt ---------- */
+.stageAsk {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-fg);
+}
+
+/* ---------- counter: "21번째 8카운트 3카운트" in one line ---------- */
+.counterLine {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+.counterLine .counterNum:first-child {
+  margin-left: 0;
+}
+
+/* ---------- a fix: instruction first, what was done second ---------- */
+.fixDo {
+  margin: 4px 0 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.fixDo b {
+  font-weight: 800;
+}
+.fixNow {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  color: var(--color-off);
+}
+.figMd {
+  display: block;
+  width: 64px;
+  height: 60px;
+}
+
+/* ---------- member report ---------- */
+.report {
+  margin-top: 56px;
+  padding: 28px 28px 32px;
+  border: 1px solid var(--color-line2);
+  border-radius: 4px;
+  background: var(--paper);
+}
+.reportHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 20px;
+  margin-bottom: 24px;
+}
+.reportScore {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-size: 14.5px;
+  color: var(--color-muted);
+}
+.reportPct {
+  padding: 2px 9px;
+  border-radius: 3px;
+  font-family: var(--font-num);
+  font-size: 24px;
+  font-weight: 700;
+}
+.reportCols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 32px 48px;
+}
+.habits,
+.worstList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.habit {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 16px;
+  align-items: center;
+  padding: 14px 0;
+  border-top: 1px solid var(--color-line2);
+}
+.habitBars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+.chip {
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--color-line2);
+  border-radius: 13px;
+  background: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.chip:hover {
+  border-color: var(--color-fg);
+}
+.worstList li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-line2);
+}
+.worstNum {
+  font-family: var(--font-num);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+}
+.worstText {
+  flex: 1;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+
+/* ---------- folded freeze-frames, footer, legend extras ---------- */
+.fold {
+  margin-top: 40px;
+}
+.fold summary {
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.fold[open] summary {
+  margin-bottom: 8px;
+}
+.foot p {
+  margin: 0 0 10px;
+}
+.legendUnseen {
+  font-size: 11.5px;
+  color: var(--color-faint);
 }

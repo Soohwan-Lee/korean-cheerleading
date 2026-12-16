@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { KcSheetV1 } from '@kc/shared-domain';
+import { barScore, gradeOf, memberReport, symmetrize } from '../src/lib/sheet/grade.ts';
+import { barsOf } from '../src/lib/sheet/shapes.ts';
+
+test('grade steps: 90 / 80 / 70 percent boundaries, nothing judged is none', () => {
+  assert.equal(gradeOf(0.95), 'good');
+  assert.equal(gradeOf(0.9), 'good');
+  assert.equal(gradeOf(0.85), 'fair');
+  assert.equal(gradeOf(0.7), 'weak');
+  assert.equal(gradeOf(0.4), 'bad');
+  assert.equal(gradeOf(null), 'none');
+});
+
+test('a roughly mirrored line of seven is snapped to exact symmetry; an off-centre cluster is left alone', () => {
+  const order = ['1', '2', '3', '4', '5', '6', '7'];
+  const pos: Record<string, [number, number]> = {
+    1: [0, 0.1], 2: [0.18, 0.5], 3: [0.33, 0.3], 4: [0.52, 0.9], 5: [0.7, 0.35], 6: [0.85, 0.45], 7: [1, 0.0],
+  };
+  const s = symmetrize(pos, order);
+  assert.equal(s['4'][0], 0.5);
+  for (const [l, r] of [['1', '7'], ['2', '6'], ['3', '5']]) {
+    assert.ok(Math.abs(s[l][0] + s[r][0] - 1) < 1e-9);
+    assert.equal(s[l][1], s[r][1]);
+  }
+  const lopsided: Record<string, [number, number]> = { a: [0, 0], b: [0.1, 1], c: [1, 0] };
+  assert.deepEqual(symmetrize(lopsided, ['a', 'b', 'c']), lopsided);
+});
+
+/** two members, one 8-count; member 2 holds fist at chest where the part does hand on hip, twice */
+function tiny(): KcSheetV1 {
+  const box: [number, number, number, number] = [0.1, 0.1, 0.2, 0.5];
+  const counts = [1, 2, 3, 4, 5, 6, 7, 8].map((count) => {
+    const slip = count === 2 || count === 5;
+    return {
+      t: count * 0.5,
+      bar: 1,
+      count,
+      cells: {
+        1: { L: 'hand on hip', R: 'hand on hip', refL: 'hand on hip', refR: 'hand on hip', relL: 'match', relR: 'match', box },
+        2: { L: slip ? 'fist at chest' : 'hand on hip', R: 'hand on hip', refL: 'hand on hip', refR: 'hand on hip', relL: slip ? 'off' : 'match', relR: 'match', box },
+      },
+    };
+  });
+  return {
+    schema: 'kc-sheet-v1',
+    members: ['1', '2'],
+    refMember: null,
+    counts,
+    parts: {},
+    summary: { 1: { judged: 16, match: 1, matchOrNear: 1 }, 2: { judged: 16, match: 14 / 16, matchOrNear: 14 / 16 } },
+  } as unknown as KcSheetV1;
+}
+
+test('bar score counts off arms against judged arms; the report finds the repeated slip', () => {
+  const sheet = tiny();
+  const [bar] = barsOf(sheet);
+  assert.deepEqual(barScore(sheet, bar, '2'), { score: 14 / 16, judged: 16, off: 2 });
+  assert.equal(barScore(sheet, bar, '1').score, 1);
+  const r = memberReport(sheet, '2');
+  assert.equal(r.grade, 'fair');
+  assert.equal(r.habits.length, 1);
+  assert.deepEqual([r.habits[0].side, r.habits[0].ref, r.habits[0].mine, r.habits[0].times], ['L', 'hand on hip', 'fist at chest', 2]);
+  assert.equal(r.worst[0].bar.bar, 1);
+});

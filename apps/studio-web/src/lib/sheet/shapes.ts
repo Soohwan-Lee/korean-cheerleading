@@ -1,4 +1,5 @@
 import type { KcSheetV1, SheetCell, SheetCount, SheetShape } from '@kc/shared-domain';
+import { symmetrize } from './grade.ts';
 
 /** Korean names of the arm shapes, as a coach would say them. */
 export const SHAPE_KO: Record<string, string> = {
@@ -81,7 +82,9 @@ export function armPath(shape: SheetShape | null, side: 'L' | 'R'): { d: string;
   if (!f) return null;
   const k = len / 16;
   const n = (v: number) => (v * k).toFixed(1);
-  return { d: `M${sx} ${sy} l${n(s * f[0][0])} ${n(f[0][1])} l${n(s * f[1][0])} ${n(f[1][1])}` };
+  // a folded arm ends in a hand placed somewhere (hip, chest, ear): the dot shows where, so it never reads as an arrow
+  const hand: [number, number] = [+(sx + s * (f[0][0] + f[1][0]) * k).toFixed(1), +(sy + (f[0][1] + f[1][1]) * k).toFixed(1)];
+  return { d: `M${sx} ${sy} l${n(s * f[0][0])} ${n(f[0][1])} l${n(s * f[1][0])} ${n(f[1][1])}`, dot: hand };
 }
 
 /** unseen: the member was not found in the frame at this count (no box), so nothing is judged or drawn */
@@ -252,6 +255,9 @@ export function stagePositions(sheet: KcSheetV1): Record<string, [number, number
   const out: Record<string, [number, number]> = {};
   for (const m of sheet.members)
     out[m] = [(raw[m][0] - Math.min(...xs)) / span(xs), ys.length > 1 && span(ys) > 0.04 ? (raw[m][1] - Math.min(...ys)) / span(ys) : 0.5];
+  // squads stand mirror-wise; noisy boxes are snapped to the symmetric formation they are close to
+  const sym = symmetrize(out, [...sheet.members].sort((a, b) => out[a][0] - out[b][0]));
+  for (const m of sheet.members) out[m] = sym[m];
   // keep neighbours far enough apart that their discs never overlap, then fit back into 0..1 (order is kept)
   const gap = Math.min(0.09, 1 / Math.max(1, sheet.members.length - 1));
   const byX = [...sheet.members].sort((a, b) => out[a][0] - out[b][0]);
