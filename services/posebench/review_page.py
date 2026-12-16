@@ -76,7 +76,12 @@ def gen_label(name: str, r: dict, labels: dict[str, str]) -> tuple[str, str]:
     else:
         title, how = "D · 4카운트 조각 연결", "4카운트 조각을 이어 붙인 이전 방식"
     tags = []
-    if "-v2-" in name:
+    if r.get("style") == "base":
+        tags.append("기준 스타일 동작만")
+        how += "; 기준 스타일(sources.tsv 5열 base)로 표시한 영상에서 나온 동작만 사용"
+    if mode == "E" and ("-v3-" in name or r.get("style")):
+        tags.append("3차: 바닥 접촉·포물선 점프·회전 이음")
+    elif "-v2-" in name:
         tags.append("2차")
     elif mode in ("E", "C"):
         tags.append("1차")
@@ -612,9 +617,12 @@ def write_index(out_root: Path) -> None:
     ev = "".join(li(f"{d.name}/index.html", lab(d)["title"],
                     f"{lab(d).get('members', '?')}명 · 분석 구간 {lab(d).get('seconds', '?')}초" if "seconds" in lab(d) else "")
                  for d in evals)
-    # newest methods first: E, C, then the earlier 4-count ones
+    # newest first: base-style routines, then v3 / v2 / first versions; within each E, C, then 4-count ones
     order = {"E": 0, "C": 1}
-    gens.sort(key=lambda d: (order.get(lab(d).get("mode"), 2), "-v2-" not in d.name, d.name))
+    def gen_rank(d):
+        n = d.name
+        return 0 if "-base-" in n else 1 if n.startswith("gen-e-v3") else 2 if "-v2-" in n else 3
+    gens.sort(key=lambda d: (gen_rank(d), order.get(lab(d).get("mode"), 2), d.name))
     gn = "".join(li(f"{d.name}/index.html", lab(d)["title"], lab(d).get("how", "")) for d in gens)
     mv = li("moves/index.html", "동작 사전 검수", "여러 번 나온 8카운트 동작: 이름 붙이기 · 승인 · 제외 · 합치기") \
         if (out_root / "moves" / "index.html").exists() else ""

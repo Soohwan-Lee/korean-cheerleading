@@ -313,7 +313,9 @@ def render_mesh(path, t_out, track, deltas, labels, beat_times, bar_of, count_of
     xs = (np.arange(n) - (n - 1) / 2) * 1.45  # wide enough that T arms of neighbours do not overlap
     zs = np.where(np.arange(n) % 2 == 1, -1.2, 0.0)
     if eye is None:  # a whole squad, or one dancer seen closer
-        eye, target = ((0, 1.6, 8.2), (0, 0.9, -0.5)) if n > 1 else ((0, 1.2, 4.6), (0, 0.9, 0))
+        # the camera backs off for more than five dancers so the whole line stays in the picture
+        back = max(1.0, ((n - 1) * 1.45 + 1.8) / (4 * 1.45 + 1.8))
+        eye, target = ((0, 1.6 * back, 8.2 * back), (0, 0.9, -0.5)) if n > 1 else ((0, 1.2, 4.6), (0, 0.9, 0))
     r = Renderer(faces, eye=eye, target=target)
     vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), OUT_FPS, (r.W, r.H))
     order = np.argsort(zs)  # draw back row first (depth test handles it; order only matters for shadows)
