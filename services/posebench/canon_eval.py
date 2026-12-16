@@ -59,7 +59,7 @@ def relation(mine: str, ref: str) -> str:
     return "other fold"
 
 
-def references(members: dict, ref_member: str | None, min_voters: int = MIN_VOTERS) -> list[dict]:
+def references(members: dict, ref_member: str | None, min_voters: int = MIN_VOTERS, tie_none: bool = False) -> list[dict]:
     n = min(len(v) for v in members.values())
     refs = []
     for i in range(n):
@@ -71,6 +71,9 @@ def references(members: dict, ref_member: str | None, min_voters: int = MIN_VOTE
                 continue
             top = votes.most_common()
             best = [lab for lab, k in top if k == top[0][1]]
+            if tie_none and len(best) > 1:  # a split vote inside a small part: no reference, not judged
+                r[side] = None
+                continue
             mine = members.get(ref_member, [{}] * n)[i].get(side) if ref_member else None
             r[side] = mine if mine in best else best[0]
         refs.append(r)
@@ -163,11 +166,11 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
         parts = [parts[k] for k in keep]
         found[bar] = {"parts": parts, "relations": [rels[k - 1] for k in keep[1:]]}
         for p in parts:
-            sub_refs = references({m: members[m] for m in p}, ref_member if ref_member in p else None, min(MIN_VOTERS, len(p)))
+            sub_refs = references({m: members[m] for m in p}, ref_member if ref_member in p else None,
+                                  min(MIN_VOTERS, len(p)), tie_none=True)
             for m in p:
                 for i in idx:
-                    refs[m][i] = {side: sub_refs[i][side] if sub_refs[i][side] is not None else team[i][side]
-                                  for side in "LR"}
+                    refs[m][i] = {side: sub_refs[i][side] for side in "LR"}
     return refs, found
 
 
