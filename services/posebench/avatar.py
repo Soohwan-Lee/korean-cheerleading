@@ -76,7 +76,7 @@ class MHRBody:
 
 def to_front(verts: np.ndarray, kp: np.ndarray, up: np.ndarray) -> np.ndarray:
     """Turn every frame to face the viewer (x = dancer's left, y = up, z = forward), hips at x = z = 0,
-    lowest point on the floor (y = 0)."""
+    lowest point on the floor (y = 0). Legacy per-frame normalisation."""
     side = kp[:, MHR_L_HIP] - kp[:, MHR_R_HIP] + kp[:, MHR_L_SHO] - kp[:, MHR_R_SHO]
     side = side - (side @ up)[:, None] * up
     x = side / np.linalg.norm(side, axis=-1, keepdims=True)
@@ -86,6 +86,61 @@ def to_front(verts: np.ndarray, kp: np.ndarray, up: np.ndarray) -> np.ndarray:
     out = np.einsum("fij,fvj->fvi", R, verts - hip[:, None])
     out[..., 1] -= out[..., 1].min(axis=1, keepdims=True)
     return out
+
+
+def align_unit_motion(
+    verts: np.ndarray,
+    kp: np.ndarray,
+    up: np.ndarray,
+    cam_t: np.ndarray | None = None,
+    z_damp: float = 0.20,
+    max_xy: float = 0.60,
+) -> np.ndarray:
+    """Align a multi-frame unit ONCE by its median horizontal facing direction, preserving natural
+    intra-unit yaw turns, lateral weight shift, pre-jump crouch, jump arc and landing compression.
+
+    - Rotation: single unit-level rotation R0 (no per-frame forced front-facing).
+    - Translation: smoothed relative camera-space root motion (full lateral x weight shift; damped
+      monocular depth z to suppress depth-estimation jitter; vertical y from 3D motion).
+    - Floor: single unit floor height (10th percentile of lowest-vertex y) with soft non-penetration
+      clamp so crouching and jumping keep true pelvis vertical dynamics.
+    """
+    side = kp[:, MHR_L_HIP] - kp[:, MHR_R_HIP] + kp[:, MHR_L_SHO] - kp[:, MHR_R_SHO]
+    side = side - (side @ up)[:, None] * up
+    side_u = side / (np.linalg.norm(side, axis=-1, keepdims=True) + 1e-9)
+    x0 = np.median(side_u, axis=0)
+    x0 = x0 - np.dot(x0, up) * up
+    x0 = x0 / (np.linalg.norm(x0) + 1e-9)
+    z0 = np.cross(x0, up)
+    R0 = np.stack([x0, up, z0], axis=0)  # (3, 3)
+
+    hip0 = (kp[0, MHR_L_HIP] + kp[0, MHR_R_HIP]) / 2
+    v_rot = np.einsum("ij,fvj->fvi", R0, verts - hip0[None, None, :]).astype(np.float32)
+
+    if cam_t is not None and len(cam_t) == len(verts):
+        ct = cam_t.astype(np.float64).copy()
+        valid = np.isfinite(ct).all(axis=1)
+        if valid.sum() >= 2:
+            idx = np.arange(len(ct))
+            for c in range(3):
+                ct[:, c] = np.interp(idx, idx[valid], ct[valid, c])
+                if len(ct) >= 7:
+                    ct[:, c] = savgol_filter(ct[:, c], 7, 2)
+            dt_world = ct - ct[0:1]
+            dt_unit = (dt_world @ R0.T).astype(np.float32)
+            # Keep lateral x weight shift, damp noisy monocular depth z, keep vertical y gently clamped
+            dt_unit[:, 0] = np.clip(dt_unit[:, 0], -max_xy, max_xy)
+            dt_unit[:, 2] = np.clip(dt_unit[:, 2] * z_damp, -max_xy * 0.5, max_xy * 0.5)
+            dt_unit[:, 1] = np.clip(dt_unit[:, 1], -0.45, 0.65)
+            v_rot = v_rot + dt_unit[:, None, :]
+
+    ymin_f = v_rot[..., 1].min(axis=1)
+    floor_y = float(np.percentile(ymin_f, 10))
+    v_rot[..., 1] -= floor_y
+    # Prevent below-floor penetration while keeping airborne jump frames above y=0
+    pen = np.minimum(v_rot[..., 1].min(axis=1), 0.0)
+    v_rot[..., 1] -= pen[:, None]
+    return v_rot
 
 
 def mirror_verts(v: np.ndarray, perm: np.ndarray | None = None) -> np.ndarray:

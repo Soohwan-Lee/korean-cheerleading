@@ -247,12 +247,13 @@ class MeshSource:
     def __init__(self, sessions: dict):
         from avatar import MHRBody, smooth_params
         self.body = MHRBody()
-        self.params, self.up, shapes, scales = {}, {}, [], []
+        self.params, self.cam_t, self.up, shapes, scales = {}, {}, {}, [], []
         for wid, sess in sessions.items():
             S = sess["S"]
             z = np.load(S["d"] / f"pose_{sess['model'].replace('+stab', '')}.npz")
             G, B = z["mhr_global_rot"], z["mhr_body_pose_params"]
-            per = []
+            T_cam = z["mhr_pred_cam_t"] if "mhr_pred_cam_t" in z.files else None
+            per, per_t = [], []
             for m, cols in enumerate(S["member_cols"]):
                 col = np.full(len(G), -1)
                 for cc in cols:  # same precedence as members_from_tracks: later fragments win
@@ -263,9 +264,16 @@ class MeshSource:
                 g[ok], b[ok] = G[ok, col[ok]], B[ok, col[ok]]
                 valid = ok & ~np.isnan(g[:, 0])
                 per.append((smooth_params(g, valid), smooth_params(b, valid)))
+                if T_cam is not None:
+                    tc = np.full((len(G), 3), np.nan, np.float32)
+                    tc[ok] = T_cam[ok, col[ok]]
+                    per_t.append(tc)
+                else:
+                    per_t.append(None)
                 shapes.append(z["mhr_shape_params"][ok, col[ok]])
                 scales.append(z["mhr_scale_params"][ok, col[ok]])
             self.params[wid] = per
+            self.cam_t[wid] = per_t
             g_all = np.concatenate([p[0][~np.isnan(p[0][:, 0])][::15] for p in per])
             b_all = np.concatenate([p[1][~np.isnan(p[0][:, 0])][::15] for p in per])
             _, kp = self.body.posed(g_all, b_all)
@@ -276,14 +284,23 @@ class MeshSource:
         self.scale = np.nanmedian(np.concatenate(scales), axis=0)
         self.cache: dict = {}
 
-    def __call__(self, c) -> np.ndarray:
-        from avatar import mirror_verts, to_front
-        key = (c["wid"], c["m"], c["fa"], c["fb"], c["mirrored"])
+    def slice_params(self, c) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray]:
+        """Return (global_rot, body_pose, cam_t, up) for clip dict `c`."""
+        g, b = self.params[c["wid"]][c["m"]]
+        tc = self.cam_t[c["wid"]][c["m"]]
+        sl = slice(c["fa"], c["fb"] + 1)
+        return g[sl], b[sl], (None if tc is None else tc[sl]), self.up[c["wid"]]
+
+    def __call__(self, c, align_mode: str = "to_front") -> np.ndarray:
+        from avatar import align_unit_motion, mirror_verts, to_front
+        key = (c["wid"], c["m"], c["fa"], c["fb"], c["mirrored"], align_mode)
         if key not in self.cache:
-            g, b = self.params[c["wid"]][c["m"]]
-            sl = slice(c["fa"], c["fb"] + 1)
-            v, kp = self.body.posed(g[sl], b[sl], self.shape, self.scale)
-            v = to_front(v, kp, self.up[c["wid"]])
+            g, b, tc, up = self.slice_params(c)
+            v, kp = self.body.posed(g, b, self.shape, self.scale)
+            if align_mode == "unit":
+                v = align_unit_motion(v, kp, up, cam_t=tc)
+            else:
+                v = to_front(v, kp, up)
             self.cache[key] = mirror_verts(v, self.body.mirror_perm) if c["mirrored"] else v
         return self.cache[key]
 

@@ -37,6 +37,10 @@ from pilot_eval import L_HIP, L_SHO, R_HIP, R_SHO, load_audio, load_session, mem
 
 BODY_KP = list(range(5, 17))  # shoulders .. ankles: the boundary pose
 JOIN_S = 0.25
+PARAM_JOIN_S = 0.24  # MHR parameter-space blend duration at non-mirrored joins
+MIRROR_JOIN_S = 0.24  # root-aligned blend for mirrored joins
+MAX_MIRROR_JOIN_GAP = 0.40  # reject other-side mirror repeats whose boundary gap exceeds this (torso lengths)
+MIN_GRADED_IN_UNIT = 1  # require at least this many majority-verified graded counts per unit
 LOW_W = 0.3  # floor work (kneel / squat for most of a unit) is used sparingly, never twice in a row
 HOLD_W = 0.4  # keep the routine's share of held counts near the data's (cheer is hits AND holds)
 SHOULDER_TO_ANKLE_M = 1.30  # average dancer, for jump height from the on-screen lift
@@ -83,7 +87,7 @@ def majority_side(pattern: str | None, m: int) -> bool | None:
     return None
 
 
-def build_units(vocab: dict) -> tuple[list[dict], dict]:
+def build_units(vocab: dict, require_graded: bool = True) -> tuple[list[dict], dict]:
     sessions = {}
     for wid, model, audio, members in load_sources():
         S = load_session(wid, model, str(media_root() / audio), members)
@@ -124,9 +128,13 @@ def build_units(vocab: dict) -> tuple[list[dict], dict]:
             side = [majority_side(sess["pattern"].get(round(x["t"], 2)), m) for x in cs[1:]]
             if any(x is False for x in side):
                 continue  # the member was doing another part than the group here
+            n_verified = sum(x is True for x in side)
+            if require_graded and n_verified < MIN_GRADED_IN_UNIT:
+                continue  # ungraded / unclear unit: cannot verify it is the main part
             units.append({"wid": seq["clip"], "m": m, "L": L, "half": 0 if c["count"] == 1 else 1, "bar": c["bar"],
                           "tokens": [(x["arms_LR"][0], x["arms_LR"][1], x["legs"]) for x in cs[1:]],
                           "steps": [x.get("step") for x in cs[1:]], "motion": [x["motion"] for x in cs[1:]],
+                          "verified_counts": n_verified,
                           "start": P[0], "end": P[-1], "mirrored": False})
     # every unit can also be done on the other side
     mirrored = []
@@ -140,7 +148,10 @@ def pose_gap(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.linalg.norm(a[BODY_KP] - b[BODY_KP], axis=-1).mean())
 
 
-def plan_routine(units, n_bars, sections, rng, other_side_p=0.35, top_k=5, hold_target=0.2):
+def plan_routine(
+    units, n_bars, sections, rng, other_side_p=0.35, top_k=5, hold_target=0.2,
+    max_mirror_gap: float | None = MAX_MIRROR_JOIN_GAP,
+):
     """One unit per half bar. Returns [(unit, gap)] of length 2 * n_bars."""
     used: Counter = Counter()
     by_label: dict = {}
@@ -176,9 +187,13 @@ def plan_routine(units, n_bars, sections, rng, other_side_p=0.35, top_k=5, hold_
         else:
             u1, g1 = pick(0, cur)
             if rng.random() < other_side_p:
-                u2 = next(x for x in units if x["wid"] == u1["wid"] and x["m"] == u1["m"] and x["L"] == u1["L"]
-                          and x["mirrored"] != u1["mirrored"])
-                g2 = pose_gap(u2["start"], u1["end"])
+                u2_cand = next(x for x in units if x["wid"] == u1["wid"] and x["m"] == u1["m"] and x["L"] == u1["L"]
+                               and x["mirrored"] != u1["mirrored"])
+                g2_cand = pose_gap(u2_cand["start"], u1["end"])
+                if max_mirror_gap is not None and g2_cand > max_mirror_gap:
+                    u2, g2 = pick(1, u1["end"])
+                else:
+                    u2, g2 = u2_cand, g2_cand
             else:
                 u2, g2 = pick(1, u1["end"])
             if lab is not None and occ[lab] == 1:
@@ -192,23 +207,43 @@ def plan_routine(units, n_bars, sections, rng, other_side_p=0.35, top_k=5, hold_
 
 
 class UnitMesh:
-    """Mesh frames of a unit: the source member's MHR pose per frame on the neutral body, facing front,
-    feet on the floor, plus the jump height measured in the source video."""
+    """Mesh frames of a unit: either legacy per-frame `to_front` + 2D jump lift, or improved
+    unit-level root/yaw/floor alignment preserving weight shift, turns, crouch and jumps."""
 
-    def __init__(self, sessions):
+    def __init__(self, sessions, legacy: bool = False):
         self.src = MeshSource({w: {"S": s["S"], "model": s["model"]} for w, s in sessions.items()})
         self.sessions = sessions
+        self.legacy = legacy
 
     def __call__(self, u) -> np.ndarray:
-        v = self.src({"wid": u["wid"], "m": u["m"], "fa": u["L"][0], "fb": u["L"][-1], "mirrored": u["mirrored"]})
-        lift = self.sessions[u["wid"]]["lift"][u["m"]][u["L"][0]:u["L"][-1] + 1]
-        v = v.copy()
-        v[..., 1] += (lift * SHOULDER_TO_ANKLE_M)[:, None].astype(np.float32)
-        return v
+        c = {"wid": u["wid"], "m": u["m"], "fa": u["L"][0], "fb": u["L"][-1], "mirrored": u["mirrored"]}
+        if self.legacy:
+            v = self.src(c, align_mode="to_front")
+            lift = self.sessions[u["wid"]]["lift"][u["m"]][u["L"][0]:u["L"][-1] + 1]
+            v = v.copy()
+            v[..., 1] += (lift * SHOULDER_TO_ANKLE_M)[:, None].astype(np.float32)
+            return v
+        return self.src(c, align_mode="unit")
+
+
+def _interp_array(arr: np.ndarray, x: np.ndarray) -> np.ndarray:
+    i0 = np.floor(x).astype(int).clip(0, len(arr) - 1)
+    i1 = (i0 + 1).clip(0, len(arr) - 1)
+    w = x - i0
+    for _ in range(arr.ndim - 1):
+        w = w[..., None]
+    return (arr[i0] * (1.0 - w) + arr[i1] * w).astype(np.float32)
+
+
+def _lowest_xz(v_frame: np.ndarray) -> np.ndarray:
+    """Horizontal (x, z) centroid of the lowest-y vertices (the stance foot) on a single mesh frame."""
+    ymin = float(v_frame[:, 1].min())
+    sel = v_frame[:, 1] <= ymin + 0.04
+    return v_frame[sel][:, [0, 2]].mean(axis=0)
 
 
 def realise(plan, beat_times: np.ndarray, get) -> tuple[np.ndarray, np.ndarray]:
-    """Time-warp each unit so its count landings fall on the target beats; blend at unit joins."""
+    """Legacy vertex-space realisation: time-warp each unit onto target beats and blend vertices."""
     t_out = np.arange(beat_times[0], beat_times[-1], 1 / OUT_FPS)
     out, prev_last = None, None
     for k, (u, _) in enumerate(plan):
@@ -221,16 +256,86 @@ def realise(plan, beat_times: np.ndarray, get) -> tuple[np.ndarray, np.ndarray]:
             break
         sel = (t_out >= T[0]) & (t_out < T[-1])
         x = np.interp(t_out[sel], T, L)  # piecewise: each count of the unit onto its beat
-        i0 = np.floor(x).astype(int).clip(0, len(fr) - 1)
-        i1 = (i0 + 1).clip(0, len(fr) - 1)
-        w = (x - i0)[:, None, None]
-        seg = fr[i0] * (1 - w) + fr[i1] * w
+        seg = _interp_array(fr, x)
         if prev_last is not None:
             d = np.clip(1 - (t_out[sel] - T[0]) / JOIN_S, 0, 1)
             ease = (0.5 - 0.5 * np.cos(np.pi * d))[:, None, None]
             seg = seg + (prev_last - fr[0])[None] * ease
         out[sel] = seg
         prev_last = fr[-1]
+    return t_out, out
+
+
+def realise_root_preserving(plan, beat_times: np.ndarray, mesh: UnitMesh) -> tuple[np.ndarray, np.ndarray]:
+    """Improved realisation:
+      1. Preserves intra-unit 3D pelvis weight shift, yaw turns, crouch and jump arc (`align_unit_motion`).
+      2. Same-orientation joins (plain->plain or mirror->mirror) blend in MHR pose-parameter space
+         BEFORE forward kinematics, guaranteeing 0% bone-length distortion at those joins.
+      3. Aligns each unit's starting stance-foot (x, z) to the previous unit's ending stance foot
+         with gentle recentering toward the formation slot, preventing boundary teleports & offstage drift.
+    """
+    from avatar import align_unit_motion, mirror_verts
+
+    t_out = np.arange(beat_times[0], beat_times[-1], 1 / OUT_FPS)
+    out = None
+    prev_last_v: np.ndarray | None = None
+    prev_end_params: tuple[np.ndarray, np.ndarray, bool, str] | None = None  # (g_end, b_end, mirrored, wid)
+
+    for k, (u, _) in enumerate(plan):
+        L = np.array(u["L"]) - u["L"][0]
+        T = beat_times[4 * k:4 * k + 5]
+        if len(T) < 5:
+            break
+        sel = (t_out >= T[0]) & (t_out < T[-1])
+        if not sel.any():
+            continue
+        x = np.interp(t_out[sel], T, L)
+        c = {"wid": u["wid"], "m": u["m"], "fa": u["L"][0], "fb": u["L"][-1], "mirrored": u["mirrored"]}
+        g_raw, b_raw, tc_raw, up = mesh.src.slice_params(c)
+
+        g_seg = _interp_array(g_raw, x)
+        b_seg = _interp_array(b_raw, x)
+        tc_seg = None if tc_raw is None else _interp_array(tc_raw, x)
+
+        used_param_blend = False
+        if prev_end_params is not None and prev_end_params[2] == u["mirrored"]:
+            # Same-orientation join: blend body_pose_params in MHR parameter space (0% bone distortion).
+            # Only blend camera-frame global_rot when both units come from the same clip/camera.
+            pg, pb, _, pwid = prev_end_params
+            d = np.clip(1.0 - (t_out[sel] - T[0]) / PARAM_JOIN_S, 0.0, 1.0)
+            ease = (0.5 - 0.5 * np.cos(np.pi * d))[:, None].astype(np.float32)
+            b_seg = b_seg + (pb - b_seg[0])[None] * ease
+            if pwid == u["wid"]:
+                dg = ((pg - g_seg[0] + np.pi) % (2 * np.pi) - np.pi).astype(np.float32)
+                g_seg = g_seg + dg[None] * ease
+            used_param_blend = True
+
+        v_raw, kp_raw = mesh.src.body.posed(g_seg, b_seg, mesh.src.shape, mesh.src.scale)
+        seg = align_unit_motion(v_raw, kp_raw, up, cam_t=tc_seg)
+        if u["mirrored"]:
+            seg = mirror_verts(seg, mesh.src.body.mirror_perm)
+
+        # Contact-aware horizontal alignment at unit boundary with smooth recentering toward stage slot
+        if prev_last_v is not None:
+            prev_foot = _lowest_xz(prev_last_v)
+            curr_foot = _lowest_xz(seg[0])
+            shift_xz = np.clip(prev_foot - curr_foot, -0.55, 0.55)
+            # Smoothly hold contact at boundary and drift gently back toward x=0 over the 4-count unit
+            u_frac = np.linspace(0.0, 1.0, len(seg), dtype=np.float32)
+            keep = ((1.0 - 0.65 * u_frac) ** 1.2)[:, None]
+            seg[:, :, 0] += shift_xz[0] * keep
+            seg[:, :, 2] += shift_xz[1] * keep
+
+            blend_dur = PARAM_JOIN_S if used_param_blend else MIRROR_JOIN_S
+            d = np.clip(1.0 - (t_out[sel] - T[0]) / blend_dur, 0.0, 1.0)
+            ease = (0.5 - 0.5 * np.cos(np.pi * d))[:, None, None].astype(np.float32)
+            seg = seg + (prev_last_v - seg[0])[None] * ease
+
+        if out is None:
+            out = np.zeros((len(t_out),) + seg.shape[1:], np.float32)
+        out[sel] = seg
+        prev_last_v = seg[-1].copy()
+        prev_end_params = (g_seg[-1].copy(), b_seg[-1].copy(), bool(u["mirrored"]), str(u["wid"]))
     return t_out, out
 
 
@@ -245,13 +350,15 @@ def main() -> None:
     ap.add_argument("--out", default="demo-v2")
     ap.add_argument("--other-side", type=float, default=0.35)
     ap.add_argument("--jitter-ms", type=float, default=20.0)
+    ap.add_argument("--legacy", action="store_true", help="run legacy to_front + vertex blend + unfiltered planner")
+    ap.add_argument("--save-track", action="store_true", help="save rendered mesh track (.npz) for metric evaluation")
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
 
     vocab = json.loads((work_root() / "moves" / "vocab.json").read_text(encoding="utf-8"))
     pos = {p["id"]: p for p in vocab["arm_positions"]}
-    units, sessions = build_units(vocab)
-    print(f"{len(units) // 2} real 4-count units (+ mirrors) from {len(sessions)} clips")
+    units, sessions = build_units(vocab, require_graded=not a.legacy)
+    print(f"{len(units) // 2} real 4-count units (+ mirrors) from {len(sessions)} clips (legacy={a.legacy})")
 
     audio = load_audio(a.audio)
     counts = regularise_counts(audio["counts"])
@@ -265,9 +372,15 @@ def main() -> None:
     sections = [next((s["label"] for s in secs if s["start"] <= beat_times[b * 8 + 1] < s["end"]), None) for b in range(n_bars)]
 
     data_holds = float(np.mean([c["motion"] == "hold" for s in vocab["sequences"] for c in s["counts"]]))
-    plan = plan_routine(units, n_bars, sections, rng, other_side_p=a.other_side, hold_target=data_holds)
-    mesh = UnitMesh(sessions)
-    t_out, track = realise(plan, beat_times, mesh)
+    plan = plan_routine(
+        units, n_bars, sections, rng, other_side_p=a.other_side, hold_target=data_holds,
+        max_mirror_gap=None if a.legacy else MAX_MIRROR_JOIN_GAP,
+    )
+    mesh = UnitMesh(sessions, legacy=a.legacy)
+    if a.legacy:
+        t_out, track = realise(plan, beat_times, mesh)
+    else:
+        t_out, track = realise_root_preserving(plan, beat_times, mesh)
     deltas = [0.0] + [float(rng.normal(0, a.jitter_ms / 1000)) for _ in range(a.members - 1)]
 
     def name(t, step):
@@ -283,14 +396,24 @@ def main() -> None:
     holds = float(np.mean([m == "hold" for u, _ in plan for m in u["motion"]]))
     out = work_root() / "gen" / a.out
     out.mkdir(parents=True, exist_ok=True)
+    join_gaps = [g for _, g in plan[1:]]
+    mirror_gaps = [g for u, g in plan[1:] if u["mirrored"]]
     routine = {"audio": a.audio.split("\\")[-1], "bars": n_bars, "members": a.members, "seed": a.seed,
+               "legacy": a.legacy,
                "units": [{"source": {"clip": u["wid"], "member": u["m"] + 1, "bar": u["bar"], "half": u["half"] + 1},
-                          "mirrored": u["mirrored"], "join_gap": round(g, 3), "moves": labels[1 + 4 * k:5 + 4 * k]}
+                          "mirrored": u["mirrored"], "join_gap": round(g, 3),
+                          "verified_counts": u.get("verified_counts", 0),
+                          "moves": labels[1 + 4 * k:5 + 4 * k]}
                          for k, (u, g) in enumerate(plan)],
                "hold_share": round(holds, 3), "data_hold_share": round(data_holds, 3),
-               "mean_join_gap": round(float(np.mean([g for _, g in plan[1:]])), 3),
+               "mean_join_gap": round(float(np.mean(join_gaps)), 3),
+               "max_join_gap": round(float(np.max(join_gaps)), 3) if join_gaps else 0.0,
+               "max_mirror_gap": round(float(np.max(mirror_gaps)), 3) if mirror_gaps else 0.0,
+               "zero_graded_units": sum(u.get("verified_counts", 0) == 0 for u, _ in plan),
                "distinct_sources": len({(u["wid"], u["m"], u["bar"]) for u, _ in plan})}
     (out / "routine.json").write_text(json.dumps(routine, ensure_ascii=False, indent=1), encoding="utf-8")
+    if a.save_track:
+        np.savez_compressed(out / "track.npz", t_out=t_out, track=track, beat_times=beat_times)
     raw = out / "preview_raw.mp4"
     render_mesh(raw, t_out, track, deltas, labels, beat_times, [c["bar"] for c in sel], [c["count"] for c in sel],
                 mesh.src.body.faces)
@@ -302,7 +425,8 @@ def main() -> None:
     subprocess.run(cmd, check=True)
     raw.unlink()
     print(f"{n_bars} bars, {len(plan)} units; holds {holds:.2f} (data {data_holds:.2f}); "
-          f"mean join gap {routine['mean_join_gap']} torso; sources {routine['distinct_sources']} -> {final}")
+          f"mean/max join gap {routine['mean_join_gap']}/{routine['max_join_gap']} torso (zero_graded={routine['zero_graded_units']}); "
+          f"sources {routine['distinct_sources']} -> {final}")
     for k, (u, g) in enumerate(plan[:8]):
         print(f"  unit {k}: {'mirror ' if u['mirrored'] else ''}gap {g:.2f} :: " + " | ".join(labels[1 + 4 * k:5 + 4 * k]))
 
