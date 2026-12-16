@@ -156,6 +156,16 @@ def stance(p: np.ndarray) -> dict:
     return {"feet": "apart" if width > 0.55 else "together", "width": round(width, 2), "weight": low}
 
 
+def representative(b: dict, desc: np.ndarray) -> dict | None:
+    """A renderable performance of a bar closest to `desc`; fully clean performances first."""
+    cands = [(not r["clean"], dist(r["smp"], desc), r) for r in b["recs"] if r["renderable"]]
+    if not cands:
+        return None
+    r = min(cands, key=lambda x: x[:2])[2]
+    return {"clip": r["wid"], "member": r["m"] + 1, "bar": r["bar"], "L": r["L"], "t0": r["t0"], "t1": r["t1"],
+            "clean": bool(r["clean"])}
+
+
 def build(vocab: dict, sessions: dict) -> dict:
     members = {w: s["S"]["M"] for w, s in sessions.items()}
     recs = bar_records(vocab, sessions)
@@ -193,8 +203,10 @@ def build(vocab: dict, sessions: dict) -> dict:
         medoid = min(g, key=lambda i: D[i, g].sum())
         desc = bars[medoid]["desc"]
         # representative: a fully clean performance closest to the move's medoid
-        cands = [(not r["clean"], dist(r["smp"], desc), r) for i in g for r in bars[i]["recs"] if r["renderable"]]
-        rep = min(cands, key=lambda x: x[:2])[2] if cands else None
+        reps = [x for x in (representative(bars[i], desc) for i in g) if x]
+        rep = min(reps, key=lambda x: (not x["clean"], dist(next(r["smp"] for i in g for r in bars[i]["recs"]
+                                                                   if r["wid"] == x["clip"] and r["m"] == x["member"] - 1
+                                                                   and r["bar"] == x["bar"]), desc))) if reps else None
         counts = consensus_counts(occ, 8)
         lines = describe_counts(counts, pos_ko)
         mir = [j for j, h in enumerate(rec) if j != k and np.mean([Dm[a, b] for a in g for b in h]) <= same]
@@ -209,9 +221,7 @@ def build(vocab: dict, sessions: dict) -> dict:
             "mirror_of": [f"M{j + 1:02d}" for j in mir],
             "occurrences": [{"clip": b["wid"], "bar": b["bar"], "t0": b["t0"], "t1": b["t1"],
                              "members": [m + 1 for m in b["members"]]} for b in occ],
-            "representative": None if rep is None else {"clip": rep["wid"], "member": rep["m"] + 1, "bar": rep["bar"],
-                                                        "L": rep["L"], "t0": rep["t0"], "t1": rep["t1"],
-                                                        "clean": bool(rep["clean"])},
+            "representative": rep,
             "next": {("M%02d" % (c + 1) if c is not None else "-"): v for c, v in nxt.items()},
         })
     # a move that is always followed by the same move (twice or more) is one 16-count move in the songs
@@ -235,6 +245,9 @@ def build(vocab: dict, sessions: dict) -> dict:
             "bars_considered": n, "moves": moves, "transitions": transitions,
             "phrases": phrases,
             "always_followed": [{"first": a, "then": b, "n": v} for a, b, v in joins],
+            "danced_bars": [{"clip": b["wid"], "bar": b["bar"], "move": (f"M{cid[i] + 1:02d}" if i in cid else None),
+                             "speed": round(b["speed"], 3), "start": stance(b["desc"][0]), "end": stance(b["desc"][-1]),
+                             "rep": representative(b, b["desc"])} for i, b in enumerate(bars)],
             "one_off_bars": [{"clip": bars[i]["wid"], "bar": bars[i]["bar"], "t0": bars[i]["t0"], "t1": bars[i]["t1"],
                               "members": [m + 1 for m in bars[i]["members"]]} for i in range(n) if i not in cid]}
 

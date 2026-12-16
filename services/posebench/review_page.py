@@ -252,17 +252,31 @@ video{width:100%;border-radius:10px;background:#eee}.card{background:#fff;border
 .stats{color:#6b7078;margin-top:10px}
 </style></head><body>
 <header><h1>__TITLE__</h1><span style="color:#6b7078">생성된 안무 미리보기</span><a href="../index.html">← 전체 목록</a></header>
-<main><section><video id="v" src="__VIDEO__" controls></video><div class="stats" id="st"></div></section>
+<main><section><video id="v" src="__VIDEO__" controls></video><div class="stats" id="st"></div><div class="card" id="nowcard" style="margin-top:14px;display:none"></div></section>
 <aside class="card" id="units"></aside></main>
 <script>
 const R = __DATA__, v = document.getElementById('v'), us = document.getElementById('units');
 const half = (60 / (R.bpm || 120)) * 4;
 document.getElementById('st').textContent = `${R.bars}마디 · ${R.members}명 · 정지 카운트 비중 ${R.hold_share ?? '-'} (실제 영상 ${R.data_hold_share ?? '-'}) · 서로 다른 원본 ${R.distinct_sources ?? '-'}개`;
+const W8 = R.unit_counts === 8;
+const MODE = {C: '실제 8카운트 이어붙이기(C)', E: '동작 사전 기반(E)'};
+if (W8) document.getElementById('st').textContent = `${R.bars}마디 · ${R.members}명 · ${MODE[R.mode] || ''} · 서로 다른 동작 ${R.distinct_moves}개 · 연결 지점 자세 차이 평균 ${R.mean_join_gap} (토르소 길이)`;
+const KO = {'start meets the previous end': '앞 동작 끝 자세와 잘 이어져서', 'seen next in the songs': '실제 안무에서 이 순서로 나와서',
+  'section repeats': '노래의 같은 구간이 다시 나와서', 'phrase continues': '항상 이어서 추는 묶음이라서'};
+const unitText = (u, i) => W8
+  ? `<b>${i + (R.first_bar ?? 1)}마디</b> ${u.move ? u.move + (u.name ? ' ' + u.name : '') : '한 번만 나온 8카운트'}<br>${(u.lines || []).map((l, k) => `<small>${k + 1}</small> ${l}`).join('<br>')}<br><small>원본 ${u.source.alias} #${u.source.member} ${u.source.bar + 1}번째 8카운트${u.why ? ' · 고른 이유: ' + (KO[u.why] || u.why) : ''}</small>`
+  : null;
 R.units.forEach((u, i) => { const d = document.createElement('div'); d.className = 'u';
+  if (W8) { d.innerHTML = unitText(u, i); d.onclick = () => { v.currentTime = R.t_units[i]; v.play(); }; us.appendChild(d); return; }
   d.innerHTML = `<b>${Math.floor(i / 2) + (R.first_bar ?? 1)}-${i % 2 ? 5 : 1}</b> ${u.moves.map(m => m.replace(/ \+ /g, ' · ')).join(' → ')}<br><small>원본 ${u.source.alias} #${u.source.member} ${u.source.bar}마디${u.mirrored ? ' · 좌우 반전' : ''}${u.verified_counts !== undefined ? ' · 평가로 확인된 카운트 ' + u.verified_counts + '/4' : ''}</small>`;
   d.onclick = () => { v.currentTime = (R.t_units ? R.t_units[i] : i * half); v.play(); }; us.appendChild(d); });
 v.addEventListener('timeupdate', () => { const i = R.t_units ? R.t_units.filter(t => t <= v.currentTime + 1e-3).length - 1 : Math.floor(v.currentTime / half);
-  [...us.children].forEach((c, k) => c.classList.toggle('cur', k === i)); });
+  [...us.children].forEach((c, k) => c.classList.toggle('cur', k === i));
+  if (W8 && i >= 0) { const nc = document.getElementById('nowcard'), u = R.units[i], n = R.units[i + 1];
+    const cnt = Math.min(8, Math.max(1, Math.floor((v.currentTime - R.t_units[i]) / ((R.t_units[1] - R.t_units[0]) / 8)) + 1));
+    nc.style.display = 'block';
+    nc.innerHTML = `<div style="color:#6b7078;font-size:12px">지금 · ${i + (R.first_bar ?? 1)}마디의 ${cnt}</div><div style="font-size:17px;font-weight:600;margin:2px 0 6px">${(u.lines || [])[cnt - 1] || ''}</div>`
+      + `<div style="color:#6b7078;font-size:12px">다음 마디</div><div>${n ? (n.move || '한 번만 나온 8카운트') + ' · ' + ((n.lines || [])[0] || '') + ' …' : '끝'}</div>`; } });
 </script></body></html>"""
 
 
@@ -284,7 +298,7 @@ def write_gen_page(gen_dir: Path, out_root: Path, alias: dict[str, str]) -> Path
     if not (rj.exists() and (gen_dir / "preview.mp4").exists()):
         return None
     r = json.loads(rj.read_text(encoding="utf-8"))
-    if "units" not in r or not all("moves" in u for u in r["units"]):
+    if "units" not in r or not all("moves" in u or "lines" in u for u in r["units"]):
         return None
     for u in r["units"]:
         s = u.get("source", {})
@@ -304,6 +318,124 @@ def write_gen_page(gen_dir: Path, out_root: Path, alias: dict[str, str]) -> Path
     html = (GEN_HTML.replace("__TITLE__", f"생성 안무 · {gen_dir.name}").replace("__VIDEO__", video)
             .replace("__DATA__", json.dumps(r, ensure_ascii=False)))
     (out / "index.html").write_text(html, encoding="utf-8")
+    return out / "index.html"
+
+
+MOVES_HTML = r"""<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>동작 사전 검수</title>
+<style>
+:root{--ink:#1d1f22;--mute:#6b7078;--line:#e4e6ea;--bg:#fafaf9}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header{display:flex;align-items:baseline;gap:16px;padding:18px 28px;border-bottom:1px solid var(--line);background:#fff}
+header h1{font-size:18px;margin:0}header .meta{color:var(--mute)}header a{margin-left:auto;color:var(--mute);text-decoration:none}
+main{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;padding:20px 28px;max-width:1500px;margin:0 auto}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card h2{font-size:13px;font-weight:650;margin:0 0 10px;color:var(--mute)}
+.list .it{padding:9px 10px;border-radius:8px;cursor:pointer;border:1px solid transparent}.list .it:hover{background:#f4f5f6}
+.list .it.cur{border-color:var(--ink);background:#fff}.list .it b{font-variant-numeric:tabular-nums}.list .it small{display:block;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{display:inline-block;font-size:11px;border-radius:999px;padding:0 7px;margin-left:6px;border:1px solid var(--line);color:var(--mute)}
+.st.approved{background:#e7f2ea;border-color:#bcd9c4;color:#2f6b40}.st.excluded{background:#f6e6e4;border-color:#e3bcb7;color:#8a3a31}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}video{width:100%;border-radius:10px;background:#111;display:block}
+.cap{color:var(--mute);font-size:12px;margin-top:4px}
+.counts{display:grid;grid-template-columns:28px 1fr;gap:4px 10px;margin:0}.counts dt{color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}.counts dd{margin:0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0}label{color:var(--mute);min-width:70px}
+input[type=text],select,textarea{font:inherit;border:1px solid var(--line);border-radius:7px;padding:5px 9px;background:#fff}input[type=text]{width:260px}textarea{width:100%;height:54px}
+button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:7px;padding:5px 11px;cursor:pointer}button:hover{background:#f2f3f5}button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:2px 10px;margin:0 6px 6px 0;cursor:pointer;background:#fff}.chip:hover{background:#f2f3f5}
+.msg{color:var(--mute);font-size:12px;margin-left:8px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+</style></head><body>
+<header><h1>동작 사전 검수</h1><span class="meta" id="meta"></span><a href="../index.html">← 전체 목록</a></header>
+<main>
+ <aside class="card list"><h2>반복해서 나온 8카운트 동작</h2><div id="list"></div><p class="cap">영상들에서 두 번 이상 같은 8카운트를 춘 구간만 모았습니다. 이름은 비어 있습니다: 동아리에서 부르는 이름을 적어주세요.</p></aside>
+ <section>
+  <div class="pair">
+   <div><video id="ab" muted loop playsinline controls></video><div class="cap">왼쪽: 원본 영상(가장 전형적인 수행) · 오른쪽: 같은 사람·같은 카운트를 3D로 복원</div></div>
+   <div><video id="src" playsinline controls></video><div class="cap" id="srccap">아래 '나온 곳'을 누르면 원본 영상의 그 8카운트를 반복 재생합니다.</div></div>
+  </div>
+  <div class="grid2">
+   <div class="card"><h2 id="title"></h2><dl class="counts" id="counts"></dl><p class="cap" id="facts"></p></div>
+   <div class="card"><h2>검수</h2>
+    <div class="row"><label>이름</label><input type="text" id="name" placeholder="예: 동아리에서 부르는 이름"></div>
+    <div class="row"><label>상태</label><button data-s="unreviewed">미검수</button><button data-s="approved">승인</button><button data-s="excluded">제외</button></div>
+    <div class="row"><label>합치기</label><select id="merge"><option value="">(같은 동작 아님)</option></select></div>
+    <div class="row"><label>구간</label><select id="shift"><option value="0">그대로</option><option value="-4">4카운트 앞당김</option><option value="4">4카운트 늦춤</option></select><small>(기록만 됩니다. 생성에는 아직 반영 안 함)</small></div>
+    <div class="row"><textarea id="note" placeholder="메모: 준비·실행·마무리 구분, 잘못 잘린 곳 등"></textarea></div>
+    <div class="row"><button class="on" id="save">저장</button><span class="msg" id="msg"></span></div>
+    <h2 style="margin-top:12px">나온 곳</h2><div id="occ"></div>
+   </div>
+  </div>
+ </section>
+</main>
+<script>
+const D = __DATA__;
+const C = D.curation;  // {id: {name, status, merge_into, shift, note}}
+let cur = null, loopA = null, loopB = null;
+const src = document.getElementById('src'), ab = document.getElementById('ab');
+const ST = {unreviewed: '미검수', approved: '승인', excluded: '제외'};
+document.getElementById('meta').textContent = `동작 ${D.moves.length}개 · 같은 동작 기준 ${D.threshold} (토르소 길이)`;
+function list() { document.getElementById('list').innerHTML = D.moves.map(m => { const c = C[m.id] || {}, st = c.status || 'unreviewed';
+  return `<div class="it${m.id === cur ? ' cur' : ''}" data-id="${m.id}"><b>${m.id}</b> ${c.name ? c.name : ''}<span class="st ${st}">${ST[st]}</span>${c.merge_into ? `<span class="st">→ ${c.merge_into}</span>` : ''}<small>${m.occurrences.length}회 · ${m.description}</small></div>`; }).join('');
+  document.querySelectorAll('.it').forEach(e => e.onclick = () => show(e.dataset.id)); }
+function show(id) { cur = id; const m = D.moves.find(x => x.id === id), c = C[id] || {};
+  ab.src = m.ab || ''; if (m.ab) ab.play().catch(() => {});
+  document.getElementById('title').textContent = `${m.id} · 8카운트 · ${m.occurrences.length}회 나옴`;
+  document.getElementById('counts').innerHTML = m.per_count.map((l, i) => `<dt>${i + 1}</dt><dd>${l}</dd>`).join('');
+  const ft = {together: '모음', apart: '벌림'};
+  document.getElementById('facts').innerHTML = `시작 발: ${ft[m.start.feet]} · 끝 발: ${ft[m.end.feet]}`
+    + (m.mirror_of.length ? ` · 좌우 반대 동작: ${m.mirror_of.join(', ')}` : '')
+    + (m.phrase ? ` · 항상 이어서 춤: ${m.phrase.join(' → ')}` : '')
+    + ` · 다음에 나온 동작: ${Object.entries(m.next).map(([k, v]) => (k === '-' ? '(없음/다른 동작)' : k) + ' ' + v + '회').join(', ')}`
+    + (m.rep_clean ? '' : ' · 대표 수행에 자세 추정이 불확실한 프레임이 조금 있음');
+  document.getElementById('name').value = c.name || ''; document.getElementById('note').value = c.note || '';
+  document.getElementById('shift').value = String(c.shift || 0);
+  document.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === (c.status || 'unreviewed')));
+  const sel = document.getElementById('merge'); sel.innerHTML = '<option value="">(같은 동작 아님)</option>' + D.moves.filter(x => x.id !== id).map(x => `<option value="${x.id}">${x.id}에 합치기</option>`).join('');
+  sel.value = c.merge_into || '';
+  document.getElementById('occ').innerHTML = m.occurrences.map((o, i) => `<span class="chip" data-i="${i}">${o.alias} · ${o.bar + 1}번째 8카운트 · ${o.members.map(x => '#' + x).join(' ')}</span>`).join('');
+  document.querySelectorAll('#occ .chip').forEach(e => e.onclick = () => { const o = m.occurrences[+e.dataset.i];
+    if (!src.src.endsWith(o.video)) src.src = o.video; loopA = o.t0 - 0.3; loopB = o.t1 + 0.2;
+    src.currentTime = loopA; src.play().catch(() => {}); document.getElementById('srccap').textContent = `${o.alias} · ${o.bar + 1}번째 8카운트 · 멤버 ${o.members.join(', ')} 가 같이 춘 구간을 반복 재생`; });
+  list(); }
+src.addEventListener('timeupdate', () => { if (loopB !== null && src.currentTime > loopB) src.currentTime = loopA; });
+document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => document.querySelectorAll('[data-s]').forEach(x => x.classList.toggle('on', x === b)));
+document.getElementById('save').onclick = async () => {
+  C[cur] = {name: document.getElementById('name').value.trim() || null, status: document.querySelector('[data-s].on').dataset.s,
+            merge_into: document.getElementById('merge').value || null, shift: +document.getElementById('shift').value,
+            note: document.getElementById('note').value.trim() || null};
+  const msg = document.getElementById('msg');
+  try { const r = await fetch('/api/curation', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({moves: C})});
+    if (!r.ok) throw new Error(r.status); msg.textContent = '저장했습니다 (moves/curation.json)'; }
+  catch (e) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({moves: C}, null, 1)], {type: 'application/json'}));
+    a.download = 'curation.json'; a.click(); msg.textContent = '서버 없이 열어서 파일로 내려받았습니다. moves/ 폴더에 넣어주세요.'; }
+  list(); };
+show(D.moves[0].id);
+</script></body></html>"""
+
+
+def write_moves_page(out_root: Path, alias: dict) -> Path | None:
+    dpath = work_root() / "moves" / "dictionary.json"
+    if not dpath.exists():
+        return None
+    d = json.loads(dpath.read_text(encoding="utf-8"))
+    cpath = work_root() / "moves" / "curation.json"
+    cur = json.loads(cpath.read_text(encoding="utf-8")).get("moves", {}) if cpath.exists() else {}
+    out = out_root / "moves"
+    out.mkdir(parents=True, exist_ok=True)
+    phrase = {m: p["moves"] for p in d.get("phrases", []) for m in p["moves"]}
+    moves = []
+    for m in d["moves"]:
+        clip = work_root() / "moves" / "clips" / m["id"] / "ab.mp4"
+        occ = []
+        for o in m["occurrences"]:
+            vid = o["clip"].rsplit("_", 1)[0]
+            occ.append({"alias": alias.get(vid, "?"), "bar": o["bar"], "t0": o["t0"], "t1": o["t1"], "members": o["members"],
+                        "video": Path(os.path.relpath(media_root() / "corpus" / f"{vid}.mp4", out)).as_posix()})
+        moves.append({"id": m["id"], "description": m["description"], "per_count": m["per_count"], "start": m["start"],
+                      "end": m["end"], "mirror_of": m["mirror_of"], "next": m["next"], "phrase": phrase.get(m["id"]),
+                      "rep_clean": bool((m.get("representative") or {}).get("clean", True)),
+                      "ab": Path(os.path.relpath(clip, out)).as_posix() if clip.exists() else None, "occurrences": occ})
+    data = {"moves": moves, "curation": cur, "threshold": d["same_move_threshold"]}
+    (out / "index.html").write_text(MOVES_HTML.replace("__DATA__", json.dumps(data, ensure_ascii=False)), encoding="utf-8")
     return out / "index.html"
 
 
@@ -350,6 +482,22 @@ def serve(port: int) -> None:
                 dst.write(buf)
                 left -= len(buf)
 
+        def do_POST(self):
+            # the only write: the move dictionary's review state, as JSON, into the private media folder
+            if self.path != "/api/curation":
+                self.send_error(404)
+                return
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                body = json.loads(self.rfile.read(min(n, 1 << 20)).decode("utf-8"))
+                assert isinstance(body.get("moves"), dict)
+            except Exception:
+                self.send_error(400)
+                return
+            (work_root() / "moves" / "curation.json").write_text(json.dumps(body, ensure_ascii=False, indent=1), encoding="utf-8")
+            self.send_response(200)
+            self.end_headers()
+
         def log_message(self, *a):
             pass
 
@@ -374,7 +522,12 @@ def main() -> None:
     gens = [p for p in (write_gen_page(g, out_root, alias) for g in sorted((root / "gen").iterdir()) if g.is_dir()) if p]
     for p in gens:
         print("generation page:", p)
+    mp = write_moves_page(out_root, alias)
+    if mp:
+        print("moves page:", mp)
     items = "".join(f'<li><a href="{p.parent.name}/index.html">{n}</a> <span>연습 영상 평가</span></li>' for n, p in evals)
+    if mp:
+        items = '<li><a href="moves/index.html">동작 사전</a> <span>반복된 8카운트 동작 검수</span></li>' + items
     items += "".join(f'<li><a href="{p.parent.name}/index.html">{p.parent.name[4:]}</a> <span>생성된 안무</span></li>' for p in gens)
     (out_root / "index.html").write_text(
         '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>CheerSync 검토</title><style>'
