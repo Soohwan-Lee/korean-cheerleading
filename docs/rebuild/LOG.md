@@ -55,6 +55,20 @@ the bar 9 split and keeps bars 20–24 unchanged (bar 20 canon 1, 3, 5, 7 vs 2, 
 arm-counts rose for members 5 (344 -> 357) and 7 (368 -> 380), and member 4 is 348 judged, 0.802 match, 0.862
 match-or-near (was 346 / 0.801 / 0.861).
 
+**Phantom labels and noisy parts fixed** (`services/posebench/cheer_canon.py`, `services/posebench/canon_eval.py`).
+`decode_member()` previously let Viterbi carry held shapes across arbitrarily long stretches with no valid 3D pose;
+counts with no valid 3D frame within the landing window (`±0.14 s`) now emit `moving` (unjudged), keeping a carried
+held shape only across gaps of at most `MAX_GAP_COUNTS = 2` counts when both bounding observed counts share that
+same held shape (and recomputing `pair`). In `part_references()`, `PART_DIFFER` was tightened from `0.5` to `0.4`,
+and splits are dropped when more than `PART_MAX_OUTSIDE = 1/3` of the squad sits outside every kept part (`canon`
+and `mirror` rules unchanged). Re-running `cheer_canon.py --all`, `canon_eval.py`, and `sheet_export.py` on the
+four exported clips removed 124 phantom arm-counts on clip-54 (parts unchanged on bars 20–24, none on bar 9; member
+1 match 0.751 -> 0.844, member 3 0.834 -> 0.870, member 4 0.802 -> 0.803 on 346 judged), 363 on clip-76 (member 5
+judged 398 -> 307, match 0.535 -> 0.664; parts 12 -> 7 bars: bars 1, 12, 16, 17, 23, 26 dropped and bar 19 canon
+added, keeping bars 15, 18, 19, 24, 25, 27, 28), 0 on clip-36 (parts bars 22, 26 -> bar 26 canon only), and 167 on
+clip-37 (bars 29–31 missing stretch cleared; bar 35 part kept). All four `sheet.json` exports pass `parseKcSheetV1`,
+and `ruff check --line-length 130` passes on both edited Python files.
+
 ## 2026-12-16 (8) · tutorial basics, other pose models, form checks (services/posebench)
 
 Plan with checkboxes: `PLAN-basics.md`. 13 tutorial / audition videos of basic moves (practice clothes; aliases

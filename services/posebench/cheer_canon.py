@@ -86,6 +86,7 @@ USE_OCC = True
 # that shape all along (hip before the turn and hip after it -> hip in between); a change stays as decoded.
 OCC_MODE = "cap"  # "bridge" tested: tutorials 0.748 -> 0.741, clip-54 equal (hidden arms often really move)
 BRIDGE_MAX_S = 2.0  # longer hidden stretches are not bridged (the dancer may really have done something)
+MAX_GAP_COUNTS = 2  # an unobserved gap of at most this many counts keeps a held shape when both sides agree
 HOLD_FREE, SIGMA_SPEED = 200.0, 140.0  # deg/s: wobble of a held arm costs nothing up to HOLD_FREE
 # Defaults chosen by grid search against AI (Gemini) labels of clip-54's centre dancer (118 counts): exact-label
 # agreement 0.724 on 192 arms (0.578 before tuning). That is one dancer and an AI viewer, not ground truth.
@@ -307,10 +308,13 @@ def decode_member(S: dict, m: int) -> dict:
     near = [d for k in range(1, reach + 1) for d in (k, -k)]
     inside = np.where(S["beats_in"])[0]
     counts = []
+    obs = {"L": [], "R": []}
     for b in inside:
         fi = int(S["beat_idx"][b])
         rec = {"t": round(float(S["t"][fi]), 3), "bar": S["counts"][b]["bar"], "count": S["counts"][b]["count"], "fi": fi}
         for side in "LR":
+            ok = ev[side]["ok"]
+            obs[side].append(bool(ok[max(0, fi - reach):min(len(ok), fi + reach + 1)].any()))
             p = paths[side]
             lab = VOCAB[p[fi]]
             if lab == TRANSIT:  # landing a frame early / late: the nearest held state
@@ -319,8 +323,28 @@ def decode_member(S: dict, m: int) -> dict:
                         lab = VOCAB[p[fi + d]]
                         break
             rec[side] = lab
-        rec["pair"] = PAIRS.get((rec["L"], rec["R"]))
         counts.append(rec)
+    # Do not carry Viterbi held labels across missing 3D stretches; only short (<= MAX_GAP_COUNTS) occlusions
+    # bounded by the same held shape on both sides may keep that shape.
+    n = len(counts)
+    for side in "LR":
+        v = obs[side]
+        i = 0
+        while i < n:
+            if v[i]:
+                i += 1
+                continue
+            j = i
+            while j < n and not v[j]:
+                j += 1
+            keep = (j - i <= MAX_GAP_COUNTS and i > 0 and j < n
+                    and counts[i - 1][side] != TRANSIT and counts[i - 1][side] == counts[j][side])
+            for k in range(i, j):
+                if not keep or counts[k][side] != counts[i - 1][side]:
+                    counts[k][side] = TRANSIT
+            i = j
+    for rec in counts:
+        rec["pair"] = PAIRS.get((rec["L"], rec["R"]))
     return {"paths": {s: [VOCAB[i] for i in paths[s]] for s in "LR"}, "counts": counts}
 
 

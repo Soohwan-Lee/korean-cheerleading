@@ -37,8 +37,9 @@ SHIFT_GAIN = 2  # a shift must match this many more arm-counts of the 8-count th
 USE_PARTS = True
 PART_AGREE, PART_MIN = 0.6, 2
 MIRROR_MIN = 3
-PART_DIFFER = 0.5  # a part is kept apart only if its shapes match the first part's on at most this share (or it is
+PART_DIFFER = 0.4  # a part is kept apart only if its shapes match the first part's on at most this share (or it is
                    # the first part's canon / mirror); otherwise the split is noise and everyone is one team
+PART_MAX_OUTSIDE = 1 / 3  # drop a bar's split when more than this share of members sit outside every part
 MIN_OVERLAP = 4  # fewest shared held arm-counts in an 8-count needed for reliable agreement or part comparison
 
 
@@ -175,6 +176,9 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
         if len(keep) < 2:
             continue
         parts = [parts[k] for k in keep]
+        inside = {m for p in parts for m in p}
+        if (len(members) - len(inside)) / len(members) > PART_MAX_OUTSIDE + 1e-9:
+            continue
         found[bar] = {"parts": parts, "relations": [rels[k - 1] for k in keep[1:]]}
         part_refs = [references({m: members[m] for m in p}, ref_member if ref_member in p else None,
                                 min(MIN_VOTERS, len(p)), tie_none=True) for p in parts]
@@ -184,7 +188,6 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
                     refs[m][i] = {side: sub_refs[i][side] for side in "LR"}
         # a member in no part is judged against the part they dance most like, not the whole team (whose majority
         # may be the other part): their own deviations show, the other part's choreography does not
-        inside = {m for p in parts for m in p}
         for m, counts in members.items():
             if m in inside:
                 continue
