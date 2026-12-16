@@ -18,6 +18,7 @@ import numpy as np
 
 from motion_units import arm_dirs, classify_path, front_sweep
 from pilot_eval import angle, unit
+from standard_form import StandardProfile, grade_circle_standard
 
 SMALL_SHARE = 0.75
 ELBOW_BENT_DEG = 35.0
@@ -50,14 +51,17 @@ def hull_area(p: np.ndarray) -> float:
     return float(0.5 * abs(np.dot(x, np.roll(y, 1)) - np.dot(y, np.roll(x, 1))))
 
 
-def circle_events(S: dict, k2: np.ndarray) -> list[dict]:
-    """k2: (T, M, 25, >=2) image keypoints of the members (same order as S["k3"])."""
+def circle_events(S: dict, k2: np.ndarray, profile: StandardProfile | str | None = None) -> list[dict]:
+    """k2: (T, M, 25, >=2) image keypoints of the members (same order as S["k3"]).
+
+    Circle size is measured in the dancer's 3D body frontal plane normalised by their own 3D arm
+    length (`size_3d` from `standard_form.grade_circle_standard`), making it invariant to both
+    camera distance / row changes and arm-length differences. Local 2D arm-length normalised area
+    (`size_2d_local`) is also reported for comparison.
+    """
     bi, M = S["beat_idx"], S["M"]
     idx = [i for i in np.where(S["beats_in"])[0] if i + 1 < len(bi)]
     dirs = [{s: arm_dirs(S["k3"][:, m], s) for s in "LR"} for m in range(M)]
-    # each member's straight-arm length on screen: a high percentile of the shoulder->wrist distance
-    reach = [{s: float(np.nanpercentile(np.linalg.norm(k2[:, m, ELBOW[s][2], :2] - k2[:, m, ELBOW[s][0], :2], axis=-1), 95))
-              for s in "LR"} for m in range(M)]
     # per count and arm: which members circle it
     circ = {}
     for i in idx:
@@ -88,16 +92,35 @@ def circle_events(S: dict, k2: np.ndarray) -> list[dict]:
             if np.isnan(v).any(1).mean() > 0.3:
                 rows.append(None)
                 continue
-            v = v[~np.isnan(v).any(1)]
             sh, el, wr = ELBOW[s]
             k = S["k3"][f0:f1 + 1, m]
-            bend = angle(unit(k[:, el] - k[:, sh]), unit(k[:, wr] - k[:, el]))
-            depth = np.abs(np.degrees(np.arcsin(np.clip(v[:, 2], -1, 1))))
+            std = grade_circle_standard(k, s, profile=profile)
+            if std is None:
+                rows.append(None)
+                continue
+            # Local-event 2D arm-length normalisation (eliminates whole-clip row-change bias)
+            u2 = np.linalg.norm(k2[f0:f1 + 1, m, el, :2] - k2[f0:f1 + 1, m, sh, :2], axis=-1)
+            f2 = np.linalg.norm(k2[f0:f1 + 1, m, wr, :2] - k2[f0:f1 + 1, m, el, :2], axis=-1)
+            local_reach = float(np.nanmedian(u2 + f2)) if np.isfinite(u2 + f2).any() else np.nan
             rel = k2[f0:f1 + 1, m, wr, :2] - k2[f0:f1 + 1, m, sh, :2]
-            size = hull_area(rel) / (np.pi * reach[m][s] ** 2) if np.isfinite(reach[m][s]) else np.nan
-            rows.append({"member": m + 1, "size": round(float(size), 2), "sweep_deg": round(front_sweep(v), 0),
-                         "elbow_bend_deg": round(float(np.nanmedian(bend)), 0),
-                         "out_of_plane_deg": round(float(np.nanpercentile(depth, 90)), 0)})
+            size_2d_local = (hull_area(rel) / (np.pi * local_reach ** 2)
+                             if np.isfinite(local_reach) and local_reach > 1e-3 else np.nan)
+            rows.append({
+                "member": m + 1,
+                # relative flags use the screen-plane size (it matched an independent visual ranking);
+                # the 3D size is kept for the standard-form layer
+                "size": (round(float(size_2d_local), 2) if np.isfinite(size_2d_local) else round(float(std["size_3d"]), 2)),
+                "size_3d": std["size_3d"],
+                "size_2d_local": round(float(size_2d_local), 2) if np.isfinite(size_2d_local) else None,
+                "sweep_deg": std["sweep_deg"],
+                "upper_sweep_deg": std["upper_sweep_deg"],
+                "forearm_sweep_deg": std["forearm_sweep_deg"],
+                "wiper_ratio": std["wiper_ratio"],
+                "elbow_bend_deg": round(float(std["elbow_bend_deg"]), 0),
+                "out_of_plane_deg": round(float(std["out_of_plane_deg"]), 0),
+                "standard_status": std["status"],
+                "standard_flags": std["flags"],
+            })
         ok = [r for r in rows if r]
         if len(ok) < 2:
             continue
@@ -116,7 +139,15 @@ def circle_events(S: dict, k2: np.ndarray) -> list[dict]:
             if r["out_of_plane_deg"] > g_depth + OUT_OF_PLANE_DEG:
                 flags.append("out of plane")
             r["flags"] = flags
-        out.append({"arm": s, "t_start": round(float(S["beats"][a]), 2), "t_end": round(float(S["beats"][b + 1]), 2),
-                    "counts": int(b - a + 1), "group_sweep_deg": round(g_sweep, 0), "group_size": round(g_size, 2), "group_out_of_plane_deg": round(g_depth, 0), "group_elbow_bend_deg": round(g_bend, 0),
-                    "members": ok})
+        out.append({
+            "arm": s,
+            "t_start": round(float(S["beats"][a]), 2),
+            "t_end": round(float(S["beats"][b + 1]), 2),
+            "counts": int(b - a + 1),
+            "group_sweep_deg": round(g_sweep, 0),
+            "group_size": round(g_size, 2),
+            "group_out_of_plane_deg": round(g_depth, 0),
+            "group_elbow_bend_deg": round(g_bend, 0),
+            "members": ok,
+        })
     return out

@@ -42,6 +42,7 @@ GRADED = list(SEGMENTS) + PLANE
 HABIT_MIN_BARS = 3  # ... seen in at least this many different 8-counts
 HABIT_MIN_COUNTS = 6  # counts of one shape needed before a member's consistent offset counts as a habit
 HABIT_REPORT_DEG = 10.0  # habits at least this large are reported
+HABIT_MAX_DEG = 30.0  # a consistent offset beyond this is a repeated mistake: reported, not removed
 ARM_SLIGHT = 1.25  # one arm (mean of upper arm + forearm, relative to their ok bands) past this -> slight
 PLANE_GROUP_MAX_DEG = 20.0  # the group's own arm depth must be within this for the count to be a plane shape
 FLOOR_DEG = {"arm plane": 15.0}  # depth is noisier from one camera than the in-plane direction
@@ -52,6 +53,8 @@ OCCLUDED_SHARE = 0.4  # share of a member's box covered by a dancer in front -> 
 OWN_PART_SHARE = 0.3  # outside the majority on more than this share of holds -> own part (lead), not graded on angles
 LINK_DEG = 30.0  # mean arm-segment angle under which two members count as doing the same pose
 DIFFERENT_DEG = 45.0  # a pair this far apart under every relation is doing different choreography (e.g. a lead part)
+MAX_NEIGH_HOLD_BEATS = 2  # maximum beat distance between two holds to promote an isolated error to "off"
+TIME_SHIFT_DIAG_S = 0.25  # local window (+-s) to separate late/early arrival from a static posture error
 
 
 def unit(v: np.ndarray) -> np.ndarray:
@@ -88,7 +91,7 @@ def mirrored(dirs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
 
 # ---------------------------------------------------------------- members from tracks
 
-def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids, n_members: int | None):
+def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids, n_members: int | None, fps: float = 15.0):
     """Stitch track fragments into members (no time overlap, close in space), keep the n longest."""
     F = kp3.shape[0]
     spans = []
@@ -110,7 +113,7 @@ def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids
                 continue
             first, second = (A, B) if A["last"] < B["first"] else (B, A)
             gap = second["first"] - first["last"]
-            if gap > 20 * 15:  # > 20 s apart: do not guess
+            if gap > 20 * fps:  # > 20 s apart: do not guess
                 continue
             e, s = np.array(first["end_box"][:4]), np.array(second["start_box"][:4])
             h = max(e[3] - e[1], s[3] - s[1])
@@ -180,13 +183,22 @@ def plausibility(k3m: np.ndarray) -> dict:
     return {"ok": ~bad, "why": why}
 
 
+ARM_TO_TORSO = 0.97  # median 3D (upper arm + forearm) / torso length on the four pilot clips
+
+
 def wrist_speed(k3: np.ndarray, fps: float) -> np.ndarray:
-    """Hand speed in torso lengths per second, both wrists, body frame (independent of travel)."""
+    """Hand speed in arm-lengths per second (scaled to torso-equivalent units), both wrists,
+    body frame. Normalising by each dancer's own 3D arm length (upper arm + forearm) makes hit
+    detection and hold classification invariant to arm-to-torso body proportions."""
     R = body_frame(k3)
-    torso = np.linalg.norm((k3[:, L_SHO] + k3[:, R_SHO] - k3[:, L_HIP] - k3[:, R_HIP]) / 2, axis=-1)
     v = 0.0
-    for w, s in ((L_WRI, L_SHO), (R_WRI, R_SHO)):
-        rel = np.einsum("fij,fj->fi", R, k3[:, w] - k3[:, s]) / torso[:, None]
+    for sh, el, wr in ((L_SHO, L_ELB, L_WRI), (R_SHO, R_ELB, R_WRI)):
+        al = np.linalg.norm(k3[:, el] - k3[:, sh], axis=-1) + np.linalg.norm(k3[:, wr] - k3[:, el], axis=-1)
+        arm_len = float(np.nanmedian(al)) if np.isfinite(al).any() else np.nan
+        # Arm lengths are converted back to torso-equivalent units with the arm/torso ratio measured on
+        # the pilot clips (0.95-0.99 per member), so the 1.5 snap threshold keeps its earlier meaning
+        scale = arm_len / ARM_TO_TORSO if np.isfinite(arm_len) and arm_len > 1e-6 else np.nan
+        rel = np.einsum("fij,fj->fi", R, k3[:, wr] - k3[:, sh]) / scale
         v = v + np.linalg.norm(np.gradient(rel, axis=0), axis=-1) * fps
     return v / 2
 
@@ -233,7 +245,7 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     for fi, f in enumerate(tr["frames"]):
         for r in f["boxes"]:
             boxes[int(r[5])][fi] = r
-    k3, M, member_cols = members_from_tracks(z["kp3d"], boxes, tids, n_members)
+    k3, M, member_cols = members_from_tracks(z["kp3d"], boxes, tids, n_members, fps=fps)
     # Visibility (simple P3): a member whose box is mostly covered by another dancer's box is being
     # occluded; the 3D model still returns a full body there, but it is a guess, so it is not graded.
     occluded = np.zeros((k3.shape[0], M), bool)
@@ -300,7 +312,9 @@ def derive(S: dict) -> dict:
     land = beats + np.clip(np.nan_to_num(group_off), -0.4 * beat_s, 0.4 * beat_s)
     beat_idx = np.clip(np.round((land - t0) * fps).astype(int), 0, len(t) - 1)
     # holds: the group's hands are (nearly) still at the landing frame -> grade angles; otherwise only timing
-    gspeed = np.nanmedian(np.stack(speeds, axis=1), axis=1)
+    with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
+        __import__("warnings").simplefilter("ignore", RuntimeWarning)
+        gspeed = np.nanmedian(np.stack(speeds, axis=1), axis=1)
     hold_thr = float(np.nanpercentile(gspeed, 40))
     is_hold = gspeed[beat_idx] <= hold_thr
     S.update({"beats": beats, "counts": counts, "beat_s": beat_s, "beats_in": beats_in, "dirs": dirs, "mdirs": mdirs,
@@ -309,8 +323,10 @@ def derive(S: dict) -> dict:
     return S
 
 
-def evaluate(S: dict, wid: str = "", model: str = "") -> dict:
-    """Relation-aware sync, hit timing and hold quality for one session -> report dict."""
+def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> dict:
+    """Relation-aware team sync, absolute standard-form grading, hit timing and hold quality -> report dict."""
+    from standard_form import get_profile, grade_hold_standard
+    std_prof = get_profile(standard_profile)
     d, t, fps, M, member_cols, occluded = S["d"], S["t"], S["fps"], S["M"], S["member_cols"], S["occluded"]
     beats, counts, beat_s, beats_in = S["beats"], S["counts"], S["beat_s"], S["beats_in"]
     dirs, mdirs, noise = S["dirs"], S["mdirs"], S["noise"]
@@ -453,8 +469,10 @@ def evaluate(S: dict, wid: str = "", model: str = "") -> dict:
             for m in mirror_single:
                 wrong_side[i, m] = True
             groups = [g for g in groups if not (len(g) == 1 and g[0] in mirror_single)]
+            valid_multi_group = len(groups) >= 2 and all(len(g) >= 2 for g in groups)
             for m in active:
-                if m not in big:
+                # Valid split/mirror/level groups (all groups >= 2) are intended choreography, not "outside"
+                if m not in big and not valid_multi_group:
                     outside[m] += 1
             use_mirror = {m: m in mirror_single for m in active}
             tag = (" / wrong side " + ",".join(str(m + 1) for m in mirror_single)) if mirror_single else ""
@@ -492,7 +510,6 @@ def evaluate(S: dict, wid: str = "", model: str = "") -> dict:
                     ref_v[n][i, m] = unit(np.nanmedian(np.array(vs), axis=0))
                     mine_v[n][i, m] = mdirs[m][n][f] if use_mirror.get(m) else dirs[m][n][f]
         dev = deviations(mine_v, ref_v, None)
-        return dev, pattern, outside / np.maximum(seen, 1)
         return dev, pattern, outside / np.maximum(seen, 1)
 
     # pass 1 with everyone; a member outside the majority on many holds has their own part
@@ -536,12 +553,17 @@ def evaluate(S: dict, wid: str = "", model: str = "") -> dict:
                 if len(by_bar) < HABIT_MIN_BARS:
                     continue
                 h = np.median([np.median(diff[js], axis=0) for js in by_bar.values()], axis=0)
-                habit[n][sel, m] = h
                 r0 = unit(np.mean(ref_v[n][sel, m], axis=0))
                 size = float(angle(unit(r0 + h), r0))
+                # a small consistent offset is a personal habit (or a per-person 3D bias) and is taken out
+                # before grading single counts; a large one is a repeated mistake and stays graded
+                repeated = size > HABIT_MAX_DEG
+                if not repeated:
+                    habit[n][sel, m] = h
                 if size >= HABIT_REPORT_DEG and GROUP[n.split(" ", 1)[1]] != "legs":
                     out_sign = -1 if side == "R" else 1
                     habits_report.append({"member": m + 1, "segment": n, "counts": int(sel.sum()), "deg": round(size, 1),
+                                          "kind": "repeated" if repeated else "habit",
                                           "shape": {"elevation_band": int(b // 4), "heading": ["out", "in", "front", "back"][int(b % 4)]},
                                           "higher": round(float(h[1]), 3), "forward": round(float(h[2]), 3),
                                           "outward": round(float(h[0] * out_sign), 3)})
@@ -566,12 +588,12 @@ def evaluate(S: dict, wid: str = "", model: str = "") -> dict:
     typical = float(np.nanmean([typical_by_kind["upper arm"], typical_by_kind["forearm"]]))
 
     hold_list = list(np.where(beats_in & is_hold)[0])
-    nxt = {a: b for a, b in zip(hold_list, hold_list[1:])}
-    prv = {b: a for a, b in zip(hold_list, hold_list[1:])}
+    nxt = {a: b for a, b in zip(hold_list, hold_list[1:]) if (b - a) <= MAX_NEIGH_HOLD_BEATS}
+    prv = {b: a for a, b in zip(hold_list, hold_list[1:]) if (b - a) <= MAX_NEIGH_HOLD_BEATS}
 
     def status(n: str, v: float, i: int, m: int) -> int:
-        """0 ok, 1 slight, 2 off. 'Off' needs the same part to be off on a neighbouring hold too
-        (a single-count spike is more likely estimation error than a real mistake)."""
+        """0 ok, 1 slight, 2 off. 'Off' needs the same part to be off on a nearby neighbouring hold
+        (within MAX_NEIGH_HOLD_BEATS counts) so a single-count spike or far-apart errors do not combine."""
         lo, hi = bands[n.split(" ", 1)[1]]
         if v <= lo:
             return 0
@@ -580,21 +602,80 @@ def evaluate(S: dict, wid: str = "", model: str = "") -> dict:
         neigh = [dev[n][j, m] for j in (prv.get(i), nxt.get(i)) if j is not None]
         return 2 if any(x > hi for x in neigh if not np.isnan(x)) else 1
 
+    def diagnose_timing_vs_pose(i: int, m: int) -> str:
+        """Check if shifting member m within +-TIME_SHIFT_DIAG_S drops arm deviations into the ok band.
+        Separates late/early arrival ('timing_shift') from genuine static posture errors ('pose_error')."""
+        f0 = int(beat_idx[i])
+        # at most +-TIME_SHIFT_DIAG_S and under half a beat (beyond that the next count's pose starts);
+        # a 1-frame shift is within landing-frame noise, so it does not count as a timing error
+        w = int(round(min(TIME_SHIFT_DIAG_S, 0.45 * beat_s) * fps))
+        # Only test members who have valid group arm references at count i
+        ref_arms = {n: ref_v[n][i, m] for n in arm_names}
+        if any(np.isnan(v).any() for v in ref_arms.values()):
+            return "pose_error"
+        best_df, best_rel = 0, float("inf")
+        for df in range(-w, w + 1):
+            if abs(df) < 2:
+                continue
+            fj = f0 + df
+            if fj < 0 or fj >= len(t):
+                continue
+            if not S["plausible"][m][fj]:
+                continue
+            rels = []
+            ok_all = True
+            for side in "LR":
+                side_rels = []
+                for seg in (f"{side} upper arm", f"{side} forearm"):
+                    v_m = dirs[m][seg][fj]
+                    if np.isnan(v_m).any():
+                        ok_all = False
+                        break
+                    v_adj = unit(v_m - habit[seg][i, m])
+                    ang = float(angle(v_adj, ref_arms[seg]))
+                    lo, hi = bands[seg.split(" ", 1)[1]]
+                    if ang > hi:
+                        ok_all = False
+                    side_rels.append(ang / lo)
+                if not ok_all:
+                    break
+                if float(np.mean(side_rels)) > ARM_SLIGHT:
+                    ok_all = False
+                    break
+                rels.append(float(np.mean(side_rels)))
+            if ok_all and rels:
+                score = max(rels)
+                if score < best_rel:
+                    best_rel = score
+                    best_df = df
+        if best_df != 0:
+            # Positive df means the member reaches the target pose later than the group landing frame (late)
+            return f"timing_shift ({best_df / fps * 1000:+.0f}ms)"
+        return "pose_error"
+
+    hold_frames = S["beat_idx"][beats_in & is_hold]
+    implausible_share = []
+    for m in range(M):
+        vis = ~np.isnan(S["dirs"][m]["L upper arm"][hold_frames]).any(axis=1)
+        if vis.any():
+            implausible_share.append(round(float(1.0 - np.mean(S["plausible"][m][hold_frames][vis])), 3))
+        else:
+            implausible_share.append(0.0)
 
     report = {"window": wid, "model": model, "members": M, "fps": fps, "beat_s": round(beat_s, 4),
               "bpm": round(60 / beat_s, 1), "hold_counts": int((beats_in & is_hold).sum()), "counts": int(beats_in.sum()), "noise_deg": round(noise, 2), "typical_arm_dev_deg": round(typical, 1),
               "bands_deg": {g: [round(a, 1), round(b, 1)] for g, (a, b) in bands.items()},
               "typical_deg": {k: round(v, 1) for k, v in typical_by_kind.items()},
+              "standard_profile": std_prof.name,
               "members_summary": [], "per_count": [], "relations": relations,
               "member_track_cols": [[int(c) for c in cols] for cols in member_cols],
               "own_part_members": [m + 1 for m in exempt],
               "occluded_share": [round(float(x), 3) for x in occluded.mean(axis=0)],
               "outside_share": [round(float(x), 3) for x in outside],
               "habits": sorted(habits_report, key=lambda h: -h["deg"]),
-              "implausible_share": [round(float(1 - np.mean(S["plausible"][m][S["beat_idx"][beats_in & is_hold]])), 3)
-                                    for m in range(M)],
+              "implausible_share": implausible_share,
               "implausible_reasons": {str(m + 1): {k: int(v) for k, v in zip(*np.unique(
-                  S["plaus"][m]["why"][S["beat_idx"][beats_in & is_hold]][~S["plausible"][m][S["beat_idx"][beats_in & is_hold]]],
+                  S["plaus"][m]["why"][hold_frames][~S["plausible"][m][hold_frames]],
                   return_counts=True))} for m in range(M)}}
     for m in range(M):
         segs = {}
@@ -623,25 +704,38 @@ def evaluate(S: dict, wid: str = "", model: str = "") -> dict:
                                 "spread": round(float(np.nanstd(lag_ms[:, m])), 0) if np.isfinite(lag_ms[:, m]).any() else None,
                                 "per_bar": [None if np.isnan(x) else round(float(x)) for x in lag_ms[:, m]]},
         })
+    std_counts = [[0, 0, 0] for _ in range(M)]  # ok, slight, off per member for standard_form
+    sync_counts = [[0, 0, 0] for _ in range(M)]  # ok, slight, off per member for team_sync
     for i in np.where(beats_in)[0]:
+        f_land = int(beat_idx[i])
         row = {"t": round(float(beats[i]), 3), "bar": counts[i]["bar"], "count": counts[i]["count"], "hold": bool(is_hold[i]), "pattern": pattern.get(i),
                "hit_ms": [None if np.isnan(x) else round(float(x) * 1000) for x in offsets[i]],
-               "status": [], "worst": []}
+               "status": [], "worst": [], "timing_vs_pose": [],
+               "standard_status": [], "standard_shape": [], "standard_worst": []}
         for m in range(M):
+            # --- 1. Absolute standard-form grading (independent of team consensus & own_part)
+            if bool(is_hold[i]) and S["plausible"][m][f_land]:
+                gref = {n: ref_v[n][i, m] for n in arm_names} if not np.isnan(ref_v["L upper arm"][i, m]).any() else None
+                std_res = grade_hold_standard(dirs[m], f_land, profile=std_prof, group_ref_f=gref)
+                row["standard_status"].append(std_res["status"])
+                row["standard_shape"].append(std_res["shape"])
+                row["standard_worst"].append(std_res["worst"])
+                if std_res["status"] is not None:
+                    std_counts[m][std_res["status"]] += 1
+            else:
+                row["standard_status"].append(None)
+                row["standard_shape"].append(None)
+                row["standard_worst"].append(None)
+
+            # --- 2. Team-relative sync grading
             graded = [(status(n, dev[n][i, m], i, m), dev[n][i, m], n) for n in GRADED
                       if GROUP[n.split(" ", 1)[1]] != "legs" and not np.isnan(dev[n][i, m])]
             if not graded:
                 row["status"].append(None)
                 row["worst"].append(None)
+                row["timing_vs_pose"].append(None)
                 continue
-            # A count is graded as a whole, not by its single worst part (with six arm parts each
-            # judged at the team's 75th percentile, almost every count would trip one):
-            #   off    - some part is past the off line here and on a neighbouring hold
-            #   slight - some part is past the off line once, or the arm as a whole (mean of the
-            #            upper-arm / forearm deviations relative to their ok bands) is past ok
-            #   ok     - otherwise
             s_max, v, n = max(graded)
-            # per arm (a one-arm mistake must not be diluted by the other, correct arm)
             arm_rel = []
             for side in "LR":
                 r_ = [dev[k][i, m] / bands[k.split(" ", 1)[1]][0] for k in (f"{side} upper arm", f"{side} forearm")
@@ -654,17 +748,33 @@ def evaluate(S: dict, wid: str = "", model: str = "") -> dict:
             s = 2 if s_max == 2 else 1 if (s_max == 1 and v > bands[n.split(" ", 1)[1]][1]) or \
                 (arm_rel and max(arm_rel) > ARM_SLIGHT) else 0
             if s == 1 and not (v > bands[n.split(" ", 1)[1]][1]):
-                n, v = max(((k, dev[k][i, m]) for k in SEGMENTS if k.split(" ", 1)[1] in ("upper arm", "forearm")
-                            and not np.isnan(dev[k][i, m])), key=lambda kv: kv[1] / bands[kv[0].split(" ", 1)[1]][0])
+                cands_w = [(k, dev[k][i, m]) for k in GRADED
+                           if k.split(" ", 1)[1] in ("upper arm", "forearm", "arm plane")
+                           and not np.isnan(dev[k][i, m])]
+                n, v = max(cands_w, key=lambda kv: kv[1] / bands[kv[0].split(" ", 1)[1]][0])
             if wrong_side[i, m]:
                 neigh = [wrong_side[j, m] for j in (prv.get(i), nxt.get(i)) if j is not None]
                 s, n, v = max(s, 2 if any(neigh) else 1), "wrong side (mirror)", 0.0
                 row["status"].append(s)
                 row["worst"].append(n)
+                row["timing_vs_pose"].append("wrong_side")
+                sync_counts[m][s] += 1
                 continue
             row["status"].append(s)
             row["worst"].append(f"{n} {v:.0f}deg" if s else None)
+            # the shift test covers upper arms and forearms only: flags on other parts stay pose errors
+            arm_flag = n.split(" ", 1)[1] in ("upper arm", "forearm")
+            row["timing_vs_pose"].append((diagnose_timing_vs_pose(i, m) if arm_flag else "pose_error") if s >= 1 else None)
+            sync_counts[m][s] += 1
         report["per_count"].append(row)
+    for m, ms in enumerate(report["members_summary"]):
+        ts = sync_counts[m]
+        st_ = std_counts[m]
+        ts_n, st_n = sum(ts), sum(st_)
+        ms["team_sync"] = {"ok": ts[0], "slight": ts[1], "off": ts[2], "graded": ts_n,
+                           "ok_rate": round(ts[0] / ts_n, 3) if ts_n else None}
+        ms["standard_form"] = {"ok": st_[0], "slight": st_[1], "off": st_[2], "graded": st_n,
+                               "ok_rate": round(st_[0] / st_n, 3) if st_n else None}
     return report
 
 
@@ -676,7 +786,7 @@ def main() -> None:
     # technique between landings (arm circles): needs the image keypoints of the fixed frontal camera
     from technique import circle_events  # local import: technique builds on this module
     z2 = np.load(S["d"] / f"pose_{model}.npz")
-    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"])
+    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])
     if S.get("occluded") is not None:
         k2[S["occluded"]] = np.nan
     report["technique"] = {"arm_circles": circle_events(S, k2)}

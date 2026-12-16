@@ -142,9 +142,10 @@ def main() -> None:
 
     others_seen, others_worse = [0], [0]
 
-    def run(plant, where=None) -> list[tuple[int, int]]:
-        """Plant at every site (each on its own copy), return the target's status at the two counts."""
+    def run(plant, where=None, expect_part=None) -> tuple[list[tuple[int, int]], float]:
+        """Plant at every site (each on its own copy), return (statuses, part-match rate)."""
         out = []
+        part_hits, part_total = 0, 0
         for i in (sites if where is None else where):
             S = copy.copy(base)
             S["k3"] = base["k3"].copy()
@@ -154,32 +155,45 @@ def main() -> None:
             plant(S["k3"][:, target], frames)
             rep = evaluate(derive(S))
             rows = {r["t"]: r for r in rep["per_count"]}
-            out.append(tuple(rows[t_of[j]]["status"][target] for j in (i, i + 1)))
+            pair = tuple(rows[t_of[j]]["status"][target] for j in (i, i + 1))
+            out.append(pair)
+            if expect_part is not None and any((s or 0) >= 1 for s in pair):
+                part_total += 1
+                worsts = [rows[t_of[j]]["worst"][target] or "" for j in (i, i + 1)]
+                if any(any(tok in w for tok in expect_part) for w in worsts):
+                    part_hits += 1
             # false alarms: untouched members that turn worse at the same counts
             for j in (i, i + 1):
                 for m, (s0, s1) in enumerate(zip(rows0[t_of[j]]["status"], rows[t_of[j]]["status"])):
                     if m != target and s0 is not None and s1 is not None:
                         others_seen[0] += 1
                         others_worse[0] += int(s1 > s0)
-        return out
+        return out, (part_hits / part_total if part_total else float("nan"))
 
     only_canon = "--canon-only" in sys.argv
-    print("\nplanted error           caught(any count)  slight  off   (status at the 2 counts)")
-    for name, plant in [
-        ("null (nothing planted)", lambda k, fr: None),
-        ("arm-in-plane-10", lambda k, fr: rotate_arm(k, fr, 10, 2)),
-        ("arm-in-plane-20", lambda k, fr: rotate_arm(k, fr, 20, 2)),
-        ("arm-in-plane-30", lambda k, fr: rotate_arm(k, fr, 30, 2)),
-        ("arm-in-plane-45", lambda k, fr: rotate_arm(k, fr, 45, 2)),
-        ("arm-forward-20", lambda k, fr: tilt_forward(k, fr, 20)),
-        ("arm-forward-30", lambda k, fr: tilt_forward(k, fr, 30)),
-        ("mirror (asymmetric poses)", mirror_body),
+    print("\nplanted error           caught(any)  part_ok  slight  off   (status at the 2 counts)")
+    for name, plant, expect in [
+        ("null (nothing planted)", lambda k, fr: None, None),
+        ("arm-in-plane-10", lambda k, fr: rotate_arm(k, fr, 10, 2), ("R upper arm", "R forearm", "R hand")),
+        ("arm-in-plane-20", lambda k, fr: rotate_arm(k, fr, 20, 2), ("R upper arm", "R forearm", "R hand")),
+        ("arm-in-plane-30", lambda k, fr: rotate_arm(k, fr, 30, 2), ("R upper arm", "R forearm", "R hand")),
+        ("arm-in-plane-45", lambda k, fr: rotate_arm(k, fr, 45, 2), ("R upper arm", "R forearm", "R hand")),
+        ("arm-forward-20", lambda k, fr: tilt_forward(k, fr, 20), ("R arm plane", "R upper arm", "R forearm")),
+        ("arm-forward-30", lambda k, fr: tilt_forward(k, fr, 30), ("R arm plane", "R upper arm", "R forearm")),
+        ("mirror (asymmetric pos)", mirror_body, ("wrong side",)),
     ] if not only_canon else []:
         others_seen[0] = others_worse[0] = 0
-        res = run(plant, sorted(rng.choice(asym_sites, size=min(24, len(asym_sites)), replace=False)) if name.startswith("mirror") else sorted(rng.choice(plane_sites, size=min(24, len(plane_sites)), replace=False)) if name.startswith("arm-forward") else None)
+        res, part_rate = run(
+            plant,
+            sorted(rng.choice(asym_sites, size=min(24, len(asym_sites)), replace=False)) if name.startswith("mirror")
+            else sorted(rng.choice(plane_sites, size=min(24, len(plane_sites)), replace=False)) if name.startswith("arm-forward")
+            else None,
+            expect_part=expect,
+        )
         flat = [s for pair in res for s in pair if s is not None]
         caught = np.mean([any((s or 0) >= 1 for s in pair) for pair in res]) if res else float("nan")
-        print(f"  {name[:22]:22s} [others worse {others_worse[0]}/{others_seen[0]}] {caught:6.0%}            {flat.count(1):4d}  {flat.count(2):4d}   {res}")
+        p_str = f"{part_rate:6.0%}" if np.isfinite(part_rate) else "   n/a"
+        print(f"  {name[:22]:22s} [others worse {others_worse[0]}/{others_seen[0]}] {caught:6.0%}    {p_str}    {flat.count(1):4d}  {flat.count(2):4d}   {res}")
 
 
 
