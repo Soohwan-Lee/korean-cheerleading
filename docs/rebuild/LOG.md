@@ -4,6 +4,49 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 
 Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are not named; the alias-to-video list stays in the private local folder (`KC-local/corpus/private/aliases.tsv`), never in this repo. The local library folders still use the original video ids.
 
+## 2026-12-16 (8) · tutorial basics, other pose models, form checks (services/posebench)
+
+Plan with checkboxes: `PLAN-basics.md`. 13 tutorial / audition videos of basic moves (practice clothes; aliases
+clip-67, clip-108 … clip-119). "AI" = Gemini (gemini-4-neon-high); not a person. Pose runs on the tutorials were
+still in progress (6 of 13 finished): the numbers below use the finished ones.
+
+**AI pass per video** (private JSON): moves with times, names from the captions, arm and step text, per-count arm
+shapes of the first repetition, on-screen tips. 13/13 done. A captions-only second pass found the same tips;
+captioned coaching tips exist in only 4 videos (~20 tips: T level and flat hand, feet to the centre, 45-degree
+step with a big body, kick the back heel and plant far, distinct 45 / T / 45 lines, elbow straight with a firm
+fist, full circles). Own spot check: one video's move-name captions match the AI's move list.
+
+**Practice clothes vs costumes** (SAM 3D Body, same measures): elbow bend on held straight arms 13.5 vs 20 deg
+median; angle error to the exact shape 19.8 vs 19.6 deg ("up" ~35 deg low in both). Costumes soften elbows; the
+angle error is the model's.
+
+**Hidden arm of a side-on dancer** (`c3aaba5`): tutorial steps turn the body 45-90 deg; the far arm was guessed
+hanging straight, so hand-on-hip read as low / down. Decoder vs AI per-count labels on three tutorials: 0.627 ->
+0.699 (345 arms); clip-54 benchmark unchanged at 0.724.
+
+**Other pose models** (`8c48839`), same decoder (tuned on SAM 3D, so biased towards it), AI labels:
+clip-54 centre (costumes, 30 fps) SAM 3D 0.669 / RTMW3D-x 0.579 / NLF 0.510; tutorial clip-111 0.632 / 0.650 /
+0.652. No winner; SAM 3D Body stays. RTMW3D-x depth is nearly flat (cannot tell front from side shapes).
+
+**Form checks** (`form_checks.py`): elbow locked (flag > 50 deg), arm behind the body (> 20 deg), heel kick folds
+the knee (< 85 deg flagged). Thresholds from the demonstrators' spread. Blind AI check of the elbow flag on
+clip-54's centre (100 crops, flagged and random unflagged shuffled): flagged at 40 deg -> AI says bent 30 of 50,
+unflagged -> 1 of 50; at 50 deg 26 of 34 (threshold picked on this same set). Many disputed crops are blurred
+mid-motion arms in wide sleeves, which neither the AI nor a viewer can settle. Exact angles are not checked
+(model bias); angles stay relative to the group.
+
+**Steps** (`basics.py steps`): AI step text vs our leg tokens on 29 moves: heel kick agrees on 24, lunge 23,
+jump 23 but only 3 of 7 AI-named jumps found.
+
+**Generation**: tutorial sequences can be added to the learned grammar (`learn(..., extra)`); held-out squad
+windows are predicted worse with them (perplexity 62 -> 70), so they are not mixed in by default.
+
+**Straight hands check**: re-rendered canonical playback shows hands in line with the forearm. Found: in a kneel
+with the torso pitched forward the canonical shapes follow the torso (a T points up on screen) - open (plan 6.2).
+
+**Not done**: the remaining tutorial pose runs and the full dictionary; feet-together check; AI check of a
+routine written with basics.
+
 ## 2026-12-16 (7) · cheer arm vocabulary, symbolic evaluation, learned routine writer, straight hands (services/posebench)
 
 Plan with checkboxes: `PLAN-canon.md`. "AI" = Gemini (gemini-4-neon-high) watching videos; not a person.
