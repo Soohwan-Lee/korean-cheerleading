@@ -12,6 +12,7 @@ typical spread set the bands, and joint groups get different weights (see TOL be
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 import sys
 from itertools import combinations
 
@@ -49,7 +50,9 @@ FLOOR_DEG = {"arm plane": 15.0}  # depth is noisier from one camera than the in-
 # Tolerance multipliers relative to the arm band: arms define the cheer shape; hands are small and
 # noisier; legs move less and matter less on most counts.
 TOL = {"arms": 1.0, "hands": 1.6, "legs": 1.4}
-OCCLUDED_SHARE = 0.4  # share of a member's box covered by a dancer in front -> occluded, not graded
+FULL_REACH = 0.9  # shoulder-wrist in the image / the member's full reach: the arm lies in the image plane
+ELBOW_2D_STRAIGHT = 160.0  # independent 2D elbow angle at or above this: the image does not show a bent elbow
+OWN_BAR_SHARE = 0.75  # outside the majority on this share of an 8-count's holds -> a possible separate part there
 OWN_PART_SHARE = 0.3  # outside the majority on more than this share of holds -> own part (lead), not graded on angles
 LINK_DEG = 30.0  # mean arm-segment angle under which two members count as doing the same pose
 DIFFERENT_DEG = 45.0  # a pair this far apart under every relation is doing different choreography (e.g. a lead part)
@@ -231,6 +234,59 @@ def load_audio(path: str) -> dict:
     return an.get("audio", an)
 
 
+BODY_LIMBS = [(5, 7), (7, 9), (6, 8), (8, 10), (11, 13), (13, 15), (12, 14), (14, 16), (5, 6), (11, 12), (5, 11), (6, 12)]
+BODY_RADIUS = 0.22  # limb thickness incl. costume, in torso lengths (shoulder centre to hip centre)
+
+
+def majority_side(pattern: str | None, m: int) -> bool | None:
+    """Was member m (0-based) in the group's majority at a graded count? None when not graded/unclear."""
+    if not pattern or pattern.startswith("unclear"):
+        return None
+    main, _, tag = pattern.partition(" / wrong side ")
+    if tag and str(m + 1) in tag.split(","):
+        return False
+    if main.startswith("unison"):
+        return True
+    if main.startswith("outlier"):
+        return str(m + 1) not in main.split(" ", 1)[1].split(",")
+    if "groups" in main:
+        first = main.split("groups ", 1)[1].split(" | ")[0]
+        return str(m + 1) in first.split(",")
+    return None
+
+
+def covered_by_bodies(pts: np.ndarray, bodies: np.ndarray) -> np.ndarray:
+    """pts (M, J, 2) image points, bodies (P, 17, 2) other people's 2D skeletons -> (M, J, P): point lies on
+    that person's body, drawn as thick limbs, the torso quad and the head. NaN points or a skeleton
+    without shoulders and hips cover nothing."""
+    M, J, P = pts.shape[0], pts.shape[1], bodies.shape[0]
+    out = np.zeros((M, J, P), bool)
+    if P == 0:
+        return out
+    torso = np.linalg.norm((bodies[:, 5] + bodies[:, 6]) / 2 - (bodies[:, 11] + bodies[:, 12]) / 2, axis=-1)  # (P,)
+    usable = np.isfinite(bodies[:, [5, 6, 11, 12]]).all((1, 2)) & (torso > 1)
+    r = BODY_RADIUS * np.where(usable, torso, 0)
+    q = pts[:, :, None, :]  # (M, J, 1, 2)
+    ok = np.isfinite(pts).all(-1)[:, :, None] & usable[None, None]
+    with np.errstate(invalid="ignore"):
+        for a, b in BODY_LIMBS:
+            A, B = bodies[:, a], bodies[:, b]  # (P, 2)
+            ab = B - A
+            u = np.clip(((q - A) * ab).sum(-1) / np.maximum((ab * ab).sum(-1), 1e-6), 0, 1)
+            dd = np.linalg.norm(q - (A + u[..., None] * ab), axis=-1)
+            out |= ok & (dd < r)
+        quad = bodies[:, [5, 6, 12, 11]]  # (P, 4, 2) torso polygon (convex)
+        cr = []
+        for i in range(4):
+            e, w = quad[:, (i + 1) % 4] - quad[:, i], q - quad[:, i]
+            cr.append(e[:, 0] * w[..., 1] - e[:, 1] * w[..., 0])
+        cr = np.stack(cr)
+        out |= ok & ((cr > 0).all(0) | (cr < 0).all(0))
+        head = np.linalg.norm(q - bodies[:, 0], axis=-1)
+        out |= ok & (head < 0.45 * torso)
+    return out
+
+
 def load_session(wid: str, model: str, audio_path: str, n_members: int | None = None) -> dict:
     """Members' 3D poses on the beat grid: stitched members (occluded frames NaN), body-frame segment
     directions, wrist speeds, hit offsets and the frame where the group lands on every beat."""
@@ -246,29 +302,56 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
         for r in f["boxes"]:
             boxes[int(r[5])][fi] = r
     k3, M, member_cols = members_from_tracks(z["kp3d"], boxes, tids, n_members, fps=fps)
-    # Visibility (simple P3): a member whose box is mostly covered by another dancer's box is being
-    # occluded; the 3D model still returns a full body there, but it is a guess, so it is not graded.
-    occluded = np.zeros((k3.shape[0], M), bool)
+    # Visibility, per joint: a joint covered by the body of a dancer in front (feet lower = closer to the
+    # camera) is hidden; the 3D model still returns it, but as a guess, so it is not graded. The front
+    # dancer's body is their skeleton drawn thick (torso, limbs, head), not their box: a box also covers
+    # the gaps beside their arms and legs, where the dancer behind is in plain view. Only hidden joints
+    # are dropped (an arm on the free side is still graded); a hidden torso drops the whole member.
+    k2m, _, _ = members_from_tracks(z["kp"], boxes, tids, n_members, fps=fps)
+    col_of = {tid: i for i, tid in enumerate(tids)}
+    kp2_all = z["kp"]  # loaded once (indexing the npz itself decompresses the array again every time)
+    hidden = np.zeros(k3.shape[:3], bool)
     for fi in range(k3.shape[0]):
-        frame_boxes = [boxes[tid][fi] for tid in tids if fi in boxes[tid]]
-        for m, cols in enumerate(member_cols):
-            mine = [boxes[tids[c]][fi] for c in cols if fi in boxes[tids[c]]]
-            if not mine:
+        present = [tid for tid in tids if fi in boxes[tid]]
+        own = []  # the track each member is at this frame
+        for cols in member_cols:
+            mine = [tids[c] for c in cols if fi in boxes[tids[c]]]
+            own.append(mine[0] if mine else None)
+        if len(present) < 2:
+            continue
+        cov = covered_by_bodies(k2m[fi, :, :17, :2], kp2_all[fi, [col_of[t_] for t_ in present], :17, :2])
+        feet = np.array([boxes[t_][fi][3] for t_ in present])
+        for m, tid in enumerate(own):
+            if tid is None:
                 continue
-            x1, y1, x2, y2 = mine[0][:4]
-            area = max((x2 - x1) * (y2 - y1), 1e-6)
-            for b in frame_boxes:
-                if b is mine[0]:
-                    continue
-                iw = max(0.0, min(x2, b[2]) - max(x1, b[0]))
-                ih = max(0.0, min(y2, b[3]) - max(y1, b[1]))
-                # only count it when the other dancer is in front (lower feet = closer to the camera)
-                if iw * ih / area > OCCLUDED_SHARE and b[3] >= y2:
-                    occluded[fi, m] = True
-                    break
-    k3[occluded] = np.nan
+            front = (feet >= boxes[tid][fi][3]) & (np.array(present) != tid)
+            hidden[fi, m, :17] = cov[m][:, front].any(-1)
+    # Phantom elbow bend: where an independent 2D model (pose_crosscheck.py) sees the arm straight at the
+    # member's full reach, the arm cannot be bent, so a 3D bend there is an estimation error: the elbow is
+    # put back on the shoulder-wrist line (keeping where the hand is). Elsewhere the 3D arm is kept.
+    straightened = np.zeros((k3.shape[0], k3.shape[1]), float)
+    xc = d / f"xcheck_{model}.npz"
+    elbow2d = reach2d = None
+    if xc.exists():
+        xz = np.load(xc)
+        st = xz["straight"]
+        if xz["elbow2d"].shape[:2] == k3.shape[:2]:
+            elbow2d, reach2d = xz["elbow2d"], (xz["reach"] if "reach" in xz.files else None)
+        if st.shape[:2] == k3.shape[:2]:
+            for j, (s_, e_, w_) in enumerate(((L_SHO, L_ELB, L_WRI), (R_SHO, R_ELB, R_WRI))):
+                fm = st[..., j]
+                up = np.linalg.norm(k3[..., e_, :] - k3[..., s_, :], axis=-1)
+                lo = np.linalg.norm(k3[..., w_, :] - k3[..., e_, :], axis=-1)
+                share = (up / np.maximum(up + lo, 1e-9))[..., None]
+                fixed = k3[..., s_, :] + (k3[..., w_, :] - k3[..., s_, :]) * share
+                k3[..., e_, :] = np.where(fm[..., None], fixed, k3[..., e_, :])
+                straightened += fm / 2
+    occluded = hidden[:, :, [L_SHO, R_SHO, L_HIP, R_HIP]].sum(-1) >= 2
+    hidden[occluded] = True
+    k3[hidden] = np.nan
     S = {"d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols, "tids": tids,
-         "boxes": boxes, "occluded": occluded, "audio": load_audio(audio_path)}
+         "boxes": boxes, "occluded": occluded, "hidden": hidden, "straightened": straightened,
+         "elbow2d": elbow2d, "reach2d": reach2d, "audio": load_audio(audio_path)}
     return derive(S)
 
 
@@ -429,15 +512,18 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
 
     mine_c: dict = {}
 
-    def group_and_grade(members: list[int]):
+    def group_and_grade(members: list[int], only: set[int] | None = None):
+        """Group the members at every graded count (or only at the counts in `only`, leaving the others as
+        they are) and fill the references; returns deviations over all counts."""
+        todo = [i for i in np.where(beats_in & is_hold)[0] if only is None or i in only]
         for n in SEGMENTS:
-            mine_v[n][:] = np.nan
-            ref_v[n][:] = np.nan
+            mine_v[n][todo] = np.nan
+            ref_v[n][todo] = np.nan
         pattern: dict[int, str] = {}
         outside = np.zeros(M)
         seen = np.zeros(M)
-        wrong_side[:] = False
-        for i in np.where(beats_in & is_hold)[0]:
+        wrong_side[todo] = False
+        for i in todo:
             f = beat_idx[i]
             # only members actually seen (not missing / occluded) at this count take part
             active = [m for m in members if not np.isnan(dirs[m]["L upper arm"][f]).any()
@@ -512,17 +598,50 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
         dev = deviations(mine_v, ref_v, None)
         return dev, pattern, outside / np.maximum(seen, 1)
 
-    # pass 1 with everyone; a member outside the majority on many holds has their own part
-    # (a lead / captain role): exempt them from angle grading and regroup the rest (timing still graded)
+    # pass 1 with everyone. Own parts are decided per 8-count, not for the whole video:
+    #  - a lead: one member outside the majority on many holds of the video (OWN_PART_SHARE). They are
+    #    exempt from angle grading only in the 8-counts where they dance something else; where they dance
+    #    the group's move they are graded like everyone (a whole-video exemption hid those);
+    #  - anyone else who dances something else for a whole 8-count may have a separate part or may have
+    #    done the wrong move: the data cannot tell, so it is reported as a candidate (still graded) and a
+    #    reviewer decides. Their decision (roles.json in the window folder, written by the review page)
+    #    exempts those 8-counts from the next run.
     dev, pattern, outside = group_and_grade(list(range(M)))
-    n_holds = max(1, int((beats_in & is_hold).sum()))
     share = outside  # already a share of the holds where each member was seen
     top = int(np.argmax(share))
     rest = np.delete(share, top)
-    # only one clear standout: above the share limit and well above everyone else
-    exempt = [top] if M >= 4 and share[top] > OWN_PART_SHARE and share[top] > 1.5 * float(np.median(rest)) else []
-    if exempt:
-        dev, pattern, _ = group_and_grade([m for m in range(M) if m not in exempt])
+    lead = top if M >= 4 and share[top] > OWN_PART_SHARE and share[top] > 1.5 * float(np.median(rest)) else None
+    hold_idx = [int(i) for i in np.where(beats_in & is_hold)[0]]
+    bar_of = {i: counts[i]["bar"] for i in hold_idx}
+    out_bar: dict = defaultdict(lambda: np.zeros((M, 2)))  # bar -> per member [seen, outside the majority]
+    for i in hold_idx:
+        for m in range(M):
+            side = majority_side(pattern.get(i), m)
+            if side is not None:
+                out_bar[bar_of[i]][m] += (1, side is False)
+    roles_p = S["d"] / "roles.json"
+    roles = json.loads(roles_p.read_text(encoding="utf-8")) if roles_p.exists() else {}
+    marked = {(int(m) - 1, int(b)) for m, bs in roles.get("own_part", {}).items() for b in bs}
+    not_own = {(int(m) - 1, int(b)) for m, bs in roles.get("not_own_part", {}).items() for b in bs}
+    exempt_bars: dict = defaultdict(set)
+    candidates = []
+    for b, c in sorted(out_bar.items()):
+        # a separate part is one or a few dancers; when many are out the group itself split or is unclear
+        n_whole = sum(c[m][0] >= 2 and c[m][1] / c[m][0] >= OWN_BAR_SHARE for m in range(M))
+        for m in range(M):
+            n_seen, n_out = c[m]
+            whole = n_seen >= 2 and n_out / n_seen >= OWN_BAR_SHARE and n_whole <= max(1, M // 4)
+            if (m, b) in marked or (m == lead and n_out >= 1 and (m, b) not in not_own):
+                exempt_bars[b].add(m)
+            elif whole and (m, b) not in not_own:
+                candidates.append({"member": m + 1, "bar": int(b), "outside_share": round(float(n_out / n_seen), 2)})
+    for E in {frozenset(v) for v in exempt_bars.values()}:
+        idx = {i for i in hold_idx if exempt_bars.get(bar_of[i], set()) == E}
+        dev, pat, _ = group_and_grade([m for m in range(M) if m not in E], only=idx)
+        pattern.update(pat)
+    own_bars = {str(m + 1): sorted(int(b) for b, E in exempt_bars.items() if m in E) for m in range(M)}
+    own_bars = {k: v for k, v in own_bars.items() if v}
+    exempt = [lead] if lead is not None and own_bars.get(str(lead + 1)) else []
 
     # --- habits: a member's consistent offset for a segment in a kind of shape (same elevation band and
     # heading of the group reference) is reported once as a habit and removed before grading single
@@ -670,7 +789,11 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
               "members_summary": [], "per_count": [], "relations": relations,
               "member_track_cols": [[int(c) for c in cols] for cols in member_cols],
               "own_part_members": [m + 1 for m in exempt],
+              "own_part_bars": own_bars, "own_part_candidates": candidates,
               "occluded_share": [round(float(x), 3) for x in occluded.mean(axis=0)],
+              "standard_elbow_withheld": None,
+              "elbow_straightened_share": [round(float(x), 3) for x in S["straightened"].mean(axis=0)]
+                                           if "straightened" in S else None,
               "outside_share": [round(float(x), 3) for x in outside],
               "habits": sorted(habits_report, key=lambda h: -h["deg"]),
               "implausible_share": implausible_share,
@@ -704,6 +827,7 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
                                 "spread": round(float(np.nanstd(lag_ms[:, m])), 0) if np.isfinite(lag_ms[:, m]).any() else None,
                                 "per_bar": [None if np.isnan(x) else round(float(x)) for x in lag_ms[:, m]]},
         })
+    elbow_withheld = depth_withheld = 0
     std_counts = [[0, 0, 0] for _ in range(M)]  # ok, slight, off per member for standard_form
     sync_counts = [[0, 0, 0] for _ in range(M)]  # ok, slight, off per member for team_sync
     for i in np.where(beats_in)[0]:
@@ -717,6 +841,25 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
             if bool(is_hold[i]) and S["plausible"][m][f_land]:
                 gref = {n: ref_v[n][i, m] for n in arm_names} if not np.isnan(ref_v["L upper arm"][i, m]).any() else None
                 std_res = grade_hold_standard(dirs[m], f_land, profile=std_prof, group_ref_f=gref)
+                # "elbow bent" only when the independent 2D model also sees the bend: an arm that looks
+                # straight in the image (but short, so possibly pointing at the camera) is left undecided
+                w_ = std_res.get("worst") or ""
+                if "elbow bent" in w_ and S.get("elbow2d") is not None and f_land < len(S["elbow2d"]):
+                    a2 = S["elbow2d"][f_land, m, 0 if w_.startswith("L") else 1]
+                    if np.isfinite(a2) and a2 >= ELBOW_2D_STRAIGHT:
+                        std_res = {**std_res, "status": None, "worst": f"{w_[0]} elbow undecided (straight in 2D, {a2:.0f}deg)"}
+                        elbow_withheld += 1
+                # depth claims (arm forward / back of the body plane, depth asymmetry) only when the image
+                # agrees: an arm at full reach in the image lies in the image plane (cos 26deg = 0.9)
+                R2 = S.get("reach2d")
+                if R2 is not None and f_land < len(R2) and std_res.get("status"):
+                    full = [bool(np.isfinite(R2[f_land, m, j]) and R2[f_land, m, j] >= FULL_REACH) for j in (0, 1)]
+                    if ("arm forward" in w_ or "arm back" in w_) and full[0 if w_.startswith("L") else 1]:
+                        std_res = {**std_res, "status": None, "worst": f"{w_[0]} depth undecided (full reach in 2D)"}
+                        depth_withheld += 1
+                    elif "asymmetric depth" in w_ and all(full):
+                        std_res = {**std_res, "status": None, "worst": "depth asymmetry undecided (both arms full reach in 2D)"}
+                        depth_withheld += 1
                 row["standard_status"].append(std_res["status"])
                 row["standard_shape"].append(std_res["shape"])
                 row["standard_worst"].append(std_res["worst"])
@@ -770,6 +913,8 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
             row["timing_vs_pose"].append((diagnose_timing_vs_pose(i, m) if arm_flag else "pose_error") if s >= 1 else None)
             sync_counts[m][s] += 1
         report["per_count"].append(row)
+    report["standard_elbow_withheld"] = elbow_withheld
+    report["standard_depth_withheld"] = depth_withheld
     for m, ms in enumerate(report["members_summary"]):
         ts = sync_counts[m]
         st_ = std_counts[m]
@@ -790,8 +935,8 @@ def main() -> None:
     from technique import circle_events  # local import: technique builds on this module
     z2 = np.load(S["d"] / f"pose_{model}.npz")
     k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])
-    if S.get("occluded") is not None:
-        k2[S["occluded"]] = np.nan
+    if S.get("hidden") is not None:
+        k2[S["hidden"]] = np.nan
     report["technique"] = {"arm_circles": circle_events(S, k2)}
     (S["d"] / f"eval_{model}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     relations = report["relations"]

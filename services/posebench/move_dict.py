@@ -35,7 +35,8 @@ from scipy.spatial.distance import squareform
 
 from clips import work_root
 from generate import mirror_pose
-from generate2 import build_units, majority_side
+from generate2 import build_units
+from pilot_eval import majority_side
 
 J = list(range(5, 17))  # shoulders .. ankles
 PER_COUNT = 2  # samples per count (landings and half-counts): arm paths, not only end poses
@@ -80,7 +81,8 @@ def bar_records(vocab: dict, sessions: dict) -> list[dict]:
             side = [majority_side(sess["pattern"].get(round(x["t"], 2)), m) for x in cs[1:]]
             recs.append({"wid": wid, "m": m, "bar": c["bar"], "L": [int(x) for x in L],
                          "t0": cs[0]["t"], "t1": cs[-1]["t"], "smp": smp, "ok": ok, "clean": clean, "renderable": complete and pl.mean() >= 0.9,
-                         "main": (m + 1) not in sess["own_part"] and sum(s is False for s in side) <= 1,
+                         "main": not (((m + 1, c["bar"]) in sess["own_part_bars"]) if sess["own_part_bars"] is not None
+                                         else (m + 1) in sess["own_part"]) and sum(s is False for s in side) <= 1,
                          "tokens": [{"arms": x["arms_LR"], "legs": x["legs"], "step": x.get("step"),
                                      "motion": x["motion"]} for x in cs[1:]]})
     return recs

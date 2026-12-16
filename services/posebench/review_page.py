@@ -59,7 +59,10 @@ def page_data(wid: str) -> dict:
                     sk[fi, m] = np.where(np.isnan(xy), -1, np.round(xy * 1000)).astype(np.int16)
                     break
     return {"wid": wid, "t0": float(tr["frames"][0]["t"]), "fps": float(tr["fps"]), "aspect": W / H,
-            "eval": ev, "skel": sk.reshape(T, -1).tolist()}
+            "eval": ev, "skel": sk.reshape(T, -1).tolist(),
+            # reviewers' earlier decisions on separate parts (not the automatic lead exemption)
+            "roles": (json.loads((d / "roles.json").read_text(encoding="utf-8")) if (d / "roles.json").exists()
+                      else {"own_part": {}, "not_own_part": {}})}
 
 
 HTML = r"""<!DOCTYPE html>
@@ -115,6 +118,7 @@ small{color:var(--mute)}.note{font-size:12px;color:var(--mute);margin-top:8px}
   <div class="legend"><span><i style="background:var(--ok)"></i>괜찮음</span><span><i style="background:var(--slight)"></i>조금 다름</span><span><i style="background:var(--off)"></i>틀림</span><span><i style="background:var(--none)"></i>채점 안 함 (가림·추적 끊김·별도 파트)</span><span><i style="background:#fff;box-shadow:inset 0 0 0 1px var(--line)"></i>움직이는 카운트 (타이밍만)</span></div>
  </section>
  <aside class="side">
+  <div class="card" id="candcard" style="display:none"><h2>별도 파트일 수 있는 8카운트</h2><div id="cands"></div><div class="note">한 사람이 8카운트 내내 다른 동작을 했습니다. 맡은 파트라면 '별도 파트', 실수라면 '실수'를 눌러주세요. 다음 평가부터 반영됩니다.</div><span class="note" id="rmsg"></span></div>
   <div class="card"><h2>먼저 볼 곳</h2><div id="top"></div><div class="note">틀림·조금 다름이 많은 8카운트 순서입니다.</div></div>
   <div class="card"><h2 id="mhead">이 순간</h2><div id="moment"><small>타임라인 칸을 누르면 그 카운트의 착지 순간으로 갑니다.</small></div></div>
   <div class="card"><h2>읽는 법</h2><div class="why">팀원끼리 비교한 결과입니다(팀 일치). 허용 범위는 이 팀이 평소 맞추는 정도로 정하고, 같은 부위가 연속 두 번 벗어나야 '틀림'입니다. 정석(정답 자세) 판정은 아직 검증 중이라 참고로만 보여줍니다. 영상 위 흰 선은 자세 추정 결과이고, 착지 순간에 그룹과 다른 부위만 노랑·빨강으로 칠합니다. 흰 선이 실제 몸과 어긋나 있으면 그 판정은 추정 오류일 수 있습니다.<details style="margin-top:6px"><summary>부위별 허용 범위</summary><div id="bands"></div></details></div></div>
@@ -156,8 +160,8 @@ E.members_summary.forEach((s, m) => { let n = [0, 0, 0], g = 0; rows.forEach(r =
   const hab = E.habits.filter(h => h.member === m + 1).sort((a, b) => (b.kind === 'repeated') - (a.kind === 'repeated') || b.deg - a.deg).slice(0, 2)
     .map(h => `${ko(h.segment + ' ' + h.deg)} (${h.kind === 'repeated' ? '반복되는 실수' : '버릇'}, ${h.counts}카운트)`).join('<br>');
   const circ = (E.technique?.arm_circles || []).flatMap(e => e.members.filter(x => x.member === m + 1 && x.flags.length).map(x => x.flags.join(', ')));
-  const own = (E.own_part_members || []).includes(m + 1);
-  const c = document.createElement('div'); c.className = 'card'; c.innerHTML = `<h2>#${m + 1}${own ? ' · 별도 파트로 보고 채점 제외' : ''}</h2>
+  const ob = (E.own_part_bars || {})[String(m + 1)] || [], own = ob.length || (E.own_part_members || []).includes(m + 1);
+  const c = document.createElement('div'); c.className = 'card'; c.innerHTML = `<h2>#${m + 1}${own ? ` · 별도 파트 ${ob.length ? ob.length + '개 8카운트' : ''} 채점 제외` : ''}</h2>
    <div class="bars">${[0, 1, 2].map(k => `<span style="width:${g ? 100 * n[k] / g : 0}%;background:${['var(--ok)', 'var(--slight)', 'var(--off)'][k]}"></span>`).join('')}</div>
    <small>채점 ${g}카운트 · 괜찮음 ${n[0]} · 조금 ${n[1]} · 틀림 ${n[2]}</small>
    <div class="why">타이밍: 팀보다 ${s.vs_group_ms.median > 0 ? '늦게' : '빠르게'} ${Math.abs(s.vs_group_ms.median)}ms (편차 ${s.vs_group_ms.spread}ms)${hab ? '<br>' + hab : ''}${circ.length ? '<br>팔 돌리기: ' + circ.length + '회 지적 (' + [...new Set(circ)].join(', ') + ')' : ''}</div>`;
@@ -238,6 +242,22 @@ v.addEventListener('timeupdate', () => { const t = v.currentTime; if (stopAt !==
   let ri = -1, best = 0.25; rows.forEach((r, i) => { const d = Math.abs(r.t - t); if (d < best) { best = d; ri = i; } });
   if (ri >= 0 && ri !== curRow) { curRow = ri; refresh(); }
   document.getElementById('now').textContent = `${fmt(t)} / ${fmt(SB)} · 스페이스 재생 · ←→ 한 박 · Shift 5초 · , . 한 프레임`; });
+// separate-part candidates: a reviewer decides between "their own part" and "a mistake"
+const ROLES = {own_part: {...(D.roles || {}).own_part}, not_own_part: {...(D.roles || {}).not_own_part}};
+function drawCands() { const cs = E.own_part_candidates || []; if (!cs.length) return; document.getElementById('candcard').style.display = 'block';
+  document.getElementById('cands').innerHTML = cs.map((c, k) => { const mk = (ROLES.own_part[c.member] || []).includes(c.bar) ? 'own' : (ROLES.not_own_part[c.member] || []).includes(c.bar) ? 'not' : '';
+    return `<div class="m-row"><span class="chip" data-go="${k}">#${c.member} · ${c.bar + 1}번째 8카운트</span><button data-k="${k}" data-v="own" class="${mk === 'own' ? 'on' : ''}">별도 파트</button><button data-k="${k}" data-v="not" class="${mk === 'not' ? 'on' : ''}">실수</button></div>`; }).join('');
+  document.querySelectorAll('#cands [data-go]').forEach(e => e.onclick = () => { const c = cs[+e.dataset.go]; sel = c.member - 1;
+    const i = rows.findIndex(r => r.bar === c.bar && r.hold); if (i >= 0) go(i); });
+  document.querySelectorAll('#cands [data-v]').forEach(e => e.onclick = async () => { const c = cs[+e.dataset.k], key = String(c.member);
+    for (const kind of ['own_part', 'not_own_part']) ROLES[kind][key] = (ROLES[kind][key] || []).filter(b => b !== c.bar);
+    ROLES[e.dataset.v === 'own' ? 'own_part' : 'not_own_part'][key].push(c.bar);
+    const msg = document.getElementById('rmsg');
+    try { const r = await fetch('/api/roles?w=' + encodeURIComponent(D.wid), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(ROLES)});
+      if (!r.ok) throw new Error(r.status); msg.textContent = '저장했습니다. 다음 평가 실행 때 반영됩니다.'; }
+    catch (err) { msg.textContent = '저장하려면 review_page.py --serve 로 열어주세요.'; }
+    drawCands(); }); }
+drawCands();
 (function tickDraw() { draw(); seekUI(); requestAnimationFrame(tickDraw); })();
 </script></body></html>"""
 
@@ -484,17 +504,27 @@ def serve(port: int) -> None:
 
         def do_POST(self):
             # the only write: the move dictionary's review state, as JSON, into the private media folder
-            if self.path != "/api/curation":
-                self.send_error(404)
-                return
+            # the only writes: review decisions, as JSON, into the private media folder
+            from urllib.parse import parse_qs, urlparse
+            u = urlparse(self.path)
             n = int(self.headers.get("Content-Length", 0))
             try:
                 body = json.loads(self.rfile.read(min(n, 1 << 20)).decode("utf-8"))
-                assert isinstance(body.get("moves"), dict)
             except Exception:
                 self.send_error(400)
                 return
-            (work_root() / "moves" / "curation.json").write_text(json.dumps(body, ensure_ascii=False, indent=1), encoding="utf-8")
+            if u.path == "/api/curation" and isinstance(body.get("moves"), dict):
+                target = work_root() / "moves" / "curation.json"
+            elif u.path == "/api/roles" and all(isinstance(body.get(k), dict) for k in ("own_part", "not_own_part")):
+                w = parse_qs(u.query).get("w", [""])[0]
+                if not (w and "/" not in w and "\\" not in w and ".." not in w and (work_root() / w / "tracks.json").exists()):
+                    self.send_error(400)
+                    return
+                target = work_root() / w / "roles.json"
+            else:
+                self.send_error(404)
+                return
+            target.write_text(json.dumps(body, ensure_ascii=False, indent=1), encoding="utf-8")
             self.send_response(200)
             self.end_headers()
 

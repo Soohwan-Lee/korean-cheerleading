@@ -34,7 +34,7 @@ from clips import media_root, work_root
 from generate import OUT_FPS, MeshSource, jittered, mirror_pose, normalise, regularise_counts, render_mesh
 from moves import CHEER_SHAPES, load_sources
 from motion_units import foot_tracks
-from pilot_eval import L_HIP, L_SHO, R_HIP, R_SHO, load_audio, load_session, members_from_tracks, unit
+from pilot_eval import L_HIP, L_SHO, R_HIP, R_SHO, load_audio, load_session, majority_side, members_from_tracks, unit
 
 BODY_KP = list(range(5, 17))  # shoulders .. ankles: the boundary pose
 JOIN_S = 0.25
@@ -73,23 +73,6 @@ def jump_height(lift: np.ndarray, fps: float) -> np.ndarray:
     return out
 
 
-def majority_side(pattern: str | None, m: int) -> bool | None:
-    """Was member m (0-based) in the group's majority at a graded count? None when not graded/unclear."""
-    if not pattern or pattern.startswith("unclear"):
-        return None
-    main, _, tag = pattern.partition(" / wrong side ")
-    if tag and str(m + 1) in tag.split(","):
-        return False
-    if main.startswith("unison"):
-        return True
-    if main.startswith("outlier"):
-        return str(m + 1) not in main.split(" ", 1)[1].split(",")
-    if "groups" in main:
-        first = main.split("groups ", 1)[1].split(" | ")[0]
-        return str(m + 1) in first.split(",")
-    return None
-
-
 def build_units(vocab: dict, require_graded: bool = True) -> tuple[list[dict], dict]:
     sessions = {}
     for wid, model, audio, members in load_sources():
@@ -108,7 +91,10 @@ def build_units(vocab: dict, require_graded: bool = True) -> tuple[list[dict], d
         ev = json.loads(ev_path.read_text(encoding="utf-8")) if ev_path.exists() else {"per_count": [], "own_part_members": []}
         sessions[wid] = {"S": S, "model": model, "norm": [normalise(S["k3"][:, m], up) for m in range(S["M"])],
                          "lift": lift, "pattern": {round(r["t"], 2): r["pattern"] for r in ev["per_count"]},
-                         "own_part": set(ev.get("own_part_members", []))}
+                         "own_part": set(ev.get("own_part_members", [])),
+                         # 8-counts where a member danced their own part (per bar since the per-8-count exemption)
+                         "own_part_bars": ({(int(m), int(b)) for m, bs in ev["own_part_bars"].items() for b in bs}
+                                           if "own_part_bars" in ev else None)}
     pos_name = {p["id"]: p["name"] for p in vocab["arm_positions"]}
     units = []
     for seq in vocab["sequences"]:
@@ -127,7 +113,8 @@ def build_units(vocab: dict, require_graded: bool = True) -> tuple[list[dict], d
             P = sess["norm"][m][L[0]:L[-1] + 1]
             if np.isnan(P[:, :17]).any() or not S["plausible"][m][L[0]:L[-1] + 1].all():
                 continue
-            if m + 1 in sess["own_part"]:
+            if (sess["own_part_bars"] is not None and (m + 1, c["bar"]) in sess["own_part_bars"]) or \
+                    (sess["own_part_bars"] is None and m + 1 in sess["own_part"]):
                 continue
             side = [majority_side(sess["pattern"].get(round(x["t"], 2)), m) for x in cs[1:]]
             if any(x is False for x in side):
