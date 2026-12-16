@@ -1,0 +1,217 @@
+"""Basic cheer moves from tutorial / audition videos (practice clothes, often slowed or mirrored, with captions).
+
+Inputs (all private, in the media folder; the repo names videos only by alias):
+  corpus/private/aliases.tsv                 alias -> video id
+  posebench/agy/basics/<alias>/analysis.json AI (Gemini) watching the video: moves with start / end, arm and
+                                             step descriptions, per-count arm shapes of the first repetition in
+                                             the cheer vocabulary, every on-screen / spoken tip
+  posebench/<video>_000-<end>_f30/           the pose pipeline's output for the whole video at 30 fps
+
+usage:
+  python basics.py eval <alias> [model]      decoder (cheer_canon) vs the AI's per-count arm shapes
+  python basics.py eval-all [model]          the same over every analysed alias, pooled
+  python basics.py dictionary [model]        per AI move: our per-count arm shapes (cheer vocabulary), leg pose
+                                             and step, the tips that apply; pooled statistics (shapes, arm steps,
+                                             leg poses, steps) -> <work_root>/basics/dictionary.json (private)
+The per-count labels are placed on the song's beat grid: count k of a move = the k-th beat from the move's start.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import sys
+from collections import Counter
+
+import numpy as np
+
+from clips import media_root, work_root
+
+ALIGN_S = 0.25  # a label and a decoded count are the same count when their times differ by less than this
+
+
+def aliases() -> dict[str, str]:
+    p = media_root() / "corpus" / "private" / "aliases.tsv"
+    with p.open(encoding="utf-8", errors="replace") as f:  # only the ASCII columns are used
+        return {r["alias"]: r["video_id"] for r in csv.DictReader(f, delimiter="\t") if r.get("alias")}
+
+
+def analysis(alias: str) -> dict | None:
+    p = work_root() / "agy" / "basics" / alias / "analysis.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+def window_of(alias: str) -> str | None:
+    vid = aliases().get(alias)
+    if not vid:
+        return None
+    # a window counts once the pose pipeline has finished it (its audio beat grid is the last step)
+    hits = [h for h in sorted(work_root().glob(f"{vid}_000-*_f30")) if (work_root() / "audio" / f"{vid}.json").exists()
+            and any(h.glob("pose_*+stab.npz"))]
+    return hits[0].name if hits else None
+
+
+def count_labels(doc: dict, beats: np.ndarray) -> list[dict]:
+    """Per labelled count: time on the beat grid, L, R, the move it belongs to."""
+    out = []
+    for mi, mv in enumerate(doc.get("moves", [])):
+        shapes = mv.get("arm_shapes") or []
+        if not shapes:
+            continue
+        first = int(np.searchsorted(beats, float(mv["start"]) - 0.15))
+        for s in shapes:
+            k = first + int(s.get("count", 1)) - 1
+            if k >= len(beats) or beats[k] > float(mv["end"]) + 0.2:
+                break
+            out.append({"t": float(beats[k]), "L": s.get("L"), "R": s.get("R"), "move": mi})
+    return out
+
+
+def evaluate(alias: str, model: str = "sam3d-body-fast+stab") -> dict:
+    from cheer_canon import coarse, decode_member
+    from pilot_eval import load_session
+    doc, wid = analysis(alias), window_of(alias)
+    if doc is None or wid is None:
+        return {"alias": alias, "skipped": "no analysis or no pose window"}
+    vid = aliases()[alias]
+    audio = work_root() / "audio" / f"{vid}.json"
+    n = doc.get("dancers") if isinstance(doc.get("dancers"), int) else None
+    S = load_session(wid, model, str(audio), n)
+    labs = count_labels(doc, np.asarray(S["beats"], float))
+    conf, n_arm, exact, co = Counter(), 0, 0, 0
+    for m in range(S["M"]):
+        counts = decode_member(S, m)["counts"]
+        ct = np.array([c["t"] for c in counts]) if counts else np.zeros(0)
+        for lab in labs:
+            if not len(ct):
+                break
+            i = int(np.argmin(np.abs(ct - lab["t"])))
+            if abs(ct[i] - lab["t"]) > ALIGN_S:
+                continue
+            for side in "LR":
+                a, b = lab[side], counts[i][side]
+                if not a or a in ("moving", "unclear") or a.startswith("other") or not b or b == "moving":
+                    continue
+                n_arm += 1
+                exact += a == b
+                co += coarse(a) == coarse(b)
+                if coarse(a) != coarse(b):
+                    conf[f"AI {coarse(a)} -> ours {coarse(b)}"] += 1
+    return {"alias": alias, "window": wid, "model": model, "members": S["M"], "labelled_counts": len(labs),
+            "arms": n_arm, "exact": round(exact / max(n_arm, 1), 3), "coarse": round(co / max(n_arm, 1), 3),
+            "confusions": conf.most_common(6)}
+
+
+def count_table(S: dict, model: str) -> list[list[dict]]:
+    """Per member, per count landing: t, L, R (cheer vocabulary), legs (leg pose), step (feet in the count)."""
+    from cheer_canon import decode_member
+    from motion_units import foot_tracks, step_in_count
+    from moves import leg_state
+    from pilot_eval import members_from_tracks
+    z2 = np.load(S["d"] / f"pose_{model}.npz")
+    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"], app=S.get("app"))
+    bi = S["beat_idx"]
+    land = {float(S["beats"][i]): int(bi[i]) for i in np.where(S["beats_in"])[0]}
+    lt = np.array(sorted(land))
+    out = []
+    for m in range(S["M"]):
+        feet = foot_tracks(k2[:, m], S["k3"][:, m], S["fps"])
+        rows, prev = [], None
+        for c in decode_member(S, m)["counts"]:
+            if not len(lt):
+                break
+            f = land[float(lt[int(np.argmin(np.abs(lt - c["t"])))])]
+            legs = leg_state(S["dirs"][m], f)
+            step = step_in_count(feet, prev, f)["step"] if prev is not None else "unknown"
+            if legs in ("kneel", "squat", "lunge") and step != "jump":
+                step = legs
+            rows.append({"t": c["t"], "L": c["L"], "R": c["R"], "legs": legs, "step": step})
+            prev = f
+        out.append(rows)
+    return out
+
+
+def majority(vals: list) -> str | None:
+    vals = [v for v in vals if v and v not in ("moving", "unknown")]
+    return Counter(vals).most_common(1)[0][0] if vals else None
+
+
+def dictionary(model: str = "sam3d-body-fast+stab") -> dict:
+    import itertools
+
+    from pilot_eval import load_session
+    moves, stats = [], {k: Counter() for k in ("shape", "arm_step", "pair", "legs", "step", "tip_part")}
+    tips_all = []
+    for alias in sorted(aliases()):
+        doc, wid = analysis(alias), window_of(alias)
+        if doc is None:
+            continue
+        for tip in doc.get("tips", []):
+            tips_all.append({"alias": alias, **tip})
+            stats["tip_part"][tip.get("body_part")] += 1
+        if wid is None:
+            continue
+        vid = aliases()[alias]
+        n = doc.get("dancers") if isinstance(doc.get("dancers"), int) else None
+        S = load_session(wid, model, str(work_root() / "audio" / f"{vid}.json"), n)
+        table = count_table(S, model)
+        for mi, mv in enumerate(doc.get("moves", [])):
+            t0, t1 = float(mv["start"]), float(mv["end"])
+            times = sorted({r["t"] for rows in table for r in rows if t0 - 0.1 <= r["t"] < t1})
+            seq = []
+            for t in times:
+                at = [r for rows in table for r in rows if abs(r["t"] - t) < 1e-6]
+                seq.append({"t": round(t, 2), **{k: majority([r[k] for r in at]) for k in ("L", "R", "legs", "step")}})
+            for c in seq:
+                for side in "LR":
+                    if c[side]:
+                        stats["shape"][c[side]] += 1
+                if c["L"] and c["R"]:
+                    stats["pair"][(c["L"], c["R"])] += 1
+                stats["legs"][c["legs"]] += 1
+                stats["step"][c["step"]] += 1
+            for a, b in itertools.pairwise(seq):
+                for side in "LR":
+                    if a[side] and b[side] and a[side] != b[side]:
+                        stats["arm_step"][(a[side], b[side])] += 1
+            tips = [tp for tp in doc.get("tips", []) if t0 - 3 <= float(tp.get("time", -99)) <= t1]
+            moves.append({"alias": alias, "move": mi, "start": t0, "end": t1, "name_ko": mv.get("name_ko"),
+                          "description": mv.get("description"), "arms_ai": mv.get("arms"), "steps_ai": mv.get("steps"),
+                          "speed": mv.get("speed"), "ai_arm_shapes": mv.get("arm_shapes"), "ours": seq,
+                          "tips": [tp.get("text_ko") for tp in tips]})
+    doc = {"moves": moves, "tips": tips_all,
+           "stats": {k: [[list(x) if isinstance(x, tuple) else x, n] for x, n in v.most_common()] for k, v in stats.items()}}
+    p = work_root() / "basics" / "dictionary.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{len(moves)} moves, {len(tips_all)} tips -> {p}")
+    for k, v in stats.items():
+        print(f"  {k}: {v.most_common(10)}")
+    return doc
+
+
+def main() -> None:
+    cmd = sys.argv[1]
+    model = sys.argv[3] if cmd == "eval" and len(sys.argv) > 3 else (sys.argv[2] if cmd == "eval-all" and len(sys.argv) > 2 else "sam3d-body-fast+stab")
+    if cmd == "dictionary":
+        dictionary(sys.argv[2] if len(sys.argv) > 2 else "sam3d-body-fast+stab")
+        return
+    if cmd == "eval":
+        print(json.dumps(evaluate(sys.argv[2], model), ensure_ascii=False))
+    elif cmd == "eval-all":
+        tot = Counter()
+        for a in sorted(aliases()):
+            if analysis(a) is None or window_of(a) is None:
+                continue
+            r = evaluate(a, model)
+            print(json.dumps(r, ensure_ascii=False))
+            if "arms" in r:
+                tot["arms"] += r["arms"]
+                tot["exact"] += round(r["exact"] * r["arms"])
+                tot["coarse"] += round(r["coarse"] * r["arms"])
+        if tot["arms"]:
+            print(f"pooled: {tot['arms']} arms, exact {tot['exact'] / tot['arms']:.3f}, coarse {tot['coarse'] / tot['arms']:.3f}")
+
+
+if __name__ == "__main__":
+    main()
