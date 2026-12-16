@@ -238,10 +238,10 @@ def write_routine(rng, vocab: dict, grammar: dict, bars: list[int], section_of: 
 
 
 def arm_track(routine_counts: list[dict], beat_t: np.ndarray, t_out: np.ndarray, vocab: dict, side: str,
-              rng_sign: list[int]) -> tuple[np.ndarray, np.ndarray]:
+              rng_sign: list[int], shape_fn=None) -> tuple[np.ndarray, np.ndarray]:
     """Outward-frame (u, f) of one arm on the output frames. routine_counts[i] lands at beat_t[i]."""
     j = 0 if side == "L" else 1
-    shapes = [arm_shape(c["pair"][j], vocab) for c in routine_counts]
+    shapes = [(shape_fn or arm_shape)(c["pair"][j], vocab) for c in routine_counts]
     U = np.zeros((len(t_out), 3))
     Fm = np.zeros((len(t_out), 3))
     for fi, t in enumerate(t_out):
@@ -425,7 +425,7 @@ def compose(J: np.ndarray, arms: dict, ref: dict) -> np.ndarray:
 def sheet(routine: list[list[dict]], bars: list[int]) -> str:
     lines = []
     for b, bar in zip(bars, routine):
-        lines.append(f"bar {b}  ({bar[0]['template']} / second half: {bar[4].get('second_half', '-')})")
+        lines.append(f"bar {b}  ({bar[0].get('template', '-')} / second half: {bar[4].get('second_half', '-')})")
         for i, c in enumerate(bar):
             L, R = c["pair"]
             how = {"hold": "hold", "snap": "snap", "circle": "arm circle"}[c["move"]]
@@ -449,6 +449,9 @@ def main() -> None:
                     help="<window>[:member] whose legs and torso are reused; default: the first base-style window "
                          "of moves/sources.tsv with a reference member")
     ap.add_argument("--grammar", default=None)
+    ap.add_argument("--writer", choices=("rules", "learned"), default="rules",
+                    help="rules: the hand-set templates above; learned: canon_grammar.py, the cheer vocabulary's "
+                         "steps learned from the decoded squads, shapes as the reference dancer's canonical holds")
     ap.add_argument("--video", default=None)
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
@@ -472,8 +475,21 @@ def main() -> None:
         if s:
             first = min(bb for bb in by_bar if s["start"] <= by_bar[bb][0] < s["end"])
             section_of[b] = (s["label"], b - first)
-    routine = write_routine(rng, vocab, grammar, bars, section_of)
     ref = reference(a.ref or default_ref())
+    shape_fn = None
+    if a.writer == "learned":
+        import canon_grammar
+        model = canon_grammar.learn(base_windows())
+        routine = canon_grammar.write_routine(rng, model, bars, section_of)
+        print("learned writer:", canon_grammar.check(model, routine))
+        table = canon_grammar.shape_table(ref["S"], ref["m"])
+
+        def shape_fn(name, _vocab):
+            u, f = table[name]
+            from cheer_canon import STRAIGHT
+            return {"name": name, "kind": "straight" if name in STRAIGHT else "bent", "u": u, "f": f}
+    else:
+        routine = write_routine(rng, vocab, grammar, bars, section_of)
     if not ref["bars"]:
         raise SystemExit("no usable 8-counts of the reference dancer")
     # legs: the reference dancer's 8-counts, a chorus that comes back gets the same ones
@@ -498,9 +514,13 @@ def main() -> None:
     beat_t = np.concatenate([bt[:8] for bt in bar_beats] + [bar_beats[-1][8:]])
     flat = flat + [dict(flat[-1], move="hold")]
     signs = list(rng.choice([-1, 1], size=len(flat)))
-    arms = {s: arm_track(flat, beat_t, t_out, vocab, s, signs) for s in "LR"}
+    arms = {s: arm_track(flat, beat_t, t_out, vocab, s, signs, shape_fn) for s in "LR"}
     K = compose(J, arms, ref)
     body = MHRBody()
+    if a.writer == "learned":
+        from mhr_fit import WRIST_PARAMS
+        B0 = B0.copy()
+        B0[:, WRIST_PARAMS] = 0.0  # cheer canon: straight wrists (the reference dancer's sleeves bend them)
     g1, b1 = fit_sequence(body, K[:, :17] * CAM_TO_MODEL, G0.astype(np.float32), B0.astype(np.float32))
     verts, kp = body.posed(g1, b1)
     up = np.median((kp[:, 5] + kp[:, 6]) / 2 - (kp[:, 9] + kp[:, 10]) / 2, axis=0)
