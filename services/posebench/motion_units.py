@@ -151,6 +151,18 @@ def foot_tracks(k2m: np.ndarray, k3m: np.ndarray, fps: float) -> dict:
         bh_raw = ppm * h3
     else:
         bh_raw = np.linalg.norm(sh2 - (k2m[:, 15, :2] + k2m[:, 16, :2]) / 2, axis=-1)
+    # Keep the earlier unit while standing: the plain on-screen shoulder->ankle height is the scale the
+    # lift thresholds were set in. Calibrate the posture-invariant estimate to it on standing frames
+    # (the tallest 40%), so only kneeling / squatting frames differ from before.
+    # "Standing" is picked by the ratio itself (plain height / posture-invariant height is largest when
+    # upright), which does not depend on how big the dancer is on screen.
+    plain = np.linalg.norm(sh2 - (k2m[:, 15, :2] + k2m[:, 16, :2]) / 2, axis=-1)
+    ok = np.isfinite(plain) & np.isfinite(bh_raw) & (bh_raw > 1)
+    if ok.sum() > 10:
+        r = np.where(ok, plain / np.where(ok, bh_raw, 1.0), np.nan)
+        tall = ok & (r >= np.nanpercentile(r[ok], 60))
+        if tall.sum() > 5:
+            bh_raw = bh_raw * float(np.nanmedian(r[tall]))
 
     good = np.isfinite(bh_raw) & (bh_raw > 1)
     bh_s = np.full(T, np.nan)

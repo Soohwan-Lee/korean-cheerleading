@@ -134,8 +134,11 @@ def test_standard_synthetic() -> None:
         k = make_synthetic_skeleton(lu, lf, ru, rf)
         res = grade_hold_standard(segment_dirs(k), 0, expected_shape=shape)
         assert res["status"] == 0, f"Clean {shape} got {res}"
-        # Also verify inferred shape matches
-        res_inf = grade_hold_standard(segment_dirs(k), 0)
+        # Also verify the shape is inferred from the group reference (here the group holds the same pose);
+        # without a group reference there is deliberately no standard-form verdict
+        d = segment_dirs(k)
+        res_inf = grade_hold_standard(d, 0, group_ref_f={n: d[n][0] for n in d})
+        assert grade_hold_standard(d, 0)["status"] is None
         if res_inf["status"] != 0:
             clean_fp += 1
         assert res_inf["shape"] == shape, f"Expected inferred shape {shape}, got {res_inf['shape']}"

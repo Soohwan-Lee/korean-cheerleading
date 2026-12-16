@@ -164,9 +164,10 @@ def _base_family(arm_name: str) -> str:
     return arm_name
 
 
-def infer_cheer_shape(gl: dict, gr: dict) -> str | None:
-    """Infer a canonical cheer shape name from canonical L/R arm geometry."""
-    fl, fr = _base_family(gl["arm_name"]), _base_family(gr["arm_name"])
+def infer_cheer_shape(gl: dict, gr: dict, collapse: bool = True) -> str | None:
+    """Infer a canonical cheer shape name from canonical L/R arm geometry. With collapse=False a bent
+    arm stays bent, so a group that holds an intentionally bent shape is not read as a straight one."""
+    fl, fr = (_base_family(gl["arm_name"]), _base_family(gr["arm_name"])) if collapse else (gl["arm_name"], gr["arm_name"])
     pair = (fl, fr)
     if pair in CHEER_SHAPES:
         return CHEER_SHAPES[pair]
@@ -285,12 +286,16 @@ def grade_hold_standard(
 
     shape = expected_shape
     ref_gl, ref_gr = gl, gr
+    have_ref = False
     if shape is None and group_ref_f is not None and not any(np.isnan(group_ref_f[k]).any() for k in req):
         ref_gl = _arm_geom(group_ref_f["L upper arm"], group_ref_f["L forearm"], "L")
         ref_gr = _arm_geom(group_ref_f["R upper arm"], group_ref_f["R forearm"], "R")
-        shape = infer_cheer_shape(ref_gl, ref_gr)
-    if shape is None:
-        shape = infer_cheer_shape(gl, gr)
+        shape = infer_cheer_shape(ref_gl, ref_gr, collapse=False)
+        have_ref = True
+    if shape is None and not have_ref:
+        return {"shape": None, "status": None, "worst": None, "checks": []}
+    # no named shape for the group (or no group reference): no standard-form verdict. Guessing the shape
+    # from the member's own pose would grade a member against what they did, not what was asked.
 
     checks: list[tuple[int, float, str]] = []
     if shape in _SHAPE_TARGETS:
@@ -312,8 +317,9 @@ def grade_hold_standard(
         checks += _check_single_arm("L", gl, tl, prof)
         checks += _check_single_arm("R", gr, tr, prof)
     else:
-        # Mixed / non-canonical whole pose: still check each arm that belongs to a straight-arm family
-        fl, fr = _base_family(ref_gl["arm_name"]), _base_family(ref_gr["arm_name"])
+        # Mixed / non-canonical whole pose: still check each arm the group holds straight (an arm the
+        # group holds bent is meant to be bent and is not graded as a bent straight arm)
+        fl, fr = ref_gl["arm_name"], ref_gr["arm_name"]
         if fl in _SINGLE_ARM_TARGETS:
             checks += _check_single_arm("L", gl, fl, prof)
         if fr in _SINGLE_ARM_TARGETS:

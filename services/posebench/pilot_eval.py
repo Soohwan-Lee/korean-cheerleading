@@ -42,6 +42,7 @@ GRADED = list(SEGMENTS) + PLANE
 HABIT_MIN_BARS = 3  # ... seen in at least this many different 8-counts
 HABIT_MIN_COUNTS = 6  # counts of one shape needed before a member's consistent offset counts as a habit
 HABIT_REPORT_DEG = 10.0  # habits at least this large are reported
+HABIT_MAX_DEG = 30.0  # a consistent offset beyond this is a repeated mistake: reported, not removed
 ARM_SLIGHT = 1.25  # one arm (mean of upper arm + forearm, relative to their ok bands) past this -> slight
 PLANE_GROUP_MAX_DEG = 20.0  # the group's own arm depth must be within this for the count to be a plane shape
 FLOOR_DEG = {"arm plane": 15.0}  # depth is noisier from one camera than the in-plane direction
@@ -182,6 +183,9 @@ def plausibility(k3m: np.ndarray) -> dict:
     return {"ok": ~bad, "why": why}
 
 
+ARM_TO_TORSO = 0.97  # median 3D (upper arm + forearm) / torso length on the four pilot clips
+
+
 def wrist_speed(k3: np.ndarray, fps: float) -> np.ndarray:
     """Hand speed in arm-lengths per second (scaled to torso-equivalent units), both wrists,
     body frame. Normalising by each dancer's own 3D arm length (upper arm + forearm) makes hit
@@ -191,8 +195,9 @@ def wrist_speed(k3: np.ndarray, fps: float) -> np.ndarray:
     for sh, el, wr in ((L_SHO, L_ELB, L_WRI), (R_SHO, R_ELB, R_WRI)):
         al = np.linalg.norm(k3[:, el] - k3[:, sh], axis=-1) + np.linalg.norm(k3[:, wr] - k3[:, el], axis=-1)
         arm_len = float(np.nanmedian(al)) if np.isfinite(al).any() else np.nan
-        # Scale by typical arm/torso ratio (1.15) so the 1.5 snap threshold keeps the same physical meaning
-        scale = arm_len / 1.15 if np.isfinite(arm_len) and arm_len > 1e-6 else np.nan
+        # Arm lengths are converted back to torso-equivalent units with the arm/torso ratio measured on
+        # the pilot clips (0.95-0.99 per member), so the 1.5 snap threshold keeps its earlier meaning
+        scale = arm_len / ARM_TO_TORSO if np.isfinite(arm_len) and arm_len > 1e-6 else np.nan
         rel = np.einsum("fij,fj->fi", R, k3[:, wr] - k3[:, sh]) / scale
         v = v + np.linalg.norm(np.gradient(rel, axis=0), axis=-1) * fps
     return v / 2
@@ -548,12 +553,17 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
                 if len(by_bar) < HABIT_MIN_BARS:
                     continue
                 h = np.median([np.median(diff[js], axis=0) for js in by_bar.values()], axis=0)
-                habit[n][sel, m] = h
                 r0 = unit(np.mean(ref_v[n][sel, m], axis=0))
                 size = float(angle(unit(r0 + h), r0))
+                # a small consistent offset is a personal habit (or a per-person 3D bias) and is taken out
+                # before grading single counts; a large one is a repeated mistake and stays graded
+                repeated = size > HABIT_MAX_DEG
+                if not repeated:
+                    habit[n][sel, m] = h
                 if size >= HABIT_REPORT_DEG and GROUP[n.split(" ", 1)[1]] != "legs":
                     out_sign = -1 if side == "R" else 1
                     habits_report.append({"member": m + 1, "segment": n, "counts": int(sel.sum()), "deg": round(size, 1),
+                                          "kind": "repeated" if repeated else "habit",
                                           "shape": {"elevation_band": int(b // 4), "heading": ["out", "in", "front", "back"][int(b % 4)]},
                                           "higher": round(float(h[1]), 3), "forward": round(float(h[2]), 3),
                                           "outward": round(float(h[0] * out_sign), 3)})
@@ -596,14 +606,16 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
         """Check if shifting member m within +-TIME_SHIFT_DIAG_S drops arm deviations into the ok band.
         Separates late/early arrival ('timing_shift') from genuine static posture errors ('pose_error')."""
         f0 = int(beat_idx[i])
-        w = max(1, int(round(TIME_SHIFT_DIAG_S * fps)))
+        # at most +-TIME_SHIFT_DIAG_S and under half a beat (beyond that the next count's pose starts);
+        # a 1-frame shift is within landing-frame noise, so it does not count as a timing error
+        w = int(round(min(TIME_SHIFT_DIAG_S, 0.45 * beat_s) * fps))
         # Only test members who have valid group arm references at count i
         ref_arms = {n: ref_v[n][i, m] for n in arm_names}
         if any(np.isnan(v).any() for v in ref_arms.values()):
             return "pose_error"
         best_df, best_rel = 0, float("inf")
         for df in range(-w, w + 1):
-            if df == 0:
+            if abs(df) < 2:
                 continue
             fj = f0 + df
             if fj < 0 or fj >= len(t):
@@ -750,7 +762,9 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
                 continue
             row["status"].append(s)
             row["worst"].append(f"{n} {v:.0f}deg" if s else None)
-            row["timing_vs_pose"].append(diagnose_timing_vs_pose(i, m) if s >= 1 else None)
+            # the shift test covers upper arms and forearms only: flags on other parts stay pose errors
+            arm_flag = n.split(" ", 1)[1] in ("upper arm", "forearm")
+            row["timing_vs_pose"].append((diagnose_timing_vs_pose(i, m) if arm_flag else "pose_error") if s >= 1 else None)
             sync_counts[m][s] += 1
         report["per_count"].append(row)
     for m, ms in enumerate(report["members_summary"]):
@@ -772,7 +786,7 @@ def main() -> None:
     # technique between landings (arm circles): needs the image keypoints of the fixed frontal camera
     from technique import circle_events  # local import: technique builds on this module
     z2 = np.load(S["d"] / f"pose_{model}.npz")
-    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"])
+    k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])
     if S.get("occluded") is not None:
         k2[S["occluded"]] = np.nan
     report["technique"] = {"arm_circles": circle_events(S, k2)}

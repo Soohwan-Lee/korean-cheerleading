@@ -164,7 +164,7 @@ def main() -> None:
     for wid, model, audio, members in load_sources():
         S = load_session(wid, model, str(media_root() / audio), members)
         z2 = np.load(S["d"] / f"pose_{model}.npz")
-        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"])
+        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"])
         sessions.append({"wid": wid, "S": S, "k2": k2})
         si = len(sessions) - 1
         bi = S["beat_idx"]

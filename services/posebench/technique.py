@@ -107,7 +107,9 @@ def circle_events(S: dict, k2: np.ndarray, profile: StandardProfile | str | None
                              if np.isfinite(local_reach) and local_reach > 1e-3 else np.nan)
             rows.append({
                 "member": m + 1,
-                "size": round(float(std["size_3d"]), 2),
+                # relative flags use the screen-plane size (it matched an independent visual ranking);
+                # the 3D size is kept for the standard-form layer
+                "size": (round(float(size_2d_local), 2) if np.isfinite(size_2d_local) else round(float(std["size_3d"]), 2)),
                 "size_3d": std["size_3d"],
                 "size_2d_local": round(float(size_2d_local), 2) if np.isfinite(size_2d_local) else None,
                 "sweep_deg": std["sweep_deg"],
