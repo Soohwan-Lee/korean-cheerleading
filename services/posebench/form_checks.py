@@ -9,8 +9,15 @@ A check is only worth showing to a dancer when the pose model can measure it: th
 the positive examples, so `python form_checks.py calibrate <model> <window>...` prints each measure's spread on
 them. A threshold below what the demonstrators themselves show would flag good form as wrong.
 
+Calibration (SAM 3D Body, 30 fps; three tutorial videos, 241 held straight arms, vs the costumed squad clip-54,
+1477): elbow bend median 13.5 / p90 44 deg (tutorials) vs 20.0 / 62 (costumes); grid error 19.8 vs 19.6 deg, with
+"up" ~35 deg off in both (the model flattens raised arms). So the elbow and behind checks are usable with
+thresholds above what demonstrators show; the absolute angle is not (model bias, not the dancer) - angles are
+judged against the group / reference dancer instead (canon_eval.py).
+
 usage:
   python form_checks.py calibrate <model> <window>...   spread of each measure (median / p75 / p90) per shape
+  python form_checks.py check <model> <window> <member> per count: the tips this dancer's arms break
 """
 
 from __future__ import annotations
@@ -27,6 +34,9 @@ from pilot_eval import load_session
 
 IN_PLANE = {k for k, (_el, az) in STRAIGHT.items() if az == 0}
 HALF = 2  # frames either side of the landing averaged into one measurement
+# thresholds: about the demonstrators' 90th percentile (see the calibration above)
+ELBOW_MAX = 40.0
+BEHIND_MAX = 20.0
 TIPS_KO = {"elbow": "팔꿈치를 끝까지 펴기", "grid": "정확한 각도(T는 수평, 대각은 45도)", "behind": "팔이 몸 뒤로 빠지지 않게"}
 
 
@@ -57,6 +67,17 @@ def measure(S: dict, m: int, dec: dict | None = None) -> list[dict]:
             if shape in IN_PLANE:
                 rec["behind"] = float(np.degrees(np.arcsin(np.clip(-d[2], -1, 1))))  # > 0: behind the body plane
             out.append(rec)
+    return out
+
+
+def check(S: dict, m: int) -> list[dict]:
+    """Counts where an arm breaks a usable tip: elbow not locked, arm drifting behind the body."""
+    out = []
+    for r in measure(S, m):
+        broken = [k for k, lim in (("elbow", ELBOW_MAX), ("behind", BEHIND_MAX)) if r.get(k, 0.0) > lim]
+        if broken:
+            out.append({**{k: (round(v, 1) if isinstance(v, float) else v) for k, v in r.items()},
+                        "tips": [TIPS_KO[k] for k in broken]})
     return out
 
 
@@ -96,6 +117,12 @@ def calibrate(model: str, wids: list[str]) -> dict:
 def main() -> None:
     if sys.argv[1] == "calibrate":
         print(json.dumps(calibrate(sys.argv[2], sys.argv[3:]), ensure_ascii=False))
+    elif sys.argv[1] == "check":
+        S = session(sys.argv[3], sys.argv[2])
+        rows = check(S, int(sys.argv[4]) - 1)
+        for r in rows:
+            print(json.dumps(r, ensure_ascii=False))
+        print(f"{len(rows)} arm-counts break a tip")
 
 
 if __name__ == "__main__":
