@@ -64,7 +64,7 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
             rtmw_kp = zr["kp"]
     if os.environ.get("KC_SPLIT_SWAPS", "1") != "0":
         from track_split import detect_tracklet_swaps
-        cuts, cut_events = detect_tracklet_swaps(raw_boxes, tids, rtmw_kp, frames_dir=d / "frames")
+        cuts, cut_events = detect_tracklet_swaps(raw_boxes, tids, rtmw_kp, frames_dir=d / "frames", fps=fps)
     else:
         cuts, cut_events = {}, []
     boxes = _BoxesWithCuts(raw_boxes, cuts=cuts, cut_events=cut_events)

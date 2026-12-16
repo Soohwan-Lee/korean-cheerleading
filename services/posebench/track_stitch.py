@@ -142,7 +142,8 @@ def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | No
             reach = 0.8 + LINK_SPEED * gap
             if dist < reach:
                 w = LINK_DIST_W * np.sqrt(dist) + LINK_SIZE_W * dh_r + gap
-                if app:
+                if app and a.get("track_end", True) and b.get("track_start", True):
+                    # descriptors are taken at a tracklet's own ends, so a piece cut out of its middle has none
                     ea, sb = app.get(a["cols"][-1]), app.get(b["cols"][0])
                     if ea is not None and sb is not None:
                         da = app_distance(ea[1], sb[0])

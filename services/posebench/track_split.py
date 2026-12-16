@@ -43,6 +43,9 @@ SIZE_JUMP_WIN = 0.30
 DRIFT_BOX_WIN = 0.38
 DRIFT_KP_WIN = 0.32
 COLOUR_BHATT_THR = 0.48
+# When the tracker lost a dancer for a few frames inside one tracklet, they may have moved meanwhile: each missing
+# frame allows this much extra motion (box heights per second, as pilot_eval.LINK_SPEED) before a jump counts.
+GAP_SPEED = 0.5
 
 
 def _torso_anchors(kp_track: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -121,6 +124,7 @@ def detect_tracklet_swaps(
     kp_rtmw: np.ndarray | None = None,
     frames_dir: Path | None = None,
     use_colour: bool = True,
+    fps: float = 30.0,
 ) -> tuple[dict[int, list[int]], list[dict]]:
     """Detect intra-tracklet ID swaps and return `(cuts_by_col, events)`.
 
@@ -163,6 +167,10 @@ def detect_tracklet_swaps(
                 d_raw = _anchor_dist(tc[i - 1], sho_m[i - 1], hip_m[i - 1], tc[i], sho_m[i], hip_m[i])
                 if np.isfinite(d_raw):
                     dk = d_raw / max(hm, 1.0)
+            allow = GAP_SPEED * (fr[i] - fr[i - 1] - 1) / fps  # motion the dancer may have made while unseen
+            dc = max(dc - allow, 0.0)
+            if np.isfinite(dk):
+                dk = max(dk - allow, 0.0)
             dk_ok = np.isfinite(dk)
             if max(dc, dh, dk if dk_ok else 0.0) < 0.16:
                 continue
@@ -294,6 +302,9 @@ def split_spans(
                 "end_box": eb,
                 "orig_col": c,
                 "piece_idx": p_idx,
+                # the tracklet's appearance descriptors belong to its first / last frames only
+                "track_start": p_idx == 0,
+                "track_end": p_idx == len(pieces) - 1,
             })
     return spans
 

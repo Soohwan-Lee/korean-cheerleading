@@ -37,7 +37,7 @@ which way, how far, e.g. "7 is 0.6 m to the left") or asymmetric (also flagged w
 Pairs that hold: clip-54 78/90, clip-75 115/136 (front-back pairing gone), clip-76 114/116, clip-37 72/83.
 Three bars per window checked on frames (AI (Gemini)): 9 of 12 right, 1 partly, 2 wrong (an outer dancer not
 tracked shifts the centre line; feet in the air during a jump project too far back).
-clip-76 parts checked on frames (AI): bar 2 is a false split (everyone does the same move; fold labels such as
+clip-76 parts checked on frames (AI): bar 2 (a part that briefly appeared before the final tracking fix) is a false split (everyone does the same move; fold labels such as
 over face / fist at chest / hand on hip were confused and counted as different), bars 17 and 18 are real
 half-squad splits, though bar 17's halves were broken into three small groups by noisy shoulder-to-shoulder arms.
 
@@ -48,12 +48,14 @@ box centre or height jumps, the RTMW torso centre breaks, or the torso colour ch
 a cut is never rejoined directly, and the link cost now grows with the square root of distance and with the
 height ratio, so front and back rows do not swap. Same boxes and same 3D poses (SAM 3D runs per box; restabilising
 per piece gave the same result on clip-75). The 2D straight-arm check is recomputed on each session's stitching
-(`pose_crosscheck.straight_arms_2d`), so a cached file can no longer be misaligned. Team match-or-near and parts:
-- clip-75: 101 cuts, 0.766 -> 0.779; per-member floor spread 1.24 -> 0.86 m. Four cut moments checked on frames
+(`pose_crosscheck.straight_arms_2d`), so a cached file can no longer be misaligned. After a Codex review (AI): a
+jump across frames where the tracker had lost the dancer gets 0.5 box heights per second of allowance, and the
+appearance term is used only at a tracklet's own ends. Team match-or-near and parts (final code):
+- clip-75: 86 cuts, 0.766 -> 0.782; per-member floor spread 1.24 -> 0.86 m. Four cut moments checked on frames
   (AI (Gemini), one also by the lead): the right dancer kept on both sides of each cut.
 - clip-54: 9 cuts, 0.860 -> 0.859, judged 2,416 -> 2,462, parts still bars 20-24, members within 1.5 points.
-- clip-76: 11 cuts, 0.805 -> 0.803; two real swaps (frames checked, AI) had been mixed into one member. New part
-  at bar 2 (not checked on video).
+- clip-76: 10 cuts, 0.805 -> 0.798, no member down more than 1.8 points; two real swaps (frames checked, AI) had
+  been mixed into one member.
 - clip-36: no cuts, unchanged. clip-37: 1 cut, 0.839 -> 0.838, parts unchanged.
 - clip-75 floor symmetry (pairs 1-11, 2-10, 3-9, 4-8, 5-7): 1-11 holds; 2-10, 4-8, 5-7 hold on median position
   only; 3-9 fails because members are numbered left to right, which pairs a front-row and a back-row dancer in
