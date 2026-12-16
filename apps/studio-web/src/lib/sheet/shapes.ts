@@ -1,0 +1,213 @@
+import type { KcSheetV1, SheetCell, SheetCount, SheetShape } from '@kc/shared-domain';
+
+/** Korean names of the arm shapes, as a coach would say them. */
+export const SHAPE_KO: Record<string, string> = {
+  up: '위로',
+  'high diagonal out': '위 대각',
+  'T side': 'T',
+  'low diagonal out': '아래 대각',
+  down: '아래',
+  'front high': '앞 위',
+  front: '앞',
+  'front low': '앞 아래',
+  'across high': '반대 위',
+  across: '반대 옆',
+  'across low': '반대 아래',
+  'hand on hip': '손허리',
+  'hand on opposite shoulder': '반대 어깨',
+  'hand at neck': '목 옆',
+  'hand beside own ear / back of head': '귀 옆',
+  'hand beside opposite ear / back of head': '반대 귀 옆',
+  'over face': '얼굴 앞',
+  'fist at chest': '가슴 주먹',
+  moving: '이동 중',
+};
+
+export const shapeKo = (s: SheetShape | null | undefined) => (s ? (SHAPE_KO[s] ?? s) : '-');
+
+/** Straight arms: [elevation deg, heading deg] (0 = out to the side, 90 = to the front, 180 = across the body). */
+const STRAIGHT: Record<string, [number, number]> = {
+  up: [90, 0],
+  'high diagonal out': [45, 0],
+  'T side': [0, 0],
+  'low diagonal out': [-45, 0],
+  down: [-90, 0],
+  'front high': [45, 90],
+  front: [0, 90],
+  'front low': [-45, 90],
+  'across high': [45, 180],
+  across: [0, 180],
+  'across low': [-45, 180],
+};
+
+/** Folded arms: shoulder -> elbow -> hand offsets for the arm on the viewer's right (mirrored for the other). */
+const FOLD: Record<string, [[number, number], [number, number]]> = {
+  'hand on hip': [[8, 7], [-3, 9]],
+  'hand on opposite shoulder': [[2, 9], [-10, -8]],
+  'hand at neck': [[7, 4], [-6, -9]],
+  'hand beside own ear / back of head': [[7, -6], [-5, -8]],
+  'hand beside opposite ear / back of head': [[3, -10], [-13, 0]],
+  'over face': [[5, 2], [-6, -8]],
+  'fist at chest': [[6, 8], [-6, -3]],
+};
+
+/**
+ * SVG path data of one arm in the 46x52 pictogram (front view). "L" is the dancer's left arm, which the viewer
+ * sees on the right. Returns the line path and, for arms pointing at the camera, the hand dot.
+ */
+export function armPath(shape: SheetShape | null, side: 'L' | 'R'): { d: string; dot?: [number, number] } | null {
+  if (!shape || shape === 'moving') return null;
+  const s = side === 'L' ? 1 : -1;
+  const sx = 23 + s * 6;
+  const sy = 19;
+  const len = 15;
+  const st = STRAIGHT[shape];
+  if (st) {
+    const r = (st[0] * Math.PI) / 180;
+    let dx = Math.cos(r) * len;
+    const dy = -Math.sin(r) * len;
+    if (st[1] === 90) {
+      dx *= 0.35;
+      const end: [number, number] = [sx + s * dx, sy + dy];
+      return { d: `M${sx} ${sy} L${end[0].toFixed(1)} ${end[1].toFixed(1)}`, dot: end };
+    }
+    if (st[1] === 180) dx = -dx * 0.9;
+    return { d: `M${sx} ${sy} l${(s * dx).toFixed(1)} ${dy.toFixed(1)}` };
+  }
+  const f = FOLD[shape];
+  if (!f) return null;
+  return { d: `M${sx} ${sy} l${s * f[0][0]} ${f[0][1]} l${s * f[1][0]} ${f[1][1]}` };
+}
+
+export type CellMark = 'off' | 'near' | 'unsure' | 'ok';
+
+/** How a cell is marked: off (differs from the member's part), near (one grid step), unsure (not judged). */
+export function cellMark(c: SheetCell | undefined): CellMark {
+  if (!c) return 'unsure';
+  const rel = [c.relL, c.relR];
+  if (rel.includes('off')) return 'off';
+  if (rel.includes('near')) return 'near';
+  const held = (x: SheetShape | null) => x !== null && x !== 'moving';
+  if ((held(c.L) && !c.relL) || (held(c.R) && !c.relR) || c.L === 'moving' || c.R === 'moving') return 'unsure';
+  return 'ok';
+}
+
+export interface Bar {
+  bar: number;
+  /** indices into sheet.counts */
+  idx: number[];
+}
+
+export function barsOf(sheet: KcSheetV1): Bar[] {
+  const out: Bar[] = [];
+  sheet.counts.forEach((c, i) => {
+    const last = out[out.length - 1];
+    if (last && last.bar === c.bar) last.idx.push(i);
+    else out.push({ bar: c.bar, idx: [i] });
+  });
+  return out;
+}
+
+export interface Fix {
+  member: string;
+  side: 'L' | 'R';
+  /** first and last count index (into sheet.counts) of the run */
+  from: number;
+  to: number;
+  mine: SheetShape | null;
+  ref: SheetShape | null;
+  near: boolean;
+}
+
+/** Runs of counts in one bar where a member's arm differs from their part, longest and clearest first. */
+export function fixesInBar(sheet: KcSheetV1, bar: Bar): Fix[] {
+  const fixes: Fix[] = [];
+  for (const m of sheet.members) {
+    for (const side of ['L', 'R'] as const) {
+      const rel = (i: number) => sheet.counts[i].cells[m]?.[side === 'L' ? 'relL' : 'relR'] ?? null;
+      const mine = (i: number) => sheet.counts[i].cells[m]?.[side] ?? null;
+      let k = 0;
+      while (k < bar.idx.length) {
+        const i = bar.idx[k];
+        const r = rel(i);
+        if (r === 'off' || r === 'near') {
+          let e = k;
+          while (e + 1 < bar.idx.length && rel(bar.idx[e + 1]) === r && mine(bar.idx[e + 1]) === mine(i)) e++;
+          const c = sheet.counts[i].cells[m];
+          fixes.push({
+            member: m,
+            side,
+            from: i,
+            to: bar.idx[e],
+            mine: mine(i),
+            ref: c ? (side === 'L' ? c.refL : c.refR) : null,
+            near: r === 'near',
+          });
+          k = e + 1;
+        } else k++;
+      }
+    }
+  }
+  return fixes.sort((a, b) => Number(a.near) - Number(b.near) || b.to - b.from - (a.to - a.from));
+}
+
+/** The members of a bar in display order: by part (largest first), then anyone not in a part. */
+export function rowsOfBar(sheet: KcSheetV1, bar: number): { label: string | null; members: string[] }[] {
+  const p = sheet.parts[String(bar)];
+  if (!p) return [{ label: null, members: sheet.members }];
+  const seen = new Set(p.parts.flat());
+  const rest = sheet.members.filter((m) => !seen.has(m));
+  const groups = p.parts.map((members, i) => ({ label: `파트 ${i + 1}`, members }));
+  if (rest.length) groups.push({ label: '파트 밖', members: rest });
+  return groups;
+}
+
+/** The shape a part mostly holds in this bar, e.g. "아래 대각 / 아래 대각". */
+export function partGist(sheet: KcSheetV1, bar: Bar, members: string[]): string {
+  const votes = new Map<string, number>();
+  for (const i of bar.idx)
+    for (const m of members) {
+      const c = sheet.counts[i].cells[m];
+      if (!c || !c.refL || !c.refR) continue;
+      const key = `${shapeKo(c.refL)} / ${shapeKo(c.refR)}`;
+      votes.set(key, (votes.get(key) ?? 0) + 1);
+    }
+  const top = [...votes.entries()].sort((a, b) => b[1] - a[1]);
+  if (!top.length) return '판단할 수 있는 칸이 적어요';
+  const share = top[0][1] / [...votes.values()].reduce((a, b) => a + b, 0);
+  return share > 0.6 ? `주로 ${top[0][0]}` : '여러 동작을 오가요';
+}
+
+/** One sentence about how the squad is organised in this bar. */
+export function barLead(sheet: KcSheetV1, bar: number): string {
+  const p = sheet.parts[String(bar)];
+  if (!p) return '모두 같은 동작을 하는 8카운트예요.';
+  const names = (ms: string[]) => `${ms.join('·')}번`;
+  const sentences = p.relations.map((r, k) => {
+    const a = p.parts[0];
+    const b = p.parts[k + 1];
+    if (r.kind === 'canon' && r.counts_later) {
+      const n = Math.abs(r.counts_later);
+      return r.counts_later > 0
+        ? `${names(b)}이 ${names(a)}보다 ${n}카운트 늦게 같은 동작을 해요(캐논).`
+        : `${names(b)}이 ${names(a)}보다 ${n}카운트 먼저 같은 동작을 해요(캐논).`;
+    }
+    if (r.kind === 'mirror') return `${names(b)}은 ${names(a)}과 좌우를 바꿔서 해요.`;
+    return `${names(a)}과 ${names(b)}이 서로 다른 팔동작을 해요.`;
+  });
+  return `파트가 나뉘어요. ${sentences.join(' ')}`;
+}
+
+export const countAt = (sheet: KcSheetV1, t: number): number => {
+  let lo = 0;
+  let hi = sheet.counts.length - 1;
+  if (hi < 0 || t < sheet.counts[0].t) return 0;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (sheet.counts[mid].t <= t + 1e-3) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+};
+
+export type { SheetCount };

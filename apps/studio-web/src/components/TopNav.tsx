@@ -19,8 +19,8 @@ export function CheerSyncMark({ className = 'size-5' }: { className?: string }) 
   );
 }
 
-/** The work rooms (analysis player, composer) are dark; browsing pages stay light. */
-export const isPlayerPath = (p: string) => /^\/analyze\/[^/]+\/?$/.test(p) || /^\/create\/?$/.test(p);
+/** The composer is still the old dark room; every other page is light (the analysis page moved to the count sheet). */
+export const isPlayerPath = (p: string) => /^\/create\/?$/.test(p);
 
 export function TopNav() {
   const pathname = usePathname();
