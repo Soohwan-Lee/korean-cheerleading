@@ -139,6 +139,19 @@ def load_sources() -> list[tuple[str, str, str, int | None]]:
     return rows
 
 
+def load_source_meta() -> dict[str, dict]:
+    """Optional columns 5-6 of sources.tsv: style group of the squad (e.g. "base" for the squads whose
+    basic moves are the reference) and the reference member (1-based, left to right) whose performance
+    is preferred as a move's representative. Window id -> {"style": str | None, "ref": int | None}."""
+    path = work_root() / "moves" / "sources.tsv"
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            c = (line.rstrip("\r").split("\t") + ["", ""])
+            out[c[0]] = {"style": c[4].strip() or None, "ref": int(c[5]) if c[5].strip() else None}
+    return out
+
+
 def arm_vec(d: dict[str, np.ndarray], side: str, f: int) -> np.ndarray:
     """(6,) upper arm + forearm direction, in the canonical right-arm frame."""
     u, fo = d[f"{side} upper arm"][f], d[f"{side} forearm"][f]

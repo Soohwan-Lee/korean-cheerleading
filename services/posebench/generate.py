@@ -263,6 +263,8 @@ class MeshSource:
                 b = np.full((len(G), B.shape[2]), np.nan, np.float32)
                 g[ok], b[ok] = G[ok, col[ok]], B[ok, col[ok]]
                 valid = ok & ~np.isnan(g[:, 0])
+                if "filled" in S:  # short anatomical glitches (pilot_eval.fill_short_glitches): bridge them here too
+                    valid &= ~np.asarray(S["filled"][m], bool)
                 per.append((smooth_params(g, valid), smooth_params(b, valid)))
                 if T_cam is not None:
                     tc = np.full((len(G), 3), np.nan, np.float32)

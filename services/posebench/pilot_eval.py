@@ -288,6 +288,38 @@ def plausibility(k3m: np.ndarray) -> dict:
     return {"ok": ~bad, "why": why}
 
 
+FILL_MAX = 4  # frames (0.27 s at 15 fps): a shorter run of implausible frames between good ones is a glitch
+
+
+def fill_short_glitches(k3m: np.ndarray, ok: np.ndarray, max_run: int = FILL_MAX) -> tuple[np.ndarray, np.ndarray]:
+    """Bridge short runs of anatomically impossible frames with the good frames around them.
+
+    Measured on clip-54 (stage costumes with wide sleeves): 81% of implausible frames are in runs of at most
+    4 frames, and where a 3D arm bone is >25% short its image direction also disagrees with the
+    independent 2D model (median 34 deg vs 7 deg when the length is normal), so these frames are wrong,
+    not just short. Linear interpolation of each joint between the last good frame before and the first
+    good frame after. Returns (filled copy, mask of filled frames). Filled frames are NOT graded; they
+    only let the move dictionary and generation use a performance through a glitch."""
+    out = k3m.copy()
+    filled = np.zeros(len(k3m), bool)
+    bad = ~np.asarray(ok, bool) & np.isfinite(k3m[:, :, 0]).all(axis=1)
+    good = np.asarray(ok, bool) & np.isfinite(k3m[:, :, 0]).all(axis=1)
+    f = 0
+    while f < len(bad):
+        if not bad[f]:
+            f += 1
+            continue
+        g = f
+        while g < len(bad) and bad[g]:
+            g += 1
+        if g - f <= max_run and f > 0 and g < len(bad) and good[f - 1] and good[g]:
+            w = (np.arange(f, g) - (f - 1)) / (g - (f - 1))
+            out[f:g] = k3m[f - 1][None] * (1 - w[:, None, None]) + k3m[g][None] * w[:, None, None]
+            filled[f:g] = True
+        f = g
+    return out, filled
+
+
 ARM_TO_TORSO = 0.97  # median 3D (upper arm + forearm) / torso length on the four pilot clips
 
 
@@ -471,6 +503,8 @@ def derive(S: dict) -> dict:
     mdirs = [mirrored(x) for x in dirs]
     speeds = [wrist_speed(k3[:, m], fps) for m in range(M)]
     plaus = [plausibility(k3[:, m]) for m in range(M)]
+    fills = [fill_short_glitches(k3[:, m], plaus[m]["ok"]) for m in range(M)]
+    k3_fill = np.stack([f_[0] for f_ in fills], axis=1) if M else k3
 
     # --- noise floor: frame-to-frame direction change while the hands are still (holds)
     still = []
@@ -504,7 +538,8 @@ def derive(S: dict) -> dict:
     hold_thr = float(np.nanpercentile(gspeed, 40))
     is_hold = gspeed[beat_idx] <= hold_thr
     S.update({"beats": beats, "counts": counts, "beat_s": beat_s, "beats_in": beats_in, "dirs": dirs, "mdirs": mdirs,
-              "speeds": speeds, "plausible": [p_["ok"] for p_ in plaus], "plaus": plaus, "noise": noise, "offsets": offsets, "group_off": group_off, "beat_idx": beat_idx,
+              "speeds": speeds, "plausible": [p_["ok"] for p_ in plaus], "plaus": plaus,
+              "k3_fill": k3_fill, "filled": [f_[1] for f_ in fills], "noise": noise, "offsets": offsets, "group_off": group_off, "beat_idx": beat_idx,
               "is_hold": is_hold})
     return S
 

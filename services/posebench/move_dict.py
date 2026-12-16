@@ -36,7 +36,10 @@ from scipy.spatial.distance import squareform
 from clips import work_root
 from generate import mirror_pose
 from generate2 import build_units
+from moves import load_source_meta
 from pilot_eval import majority_side
+
+BASE_STYLE = "base"  # sources.tsv column 5: the squads whose basic moves are the reference
 
 J = list(range(5, 17))  # shoulders .. ankles
 PER_COUNT = 2  # samples per count (landings and half-counts): arm paths, not only end poses
@@ -72,12 +75,14 @@ def bar_records(vocab: dict, sessions: dict) -> list[dict]:
             i1 = np.minimum(i0 + 1, len(P) - 1)
             smp = P[i0][:, J] * (1 - w) + P[i1][:, J] * w
             a, b = int(L[0]), int(L[-1])
-            pl = np.asarray(S["plausible"][m][a:b + 1], bool)
+            real = np.asarray(S["plausible"][m][a:b + 1], bool)
+            # a short glitch bridged by pilot_eval.fill_short_glitches counts for the descriptor, not for "clean"
+            pl = real | np.asarray(S["filled"][m][a:b + 1], bool) if "filled" in S else real
             # the descriptor is a median over members: a few implausible frames do not spoil it, but only a
             # fully clean performance is rendered as the move's representative
             ok = (not np.isnan(smp).any()) and pl.mean() >= MIN_PLAUSIBLE
             complete = ok and not np.isnan(P[a:b + 1][:, J]).any()
-            clean = complete and bool(pl.all())
+            clean = complete and bool(real.all())
             side = [majority_side(sess["pattern"].get(round(x["t"], 2)), m) for x in cs[1:]]
             recs.append({"wid": wid, "m": m, "bar": c["bar"], "L": [int(x) for x in L],
                          "t0": cs[0]["t"], "t1": cs[-1]["t"], "smp": smp, "ok": ok, "clean": clean, "renderable": complete and pl.mean() >= 0.9,
@@ -158,12 +163,19 @@ def stance(p: np.ndarray) -> dict:
     return {"feet": "apart" if width > 0.55 else "together", "width": round(width, 2), "weight": low}
 
 
-def representative(b: dict, desc: np.ndarray) -> dict | None:
-    """A renderable performance of a bar closest to `desc`; fully clean performances first."""
-    cands = [(not r["clean"], dist(r["smp"], desc), r) for r in b["recs"] if r["renderable"]]
+def rep_key(r: dict, desc: np.ndarray, meta: dict) -> tuple:
+    """Preference for a move's representative: fully clean, then from a base-style squad, then the
+    window's reference member (the cleanest dancer, named in sources.tsv), then closest to the median."""
+    mt = meta.get(r["wid"], {})
+    return (not r["clean"], mt.get("style") != BASE_STYLE, mt.get("ref") != r["m"] + 1, dist(r["smp"], desc))
+
+
+def representative(b: dict, desc: np.ndarray, meta: dict | None = None) -> dict | None:
+    """A renderable performance of a bar: see rep_key."""
+    cands = [r for r in b["recs"] if r["renderable"]]
     if not cands:
         return None
-    r = min(cands, key=lambda x: x[:2])[2]
+    r = min(cands, key=lambda r: rep_key(r, desc, meta or {}))
     return {"clip": r["wid"], "member": r["m"] + 1, "bar": r["bar"], "L": r["L"], "t0": r["t0"], "t1": r["t1"],
             "clean": bool(r["clean"])}
 
@@ -190,6 +202,7 @@ def stable_ids(groups: list[set], prev: dict | None) -> list[str]:
 
 def build(vocab: dict, sessions: dict, prev: dict | None = None) -> dict:
     members = {w: s["S"]["M"] for w, s in sessions.items()}
+    meta = load_source_meta()
     recs = bar_records(vocab, sessions)
     bars, st = group_bars(recs, members)
     same = st["pair_d_p75"]  # two teammates doing the same bar differ this much (p75)
@@ -226,10 +239,9 @@ def build(vocab: dict, sessions: dict, prev: dict | None = None) -> dict:
         medoid = min(g, key=lambda i: D[i, g].sum())
         desc = bars[medoid]["desc"]
         # representative: a fully clean performance closest to the move's medoid
-        reps = [x for x in (representative(bars[i], desc) for i in g) if x]
-        rep = min(reps, key=lambda x: (not x["clean"], dist(next(r["smp"] for i in g for r in bars[i]["recs"]
-                                                                   if r["wid"] == x["clip"] and r["m"] == x["member"] - 1
-                                                                   and r["bar"] == x["bar"]), desc))) if reps else None
+        reps = [x for x in (representative(bars[i], desc, meta) for i in g) if x]
+        rec_of = {(r["wid"], r["m"], r["bar"]): r for i in g for r in bars[i]["recs"]}
+        rep = min(reps, key=lambda x: rep_key(rec_of[(x["clip"], x["member"] - 1, x["bar"])], desc, meta)) if reps else None
         counts = consensus_counts(occ, 8)
         lines = describe_counts(counts, pos_ko)
         mir = [j for j, h in enumerate(rec) if j != k and np.mean([Dm[a, b] for a in g for b in h]) <= same]
@@ -242,6 +254,7 @@ def build(vocab: dict, sessions: dict, prev: dict | None = None) -> dict:
             "speed": round(float(np.mean([b["speed"] for b in occ])), 3),
             "spread": round(float(np.mean([np.median(b["member_d"]) for b in occ])), 3),
             "mirror_of": [mid[j] for j in mir],
+            "styles": dict(Counter(meta.get(b["wid"], {}).get("style") or "other" for b in occ)),
             "occurrences": [{"clip": b["wid"], "bar": b["bar"], "t0": b["t0"], "t1": b["t1"],
                              "members": [m + 1 for m in b["members"]]} for b in occ],
             "representative": rep,
@@ -271,7 +284,7 @@ def build(vocab: dict, sessions: dict, prev: dict | None = None) -> dict:
             "always_followed": [{"first": a, "then": b, "n": v} for a, b, v in joins],
             "danced_bars": [{"clip": b["wid"], "bar": b["bar"], "move": (mid[cid[i]] if i in cid else None),
                              "speed": round(b["speed"], 3), "start": stance(b["desc"][0]), "end": stance(b["desc"][-1]),
-                             "rep": representative(b, b["desc"])} for i, b in enumerate(bars)],
+                             "rep": representative(b, b["desc"], meta)} for i, b in enumerate(bars)],
             "one_off_bars": [{"clip": bars[i]["wid"], "bar": bars[i]["bar"], "t0": bars[i]["t0"], "t1": bars[i]["t1"],
                               "members": [m + 1 for m in bars[i]["members"]]} for i in range(n) if i not in cid]}
 
@@ -296,7 +309,7 @@ def main() -> None:
     print(f"{d['bars_considered']} danced group bars -> {len(mv)} recurring 8-count moves ({occ} occurrences), "
           f"{len(d['one_off_bars'])} one-off bars; same-move threshold {d['same_move_threshold']} torso")
     for m in mv:
-        print(f"  {m['id']} x{len(m['occurrences'])} spread {m['spread']} mirror {m['mirror_of']} next {m['next']} rep {'yes' if m['representative'] else 'NO'}")
+        print(f"  {m['id']} x{len(m['occurrences'])} {m['styles']} spread {m['spread']} mirror {m['mirror_of']} next {m['next']} rep {'yes' if m['representative'] else 'NO'}")
         print(f"      {m['description'][:150]}")
     print("phrases (moves always danced in this order):", [(p["id"], p["counts"]) for p in d["phrases"]])
 

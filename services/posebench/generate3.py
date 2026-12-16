@@ -75,9 +75,9 @@ def plan_C(d, sessions, n_bars, rng, top_k=4):
     return plan
 
 
-def plan_E(d, sessions, n_bars, sections, rng, cur_moves, top_k=3):
+def plan_E(d, sessions, n_bars, sections, rng, cur_moves, top_k=3, style=None):
     moves = {m["id"]: m for m in d["moves"] if cur_moves.get(m["id"], {}).get("status") != "excluded"
-             and m["representative"]}
+             and m["representative"] and (style is None or m.get("styles", {}).get(style))}
     # reviewers can merge a move into another: its occurrences count as the other move
     alias = {k: v["merge_into"] for k, v in cur_moves.items() if v.get("merge_into") in moves}
     seen_next = Counter()
@@ -139,6 +139,7 @@ def main() -> None:
     ap.add_argument("--video")
     ap.add_argument("--out")
     ap.add_argument("--jitter-ms", type=float, default=20.0)
+    ap.add_argument("--style", help="only moves danced by squads of this style group (sources.tsv column 5), e.g. base")
     a = ap.parse_args()
     rng = np.random.default_rng(a.seed)
     out = work_root() / "gen" / (a.out or f"{a.mode.lower()}-s{a.seed}")
@@ -158,7 +159,7 @@ def main() -> None:
     secs = audio.get("sections", [])
     sections = [next((s["label"] for s in secs if s["start"] <= beat_times[b * 8 + 1] < s["end"]), None) for b in range(n_bars)]
 
-    plan = plan_C(d, sessions, n_bars, rng) if a.mode == "C" else plan_E(d, sessions, n_bars, sections, rng, cur_moves)
+    plan = plan_C(d, sessions, n_bars, rng) if a.mode == "C" else plan_E(d, sessions, n_bars, sections, rng, cur_moves, style=a.style)
     mesh = UnitMesh(sessions)
     t_out, track = realise_root_preserving(plan, beat_times, mesh)
     deltas = [0.0] + [float(rng.normal(0, a.jitter_ms / 1000)) for _ in range(a.members - 1)]
@@ -166,7 +167,7 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     gaps = [g for _, g in plan[1:]]
     names = {k: v.get("name") for k, v in cur_moves.items()}
-    routine = {"mode": a.mode, "audio": Path(a.audio).name, "bars": n_bars, "members": a.members, "seed": a.seed,
+    routine = {"mode": a.mode, "style": a.style, "audio": Path(a.audio).name, "bars": n_bars, "members": a.members, "seed": a.seed,
                "first_bar": int(sel[1]["bar"]), "unit_counts": 8,
                "t_units": [round(float(beat_times[8 * k] - beat_times[0]), 3) for k in range(len(plan))],
                "units": [{"move": u["move"], "name": names.get(u["move"]) if u["move"] else None,
