@@ -17,9 +17,9 @@
 
 <br>
 
-<img src="docs/screenshots/ui-player.png" width="880" alt="CheerSync review room: stick figures on a blank stage, the team score, three numbered practice points and a timeline with one row per member">
+<img src="docs/screenshots/ui-sheet.png" width="880" alt="CheerSync count sheet: members on a floor plan with their match rate, a colour strip with one cell per 8-count, the moves to check in this 8-count, and a sheet with one row per member and one arm figure per count">
 
-<sub>The review room (the UI is in Korean). Screenshots in this repository show stick figures on a blank stage, mannequin silhouettes or plain UI, never camera frames, and use placeholder titles instead of real club or video names.</sub>
+<sub>The count sheet (the UI is in Korean; the video is hidden in this capture). Screenshots in this repository show stick figures on a blank stage, mannequin silhouettes or plain UI, never camera frames, and use placeholder titles instead of real club or video names.</sub>
 
 </div>
 
@@ -39,7 +39,9 @@ A cheerleading routine is judged on whether everyone hits the same pose on the s
 
 ## Features
 
-**Review room** (above). A dark, video-first player: the stage, a transport row, and a timeline with one row per member (score colour per 8-count, issue markers) under a shared playhead. A side rail holds the team score and three practice points. "ID check" spans where a number may have jumped to another person are gathered in one notice that opens the full list (one click to say "not this person"); unassigned tracks are labelled only inside the ID editor. Overlays, playback options and the ID editor sit in one tools menu. Four clicks on the stage floor turn pixel positions into metres for the formation score, and members who obviously do a different role (a soloist) are suggested for exclusion and need a human yes.
+**Count sheet** (above). Each member's arms are read as cheer shapes (손허리, T, high and low diagonals, …) once per count and compared with the shape most of their part does. A colour strip has one cell per 8-count (green matches, then yellow, orange, red); the open 8-count lists the moves to check in plain words with a figure of the expected and the actual arm, and the sheet below shows every member's arm per count. Arms the 3D model could not see but the 2D silhouette could read are tagged 추정 (estimate); counts nobody can judge are hatched. Videos with a count sheet are listed first on the home page.
+
+**Earlier review room.** A dark, video-first player: the stage, a transport row, and a timeline with one row per member (score colour per 8-count, issue markers) under a shared playhead. A side rail holds the team score and three practice points. "ID check" spans where a number may have jumped to another person are gathered in one notice that opens the full list (one click to say "not this person"); unassigned tracks are labelled only inside the ID editor. Overlays, playback options and the ID editor sit in one tools menu. Four clicks on the stage floor turn pixel positions into metres for the formation score, and members who obviously do a different role (a soloist) are suggested for exclusion and need a human yes.
 
 <table>
 <tr>

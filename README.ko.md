@@ -14,12 +14,18 @@
 
 | 화면 | 하는 일 | 구현 위치 |
 | --- | --- | --- |
-| `/` 라이브러리 | 분석된 영상 목록, 웹에서 영상 올려 분석 시작(진행률·취소·재시작 후 복구) | `apps/studio-web/src/app/page.tsx`, `lib/server/analysis-*.ts` |
-| `/analyze/<clipId>` 리뷰 룸(분석 플레이어) | 어두운 영상 중심 화면: 영상 위 스켈레톤·판정 오버레이, 멤버별 한 줄 타임라인(8카운트별 점수 색, 문제 표시), 팀 싱크와 연습할 3가지, 대형 미니맵, 멤버별 상세 | `components/player/*` |
+| `/` 라이브러리 | 분석된 영상 목록(카운트 악보가 있는 영상은 8카운트 색 띠 카드로 먼저, 다른 팀 영상, 기본 동작 튜토리얼 순), 웹에서 영상 올려 분석 시작(진행률·취소·재시작 후 복구) | `apps/studio-web/src/app/page.tsx`, `lib/server/analysis-*.ts` |
+| `/analyze/<clipId>` 카운트 악보 | 카운트마다 각 멤버의 팔을 응원 기본 동작(손허리, T, 위·아래 대각 등)으로 읽어 파트 대표 동작과 비교: 8카운트별 색 띠(초록·노랑·주황·빨강), 확인할 동작을 말로 설명, 멤버×카운트 악보, 3D가 안 잡힌 팔은 실루엣(2D)으로 읽고 "추정" 표시 | `components/sheet/*`, `services/posebench` |
+| 〃 예전 리뷰 룸(분석 플레이어) | 어두운 영상 중심 화면: 영상 위 스켈레톤·판정 오버레이, 멤버별 한 줄 타임라인(8카운트별 점수 색, 문제 표시), 팀 싱크와 연습할 3가지, 대형 미니맵, 멤버별 상세 | `components/player/*` |
 | 〃 ID·역할 확인 | 사람 지정/제외/합치기, "번호가 헷갈린 곳" 알림과 목록, 역할 제외 제안 확인, 바닥 4점 보정 | `IdEditor`, `IdUncertainCard`, `RoleExemptCards`, `FloorCalibLayer` |
 | 〃 기준 안무와 비교 | 다른 분석 영상 또는 `/create` 가 내보낸 안무를 기준으로 박자에 맞춰 겹쳐 비교 (그룹 기준 / 기준 안무 전환) | `packages/kc-eval/src/reference`, `ReferenceCard` |
 | `/create` 안무 만들기 | 곡 → 박자 격자 → 8카운트별 실제 구절을 시퀀서처럼 배치 → 중립적인 마네킹 인형으로 재생 → 8카운트표(.md)·기준 안무(JSON) 내보내기 | `components/create/*`, `packages/kc-gen` |
 | `/create/library` 동작 조각 검수 | 모션 라이브러리의 조각을 승인/반려/라벨 수정 | `motion-curation.json` (로컬) |
+
+<p align="center">
+  <img src="docs/screenshots/ui-sheet.png" alt="카운트 악보: 무대 위 멤버별 일치율, 8카운트마다 한 칸인 색 띠, 이번 8카운트에서 확인할 동작, 멤버별·카운트별 팔 모양 악보" width="880"><br>
+  <sub>카운트 악보 (영상은 가렸고, 영상 제목은 "샘플 영상 A" 같은 자리 표시로 바꿨습니다)</sub>
+</p>
 
 <p align="center">
   <img src="docs/screenshots/ui-player.png" alt="리뷰 룸: 빈 무대 위의 관절 선, 팀 싱크, 번호 붙은 연습할 3가지, 멤버별 한 줄 타임라인" width="880"><br>
