@@ -17,6 +17,8 @@ export interface LibraryEntry {
   /** when the analysis was last written (ms since epoch); null for the demo or when unknown */
   modified?: number | null;
   demo?: boolean;
+  /** a kc-sheet-v1 count sheet exists for this clip */
+  sheet?: boolean;
 }
 
 export function mediaRoot(): string {
@@ -136,10 +138,14 @@ export async function readLibrary(): Promise<LibraryEntry[]> {
   if (entries.length === 0) return [demoEntry()];
   return Promise.all(
     entries.map(async (e) => {
+      const sheet = await stat(path.join(dir, e.clipId, 'sheet.json')).then(
+        () => true,
+        () => false,
+      );
       try {
-        return { ...e, modified: (await stat(path.join(dir, e.clipId, 'analysis.json'))).mtimeMs };
+        return { ...e, sheet, modified: (await stat(path.join(dir, e.clipId, 'analysis.json'))).mtimeMs };
       } catch {
-        return { ...e, modified: null };
+        return { ...e, sheet, modified: null };
       }
     }),
   );

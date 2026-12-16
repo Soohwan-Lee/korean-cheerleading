@@ -1,8 +1,6 @@
 import { AnalyzeLauncher } from '@/components/analyze/AnalyzePanel';
-import { FirstRunGuide } from '@/components/FirstRunGuide';
 import { LibraryCard } from '@/components/LibraryCard';
 import { LibraryGrid } from '@/components/LibraryGrid';
-import { PageHeader } from '@/components/PageHeader';
 import { readLibrary } from '@/lib/server/media';
 
 export const dynamic = 'force-dynamic';
@@ -12,16 +10,22 @@ const DOCS = 'https://github.com/Soohwan-Lee/korean-cheerleading/blob/main/docs/
 export default async function LibraryPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const [entries, query] = await Promise.all([readLibrary(), searchParams]);
   const onlyDemo = entries.length === 1 && entries[0].demo;
+  // videos with a count sheet first (they open on the new analysis page), then the newest analysis
+  const sorted = [...entries].sort((a, b) => Number(Boolean(b.sheet)) - Number(Boolean(a.sheet)) || (b.modified ?? 0) - (a.modified ?? 0));
   return (
-    <div className="mx-auto max-w-[1440px] px-4 pb-20 pt-8 sm:px-8 sm:pt-12">
-      <PageHeader title="라이브러리" description="분석한 응원 영상이에요. 하나를 열면 팀이 얼마나 맞았는지(팀 싱크)와 연습할 곳을 보여줘요." />
+    <div className="mx-auto max-w-[1240px] px-4 pb-20 pt-10 sm:px-10">
+      <header className="mb-8">
+        <h1 className="m-0 text-[34px] font-[800] leading-tight tracking-[-0.03em]">연습 영상</h1>
+        <p className="mt-2 max-w-[62ch] text-[15px] text-muted">
+          열어 보면 8카운트마다 누가 자기 파트와 어긋났는지 보여줘요. 노란 표시가 붙은 영상은 카운트 악보까지 준비돼 있어요.
+        </p>
+      </header>
 
       <AnalyzeLauncher initialOpen={query.analyze === '1'} />
-      <FirstRunGuide />
 
       <LibraryGrid
-        label={onlyDemo ? '내 영상 없음 · 데모만 있어요' : `영상 ${entries.length}개`}
-        items={entries.map((entry) => ({ id: entry.clipId, text: [entry.title, entry.school, entry.song, entry.clipId].filter(Boolean).join(' '), node: <LibraryCard entry={entry} /> }))}
+        label={onlyDemo ? '아직 내 영상이 없어요. 데모만 있어요' : `영상 ${entries.length}개`}
+        items={sorted.map((entry) => ({ id: entry.clipId, text: [entry.title, entry.school, entry.song, entry.clipId].filter(Boolean).join(' '), node: <LibraryCard entry={entry} /> }))}
         extra={onlyDemo ? <HowTo /> : undefined}
       />
       {!onlyDemo && (
