@@ -64,6 +64,7 @@ export function CountSheet({ sheet, bar, ci, who, onPick }: { sheet: KcSheetV1; 
           </tbody>
         </table>
       </div>
+      <p className={s.swipe}>표를 옆으로 밀면 나머지 카운트가 보여요.</p>
       <div className={s.legend}>
         <span>
           <ArmFigure L="T side" R="T side" className={s.legendFig} />
