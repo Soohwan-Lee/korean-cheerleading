@@ -4,6 +4,49 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 
 Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are not named; the alias-to-video list stays in the private local folder (`KC-local/corpus/private/aliases.tsv`), never in this repo. The local library folders still use the original video ids.
 
+## 2026-12-16 (3) · independent review (agy / Gemini), fixes, review pages (services/posebench)
+
+The next stage was delegated to another agent (Gemini through `agy`) with the brief in [HANDOFF-agy.md](HANDOFF-agy.md), on branch `agy/review-2026-12-16`. Its full report is in [REVIEW-agy.md](REVIEW-agy.md). It covers:
+
+- a code and document audit;
+- a standard-form ("correct answer") layer and body-proportion tests;
+- 90 blind video judgements, sealed before the comparison;
+- a 7-stage ablation of the generation chain;
+- proposals.
+
+Claude then reviewed the branch with an independent code review and re-runs. Fixes are listed at the end of REVIEW-agy.md.
+
+What holds, measured:
+- **Untracked holds.** Half of ungraded holds (46%) are lost tracking on the 7- and 10-member clips, not 3D failures (2%).
+- **Where generation breaks.** The ablation shows the first break is per-frame front-facing (`to_front`), not the neutral body or time-warping. The second is vertex blending across mirrored joins.
+- **Standard form is not trustworthy yet.** On the blind judgements its recall is high (95%) but precision is low (35%). The main causes are SAM 3D Body's phantom elbow bends on straight arms and box-overlap occlusion.
+
+Fixes after review:
+- the speed and foot-lift units, restored to their earlier meaning;
+- the timing-vs-pose window;
+- standard form grading against the member's own pose;
+- circle size semantics;
+- habit cap;
+- idle units, drift and floating in generation.
+
+Results after the fixes:
+- **clip-37 self-test:**
+  - 10 / 20 / 30° caught at 54 / 88 / 100%;
+  - other members worse in at most 6% of comparisons;
+  - canon read 15 / 15.
+- **Generation:** a blind multimodal rating against the reviewed version (same seed) gave cheer-likeness 4 vs 2 and smoothness 3 vs 2.
+
+`review_page.py` builds local review pages in the private folder:
+- evaluated videos with member numbers, a click-to-landing timeline and the reasons for flags;
+- generated routines with their units.
+
+Next:
+- calibrate standard form, using the tutorial clips and a 2D straightness gate;
+- per-joint occlusion instead of box overlap;
+- apply the lead exemption per 8-count;
+- airtime only where the source jumped;
+- human-labelled check.
+
 ## 2026-12-16 (2) · E3 evaluation v2, G1 vocabulary v2, G2b phrase-unit generation (services/posebench)
 
 Data: four clips — clip-36, clip-37, plus clip-100 (7 members, studio) and clip-101 (10 members, outdoor stage), all frontal fixed camera. The two new clips went through the same pipeline: detection, SAM 3D Body, stabiliser.

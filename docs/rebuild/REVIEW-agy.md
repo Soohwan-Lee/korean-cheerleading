@@ -331,3 +331,22 @@ uv --project services/posebench run --group sam3d python -u services/posebench/g
 - `KC-local/posebench/agy/ablation/ablation_7stage_grid.mp4`, `ablation_keyframe_{0..3}.jpg`, `ablation_metrics.json`
 - `KC-local/posebench/agy/gen_compare/before_vs_after_seed1.mp4`, `before_vs_after_seed1_strip.jpg`, `metrics_seed1.json`
 - `KC-local/posebench/gen/agy_before_s1/`, `KC-local/posebench/gen/agy_after_s1/` (동일 시드 이전/이후 생성 결과)
+
+---
+
+## Follow-up review by Claude (2026-12-16)
+
+An independent code review and re-runs of the stages above found these problems, fixed in commits 3e78599, 081c999 and 262c270. Unless stated otherwise, the numbers are measured.
+
+| Finding | Effect | Fix |
+|---|---|---|
+| `wrist_speed` converted arm lengths with a ratio of 1.15; this data gives 0.95–0.99 | speeds were 17–21% high, so the snap threshold moved: 23 hit times shifted by ≥67 ms | measured ratio 0.97 |
+| the new foot-lift scale was 8–21% larger even while standing | most of the "84 → 1 false jumps" came from raising every lift threshold, not from kneel handling | scale calibrated to the plain screen height on upright frames, which are picked independently of screen size |
+| timing-vs-pose tested only upper arm/forearm, counted 1-frame shifts, and its window reached the next count | with nothing planted, 52% of flags were labelled timing; hand and arm-plane flags became "timing" | arm flags only, ≥2 frames, under half a beat. No-plant baseline is now 15–21%; a planted 133 ms delay gives 75% |
+| standard form guessed the shape from the member's own pose when the group had no named shape, and graded group-bent arms as bent straight arms | a member doing a clean T during a mixed group pose passed; intended bent shapes were flagged | no verdict without a group reference; group arm names are not collapsed |
+| arm-circle `size` silently changed to the 3D size | relative flags 34 → 14 | relative flags use the screen-plane size again; the 3D size stays in the standard-form layer |
+| a 128° consistent offset was removed as a "habit" | a repeated real mistake disappeared from grading | offsets over 30° are reported as repeated mistakes and still graded |
+| tests 2a/2b/2e could not fail by construction (direction-only measures, 3D-only size, the rule's own cap) | they look like evidence of invariance but are not | stated here; the camera-distance step check did catch a real issue in the new calibration |
+| generation: about 5 s of four-count hands-on-hips units (unison idle passes the "verified" filter), a dancer leaving the frame, kneels floating | Gemini blind rating of the reviewed version: cheer-likeness 2, smoothness 2 | idle units removed and rest counts penalised; slow centre drift removed and steps limited to 0.6 m; airtime over 0.6 s grounded. Same seed: 4 / 3, idle 2 s |
+
+Unchanged conclusion: the standard-form layer is not calibrated. The blind audit found 30.9% of disagreements were 3D estimation errors (phantom elbow bend). Review pages therefore show it only as an "unvalidated" note.
