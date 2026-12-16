@@ -74,6 +74,15 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;padding:20p
 .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px}
 .card h2{font-size:13px;font-weight:650;margin:0 0 10px;color:var(--mute);letter-spacing:.02em}
 #stage{position:relative;background:#000;border-radius:10px;overflow:hidden}#stage video{width:100%;display:block}#stage canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#seek{position:relative;height:26px;margin-top:8px;cursor:pointer;touch-action:none;user-select:none}
+#seek .track{position:absolute;left:0;right:0;top:11px;height:4px;border-radius:2px;background:#dfe2e6}
+#seek:hover .track{top:10px;height:6px}
+#seek .fill{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--ink)}
+#seek .mk{position:absolute;top:-4px;width:2px;height:calc(100% + 8px);border-radius:1px;transform:translateX(-1px)}
+#seek .thumb{position:absolute;top:13px;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 3px #fff}
+#seek .tip{position:absolute;bottom:26px;transform:translateX(-50%);background:var(--ink);color:#fff;font-size:12px;padding:2px 7px;border-radius:5px;white-space:nowrap;display:none;pointer-events:none}
+#seek:hover .tip,#seek.drag .tip{display:block}
+#stage video{cursor:pointer}
 .controls{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
 button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:7px;padding:5px 11px;cursor:pointer}button:hover{background:#f2f3f5}button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .now{margin-left:auto;color:var(--mute);font-variant-numeric:tabular-nums}
@@ -96,8 +105,9 @@ small{color:var(--mute)}.note{font-size:12px;color:var(--mute);margin-top:8px}
 <main>
  <section>
   <div id="stage"><video id="v" src="__VIDEO__" preload="auto" playsinline></video><canvas id="cv"></canvas></div>
+  <div id="seek" title="클릭하거나 끌어서 이동 · 빨강/노랑 눈금은 지적된 카운트"><div class="track"><div class="fill" id="fill"></div><div id="marks"></div></div><div class="thumb" id="thumb"></div><div class="tip" id="tip"></div></div>
   <div class="controls">
-   <button id="play">재생</button><button data-rate="0.5">0.5×</button><button data-rate="1" class="on">1×</button>
+   <button id="play" style="min-width:86px">▶ 재생</button><button data-rate="0.5">0.5×</button><button data-rate="1" class="on">1×</button>
    <button id="prev">← 이전 지적</button><button id="next">다음 지적 →</button><button id="loop">이 카운트 반복</button><button id="skel">관절: 전원</button>
    <span class="now" id="now"></span>
   </div>
@@ -170,7 +180,32 @@ const flagged = rows.map((r, i) => r.hold && r.status.some(s => s) ? i : -1).fil
 document.getElementById('next').onclick = () => go(flagged.find(i => i > curRow) ?? flagged[0]);
 document.getElementById('prev').onclick = () => go([...flagged].reverse().find(i => i < curRow) ?? flagged[flagged.length - 1]);
 document.getElementById('loop').onclick = () => { if (curRow < 0) return; loopT = rows[curRow].t; stopAt = null; v.currentTime = loopT - 0.8; v.play(); };
-document.getElementById('play').onclick = () => { stopAt = null; loopT = null; v.paused ? v.play() : v.pause(); };
+const togglePlay = () => { stopAt = null; loopT = null; v.paused ? v.play() : v.pause(); };
+document.getElementById('play').onclick = togglePlay;
+v.addEventListener('click', togglePlay);
+v.addEventListener('play', () => document.getElementById('play').textContent = '❚❚ 일시정지');
+v.addEventListener('pause', () => document.getElementById('play').textContent = '▶ 재생');
+// YouTube-style seek bar over the analysed part of the video
+const SK = document.getElementById('seek'), SA = D.t0, SB = D.t0 + D.skel.length / D.fps;
+const fmt = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const frac = t => Math.min(1, Math.max(0, (t - SA) / (SB - SA)));
+document.getElementById('marks').innerHTML = rows.map(r => { const w = r.hold ? Math.max(...r.status.map(x => x ?? -1)) : -1;
+  return w >= 1 ? `<div class="mk" style="left:${(frac(r.t) * 100).toFixed(3)}%;background:${COL[w]};opacity:${w === 2 ? 1 : .55}"></div>` : ''; }).join('');
+const tAt = e => { const b = SK.getBoundingClientRect(); return SA + Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)) * (SB - SA); };
+const tipAt = (e, t) => { const tip = document.getElementById('tip'), b = SK.getBoundingClientRect();
+  let ri = -1, best = 1e9; rows.forEach((r, i) => { const d = Math.abs(r.t - t); if (d < best) { best = d; ri = i; } });
+  tip.textContent = fmt(t) + (ri >= 0 ? ` · ${rows[ri].bar + 1}번째 8카운트의 ${rows[ri].count}` : ''); tip.style.left = (e.clientX - b.left) + 'px'; };
+let dragging = false, wasPlaying = false;
+SK.addEventListener('pointerdown', e => { dragging = true; wasPlaying = !v.paused; v.pause(); stopAt = null; loopT = null; SK.setPointerCapture(e.pointerId); SK.classList.add('drag');
+  const t = tAt(e); v.currentTime = t; tipAt(e, t); });
+SK.addEventListener('pointermove', e => { const t = tAt(e); tipAt(e, t); if (dragging) v.currentTime = t; });
+SK.addEventListener('pointerup', e => { if (!dragging) return; dragging = false; SK.classList.remove('drag'); if (wasPlaying) v.play(); });
+function seekUI() { const f = frac(v.currentTime) * 100; document.getElementById('fill').style.width = f + '%'; document.getElementById('thumb').style.left = f + '%'; }
+document.addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+  else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') { e.preventDefault(); stopAt = null;
+    v.currentTime = Math.min(SB, Math.max(SA, v.currentTime + (e.code === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 5 : D.eval.beat_s))); }
+  else if (e.key === ',' || e.key === '.') { v.pause(); v.currentTime += (e.key === ',' ? -1 : 1) / D.fps; } });
 document.querySelectorAll('[data-rate]').forEach(b => b.onclick = () => { v.playbackRate = +b.dataset.rate; document.querySelectorAll('[data-rate]').forEach(x => x.classList.toggle('on', x === b)); });
 const BONES = [[1,3],[3,5],[2,4],[4,6],[1,2],[7,8],[1,7],[2,8],[7,9],[9,11],[8,10],[10,12]];
 function segBones(name) {  // eval part name -> bones (indices into the 13 stored points)
@@ -202,8 +237,8 @@ v.addEventListener('timeupdate', () => { const t = v.currentTime; if (stopAt !==
   if (loopT !== null && t >= loopT + 0.5) v.currentTime = loopT - 0.8;
   let ri = -1, best = 0.25; rows.forEach((r, i) => { const d = Math.abs(r.t - t); if (d < best) { best = d; ri = i; } });
   if (ri >= 0 && ri !== curRow) { curRow = ri; refresh(); }
-  document.getElementById('now').textContent = `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`; });
-(function tickDraw() { draw(); requestAnimationFrame(tickDraw); })();
+  document.getElementById('now').textContent = `${fmt(t)} / ${fmt(SB)} · 스페이스 재생 · ←→ 한 박 · Shift 5초 · , . 한 프레임`; });
+(function tickDraw() { draw(); seekUI(); requestAnimationFrame(tickDraw); })();
 </script></body></html>"""
 
 GEN_HTML = r"""<!DOCTYPE html>
