@@ -74,7 +74,11 @@ OFF_PLANE = np.log(0.2)  # front / across: real, but monocular depth noise fakes
 TRANSIT_LL = -3.2  # flat score of the transit state (an arm ~2.5 sigma from everything)
 SWITCH = np.log(0.04)  # cost of changing from one held shape to another
 TO_TRANSIT = np.log(0.25)  # leaving / entering a hold through the transit state is cheaper
-REACH_MID, REACH_W = 0.78, 0.05  # reach ratio where a straight and a folded arm are equally likely
+REACH_MID, REACH_W = 0.78, 0.05
+# A dancer turned side-on (shoulder line this far into depth, as a share of its length) hides the far arm behind
+# the body; the 3D model then guesses it hanging straight. Such an arm is only "probably straight" at most.
+SIDE_ON, OCC_P_STR = 0.6, 0.5
+USE_OCC = True
 HOLD_FREE, SIGMA_SPEED = 200.0, 140.0  # deg/s: wobble of a held arm costs nothing up to HOLD_FREE
 # Defaults chosen by grid search against AI (Gemini) labels of clip-54's centre dancer (118 counts): exact-label
 # agreement 0.724 on 192 arms (0.578 before tuning). That is one dancer and an AI viewer, not ground truth.
@@ -197,6 +201,11 @@ def arm_evidence(S: dict, m: int) -> dict:
             # clearly short in the image while the 3D arm does not point at the camera: folded
             short = e2["frontal"] & (e2["reach"] < REACH2D_FOLD) & (np.abs(d[:, 2]) < 0.6)
             p_str = np.where(short, np.minimum(p_str, 0.25), p_str)
+        if USE_OCC:
+            other = ARM["R" if side == "L" else "L"][0]
+            sho = k3m[:, other] - k3m[:, s]  # camera frame: z grows away from the camera
+            far = sho[:, 2] / np.maximum(np.linalg.norm(sho, axis=-1), 1e-6) < -SIDE_ON  # this shoulder is the far one
+            p_str = np.where(far, np.minimum(p_str, OCC_P_STR), p_str)
         out[side] = {"hand": hand * mir, "dir": d, "p_str": np.clip(p_str, 0.02, 0.98), "speed": speed,
                      "spots": spots(P, side), "ok": np.isfinite(hand).all(-1) & np.isfinite(reach), "e2": e2}
     return out
