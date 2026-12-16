@@ -49,6 +49,31 @@ def elbow_angle(k: np.ndarray, s: int, e: int, w: int) -> np.ndarray:
     return np.degrees(np.arccos(np.clip(c, -1, 1)))
 
 
+def straight_arms_2d(k2: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per frame, member and arm (left, right) from member-stitched RTMW points (T, M, J, 3): whether the arm is
+    straight in the image at the member's full reach, the 2D elbow angle, and reach / the member's full reach."""
+    T, M = k2.shape[:2]
+    straight = np.zeros((T, M, 2), bool)
+    elbow2d = np.full((T, M, 2), np.nan, np.float32)
+    reach_out = np.full((T, M, 2), np.nan, np.float32)
+    torso2 = np.linalg.norm((k2[..., 5, :2] + k2[..., 6, :2]) / 2 - (k2[..., 11, :2] + k2[..., 12, :2]) / 2, axis=-1)
+    for j, (s, e, w) in enumerate(ARMS.values()):
+        a2 = elbow_angle(k2[..., :2], s, e, w)
+        sc = np.nanmin(k2[..., [s, e, w], 2], axis=-1)
+        reach = np.linalg.norm(k2[..., w, :2] - k2[..., s, :2], axis=-1) / np.maximum(torso2, 1e-6)
+        good = (sc >= MIN_SCORE) & np.isfinite(reach)
+        full = np.zeros_like(good)
+        for m in range(M):
+            r = reach[:, m][good[:, m]]
+            if len(r) > 20:
+                p95 = np.percentile(r, 95)
+                full[:, m] = reach[:, m] >= REACH_SHARE * p95
+                reach_out[:, m, j] = np.where(good[:, m], reach[:, m] / p95, np.nan)
+        straight[..., j] = good & (a2 >= STRAIGHT_2D_DEG) & full
+        elbow2d[..., j] = a2
+    return straight, elbow2d, reach_out
+
+
 def crosscheck(wid: str) -> dict:
     d = work_root() / wid
     tr = json.loads((d / "tracks.json").read_text())
@@ -78,24 +103,12 @@ def crosscheck(wid: str) -> dict:
            "elbow2d": np.full((T, M, 2), np.nan, np.float32), "elbow3d": np.full((T, M, 2), np.nan, np.float32),
            "score": np.full((T, M, 2), np.nan, np.float32),
            "reach": np.full((T, M, 2), np.nan, np.float32)}  # shoulder-wrist in the image / member's full reach
-    torso2 = np.linalg.norm((k2[..., 5, :2] + k2[..., 6, :2]) / 2 - (k2[..., 11, :2] + k2[..., 12, :2]) / 2, axis=-1)
-    for j, (side, (s, e, w)) in enumerate(ARMS.items()):
-        a2 = elbow_angle(k2[..., :2], s, e, w)
+    st2, a2s, reach2 = straight_arms_2d(k2)
+    out["straight"], out["elbow2d"], out["reach"] = st2, a2s, reach2
+    for j, (s, e, w) in enumerate(ARMS.values()):
         a3 = elbow_angle(k3, s, e, w)
-        sc = np.nanmin(k2[..., [s, e, w], 2], axis=-1)
-        reach = np.linalg.norm(k2[..., w, :2] - k2[..., s, :2], axis=-1) / np.maximum(torso2, 1e-6)
-        good = (sc >= MIN_SCORE) & np.isfinite(reach)
-        full = np.zeros_like(good)
-        for m in range(M):
-            r = reach[:, m][good[:, m]]
-            if len(r) > 20:
-                p95 = np.percentile(r, 95)
-                full[:, m] = reach[:, m] >= REACH_SHARE * p95
-                out["reach"][:, m, j] = np.where(good[:, m], reach[:, m] / p95, np.nan)
-        st = good & (a2 >= STRAIGHT_2D_DEG) & full
-        out["straight"][..., j] = st
-        out["phantom"][..., j] = st & (a3 < BENT_3D_DEG)
-        out["elbow2d"][..., j], out["elbow3d"][..., j], out["score"][..., j] = a2, a3, sc
+        out["phantom"][..., j] = st2[..., j] & (a3 < BENT_3D_DEG)
+        out["elbow3d"][..., j], out["score"][..., j] = a3, np.nanmin(k2[..., [s, e, w], 2], axis=-1)
     np.savez_compressed(d / f"xcheck_{MODEL3D}.npz", **out)
     # how often, and how much of the 3D "bent straight arm" it explains
     seen = np.isfinite(out["elbow3d"]) & np.isfinite(out["elbow2d"])

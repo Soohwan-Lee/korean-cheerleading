@@ -146,9 +146,18 @@ def member_2d(S: dict, m: int) -> np.ndarray | None:
     if kr is None:
         return None
     k2 = np.full((kr.shape[0], 25, 3), np.nan, np.float32)
-    for c in S["member_cols"][m]:
-        has = ~np.isnan(kr[:, c, 0, 0])
-        k2[has] = kr[has, c, :25]
+    pieces = S.get("member_pieces")
+    if pieces is not None:
+        for c, fr in pieces[m]:
+            if not fr:
+                continue
+            idx = np.fromiter(fr, dtype=np.intp, count=len(fr))
+            has = ~np.isnan(kr[idx, c, 0, 0])
+            k2[idx[has]] = kr[idx[has], c, :25]
+    else:
+        for c in S["member_cols"][m]:
+            has = ~np.isnan(kr[:, c, 0, 0])
+            k2[has] = kr[has, c, :25]
     return k2
 
 
@@ -514,7 +523,11 @@ def render(S: dict, m: int, res: dict, canon: np.ndarray, path: str, t_from: flo
         if t[fi] < t_from or t[fi] > t_to:
             continue
         img = cv2.imread(str(S["d"] / "frames" / f"{fi:06d}.jpg"))
-        live = [c for c in S["member_cols"][m] if not np.isnan(kp2[fi, c, 0, 0])]
+        pieces = S.get("member_pieces")
+        if pieces is not None:
+            live = [c for c, fr in pieces[m] if fi in fr and not np.isnan(kp2[fi, c, 0, 0])]
+        else:
+            live = [c for c in S["member_cols"][m] if not np.isnan(kp2[fi, c, 0, 0])]
         if live:
             kk = kp2[fi, live[-1], :17, :2]
             cx, cy = np.nanmean(kk[:, 0]), np.nanmean(kk[:, 1])
@@ -586,7 +599,8 @@ def main() -> None:
         p = work_root() / "notation" / f"{a.wid}_canon.json"
         p.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         dups = S["dup_frames"]
-        print(f"{a.wid}: {S['M']} members (dup frames/member: {dups}, total {sum(dups)}) ->", p)
+        cuts = len(S.get("track_cuts", []))
+        print(f"{a.wid}: {S['M']} members (cuts: {cuts}, dup frames/member: {dups}, total {sum(dups)}) ->", p)
         return
     m = (a.member or row["ref"] or 1) - 1
     res = decode_member(S, m)

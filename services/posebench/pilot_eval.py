@@ -108,6 +108,18 @@ SOLO_CROSSFADE_S = 0.35
 # HANDOVER_OVERLAP frames: the old id often flickers on for a few frames after the tracker has already switched
 # (clip-37: 0.2-0.7 s, no shared frame). Longer than this, the two ids are two people standing together.
 HANDOVER_SPAN_S = 1.0
+LINK_DIST_W = 80.0  # concave spatial link cost: 80 * sqrt(dist) avoids cross-stage teleports while keeping close links
+LINK_SIZE_W = 40.0  # height-ratio link cost: separates front-row vs back-row dancers in multi-row shows
+
+
+class _BoxesWithCuts(dict):
+    """Dict of `{tid: {fi: box}}` carrying optional intra-tracklet swap cuts so external callers
+    (e.g. `members_from_tracks(kp, S["boxes"], S["tids"], ...)`) reuse the exact same cuts."""
+
+    def __init__(self, data: dict, cuts: dict[int, list[int]] | None = None, cut_events: list[dict] | None = None):
+        super().__init__(data)
+        self.cuts = cuts or {}
+        self.cut_events = cut_events or []
 
 
 def greedy_stitch(spans: list[dict], n_members: int, fps: float) -> list[dict]:
@@ -135,6 +147,8 @@ def greedy_stitch(spans: list[dict], n_members: int, fps: float) -> list[dict]:
             break
         _, first, second = best
         first["cols"] += second["cols"]
+        if "pieces" in first and "pieces" in second:
+            first["pieces"] += second["pieces"]
         first["frames"] |= second["frames"]
         first["last"], first["end_box"] = second["last"], second["end_box"]
         spans.remove(second)
@@ -187,21 +201,28 @@ def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | No
         G.add_edge("S", ("in", i), weight=0, capacity=1)
         G.add_edge(("out", i), "T", weight=0, capacity=1)
         e = np.array(a["end_box"][:4], float)
+        he = max(e[3] - e[1], 1.0)
         for j in range(i + 1, len(spans)):
             b = spans[j]
             if b["first"] < a["last"] - span_tol or b["last"] <= a["last"] + ov_tol:
                 continue  # forbid long overlaps and nested tracklets (allow a short hand-over)
             if len(a["frames"] & b["frames"]) > ov_tol:
                 continue
+            # Never immediately re-join two pieces that were just separated at a detected intra-tracklet swap.
+            if (a.get("orig_col") is not None and a["orig_col"] == b.get("orig_col")
+                    and b.get("piece_idx") == a.get("piece_idx", -99) + 1):
+                continue
             gap = max((b["first"] - a["last"]) / fps, 0.0)
             if gap > 20:
                 break  # sorted by start: later ones are further away in time
             st = np.array(b["start_box"][:4], float)
-            h = max(e[3] - e[1], st[3] - st[1], 1.0)
+            hs = max(st[3] - st[1], 1.0)
+            h = 0.5 * (he + hs)
             dist = np.linalg.norm((e[:2] + e[2:]) / 2 - (st[:2] + st[2:]) / 2) / h
+            dh_r = abs(hs - he) / max(he, hs)
             reach = 0.8 + LINK_SPEED * gap
             if dist < reach:
-                w = 15 * dist / reach + gap
+                w = LINK_DIST_W * np.sqrt(dist) + LINK_SIZE_W * dh_r + gap
                 if app:
                     ea, sb = app.get(a["cols"][-1]), app.get(b["cols"][0])
                     if ea is not None and sb is not None:
@@ -223,19 +244,38 @@ def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | No
             path.append(spans[k])
         if sum(len(x["frames"]) for x in path) == 0:
             continue
-        m = {"cols": [c for x in path for c in x["cols"]], "frames": set().union(*[x["frames"] for x in path]),
+        m = {"cols": [c for x in path for c in x["cols"]],
+             "pieces": [p for x in path for p in x.get("pieces", [(x["cols"][0], x["frames"])])],
+             "frames": set().union(*[x["frames"] for x in path]),
              "first": path[0]["first"], "last": path[-1]["last"],
              "start_box": path[0]["start_box"], "end_box": path[-1]["end_box"]}
         members.append(m)
     return sorted(members, key=lambda m: -len(m["frames"]))[:n_members]
 
 
-def duplicate_frames(member_cols: list[list[int]], tids: list[int], boxes: dict[int, dict[int, list]]) -> list[int]:
-    """Per member, count frames where more than one assigned tracklet has a box."""
+def duplicate_frames(
+    member_cols: list[list[int]],
+    tids: list[int],
+    boxes: dict[int, dict[int, list]],
+    member_pieces: list[list[tuple[int, set[int]]]] | None = None,
+) -> list[int]:
+    """Per member, count frames where more than one assigned tracklet piece has a box."""
     out = []
+    if member_pieces is not None:
+        for pieces in member_pieces:
+            seen: set[int] = set()
+            dups: set[int] = set()
+            for _, fr in pieces:
+                for fi in fr:
+                    if fi in seen:
+                        dups.add(fi)
+                    else:
+                        seen.add(fi)
+            out.append(len(dups))
+        return out
     for cols in member_cols:
-        seen: set[int] = set()
-        dups: set[int] = set()
+        seen = set()
+        dups = set()
         for c in cols:
             for fi in boxes[tids[c]]:
                 if fi in seen:
@@ -246,17 +286,22 @@ def duplicate_frames(member_cols: list[list[int]], tids: list[int], boxes: dict[
     return out
 
 
-def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids, n_members: int | None, fps: float = 15.0,
-                        app: dict | None = None):
-    """Stitch track fragments into members (no time overlap, close in space), keep the n longest."""
+def _stitch_tracks(
+    kp3: np.ndarray,
+    boxes: dict[int, dict[int, list]],
+    tids,
+    n_members: int | None,
+    fps: float = 15.0,
+    app: dict | None = None,
+    cuts: dict[int, list[int]] | None = None,
+) -> tuple[np.ndarray, int, list[list[int]], list[list[tuple[int, set[int]]]]]:
+    """Split tracklets at swap cuts (when provided/attached), stitch into members, and sort L->R."""
+    from track_split import split_spans, stitch_member_array
+
     F = kp3.shape[0]
-    spans = []
-    for j, t in enumerate(tids):
-        fr = sorted(boxes[t])
-        if len(fr) < 5:
-            continue
-        spans.append({"cols": [j], "frames": set(fr), "first": fr[0], "last": fr[-1],
-                      "start_box": boxes[t][fr[0]], "end_box": boxes[t][fr[-1]]})
+    if cuts is None and os.environ.get("KC_SPLIT_SWAPS", "1") != "0":
+        cuts = getattr(boxes, "cuts", None)
+    spans = split_spans(boxes, tids, cuts)
     spans.sort(key=lambda s: -len(s["frames"]))
     if n_members is None:
         counts = np.bincount([f for s in spans for f in s["frames"]], minlength=F)
@@ -265,16 +310,21 @@ def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids
     # same moments: the swaps happen inside the tracker's own fragments at crossings, before stitching
     use_app = app if os.environ.get("KC_REID", "0") == "1" else None
     spans = link_tracklets(spans, n_members, fps, use_app) if STITCH == "flow" else greedy_stitch(spans, n_members, fps)
-    out = np.full((F, len(spans), kp3.shape[2], 3), np.nan, np.float32)
-    xs = []
-    for m, s in enumerate(spans):
-        for c in s["cols"]:
-            ok = ~np.isnan(kp3[:, c, 0, 0])
-            out[ok, m] = kp3[ok, c]
-        xs.append(np.nanmedian([(boxes[tids[c]][f][0] + boxes[tids[c]][f][2]) / 2
-                                for c in s["cols"] for f in boxes[tids[c]]]))
+    raw_pieces = [s["pieces"] for s in spans]
+    out = stitch_member_array(kp3, raw_pieces)
+    xs = [
+        np.nanmedian([(boxes[tids[c]][f][0] + boxes[tids[c]][f][2]) / 2 for c, fr in pieces for f in fr])
+        for pieces in raw_pieces
+    ]
     order = np.argsort(xs)  # number members left to right as seen by the camera
-    return out[:, order], len(spans), [spans[i]["cols"] for i in order]
+    return out[:, order], len(spans), [spans[i]["cols"] for i in order], [raw_pieces[i] for i in order]
+
+
+def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids, n_members: int | None, fps: float = 15.0,
+                        app: dict | None = None):
+    """Stitch track fragments into members (no time overlap, close in space), keep the n longest."""
+    out, M, cols, _ = _stitch_tracks(kp3, boxes, tids, n_members, fps=fps, app=app)
+    return out, M, cols
 
 
 # ---------------------------------------------------------------- timing
@@ -505,26 +555,39 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     t0 = float(tr["frames"][0]["t"])
     t = t0 + np.arange(len(tr["frames"])) / fps
     tids = [int(x) for x in z["tids"]]
-    boxes: dict[int, dict[int, list]] = {tid: {} for tid in tids}
+    raw_boxes: dict[int, dict[int, list]] = {tid: {} for tid in tids}
     for fi, f in enumerate(tr["frames"]):
         for r in f["boxes"]:
-            boxes[int(r[5])][fi] = r
+            raw_boxes[int(r[5])][fi] = r
+    rt = d / "pose_rtmw-x.npz"
+    rtmw_kp = None
+    if rt.exists():
+        zr = np.load(rt)
+        if "tids" not in zr.files or [int(x) for x in zr["tids"]] == tids:
+            rtmw_kp = zr["kp"]
+    if os.environ.get("KC_SPLIT_SWAPS", "1") != "0":
+        from track_split import detect_tracklet_swaps
+        cuts, cut_events = detect_tracklet_swaps(raw_boxes, tids, rtmw_kp, frames_dir=d / "frames")
+    else:
+        cuts, cut_events = {}, []
+    boxes = _BoxesWithCuts(raw_boxes, cuts=cuts, cut_events=cut_events)
     app = load_appearance(d)
-    k3, M, member_cols = members_from_tracks(z["kp3d"], boxes, tids, n_members, fps=fps, app=app)
+    k3, M, member_cols, member_pieces = _stitch_tracks(z["kp3d"], boxes, tids, n_members, fps=fps, app=app, cuts=cuts)
     # Visibility, per joint: a joint covered by the body of a dancer in front (feet lower = closer to the
     # camera) is hidden; the 3D model still returns it, but as a guess, so it is not graded. The front
     # dancer's body is their skeleton drawn thick (torso, limbs, head), not their box: a box also covers
     # the gaps beside their arms and legs, where the dancer behind is in plain view. Only hidden joints
     # are dropped (an arm on the free side is still graded); a hidden torso drops the whole member.
-    k2m, _, _ = members_from_tracks(z["kp"], boxes, tids, n_members, fps=fps, app=app)
-    col_of = {tid: i for i, tid in enumerate(tids)}
+    from track_split import stitch_member_array
     kp2_all = z["kp"]  # loaded once (indexing the npz itself decompresses the array again every time)
+    k2m = stitch_member_array(kp2_all, member_pieces)
+    col_of = {tid: i for i, tid in enumerate(tids)}
     hidden = np.zeros(k3.shape[:3], bool)
     for fi in range(k3.shape[0]):
         present = [tid for tid in tids if fi in boxes[tid]]
         own = []  # the track each member is at this frame
-        for cols in member_cols:
-            mine = [tids[c] for c in cols if fi in boxes[tids[c]]]
+        for pieces in member_pieces:
+            mine = [tids[c] for c, fr in pieces if fi in fr]
             own.append(mine[0] if mine else None)
         if len(present) < 2:
             continue
@@ -541,35 +604,37 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     straightened = np.zeros((k3.shape[0], k3.shape[1]), float)
     xc = d / f"xcheck_{model}.npz"
     elbow2d = reach2d = None
-    if xc.exists():
+    st = None
+    if xc.exists() and rtmw_kp is not None:
+        # recomputed on this session's own member stitching, so member slots always line up (the cached
+        # file follows whatever stitching was current when it was written)
+        from pose_crosscheck import straight_arms_2d
+        st, elbow2d, reach2d = straight_arms_2d(stitch_member_array(rtmw_kp, member_pieces))
+    elif xc.exists():
         xz = np.load(xc)
         st = xz["straight"]
         if xz["elbow2d"].shape[:2] == k3.shape[:2]:
             elbow2d, reach2d = xz["elbow2d"], (xz["reach"] if "reach" in xz.files else None)
-        if st.shape[:2] == k3.shape[:2]:
-            for j, (s_, e_, w_) in enumerate(((L_SHO, L_ELB, L_WRI), (R_SHO, R_ELB, R_WRI))):
-                fm = st[..., j]
-                up = np.linalg.norm(k3[..., e_, :] - k3[..., s_, :], axis=-1)
-                lo = np.linalg.norm(k3[..., w_, :] - k3[..., e_, :], axis=-1)
-                share = (up / np.maximum(up + lo, 1e-9))[..., None]
-                fixed = k3[..., s_, :] + (k3[..., w_, :] - k3[..., s_, :]) * share
-                k3[..., e_, :] = np.where(fm[..., None], fixed, k3[..., e_, :])
-                straightened += fm / 2
+    if st is not None and st.shape[:2] == k3.shape[:2]:
+        for j, (s_, e_, w_) in enumerate(((L_SHO, L_ELB, L_WRI), (R_SHO, R_ELB, R_WRI))):
+            fm = st[..., j]
+            up = np.linalg.norm(k3[..., e_, :] - k3[..., s_, :], axis=-1)
+            lo = np.linalg.norm(k3[..., w_, :] - k3[..., e_, :], axis=-1)
+            share = (up / np.maximum(up + lo, 1e-9))[..., None]
+            fixed = k3[..., s_, :] + (k3[..., w_, :] - k3[..., s_, :]) * share
+            k3[..., e_, :] = np.where(fm[..., None], fixed, k3[..., e_, :])
+            straightened += fm / 2
     fused = None
-    rt = d / "pose_rtmw-x.npz"
-    if os.environ.get("KC_FUSE2D", "0") == "1" and rt.exists():
-        kr = np.load(rt)["kp"]
-        k2r = np.full(k3.shape[:3] + (3,), np.nan, np.float32)
-        for m, cs in enumerate(member_cols):  # the 3D model's stitching: same tracks, later fragments win
-            for c in cs:
-                has = ~np.isnan(kr[:, c, 0, 0]) & ~np.isnan(k3[:, m, 0, 0])
-                k2r[has, m] = kr[has, c]
+    if os.environ.get("KC_FUSE2D", "0") == "1" and rtmw_kp is not None:
+        k2r = stitch_member_array(rtmw_kp, member_pieces)
+        k2r[np.isnan(k3[:, :, 0, 0])] = np.nan
         k3, fused = fuse_2d_inplane(k3, k2r)
     occluded = hidden[:, :, [L_SHO, R_SHO, L_HIP, R_HIP]].sum(-1) >= 2
     hidden[occluded] = True
     k3[hidden] = np.nan
     S = {"app": app, "d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols,
-         "dup_frames": duplicate_frames(member_cols, tids, boxes), "tids": tids,
+         "member_pieces": member_pieces, "track_cuts": cut_events, "_rtmw_kp": rtmw_kp,
+         "dup_frames": duplicate_frames(member_cols, tids, boxes, member_pieces), "tids": tids,
          "boxes": boxes, "occluded": occluded, "hidden": hidden, "straightened": straightened,
          "elbow2d": elbow2d, "reach2d": reach2d, "fused2d": fused, "audio": load_audio(audio_path)}
     return derive(S)

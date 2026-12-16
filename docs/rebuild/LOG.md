@@ -6,6 +6,46 @@ Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are n
 
 ## 2026-12-17 (9) · parts, redesign plan, clearer test video
 
+**Basics on all 13 tutorials** (`basics.py`, `form_checks.py`, `shape_2d.py`, `pilot_eval.py`). The last four
+tutorial windows finished pose extraction. Fixes found on the rerun: solo videos (one dancer) allow tracklet
+overlaps up to 0.35 s, because edited crossfades overlap 4-10 frames (clip-114 had lost 68% of its frames; squad
+windows keep the 2-frame rule and are unchanged); `decompose` passes the tutorial's dancer count; the 2D reader's
+evaluation runs on tutorial windows. Results over 13 tutorials:
+- Decoder vs AI (Gemini) move labels: 0.693 exact / 0.730 coarse on 3,418 arm-counts (with the swap cutter
+  below; the other tutorial numbers here were measured just before it). Low: clip-112 (split
+  screen) 0.41, clip-116 (one-beat phase shift) 0.41, clip-119 (half speed) 0.57, clip-114 (no music) 0.57.
+- Practice clothes vs costumes (clip-54, both 30 fps): implausible frames 1.1% vs 10.1%, hold wobble 0.43 vs
+  0.76 deg/frame, elbow bend on straight holds median 13.2 vs 20.0 deg, grid error median 17.5 vs 19.6 deg.
+- Dictionary 139 moves (17 named on screen, 25 tips). Steps vs AI step text: heel kick 122/139, lunge 116/139,
+  kneel 129/139, squat 112/139, jump 100/139 (50 of 82 AI-named jumps found).
+- Squad 4-count fragments also seen in the basics: arms 0.37 -> 0.49, steps 0.46 -> 0.72.
+- Form-check thresholds stay (elbow 50, behind 20, heel kick 85 deg); the demonstrators' heel-kick p10 moved
+  84 -> 91 deg.
+- Generation: adding the basics still predicts held-out squad windows worse (perplexity 59 -> 68 at a 1e-4
+  floor, top-1 0.357 -> 0.324); not mixed in. The old 62 -> 70 is not reproduced exactly because clip-76's
+  canon cache changed since.
+- 2D silhouette reader vs the 3D decoder on clean practice-clothes counts: hand on hip 3,621/3,622, T 0.93, high
+  diagonal 0.99, low diagonal 0.89, up 0.99 (4 tutorials not used for tuning: 0.89-1.00). Down and front/across
+  stay excluded.
+
+**Swaps inside one tracklet** (`track_split.py`, `pilot_eval.py`). At multi-row crossings ByteTrack can keep one
+track id while it moves from one dancer to another, which linking cannot undo. The tracklet is now cut where the
+box centre or height jumps, the RTMW torso centre breaks, or the torso colour changes (thresholds above clip-54's
+99.9th percentile of normal motion; a jump must persist over +-3 samples). Pieces under 5 frames stay unassigned,
+a cut is never rejoined directly, and the link cost now grows with the square root of distance and with the
+height ratio, so front and back rows do not swap. Same boxes and same 3D poses (SAM 3D runs per box; restabilising
+per piece gave the same result on clip-75). The 2D straight-arm check is recomputed on each session's stitching
+(`pose_crosscheck.straight_arms_2d`), so a cached file can no longer be misaligned. Team match-or-near and parts:
+- clip-75: 101 cuts, 0.766 -> 0.779; per-member floor spread 1.24 -> 0.86 m. Four cut moments checked on frames
+  (AI (Gemini), one also by the lead): the right dancer kept on both sides of each cut.
+- clip-54: 9 cuts, 0.860 -> 0.859, judged 2,416 -> 2,462, parts still bars 20-24, members within 1.5 points.
+- clip-76: 11 cuts, 0.805 -> 0.803; two real swaps (frames checked, AI) had been mixed into one member. New part
+  at bar 2 (not checked on video).
+- clip-36: no cuts, unchanged. clip-37: 1 cut, 0.839 -> 0.838, parts unchanged.
+- clip-75 floor symmetry (pairs 1-11, 2-10, 3-9, 4-8, 5-7): 1-11 holds; 2-10, 4-8, 5-7 hold on median position
+  only; 3-9 fails because members are numbered left to right, which pairs a front-row and a back-row dancer in
+  this multi-row formation. Long gaps after the t=102 s occlusion (a cart passing) can still relink wrongly.
+
 **Parts** (`services/posebench/canon_eval.py`, `8d364d9`, `c0576b4`). Per 8-count, members whose held arm shapes
 agree on >= 60% of judged arm-counts are grouped by average-linkage clustering. A group of 2+ becomes a part when
 it differs from the first part (shares <= 50% of shapes), is its canon (same shapes 1–4 counts earlier or later,
