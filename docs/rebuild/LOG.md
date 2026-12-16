@@ -4,6 +4,106 @@ Newest entry on top. Each entry: date · stage · who · what changed · how ver
 
 Source videos are named by neutral aliases (`clip-NN`, `ref-NN`) and clubs are not named; the alias-to-video list stays in the private local folder (`KC-local/corpus/private/aliases.tsv`), never in this repo. The local library folders still use the original video ids.
 
+## 2026-12-16 (4) · external review follow-up: move dictionary, whole-move generation, pose reliability (services/posebench)
+
+An external code review (Codex) put generation first. Its main claims, checked against the outputs before any change:
+- **Generated 8-counts were not contiguous.** 0 of 16 8-counts in cs-v3-s1/s2 came from one contiguous source 8-count.
+- **Units rested on very little.** 11 of 32 units had a single verified count.
+- **Confidence was not real.** `run_pose.py` stores every SAM 3D Body keypoint with confidence 1.0, so 3D missing-joint rates say nothing.
+
+**Move dictionary** (`move_dict.py`, `move_clips.py`):
+- **What a move is.** A move is a whole group 8-count that recurs, in another bar or another clip. Members' poses on the 9 landings are compared in body coordinates (torso units, floor at y = 0). Average-linkage clustering uses the members' own 75th-percentile disagreement as the "same move" threshold.
+- **What is stored.** Each move has:
+  - per-count Korean lines;
+  - start and end stance;
+  - mirror partner;
+  - the moves seen next;
+  - phrases (moves always danced in the same order);
+  - one representative performance.
+- **Ids stay stable.** A rebuild keeps a move's id when it shares most of its occurrences with an old move. This keeps reviewers' names and verdicts (`curation.json`) attached.
+- **Now:** 83 danced group 8-counts → 17 recurring moves (39 occurrences) + 44 one-off 8-counts, and 3 phrases (16, 24, 24 counts).
+- **The corpus is small.** Most moves come from clip-36.
+- **Names stay empty.** Moves are not named by us; the review page has fields for experienced members.
+
+**Ladder A–E** (the review's proposal):
+- A: the source 8-count.
+- B: its 3D rebuild.
+- C: source 8-counts recombined.
+- D: the earlier 4-count units.
+- E: dictionary moves + phrases + stance.
+
+`move_clips.py` renders A|B side by side for every move. `generate3.py` produces C and E, keeping the earlier generators.
+
+The ratings below are AI judgements (Gemini through `agy`), not human ones:
+- **A vs B, 15 moves.**
+  - Same move: yes 8, mostly 4, no 3.
+  - What the rebuild loses most:
+    - facing and turns (flattened toward the front);
+    - wide stances and kneels;
+    - arms close to the body.
+- **Ladder, blind, seed 1.** Scores are follow-along / cheer-likeness / smoothness:
+  - D: 2 / 2 / 3;
+  - C: 2 / 3 / 3;
+  - E: 4 / 5 / 4.
+  - Issues it named in E: feet floating at a join, a back-turn, a forward hunch.
+
+Generation changes after that:
+- feet are pinned to the floor in join-blend frames;
+- E only dances a move from the middle of a phrase after the move before it.
+
+E, seed 1, before → after: mean join gap 0.408 → 0.272 torso, max 0.569 → 0.478, with two phrases danced whole.
+
+A second blind run on the same seed (Gemini, follow-along / cheer-likeness / smoothness):
+- E after: 4 / 4 / 3;
+- E before: 3 / 3 / 2;
+- D: 2 / 2 / 3;
+- C after: 2 / 2 / 1 (long freezes, floor-to-standing pops).
+
+The same judge scored E-before 4 / 5 / 4 in the first run. A single AI judge is that noisy, so only the order within one run is worth reading.
+
+Still seen in E:
+- sudden 90° turns at joins;
+- feet floating in wide straddles.
+
+**Pose reliability:**
+- **Occlusion per joint.** A joint is hidden when it lies on the skeleton silhouette (thick limbs, torso, head) of a dancer in front, instead of when boxes overlap by 40%. Graded member-counts:
+  - clip-37: 391 → 436;
+  - clip-100: 251 → 289;
+  - clip-101: 578 → 679;
+  - clip-36: unchanged.
+- **2D/3D cross-check** (`pose_crosscheck.py`, RTMW-x on the same tracks):
+  - "Straight" means a 2D elbow ≥ 165° at ≥ 90% of the member's own full reach. Such arms are bent below 150° in 3D in 13–44% of frames, per clip. Those are 1.6–3.8% of all 3D bends, with a median 3D elbow of 136–142°.
+  - `pilot_eval` puts those elbows back on the shoulder–wrist line. It leaves "elbow bent" (2D elbow ≥ 160°) and "arm forward/back" (2D reach ≥ 90%) undecided where the image disagrees.
+- **Against the sealed blind set** (AI judgements, 80 definitive items), standard form off (s ≥ 2), same code without / with the cross-check:
+  - graded 31 → 15;
+  - precision 0.30 → 0.43;
+  - recall 0.70 → 0.60.
+  - Combined with team sync: precision 0.35 → 0.43, recall 0.82 → 0.55.
+  - The gate is not clean: of 11 withheld elbow verdicts, 5 were judged wrong. The numbers are small. Treat this as "fewer, more cautious verdicts", not as a calibrated standard.
+- **Self-test, clip-37, without → with the cross-check:**
+  - planted errors at 10 / 20 / 30 / 45° caught at 42 / 88 / 100 / 100% → 42 / 83 / 100 / 100%;
+  - other members flagged worse: 15–28 → 6–22 of 150 comparisons.
+- **Own parts per 8-count.**
+  - The lead (one standout member) is exempt only in the 8-counts where they dance something else. Before, they were exempt for the whole video.
+    - clip-101 #9: exempt in 16 8-counts, graded on 23 holds elsewhere;
+    - clip-37 #3: exempt in 14.
+  - Anyone else who is outside the majority for a whole 8-count is reported as a candidate and still graded (clip-101: 7). This applies only when at most a quarter of the group is out.
+  - A reviewer marks each candidate "separate part" or "mistake" on the review page (`roles.json`); the next run uses that decision.
+
+**Review pages** (private folder; `review_page.py --serve` for saving):
+- all members' joints are drawn on the video;
+- a seek bar with flagged counts, plus keyboard steps (beat, frame, 5 s);
+- separate-part candidates;
+- a move dictionary page: A|B clip, source occurrences, per-count lines, and a form for name / approve / exclude / merge / segment shift;
+- generation pages with per-8-count lines, source, the reason for each pick, and a now/next card.
+
+Not done:
+- the segment shift is recorded but generation does not use it yet;
+- dancers are still clones (no roles or formations);
+- no human ratings;
+- the dictionary needs more source videos and experienced members' names;
+- the literature comparison (SyncUp, ChoreoVis, ChoreoMaster) is not written yet.
+
 ## 2026-12-16 (3) · independent review (agy / Gemini), fixes, review pages (services/posebench)
 
 The next stage was delegated to another agent (Gemini through `agy`) with the brief in [HANDOFF-agy.md](HANDOFF-agy.md), on branch `agy/review-2026-12-16`. Its full report is in [REVIEW-agy.md](REVIEW-agy.md). It covers:
