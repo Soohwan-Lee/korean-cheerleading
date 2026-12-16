@@ -15,6 +15,7 @@ usage: python review_page.py [window id ...]   (default: every window with eval_
 
 from __future__ import annotations
 
+import html as html_mod
 import json
 import os
 import sys
@@ -38,6 +39,55 @@ def aliases() -> dict[str, str]:
             if len(c) > 1:
                 out[c[1]] = c[0]
     return out
+
+
+def clip_labels() -> dict[str, str]:
+    """video id -> readable title for the local pages, e.g. "clip-37 · <club> · <song>". Club and song
+    names come only from the private alias list (never from this code), so the pages stay private too."""
+    p = media_root() / "corpus" / "private" / "aliases.tsv"
+    out = {}
+    if p.exists():
+        rows = p.read_text(encoding="utf-8").splitlines()
+        head = rows[0].split("\t") if rows else []
+        for line in rows[1:]:
+            c = dict(zip(head, line.split("\t")))
+            if not c.get("video_id"):
+                continue
+            club = c.get("club", "").strip()
+            parts = [c.get("alias", "").strip()]
+            if club and not club.startswith("("):
+                parts.append(club)
+            parts.append(c.get("song", "").strip() or c.get("title", "").strip())
+            out[c["video_id"].strip()] = " · ".join(x for x in parts if x)
+    return out
+
+
+def gen_label(name: str, r: dict, labels: dict[str, str]) -> tuple[str, str]:
+    """A generated routine's readable title and a one-line explanation (which method, which try)."""
+    mode = r.get("mode")
+    if mode == "E":
+        title, how = "E · 동작 사전 + 구절", "반복해서 나온 8카운트 동작을 통째로, 항상 이어 추는 묶음은 묶음째 이어 붙임"
+    elif mode == "C":
+        title, how = "C · 원본 8카운트 재조합", "원본의 8카운트를 그대로 골라 이어 붙임 (사전 없이)"
+    elif name.startswith("agy"):
+        title, how = "D · 4카운트 조각 (외부 검토 " + ("후" if "after" in name else "전") + ")", "외부 검토(agy) 전후 비교용"
+    elif name.startswith("demo"):
+        title, how = "초기 데모", "첫 생성 방식"
+    else:
+        title, how = "D · 4카운트 조각 연결", "4카운트 조각을 이어 붙인 이전 방식"
+    tags = []
+    if "-v2-" in name:
+        tags.append("2차")
+    elif mode in ("E", "C"):
+        tags.append("1차")
+    seed = next((x[1:] for x in name.split("-") if x[:1] == "s" and x[1:].isdigit()), None)
+    if seed:
+        tags.append(f"시드 {seed}")
+    audio = str(r.get("audio") or "").rsplit(".", 1)[0]
+    song = labels.get(audio, "")
+    if song:
+        tags.append("음악 " + song.split(" · ", 1)[0])
+    return f"{title}" + (f" ({', '.join(tags)})" if tags else ""), how
 
 
 def page_data(wid: str) -> dict:
@@ -219,7 +269,7 @@ function segBones(name) {  // eval part name -> bones (indices into the 13 store
           'thigh': [[hp, kn]], 'shin': [[kn, an]]}[part] || [];
 }
 document.getElementById('skel').onclick = e => { skelMode = (skelMode + 1) % 3; e.target.textContent = '관절: ' + ['전원', '선택한 사람', '끄기'][skelMode]; };
-function draw() { const W = cv.clientWidth, H = cv.clientHeight; if (cv.width !== W) { cv.width = W; cv.height = H; }
+function draw() { const W = cv.clientWidth, H = cv.clientHeight; if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   cx.clearRect(0, 0, W, H); const fi = Math.round((v.currentTime - D.t0) * D.fps); if (fi < 0 || fi >= D.skel.length) return;
   const f = D.skel[fi], P = 13; let ri = -1, best = 0.2; rows.forEach((r, i) => { const d = Math.abs(r.t - v.currentTime); if (d < best) { best = d; ri = i; } });
   const r = ri >= 0 && rows[ri].hold ? rows[ri] : null; cx.lineCap = 'round';
@@ -271,7 +321,7 @@ video{width:100%;border-radius:10px;background:#eee}.card{background:#fff;border
 .u{padding:7px 0;border-top:1px solid #e4e6ea;cursor:pointer}.u:first-child{border-top:0}.u:hover{background:#f6f7f8}.u b{font-variant-numeric:tabular-nums}.u small{color:#6b7078}.u.cur{background:#f0f1f3}
 .stats{color:#6b7078;margin-top:10px}
 </style></head><body>
-<header><h1>__TITLE__</h1><span style="color:#6b7078">생성된 안무 미리보기</span><a href="../index.html">← 전체 목록</a></header>
+<header><h1>__TITLE__</h1><span style="color:#6b7078">__HOW__</span><a href="../index.html">← 전체 목록</a></header>
 <main><section><video id="v" src="__VIDEO__" controls></video><div class="stats" id="st"></div><div class="card" id="nowcard" style="margin-top:14px;display:none"></div></section>
 <aside class="card" id="units"></aside></main>
 <script>
@@ -303,13 +353,18 @@ v.addEventListener('timeupdate', () => { const i = R.t_units ? R.t_units.filter(
 def write_eval_page(wid: str, out_root: Path, alias: dict[str, str]) -> tuple[str, Path]:
     vid = wid.rsplit("_", 1)[0]
     name = alias.get(vid, wid)
+    title = clip_labels().get(vid, name)
     data = page_data(wid)
     out = out_root / name
     out.mkdir(parents=True, exist_ok=True)
     video = Path(os.path.relpath(media_root() / "corpus" / f"{vid}.mp4", out)).as_posix()
-    html = (HTML.replace("__TITLE__", f"{name} 연습 검토").replace("__VIDEO__", video)
+    html = (HTML.replace("__TITLE__", f"평가 · {title}").replace("__VIDEO__", video)
             .replace("__DATA__", json.dumps(data, ensure_ascii=False, separators=(",", ":"))))
     (out / "index.html").write_text(html, encoding="utf-8")
+    ev = data["eval"]
+    (out / "label.json").write_text(json.dumps({"title": title, "wid": wid, "members": ev.get("members"),
+                                                "seconds": round(len(data["skel"]) / data["fps"])}, ensure_ascii=False),
+                                    encoding="utf-8")
     return name, out / "index.html"
 
 
@@ -322,7 +377,8 @@ def write_gen_page(gen_dir: Path, out_root: Path, alias: dict[str, str]) -> Path
         return None
     for u in r["units"]:
         s = u.get("source", {})
-        s["alias"] = alias.get(str(s.get("clip", "")).rsplit("_", 1)[0], "?")
+        vid = str(s.get("clip", "")).rsplit("_", 1)[0]
+        s["alias"] = " · ".join(clip_labels().get(vid, alias.get(vid, "?")).split(" · ")[:3])
         s.pop("clip", None)
     audio = r.get("audio")
     ap = next((q for q in (work_root() / "audio" / str(audio), media_root() / str(audio)) if audio and q.exists()), None)
@@ -331,13 +387,17 @@ def write_gen_page(gen_dir: Path, out_root: Path, alias: dict[str, str]) -> Path
         beats = a.get("beats") or a.get("audio", {}).get("beats")
         if beats and len(beats) > 1:
             r["bpm"] = round(60 / float(np.median(np.diff(beats))), 1)
+    title, how = gen_label(gen_dir.name, r, clip_labels())
+    r["label"], r["how"] = title, how
     r.pop("audio", None)
     out = out_root / f"gen-{gen_dir.name}"
     out.mkdir(parents=True, exist_ok=True)
     video = Path(os.path.relpath(gen_dir / "preview.mp4", out)).as_posix()
-    html = (GEN_HTML.replace("__TITLE__", f"생성 안무 · {gen_dir.name}").replace("__VIDEO__", video)
+    html = (GEN_HTML.replace("__TITLE__", f"생성 · {title}").replace("__HOW__", how).replace("__VIDEO__", video)
             .replace("__DATA__", json.dumps(r, ensure_ascii=False)))
     (out / "index.html").write_text(html, encoding="utf-8")
+    (out / "label.json").write_text(json.dumps({"title": title, "how": how, "mode": r.get("mode")}, ensure_ascii=False),
+                                    encoding="utf-8")
     return out / "index.html"
 
 
@@ -437,6 +497,7 @@ def write_moves_page(out_root: Path, alias: dict) -> Path | None:
     if not dpath.exists():
         return None
     d = json.loads(dpath.read_text(encoding="utf-8"))
+    labels = clip_labels()
     cpath = work_root() / "moves" / "curation.json"
     cur = json.loads(cpath.read_text(encoding="utf-8")).get("moves", {}) if cpath.exists() else {}
     out = out_root / "moves"
@@ -448,7 +509,7 @@ def write_moves_page(out_root: Path, alias: dict) -> Path | None:
         occ = []
         for o in m["occurrences"]:
             vid = o["clip"].rsplit("_", 1)[0]
-            occ.append({"alias": alias.get(vid, "?"), "bar": o["bar"], "t0": o["t0"], "t1": o["t1"], "members": o["members"],
+            occ.append({"alias": " · ".join(labels.get(vid, alias.get(vid, "?")).split(" · ")[:3]), "bar": o["bar"], "t0": o["t0"], "t1": o["t1"], "members": o["members"],
                         "video": Path(os.path.relpath(media_root() / "corpus" / f"{vid}.mp4", out)).as_posix()})
         moves.append({"id": m["id"], "description": m["description"], "per_count": m["per_count"], "start": m["start"],
                       "end": m["end"], "mirror_of": m["mirror_of"], "next": m["next"], "phrase": phrase.get(m["id"]),
@@ -536,6 +597,39 @@ def serve(port: int) -> None:
     http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
+def write_index(out_root: Path) -> None:
+    """The start page lists every page on disk (not only the ones built in this run), grouped and titled."""
+    def lab(d: Path) -> dict:
+        f = d / "label.json"
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"title": d.name}
+
+    def li(href: str, title: str, sub: str) -> str:
+        return f'<li><a href="{href}">{html_mod.escape(title)}</a><small>{html_mod.escape(sub)}</small></li>'
+
+    pages = sorted(d for d in out_root.iterdir() if d.is_dir() and (d / "index.html").exists())
+    evals = [d for d in pages if not d.name.startswith("gen-") and d.name != "moves"]
+    gens = [d for d in pages if d.name.startswith("gen-")]
+    ev = "".join(li(f"{d.name}/index.html", lab(d)["title"],
+                    f"{lab(d).get('members', '?')}명 · 분석 구간 {lab(d).get('seconds', '?')}초" if "seconds" in lab(d) else "")
+                 for d in evals)
+    # newest methods first: E, C, then the earlier 4-count ones
+    order = {"E": 0, "C": 1}
+    gens.sort(key=lambda d: (order.get(lab(d).get("mode"), 2), "-v2-" not in d.name, d.name))
+    gn = "".join(li(f"{d.name}/index.html", lab(d)["title"], lab(d).get("how", "")) for d in gens)
+    mv = li("moves/index.html", "동작 사전 검수", "여러 번 나온 8카운트 동작: 이름 붙이기 · 승인 · 제외 · 합치기") \
+        if (out_root / "moves" / "index.html").exists() else ""
+    css = ('body{margin:0;font:15px/1.6 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;color:#1d1f22;background:#fafaf9}'
+           'main{max-width:760px;margin:48px auto;padding:0 24px}h1{font-size:22px}h2{font-size:15px;color:#6b7078;margin:28px 0 6px}'
+           'ul{list-style:none;padding:0;margin:0}li{background:#fff;border:1px solid #e4e6ea;border-radius:10px;padding:10px 16px;margin:8px 0}'
+           'a{color:#1d1f22;font-weight:600;text-decoration:none;display:block}small{color:#6b7078}')
+    (out_root / "index.html").write_text(
+        f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>CheerSync 검토</title><style>{css}</style></head>'
+        '<body><main><h1>CheerSync 검토</h1><p style="color:#6b7078">로컬 전용 페이지입니다. 영상은 이 컴퓨터의 비공개 폴더에서 읽습니다.</p>'
+        f'<h2>1. 연습 영상 평가</h2><ul>{ev}</ul><h2>2. 동작 사전</h2><ul>{mv}</ul>'
+        f'<h2>3. 생성된 안무 (위가 최신 방식)</h2><ul>{gn}</ul></main></body></html>', encoding="utf-8")
+    print("index:", out_root / "index.html")
+
+
 def main() -> None:
     if sys.argv[1:2] == ["--serve"]:
         serve(int(sys.argv[2]) if len(sys.argv) > 2 else 8765)
@@ -555,19 +649,7 @@ def main() -> None:
     mp = write_moves_page(out_root, alias)
     if mp:
         print("moves page:", mp)
-    items = "".join(f'<li><a href="{p.parent.name}/index.html">{n}</a> <span>연습 영상 평가</span></li>' for n, p in evals)
-    if mp:
-        items = '<li><a href="moves/index.html">동작 사전</a> <span>반복된 8카운트 동작 검수</span></li>' + items
-    items += "".join(f'<li><a href="{p.parent.name}/index.html">{p.parent.name[4:]}</a> <span>생성된 안무</span></li>' for p in gens)
-    (out_root / "index.html").write_text(
-        '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>CheerSync 검토</title><style>'
-        'body{margin:0;font:15px/1.6 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;color:#1d1f22;background:#fafaf9}'
-        'main{max-width:720px;margin:48px auto;padding:0 24px}h1{font-size:22px}ul{list-style:none;padding:0}'
-        'li{background:#fff;border:1px solid #e4e6ea;border-radius:10px;padding:12px 16px;margin:8px 0;display:flex;gap:12px}'
-        'a{color:#1d1f22;font-weight:600;text-decoration:none}span{color:#6b7078;margin-left:auto}</style></head>'
-        f'<body><main><h1>CheerSync 검토</h1><p style="color:#6b7078">로컬 전용 페이지입니다. 영상은 이 컴퓨터의 비공개 폴더에서 읽습니다.</p><ul>{items}</ul></main></body></html>',
-        encoding="utf-8")
-    print("index:", out_root / "index.html")
+    write_index(out_root)
 
 
 if __name__ == "__main__":
