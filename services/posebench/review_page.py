@@ -1,0 +1,340 @@
+"""Local review pages: an evaluated practice video and generated routines, viewable in a browser.
+
+For each evaluated window, writes <work_root>/review/<alias>/index.html. The page shows:
+- the source video with member numbers and the selected member's skeleton;
+- a members x counts timeline coloured by the team-sync grade (click to jump to that landing);
+- the reason for each flag, the standard-form note when present, timing, habits and arm circles.
+<work_root>/review/index.html links every page and the generated routines (gen/<name>/preview.mp4).
+
+The pages read the private local videos through relative paths and stay in KC-local; never commit them.
+
+usage: python review_page.py [window id ...]   (default: every window with eval_<model>.json)
+       python review_page.py --serve [port]      (open the pages at http://127.0.0.1:<port>/; the
+                                                   built-in server answers video range requests, so seeking works)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from clips import media_root, work_root
+
+MODEL = "sam3d-body-fast+stab"
+PTS = [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]  # nose, shoulders, elbows, wrists, hips, knees, ankles
+
+
+def aliases() -> dict[str, str]:
+    p = media_root() / "corpus" / "private" / "aliases.tsv"
+    out = {}
+    if p.exists():
+        for line in p.read_text(encoding="utf-8").splitlines()[1:]:
+            c = line.split("\t")
+            if len(c) > 1:
+                out[c[1]] = c[0]
+    return out
+
+
+def page_data(wid: str) -> dict:
+    d = work_root() / wid
+    ev = json.loads((d / f"eval_{MODEL}.json").read_text(encoding="utf-8"))
+    tr = json.loads((d / "tracks.json").read_text())
+    z = np.load(d / f"pose_{MODEL}.npz")
+    kp = z["kp"]
+    H, W = cv2.imread(str(d / "frames" / "000000.jpg")).shape[:2]
+    cols = ev["member_track_cols"]
+    T, M = kp.shape[0], len(cols)
+    sk = np.full((T, M, len(PTS), 2), -1, np.int16)
+    for m, cs in enumerate(cols):
+        for fi in range(T):
+            for c in cs:
+                k = kp[fi, c]
+                if not np.isnan(k[0, 0]):
+                    xy = np.stack([k[PTS, 0] / W, k[PTS, 1] / H], -1)
+                    sk[fi, m] = np.where(np.isnan(xy), -1, np.round(xy * 1000)).astype(np.int16)
+                    break
+    return {"wid": wid, "t0": float(tr["frames"][0]["t"]), "fps": float(tr["fps"]), "aspect": W / H,
+            "eval": ev, "skel": sk.reshape(T, -1).tolist()}
+
+
+HTML = r"""<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>__TITLE__</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--ink:#1d1f22;--mute:#6b7078;--line:#e4e6ea;--bg:#fafaf9;--ok:#8fbf9a;--slight:#e9b45a;--off:#d9574f;--none:#eceef0;--move:#fff}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+header{display:flex;align-items:baseline;gap:16px;padding:18px 28px;border-bottom:1px solid var(--line);background:#fff}
+header h1{font-size:18px;margin:0;font-weight:650}header .meta{color:var(--mute)}header a{margin-left:auto;color:var(--mute);text-decoration:none}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;padding:20px 28px;max-width:1500px;margin:0 auto}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card h2{font-size:13px;font-weight:650;margin:0 0 10px;color:var(--mute);letter-spacing:.02em}
+#stage{position:relative;background:#000;border-radius:10px;overflow:hidden}#stage video{width:100%;display:block}#stage canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.controls{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:7px;padding:5px 11px;cursor:pointer}button:hover{background:#f2f3f5}button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.now{margin-left:auto;color:var(--mute);font-variant-numeric:tabular-nums}
+#tl{margin-top:16px;overflow-x:auto;padding-bottom:6px}#tl table{border-collapse:separate;border-spacing:1px}
+#tl td{width:11px;height:20px;padding:0;border-radius:2px;cursor:pointer}#tl td.lab{width:auto;padding-right:8px;color:var(--mute);cursor:default;white-space:nowrap;font-size:12px}
+#tl td.bar{border-left:2px solid #fff}#tl tr.ticks td{height:14px;font-size:10px;color:var(--mute);cursor:default}
+td.s0{background:var(--ok)}td.s1{background:var(--slight)}td.s2{background:var(--off)}td.sn{background:var(--none)}td.mv{background:var(--move);box-shadow:inset 0 0 0 1px var(--line)}
+td.cur{outline:2px solid var(--ink)}td.sel{opacity:1}
+.legend{display:flex;gap:14px;color:var(--mute);font-size:12px;margin-top:8px;flex-wrap:wrap}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.side{display:flex;flex-direction:column;gap:14px}
+.m-row{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line)}.m-row:first-of-type{border-top:0}
+.dot{width:10px;height:10px;border-radius:50%;margin-top:6px;flex:none}.why{color:var(--mute);font-size:13px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:3px 10px;margin:0 6px 6px 0;cursor:pointer;background:#fff}.chip:hover{background:#f2f3f5}
+.members{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px;padding:0 28px 28px;max-width:1500px;margin:0 auto}
+.members .card{cursor:pointer}.members .card.sel{border-color:var(--ink)}
+.bars{display:flex;height:8px;border-radius:4px;overflow:hidden;margin:6px 0}.bars span{display:block}
+small{color:var(--mute)}.note{font-size:12px;color:var(--mute);margin-top:8px}
+</style></head><body>
+<header><h1>__TITLE__</h1><span class="meta" id="meta"></span><a href="../index.html">← 전체 목록</a></header>
+<main>
+ <section>
+  <div id="stage"><video id="v" src="__VIDEO__" preload="auto" playsinline></video><canvas id="cv"></canvas></div>
+  <div class="controls">
+   <button id="play">재생</button><button data-rate="0.5">0.5×</button><button data-rate="1" class="on">1×</button>
+   <button id="prev">← 이전 지적</button><button id="next">다음 지적 →</button><button id="loop">이 카운트 반복</button>
+   <span class="now" id="now"></span>
+  </div>
+  <div id="tl"></div>
+  <div class="legend"><span><i style="background:var(--ok)"></i>괜찮음</span><span><i style="background:var(--slight)"></i>조금 다름</span><span><i style="background:var(--off)"></i>틀림</span><span><i style="background:var(--none)"></i>채점 안 함 (가림·추적 끊김·별도 파트)</span><span><i style="background:#fff;box-shadow:inset 0 0 0 1px var(--line)"></i>움직이는 카운트 (타이밍만)</span></div>
+ </section>
+ <aside class="side">
+  <div class="card"><h2>먼저 볼 곳</h2><div id="top"></div><div class="note">틀림·조금 다름이 많은 8카운트 순서입니다.</div></div>
+  <div class="card"><h2 id="mhead">이 순간</h2><div id="moment"><small>타임라인 칸을 누르면 그 카운트의 착지 순간으로 갑니다.</small></div></div>
+  <div class="card"><h2>읽는 법</h2><div class="why">팀원끼리 비교한 결과입니다(팀 일치). 허용 범위는 이 팀이 평소 맞추는 정도로 정하고, 같은 부위가 연속 두 번 벗어나야 '틀림'입니다. 정석(정답 자세) 판정은 아직 검증 중이라 참고로만 보여줍니다.<details style="margin-top:6px"><summary>부위별 허용 범위</summary><div id="bands"></div></details></div></div>
+ </aside>
+</main>
+<div class="members" id="members"></div>
+<script>
+const D = __DATA__;
+const E = D.eval, M = E.members, rows = E.per_count, v = document.getElementById('v'), cv = document.getElementById('cv'), cx = cv.getContext('2d');
+const COL = ['#5f9f6e', '#d99a2b', '#c9443c'], PART = {'upper arm':'위팔','forearm':'아래팔','hand':'손','thigh':'허벅지','shin':'정강이'};
+let sel = 0, loopT = null, curRow = -1;
+const ko = s => { if (!s) return ''; if (s.startsWith('wrong side')) return '좌우를 반대로 함';
+  let m = s.match(/^([LR]) (upper arm|forearm|hand|thigh|shin|arm plane) ?([\d.]+)?/); if (!m) return s;
+  const side = m[1] === 'L' ? '왼' : '오른', part = m[2] === 'arm plane' ? '팔이 몸 평면에서 앞뒤로' : (PART[m[2]] + '이 그룹과');
+  return `${side} ${part} ${m[3] ? m[3] + '° ' : ''}다름`; };
+const pat = p => { if (!p) return '움직이는 카운트 — 타이밍만 봅니다';
+  if (p.startsWith('unison')) return '전원 같은 동작'; if (p.startsWith('outlier')) return `#${p.split(' ')[1]}만 다른 동작`;
+  if (p.includes('groups')) return '의도된 그룹 동작 (' + p.split('groups ')[1] + ')'; if (p.startsWith('unclear')) return '그룹 판단 불가 — 채점 안 함'; return p; };
+document.getElementById('meta').textContent = `${M}명 · ${E.bpm} BPM · 정지 카운트 ${E.hold_counts}/${E.counts}`;
+document.getElementById('bands').innerHTML = Object.entries(E.bands_deg).map(([k, b]) => `${PART[k] || (k === 'arm plane' ? '팔 앞뒤' : k)}: ${b[0]}°까지 괜찮음, ${b[1]}° 넘으면 틀림`).join('<br>');
+// timeline
+const tl = document.getElementById('tl'), tb = document.createElement('table'), cells = [];
+const tick = document.createElement('tr'); tick.className = 'ticks'; tick.appendChild(Object.assign(document.createElement('td'), {className: 'lab'}));
+rows.forEach((r, i) => { const td = document.createElement('td'); if (r.count === 1) { td.textContent = r.bar; td.className = 'bar'; } tick.appendChild(td); });
+tb.appendChild(tick);
+for (let m = 0; m < M; m++) { const tr = document.createElement('tr'); const lab = document.createElement('td'); lab.className = 'lab'; lab.textContent = '#' + (m + 1); tr.appendChild(lab); cells.push([]);
+  rows.forEach((r, i) => { const td = document.createElement('td'); const s = r.hold ? r.status[m] : undefined;
+    td.className = (s === undefined ? 'mv' : s === null ? 'sn' : 's' + s) + (r.count === 1 ? ' bar' : '');
+    td.title = `${r.bar}-${r.count} #${m + 1} ` + (r.hold ? (r.worst && r.worst[m] ? ko(r.worst[m]) : (s === null ? '채점 안 함' : '괜찮음')) : '움직이는 카운트');
+    td.onclick = () => { sel = m; go(i); }; tr.appendChild(td); cells[m].push(td); }); tb.appendChild(tr); }
+tl.appendChild(tb);
+// top bars
+const score = {}; rows.forEach(r => { if (!r.hold) return; r.status.forEach(s => { if (s) score[r.bar] = (score[r.bar] || 0) + (s === 2 ? 3 : 1); }); });
+document.getElementById('top').innerHTML = Object.entries(score).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([b]) => `<span class="chip" data-bar="${b}">${b}번째 8카운트</span>`).join('') || '<small>지적 없음</small>';
+document.querySelectorAll('.chip').forEach(c => c.onclick = () => { const i = rows.findIndex(r => r.bar == c.dataset.bar); go(i, true); });
+// members
+const ms = document.getElementById('members');
+E.members_summary.forEach((s, m) => { let n = [0, 0, 0], g = 0; rows.forEach(r => { if (r.hold && r.status[m] !== null) { n[r.status[m]]++; g++; } });
+  const hab = E.habits.filter(h => h.member === m + 1).sort((a, b) => (b.kind === 'repeated') - (a.kind === 'repeated') || b.deg - a.deg).slice(0, 2)
+    .map(h => `${ko(h.segment + ' ' + h.deg)} (${h.kind === 'repeated' ? '반복되는 실수' : '버릇'}, ${h.counts}카운트)`).join('<br>');
+  const circ = (E.technique?.arm_circles || []).flatMap(e => e.members.filter(x => x.member === m + 1 && x.flags.length).map(x => x.flags.join(', ')));
+  const own = (E.own_part_members || []).includes(m + 1);
+  const c = document.createElement('div'); c.className = 'card'; c.innerHTML = `<h2>#${m + 1}${own ? ' · 별도 파트로 보고 채점 제외' : ''}</h2>
+   <div class="bars">${[0, 1, 2].map(k => `<span style="width:${g ? 100 * n[k] / g : 0}%;background:${['var(--ok)', 'var(--slight)', 'var(--off)'][k]}"></span>`).join('')}</div>
+   <small>채점 ${g}카운트 · 괜찮음 ${n[0]} · 조금 ${n[1]} · 틀림 ${n[2]}</small>
+   <div class="why">타이밍: 팀보다 ${s.vs_group_ms.median > 0 ? '늦게' : '빠르게'} ${Math.abs(s.vs_group_ms.median)}ms (편차 ${s.vs_group_ms.spread}ms)${hab ? '<br>' + hab : ''}${circ.length ? '<br>팔 돌리기: ' + circ.length + '회 지적 (' + [...new Set(circ)].join(', ') + ')' : ''}</div>`;
+  c.onclick = () => { sel = m; refresh(); }; ms.appendChild(c); });
+function go(i, keepSel) { if (i < 0) return; curRow = i; const t = rows[i].t; loopT = null; v.currentTime = Math.max(0, t - 0.8); v.play(); stopAt = t; refresh(); }
+let stopAt = null;
+function moment() { const r = rows[curRow]; if (!r) return;
+  document.getElementById('mhead').textContent = `이 순간 · ${r.bar}번째 8카운트의 ${r.count}`;
+  let h = `<div class="why" style="margin-bottom:6px">${pat(r.hold ? r.pattern : null)}</div>`;
+  const hits = (r.hit_ms || []).filter(x => x !== null).sort((a, b) => a - b), med = hits.length >= 2 ? hits[Math.floor(hits.length / 2)] : null;
+  for (let m = 0; m < M; m++) { const s = r.hold ? r.status[m] : undefined, ms = (r.hit_ms && r.hit_ms[m] !== null && med !== null) ? r.hit_ms[m] - med : null;
+    const col = s === undefined ? '#ccc' : s === null ? '#ddd' : COL[s];
+    const txt = s === undefined ? '' : s === null ? '채점 안 함' : s === 0 ? '괜찮음' : ko(r.worst[m]) || (s === 1 ? '조금 다름' : '틀림');
+    const std = r.standard_worst && r.standard_worst[m] ? `<br><small>정석 참고(검증 전): ${r.standard_worst[m]}</small>` : '';
+    h += `<div class="m-row" style="cursor:pointer" onclick="sel=${m};refresh()"><span class="dot" style="background:${col}"></span><div><b>#${m + 1}</b> ${txt}${ms !== null && Math.abs(ms) >= 67 ? ` <small>· 팀보다 ${ms > 0 ? ms + 'ms 늦게' : -ms + 'ms 빨리'} 도착</small>` : ''}${r.timing_vs_pose && r.timing_vs_pose[m] && r.timing_vs_pose[m].startsWith('timing_shift') ? ' <small>· 자세보다 타이밍 문제</small>' : ''}${std}</div></div>`; }
+  document.getElementById('moment').innerHTML = h; }
+function refresh() { cells.forEach((row, m) => row.forEach((td, i) => td.classList.toggle('cur', i === curRow && m === sel)));
+  document.querySelectorAll('.members .card').forEach((c, m) => c.classList.toggle('sel', m === sel)); moment(); draw(); }
+const flagged = rows.map((r, i) => r.hold && r.status.some(s => s) ? i : -1).filter(i => i >= 0);
+document.getElementById('next').onclick = () => go(flagged.find(i => i > curRow) ?? flagged[0]);
+document.getElementById('prev').onclick = () => go([...flagged].reverse().find(i => i < curRow) ?? flagged[flagged.length - 1]);
+document.getElementById('loop').onclick = () => { if (curRow < 0) return; loopT = rows[curRow].t; stopAt = null; v.currentTime = loopT - 0.8; v.play(); };
+document.getElementById('play').onclick = () => { stopAt = null; loopT = null; v.paused ? v.play() : v.pause(); };
+document.querySelectorAll('[data-rate]').forEach(b => b.onclick = () => { v.playbackRate = +b.dataset.rate; document.querySelectorAll('[data-rate]').forEach(x => x.classList.toggle('on', x === b)); });
+const BONES = [[1,3],[3,5],[2,4],[4,6],[1,2],[7,8],[1,7],[2,8],[7,9],[9,11],[8,10],[10,12]];
+function draw() { const W = cv.clientWidth, H = cv.clientHeight; if (cv.width !== W) { cv.width = W; cv.height = H; }
+  cx.clearRect(0, 0, W, H); const fi = Math.round((v.currentTime - D.t0) * D.fps); if (fi < 0 || fi >= D.skel.length) return;
+  const f = D.skel[fi], P = 13; let ri = -1, best = 0.4; rows.forEach((r, i) => { const d = Math.abs(r.t - v.currentTime); if (d < best) { best = d; ri = i; } });
+  for (let m = 0; m < M; m++) { const o = m * P * 2; if (f[o + 2] < 0) continue; const X = k => f[o + 2 * k] / 1000 * W, Y = k => f[o + 2 * k + 1] / 1000 * H;
+    if (m === sel) { const r = rows[ri], s = r && r.hold ? r.status[m] : null; cx.strokeStyle = s === null || s === undefined ? 'rgba(255,255,255,.85)' : COL[s]; cx.lineWidth = 3;
+      BONES.forEach(([a, b]) => { if (f[o + 2 * a] < 0 || f[o + 2 * b] < 0) return; cx.beginPath(); cx.moveTo(X(a), Y(a)); cx.lineTo(X(b), Y(b)); cx.stroke(); }); }
+    const hx = f[o] >= 0 ? X(0) : (X(1) + X(2)) / 2, hy = (f[o] >= 0 ? Y(0) : Y(1)) - 26;
+    cx.fillStyle = m === sel ? '#1d1f22' : 'rgba(255,255,255,.9)'; cx.beginPath(); cx.arc(hx, hy, 11, 0, 7); cx.fill();
+    cx.fillStyle = m === sel ? '#fff' : '#1d1f22'; cx.font = '600 12px system-ui'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(m + 1, hx, hy + 1); } }
+v.addEventListener('timeupdate', () => { const t = v.currentTime; if (stopAt !== null && t >= stopAt) { v.pause(); v.currentTime = stopAt; stopAt = null; }
+  if (loopT !== null && t >= loopT + 0.5) v.currentTime = loopT - 0.8;
+  let ri = -1, best = 0.25; rows.forEach((r, i) => { const d = Math.abs(r.t - t); if (d < best) { best = d; ri = i; } });
+  if (ri >= 0 && ri !== curRow) { curRow = ri; refresh(); }
+  document.getElementById('now').textContent = `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`; });
+(function tickDraw() { draw(); requestAnimationFrame(tickDraw); })();
+</script></body></html>"""
+
+GEN_HTML = r"""<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>__TITLE__</title>
+<style>
+body{margin:0;font:14px/1.5 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;color:#1d1f22;background:#fafaf9}
+header{display:flex;align-items:baseline;gap:16px;padding:18px 28px;border-bottom:1px solid #e4e6ea;background:#fff}header h1{font-size:18px;margin:0}header a{margin-left:auto;color:#6b7078;text-decoration:none}
+main{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:20px;padding:20px 28px;max-width:1500px;margin:0 auto}
+video{width:100%;border-radius:10px;background:#eee}.card{background:#fff;border:1px solid #e4e6ea;border-radius:10px;padding:14px 16px}
+.u{padding:7px 0;border-top:1px solid #e4e6ea;cursor:pointer}.u:first-child{border-top:0}.u:hover{background:#f6f7f8}.u b{font-variant-numeric:tabular-nums}.u small{color:#6b7078}.u.cur{background:#f0f1f3}
+.stats{color:#6b7078;margin-top:10px}
+</style></head><body>
+<header><h1>__TITLE__</h1><span style="color:#6b7078">생성된 안무 미리보기</span><a href="../index.html">← 전체 목록</a></header>
+<main><section><video id="v" src="__VIDEO__" controls></video><div class="stats" id="st"></div></section>
+<aside class="card" id="units"></aside></main>
+<script>
+const R = __DATA__, v = document.getElementById('v'), us = document.getElementById('units');
+const half = (60 / (R.bpm || 120)) * 4;
+document.getElementById('st').textContent = `${R.bars}마디 · ${R.members}명 · 정지 카운트 비중 ${R.hold_share ?? '-'} (실제 영상 ${R.data_hold_share ?? '-'}) · 서로 다른 원본 ${R.distinct_sources ?? '-'}개`;
+R.units.forEach((u, i) => { const d = document.createElement('div'); d.className = 'u';
+  d.innerHTML = `<b>${Math.floor(i / 2) + (R.first_bar ?? 1)}-${i % 2 ? 5 : 1}</b> ${u.moves.map(m => m.replace(/ \+ /g, ' · ')).join(' → ')}<br><small>원본 ${u.source.alias} #${u.source.member} ${u.source.bar}마디${u.mirrored ? ' · 좌우 반전' : ''}${u.verified_counts !== undefined ? ' · 평가로 확인된 카운트 ' + u.verified_counts + '/4' : ''}</small>`;
+  d.onclick = () => { v.currentTime = (R.t_units ? R.t_units[i] : i * half); v.play(); }; us.appendChild(d); });
+v.addEventListener('timeupdate', () => { const i = R.t_units ? R.t_units.filter(t => t <= v.currentTime + 1e-3).length - 1 : Math.floor(v.currentTime / half);
+  [...us.children].forEach((c, k) => c.classList.toggle('cur', k === i)); });
+</script></body></html>"""
+
+
+def write_eval_page(wid: str, out_root: Path, alias: dict[str, str]) -> tuple[str, Path]:
+    vid = wid.rsplit("_", 1)[0]
+    name = alias.get(vid, wid)
+    data = page_data(wid)
+    out = out_root / name
+    out.mkdir(parents=True, exist_ok=True)
+    video = Path(os.path.relpath(media_root() / "corpus" / f"{vid}.mp4", out)).as_posix()
+    html = (HTML.replace("__TITLE__", f"{name} 연습 검토").replace("__VIDEO__", video)
+            .replace("__DATA__", json.dumps(data, ensure_ascii=False, separators=(",", ":"))))
+    (out / "index.html").write_text(html, encoding="utf-8")
+    return name, out / "index.html"
+
+
+def write_gen_page(gen_dir: Path, out_root: Path, alias: dict[str, str]) -> Path | None:
+    rj = gen_dir / "routine.json"
+    if not (rj.exists() and (gen_dir / "preview.mp4").exists()):
+        return None
+    r = json.loads(rj.read_text(encoding="utf-8"))
+    if "units" not in r or not all("moves" in u for u in r["units"]):
+        return None
+    for u in r["units"]:
+        s = u.get("source", {})
+        s["alias"] = alias.get(str(s.get("clip", "")).rsplit("_", 1)[0], "?")
+        s.pop("clip", None)
+    audio = r.get("audio")
+    ap = next((q for q in (work_root() / "audio" / str(audio), media_root() / str(audio)) if audio and q.exists()), None)
+    if ap:
+        a = json.loads(ap.read_text(encoding="utf-8"))
+        beats = a.get("beats") or a.get("audio", {}).get("beats")
+        if beats and len(beats) > 1:
+            r["bpm"] = round(60 / float(np.median(np.diff(beats))), 1)
+    r.pop("audio", None)
+    out = out_root / f"gen-{gen_dir.name}"
+    out.mkdir(parents=True, exist_ok=True)
+    video = Path(os.path.relpath(gen_dir / "preview.mp4", out)).as_posix()
+    html = (GEN_HTML.replace("__TITLE__", f"생성 안무 · {gen_dir.name}").replace("__VIDEO__", video)
+            .replace("__DATA__", json.dumps(r, ensure_ascii=False)))
+    (out / "index.html").write_text(html, encoding="utf-8")
+    return out / "index.html"
+
+
+def serve(port: int) -> None:
+    """Local-only static server with HTTP range support (browsers need it to seek in a video)."""
+    import http.server
+    import re
+
+    root = media_root()
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=str(root), **k)
+
+        def send_head(self):
+            rng = self.headers.get("Range")
+            path = Path(self.translate_path(self.path))
+            m = re.match(r"bytes=(\d*)-(\d*)", rng or "")
+            if not m or not path.is_file():
+                return super().send_head()
+            size = path.stat().st_size
+            a = int(m.group(1)) if m.group(1) else max(0, size - int(m.group(2) or 0))
+            b = int(m.group(2)) if m.group(1) and m.group(2) else size - 1
+            b = min(b, size - 1)
+            f = open(path, "rb")
+            f.seek(a)
+            self.send_response(206)
+            self.send_header("Content-Type", self.guess_type(str(path)))
+            self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+            self.send_header("Content-Length", str(b - a + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            self._left = b - a + 1
+            return f
+
+        def copyfile(self, src, dst):
+            left = getattr(self, "_left", None)
+            if left is None:
+                return super().copyfile(src, dst)
+            while left > 0:
+                buf = src.read(min(1 << 16, left))
+                if not buf:
+                    break
+                dst.write(buf)
+                left -= len(buf)
+
+        def log_message(self, *a):
+            pass
+
+    url = f"http://127.0.0.1:{port}/posebench/review/pages/index.html"
+    print("serving", url, "(Ctrl+C to stop)")
+    http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+
+
+def main() -> None:
+    if sys.argv[1:2] == ["--serve"]:
+        serve(int(sys.argv[2]) if len(sys.argv) > 2 else 8765)
+        return
+    alias = aliases()
+    root = work_root()
+    out_root = root / "review" / "pages"
+    wids = sys.argv[1:] or sorted(p.parent.name for p in root.glob(f"*/eval_{MODEL}.json"))
+    evals = []
+    for wid in wids:
+        name, path = write_eval_page(wid, out_root, alias)
+        evals.append((name, path))
+        print("eval page:", path)
+    gens = [p for p in (write_gen_page(g, out_root, alias) for g in sorted((root / "gen").iterdir()) if g.is_dir()) if p]
+    for p in gens:
+        print("generation page:", p)
+    items = "".join(f'<li><a href="{p.parent.name}/index.html">{n}</a> <span>연습 영상 평가</span></li>' for n, p in evals)
+    items += "".join(f'<li><a href="{p.parent.name}/index.html">{p.parent.name[4:]}</a> <span>생성된 안무</span></li>' for p in gens)
+    (out_root / "index.html").write_text(
+        '<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>CheerSync 검토</title><style>'
+        'body{margin:0;font:15px/1.6 Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;color:#1d1f22;background:#fafaf9}'
+        'main{max-width:720px;margin:48px auto;padding:0 24px}h1{font-size:22px}ul{list-style:none;padding:0}'
+        'li{background:#fff;border:1px solid #e4e6ea;border-radius:10px;padding:12px 16px;margin:8px 0;display:flex;gap:12px}'
+        'a{color:#1d1f22;font-weight:600;text-decoration:none}span{color:#6b7078;margin-left:auto}</style></head>'
+        f'<body><main><h1>CheerSync 검토</h1><p style="color:#6b7078">로컬 전용 페이지입니다. 영상은 이 컴퓨터의 비공개 폴더에서 읽습니다.</p><ul>{items}</ul></main></body></html>',
+        encoding="utf-8")
+    print("index:", out_root / "index.html")
+
+
+if __name__ == "__main__":
+    main()
