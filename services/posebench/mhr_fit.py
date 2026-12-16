@@ -33,6 +33,12 @@ SMOOTH_W = 2e-3  # second difference of the parameters over frames
 CHUNK = 240
 
 
+# body_pose parameters that turn only the hand about the wrist (right 31-33, left 41-43): found by setting each
+# of the 133 parameters to 0.6 rad alone and keeping those that move the finger points but neither the wrist nor
+# the elbow point (MHR70: right wrist 41, left wrist 62). Zero = the wrist straight in line with the forearm.
+WRIST_PARAMS = [31, 32, 33, 41, 42, 43]
+
+
 def fit_sequence(body, targets: np.ndarray, g0: np.ndarray, b0: np.ndarray, iters: int = 160, lr: float = 0.02,
                  valid: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """targets (F, 17, 3) in the MHR model frame; g0 (F, 3), b0 (F, 133) start parameters.
@@ -155,7 +161,10 @@ def main() -> None:
     ok = np.isfinite(tgt).all(axis=(1, 2)) & np.isfinite(g0).all(1)
     g0 = np.where(np.isfinite(g0), g0, 0)
     b0 = np.where(np.isfinite(b0), b0, 0)
-    g1, b1 = fit_sequence(body, tgt, g0, b0, valid=ok)
+    b_start = b0.copy()
+    if a.canon:
+        b_start[:, WRIST_PARAMS] = 0.0  # cheer canon: the wrist is straight (fist on the hip, T to the fingertips)
+    g1, b1 = fit_sequence(body, tgt, g0, b_start, valid=ok)
     v_raw, k_raw = body.posed(g0, b0)
     v_fit, k_fit = body.posed(g1, b1)
     up = np.median((k_raw[:, 5] + k_raw[:, 6]) / 2 - (k_raw[:, 9] + k_raw[:, 10]) / 2, axis=0)
