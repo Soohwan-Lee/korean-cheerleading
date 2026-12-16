@@ -76,8 +76,9 @@ def fit_sequence(body, targets: np.ndarray, g0: np.ndarray, b0: np.ndarray, iter
 
 def member_params(S: dict, m: int, model: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The member's stored MHR parameters per frame (stitched like members_from_tracks), gaps filled,
-    de-spiked and lightly smoothed (avatar.smooth_params). Returns (global_rot, body_pose, valid)."""
-    from avatar import smooth_params
+    de-spiked and lightly smoothed (root rotation as rotations: avatar.smooth_global_rot; joint parameters:
+    avatar.smooth_params). Returns (global_rot, body_pose, valid)."""
+    from avatar import smooth_global_rot, smooth_params
     z = np.load(S["d"] / f"pose_{model.replace('+stab', '')}.npz")
     G, B = z["mhr_global_rot"], z["mhr_body_pose_params"]
     col = np.full(len(G), -1)
@@ -90,7 +91,7 @@ def member_params(S: dict, m: int, model: str) -> tuple[np.ndarray, np.ndarray, 
     valid = ok & ~np.isnan(g[:, 0])
     if "filled" in S:
         valid &= ~np.asarray(S["filled"][m], bool)
-    return smooth_params(g, valid), smooth_params(b, valid), valid
+    return smooth_global_rot(g, valid), smooth_params(b, valid), valid
 
 
 def place(verts: np.ndarray, kp: np.ndarray, up: np.ndarray) -> np.ndarray:

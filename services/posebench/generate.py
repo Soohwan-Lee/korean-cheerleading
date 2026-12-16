@@ -245,7 +245,7 @@ class MeshSource:
     """Per-frame MHR pose parameters of the source dancers -> neutral-body mesh vertices per clip."""
 
     def __init__(self, sessions: dict):
-        from avatar import MHRBody, smooth_params
+        from avatar import MHRBody, smooth_global_rot, smooth_params
         self.body = MHRBody()
         self.params, self.cam_t, self.up, shapes, scales = {}, {}, {}, [], []
         for wid, sess in sessions.items():
@@ -265,7 +265,7 @@ class MeshSource:
                 valid = ok & ~np.isnan(g[:, 0])
                 if "filled" in S:  # short anatomical glitches (pilot_eval.fill_short_glitches): bridge them here too
                     valid &= ~np.asarray(S["filled"][m], bool)
-                per.append((smooth_params(g, valid), smooth_params(b, valid)))
+                per.append((smooth_global_rot(g, valid), smooth_params(b, valid)))
                 if T_cam is not None:
                     tc = np.full((len(G), 3), np.nan, np.float32)
                     tc[ok] = T_cam[ok, col[ok]]

@@ -43,6 +43,61 @@ def reject_spikes(v: np.ndarray, k: float = SPIKE_K, max_run: int = SPIKE_MAX) -
     return out
 
 
+GLOBAL_ROT_ORDER = "xyz"  # MHR's root rotation: extrinsic Euler angles (roma "xyz" == scipy "xyz")
+
+
+def smooth_global_rot(g: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """(F, 3) root rotations of one member, smoothed as rotations, not as three angles.
+
+    Euler angles have two readings near a sideways body (middle angle at +-90 deg, gimbal lock): the
+    estimator jumps between them, x and z swinging by ~180 deg while the body barely moves. Smoothing or
+    interpolating the angles one by one across such a jump turns the whole body over in a few frames
+    (the 'flip in mid-air'). Here every frame becomes a unit quaternion, kept in the hemisphere of the
+    previous one; gaps are filled by slerp; one- or two-frame spikes (by angle to the running median
+    rotation) are replaced; a light Savitzky-Golay runs on the components, which are renormalised."""
+    from scipy.spatial.transform import Rotation, Slerp
+
+    out = g.copy()
+    idx = np.arange(len(g))
+    if valid.sum() < 7:
+        return out
+    q = Rotation.from_euler(GLOBAL_ROT_ORDER, g[valid]).as_quat()
+    for i in range(1, len(q)):
+        if q[i] @ q[i - 1] < 0:
+            q[i] = -q[i]
+    vi = idx[valid]
+    r = Slerp(vi, Rotation.from_quat(q))(np.clip(idx, vi[0], vi[-1]))
+    q = r.as_quat()
+    for i in range(1, len(q)):
+        if q[i] @ q[i - 1] < 0:
+            q[i] = -q[i]
+    q = np.stack([reject_spikes(q[:, d]) for d in range(4)], axis=1)
+    q = savgol_filter(q, 5, 2, axis=0)
+    q /= np.linalg.norm(q, axis=1, keepdims=True)
+    out[:] = Rotation.from_quat(q).as_euler(GLOBAL_ROT_ORDER)
+    return out
+
+
+def interp_global_rot(g: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """Root rotations (F, 3 Euler) sampled at fractional frames x, interpolated along the rotation
+    (slerp), never angle by angle (see smooth_global_rot)."""
+    from scipy.spatial.transform import Rotation, Slerp
+
+    idx = np.arange(len(g))
+    s = Slerp(idx, Rotation.from_euler(GLOBAL_ROT_ORDER, g))(np.clip(x, 0, len(g) - 1))
+    return s.as_euler(GLOBAL_ROT_ORDER).astype(np.float32)
+
+
+def ease_global_rot(g: np.ndarray, start: np.ndarray, ease: np.ndarray) -> np.ndarray:
+    """Root rotations g (F, 3 Euler) bent so that frame 0 starts at `start`, the correction fading with
+    `ease` (F,) from 1 to 0: the rotation from g[0] to start, scaled along its own axis."""
+    from scipy.spatial.transform import Rotation
+
+    r = Rotation.from_euler(GLOBAL_ROT_ORDER, g)
+    d = (Rotation.from_euler(GLOBAL_ROT_ORDER, start) * r[0].inv()).as_rotvec()
+    return (Rotation.from_rotvec(np.outer(np.ravel(ease), d)) * r).as_euler(GLOBAL_ROT_ORDER).astype(np.float32)
+
+
 def smooth_params(x: np.ndarray, valid: np.ndarray) -> np.ndarray:
     """(F, D) per-frame Euler parameters of one member: unwrap angles, fill gaps, reject one- or
     two-frame spikes, then a light Savitzky-Golay (short window: cheer moves snap, a long one blurs hits)."""

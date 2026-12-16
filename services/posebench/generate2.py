@@ -298,7 +298,7 @@ def realise_root_preserving(plan, beat_times: np.ndarray, mesh: UnitMesh) -> tup
       3. Aligns each unit's starting stance-foot (x, z) to the previous unit's ending stance foot
          with gentle recentering toward the formation slot, preventing boundary teleports & offstage drift.
     """
-    from avatar import align_unit_motion, mirror_verts
+    from avatar import align_unit_motion, ease_global_rot, interp_global_rot, mirror_verts
 
     t_out = np.arange(beat_times[0], beat_times[-1], 1 / OUT_FPS)
     out = None
@@ -321,7 +321,7 @@ def realise_root_preserving(plan, beat_times: np.ndarray, mesh: UnitMesh) -> tup
         c = {"wid": u["wid"], "m": u["m"], "fa": u["L"][0], "fb": u["L"][-1], "mirrored": u["mirrored"]}
         g_raw, b_raw, tc_raw, up = mesh.src.slice_params(c)
 
-        g_seg = _interp_array(g_raw, x)
+        g_seg = interp_global_rot(g_raw, x)
         b_seg = _interp_array(b_raw, x)
         tc_seg = None if tc_raw is None else _interp_array(tc_raw, x)
 
@@ -334,8 +334,7 @@ def realise_root_preserving(plan, beat_times: np.ndarray, mesh: UnitMesh) -> tup
             ease = (0.5 - 0.5 * np.cos(np.pi * d))[:, None].astype(np.float32)
             b_seg = b_seg + (pb - b_seg[0])[None] * ease
             if pwid == u["wid"]:
-                dg = ((pg - g_seg[0] + np.pi) % (2 * np.pi) - np.pi).astype(np.float32)
-                g_seg = g_seg + dg[None] * ease
+                g_seg = ease_global_rot(g_seg, pg, ease)
             used_param_blend = True
 
         v_raw, kp_raw = mesh.src.body.posed(g_seg, b_seg, mesh.src.shape, mesh.src.scale)
