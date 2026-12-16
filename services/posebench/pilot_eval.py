@@ -710,7 +710,7 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
         f_land = int(beat_idx[i])
         row = {"t": round(float(beats[i]), 3), "bar": counts[i]["bar"], "count": counts[i]["count"], "hold": bool(is_hold[i]), "pattern": pattern.get(i),
                "hit_ms": [None if np.isnan(x) else round(float(x) * 1000) for x in offsets[i]],
-               "status": [], "worst": [], "timing_vs_pose": [],
+               "status": [], "worst": [], "parts": [], "timing_vs_pose": [],
                "standard_status": [], "standard_shape": [], "standard_worst": []}
         for m in range(M):
             # --- 1. Absolute standard-form grading (independent of team consensus & own_part)
@@ -733,8 +733,11 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
             if not graded:
                 row["status"].append(None)
                 row["worst"].append(None)
+                row["parts"].append(None)
                 row["timing_vs_pose"].append(None)
                 continue
+            # every body part that is off the group on its own, for drawing on the video
+            row["parts"].append({k: int(st) for st, _, k in graded if st >= 1})
             s_max, v, n = max(graded)
             arm_rel = []
             for side in "LR":

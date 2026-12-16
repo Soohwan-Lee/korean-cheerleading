@@ -98,7 +98,7 @@ small{color:var(--mute)}.note{font-size:12px;color:var(--mute);margin-top:8px}
   <div id="stage"><video id="v" src="__VIDEO__" preload="auto" playsinline></video><canvas id="cv"></canvas></div>
   <div class="controls">
    <button id="play">재생</button><button data-rate="0.5">0.5×</button><button data-rate="1" class="on">1×</button>
-   <button id="prev">← 이전 지적</button><button id="next">다음 지적 →</button><button id="loop">이 카운트 반복</button>
+   <button id="prev">← 이전 지적</button><button id="next">다음 지적 →</button><button id="loop">이 카운트 반복</button><button id="skel">관절: 전원</button>
    <span class="now" id="now"></span>
   </div>
   <div id="tl"></div>
@@ -107,7 +107,7 @@ small{color:var(--mute)}.note{font-size:12px;color:var(--mute);margin-top:8px}
  <aside class="side">
   <div class="card"><h2>먼저 볼 곳</h2><div id="top"></div><div class="note">틀림·조금 다름이 많은 8카운트 순서입니다.</div></div>
   <div class="card"><h2 id="mhead">이 순간</h2><div id="moment"><small>타임라인 칸을 누르면 그 카운트의 착지 순간으로 갑니다.</small></div></div>
-  <div class="card"><h2>읽는 법</h2><div class="why">팀원끼리 비교한 결과입니다(팀 일치). 허용 범위는 이 팀이 평소 맞추는 정도로 정하고, 같은 부위가 연속 두 번 벗어나야 '틀림'입니다. 정석(정답 자세) 판정은 아직 검증 중이라 참고로만 보여줍니다.<details style="margin-top:6px"><summary>부위별 허용 범위</summary><div id="bands"></div></details></div></div>
+  <div class="card"><h2>읽는 법</h2><div class="why">팀원끼리 비교한 결과입니다(팀 일치). 허용 범위는 이 팀이 평소 맞추는 정도로 정하고, 같은 부위가 연속 두 번 벗어나야 '틀림'입니다. 정석(정답 자세) 판정은 아직 검증 중이라 참고로만 보여줍니다. 영상 위 흰 선은 자세 추정 결과이고, 착지 순간에 그룹과 다른 부위만 노랑·빨강으로 칠합니다. 흰 선이 실제 몸과 어긋나 있으면 그 판정은 추정 오류일 수 있습니다.<details style="margin-top:6px"><summary>부위별 허용 범위</summary><div id="bands"></div></details></div></div>
  </aside>
 </main>
 <div class="members" id="members"></div>
@@ -115,7 +115,7 @@ small{color:var(--mute)}.note{font-size:12px;color:var(--mute);margin-top:8px}
 const D = __DATA__;
 const E = D.eval, M = E.members, rows = E.per_count, v = document.getElementById('v'), cv = document.getElementById('cv'), cx = cv.getContext('2d');
 const COL = ['#5f9f6e', '#d99a2b', '#c9443c'], PART = {'upper arm':'위팔','forearm':'아래팔','hand':'손','thigh':'허벅지','shin':'정강이'};
-let sel = 0, loopT = null, curRow = -1;
+let sel = 0, loopT = null, curRow = -1, skelMode = 0;  // 0 everyone, 1 selected member, 2 off
 const ko = s => { if (!s) return ''; if (s.startsWith('wrong side')) return '좌우를 반대로 함';
   let m = s.match(/^([LR]) (upper arm|forearm|hand|thigh|shin|arm plane) ?([\d.]+)?/); if (!m) return s;
   const side = m[1] === 'L' ? '왼' : '오른', part = m[2] === 'arm plane' ? '팔이 몸 평면에서 앞뒤로' : (PART[m[2]] + '이 그룹과');
@@ -173,13 +173,29 @@ document.getElementById('loop').onclick = () => { if (curRow < 0) return; loopT 
 document.getElementById('play').onclick = () => { stopAt = null; loopT = null; v.paused ? v.play() : v.pause(); };
 document.querySelectorAll('[data-rate]').forEach(b => b.onclick = () => { v.playbackRate = +b.dataset.rate; document.querySelectorAll('[data-rate]').forEach(x => x.classList.toggle('on', x === b)); });
 const BONES = [[1,3],[3,5],[2,4],[4,6],[1,2],[7,8],[1,7],[2,8],[7,9],[9,11],[8,10],[10,12]];
+function segBones(name) {  // eval part name -> bones (indices into the 13 stored points)
+  const side = name[0], L = side === 'L', sh = L ? 1 : 2, el = L ? 3 : 4, wr = L ? 5 : 6, hp = L ? 7 : 8, kn = L ? 9 : 10, an = L ? 11 : 12;
+  const part = name.slice(2).replace(/ \d+deg$/, '');
+  return {'upper arm': [[sh, el]], 'forearm': [[el, wr]], 'hand': [[el, wr]], 'arm plane': [[sh, el], [el, wr]],
+          'thigh': [[hp, kn]], 'shin': [[kn, an]]}[part] || [];
+}
+document.getElementById('skel').onclick = e => { skelMode = (skelMode + 1) % 3; e.target.textContent = '관절: ' + ['전원', '선택한 사람', '끄기'][skelMode]; };
 function draw() { const W = cv.clientWidth, H = cv.clientHeight; if (cv.width !== W) { cv.width = W; cv.height = H; }
   cx.clearRect(0, 0, W, H); const fi = Math.round((v.currentTime - D.t0) * D.fps); if (fi < 0 || fi >= D.skel.length) return;
-  const f = D.skel[fi], P = 13; let ri = -1, best = 0.4; rows.forEach((r, i) => { const d = Math.abs(r.t - v.currentTime); if (d < best) { best = d; ri = i; } });
+  const f = D.skel[fi], P = 13; let ri = -1, best = 0.2; rows.forEach((r, i) => { const d = Math.abs(r.t - v.currentTime); if (d < best) { best = d; ri = i; } });
+  const r = ri >= 0 && rows[ri].hold ? rows[ri] : null; cx.lineCap = 'round';
   for (let m = 0; m < M; m++) { const o = m * P * 2; if (f[o + 2] < 0) continue; const X = k => f[o + 2 * k] / 1000 * W, Y = k => f[o + 2 * k + 1] / 1000 * H;
-    if (m === sel) { const r = rows[ri], s = r && r.hold ? r.status[m] : null; cx.strokeStyle = s === null || s === undefined ? 'rgba(255,255,255,.85)' : COL[s]; cx.lineWidth = 3;
-      BONES.forEach(([a, b]) => { if (f[o + 2 * a] < 0 || f[o + 2 * b] < 0) return; cx.beginPath(); cx.moveTo(X(a), Y(a)); cx.lineTo(X(b), Y(b)); cx.stroke(); }); }
-    const hx = f[o] >= 0 ? X(0) : (X(1) + X(2)) / 2, hy = (f[o] >= 0 ? Y(0) : Y(1)) - 26;
+    const has = k => f[o + 2 * k] >= 0, line = (a, b) => { if (!has(a) || !has(b)) return; cx.beginPath(); cx.moveTo(X(a), Y(a)); cx.lineTo(X(b), Y(b)); cx.stroke(); };
+    if (skelMode === 0 || (skelMode === 1 && m === sel)) {
+      const me = m === sel; cx.strokeStyle = me ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.7)'; cx.lineWidth = me ? 3 : 2;
+      BONES.forEach(([a, b]) => line(a, b));
+      cx.fillStyle = me ? '#fff' : 'rgba(255,255,255,.8)'; for (let k = 1; k < P; k++) if (has(k)) { cx.beginPath(); cx.arc(X(k), Y(k), me ? 3 : 2.2, 0, 7); cx.fill(); }
+      // the parts that differ from the group at this count, in their verdict colour
+      if (r && r.status[m]) { const parts = r.parts ? r.parts[m] || {} : {};
+        if (r.worst[m] && r.worst[m].startsWith('wrong side')) { parts['L arm plane'] = r.status[m]; parts['R arm plane'] = r.status[m]; }
+        else if (r.worst[m] && !Object.keys(parts).length) parts[r.worst[m]] = r.status[m];
+        Object.entries(parts).forEach(([n, st]) => { cx.strokeStyle = COL[st]; cx.lineWidth = me ? 6 : 5; segBones(n).forEach(([a, b]) => line(a, b)); }); } }
+    const hx = has(0) ? X(0) : (X(1) + X(2)) / 2, hy = (has(0) ? Y(0) : Y(1)) - 26;
     cx.fillStyle = m === sel ? '#1d1f22' : 'rgba(255,255,255,.9)'; cx.beginPath(); cx.arc(hx, hy, 11, 0, 7); cx.fill();
     cx.fillStyle = m === sel ? '#fff' : '#1d1f22'; cx.font = '600 12px system-ui'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillText(m + 1, hx, hy + 1); } }
 v.addEventListener('timeupdate', () => { const t = v.currentTime; if (stopAt !== null && t >= stopAt) { v.pause(); v.currentTime = stopAt; stopAt = null; }
