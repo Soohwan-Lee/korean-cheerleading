@@ -291,10 +291,13 @@ def realise_root_preserving(plan, beat_times: np.ndarray, mesh: UnitMesh) -> tup
     prev_last_v: np.ndarray | None = None
     prev_end_params: tuple[np.ndarray, np.ndarray, bool, str] | None = None  # (g_end, b_end, mirrored, wid)
 
+    bi = 0  # beat index where the unit starts: units may be 4 counts (half bar) or whole moves (8, 16, ...)
     for k, (u, _) in enumerate(plan):
         L = np.array(u["L"]) - u["L"][0]
-        T = beat_times[4 * k:4 * k + 5]
-        if len(T) < 5:
+        n_c = len(u["L"]) - 1
+        T = beat_times[bi:bi + n_c + 1]
+        bi += n_c
+        if len(T) < n_c + 1:
             break
         sel = (t_out >= T[0]) & (t_out < T[-1])
         if not sel.any():

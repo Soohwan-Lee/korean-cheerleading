@@ -305,12 +305,14 @@ class MeshSource:
         return self.cache[key]
 
 
-def render_mesh(path, t_out, track, deltas, labels, beat_times, bar_of, count_of, faces):
+def render_mesh(path, t_out, track, deltas, labels, beat_times, bar_of, count_of, faces, eye=None, target=None):
     from avatar import Renderer
     n = len(deltas)
     xs = (np.arange(n) - (n - 1) / 2) * 1.45  # wide enough that T arms of neighbours do not overlap
     zs = np.where(np.arange(n) % 2 == 1, -1.2, 0.0)
-    r = Renderer(faces, eye=(0, 1.6, 8.2), target=(0, 0.9, -0.5))
+    if eye is None:  # a whole squad, or one dancer seen closer
+        eye, target = ((0, 1.6, 8.2), (0, 0.9, -0.5)) if n > 1 else ((0, 1.2, 4.6), (0, 0.9, 0))
+    r = Renderer(faces, eye=eye, target=target)
     vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), OUT_FPS, (r.W, r.H))
     order = np.argsort(zs)  # draw back row first (depth test handles it; order only matters for shadows)
     for fi, t in enumerate(t_out):
