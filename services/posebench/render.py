@@ -76,7 +76,7 @@ def main() -> None:
     x1, y1, x2, y2 = int(x1), int(y1), int(x2), int(y2)
     cw = 960
     s = cw / (x2 - x1)
-    ch = int(round((y2 - y1) * s)) // 2 * 2
+    ch = round((y2 - y1) * s) // 2 * 2
     off = np.array([x1, y1], float)
     tmp = out_dir / f"{wid}.avi"
     vw = cv2.VideoWriter(str(tmp), cv2.VideoWriter_fourcc(*"MJPG"), tr["fps"], (cw * 2, ch * 2))

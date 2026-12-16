@@ -13,10 +13,10 @@ import sys
 import cv2
 import numpy as np
 
+from avatar import Renderer
 from clips import media_root
 from generate import MeshSource
 from pilot_eval import L_HIP, R_HIP, load_session
-from avatar import Renderer
 
 
 def main() -> None:
@@ -40,7 +40,7 @@ def main() -> None:
     vw = cv2.VideoWriter(out, cv2.VideoWriter_fourcc(*"mp4v"), S["fps"], (960 * 2, 540))
     xs = (np.arange(n) - (n - 1) / 2) * 1.2
     for j, f in enumerate(range(fa, fb)):
-        cap.set(cv2.CAP_PROP_POS_FRAMES, int(round(S["t"][f] * vfps)))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, round(S["t"][f] * vfps))
         ok, img = cap.read()
         img = cv2.resize(img, (960, 540)) if ok else np.zeros((540, 960, 3), np.uint8)
         bodies = []

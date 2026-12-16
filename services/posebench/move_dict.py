@@ -149,7 +149,8 @@ def consensus_counts(bars_: list[dict], n_counts: int) -> list[dict]:
         toks = [r["tokens"][k % 8] for b in bars_ for r in b["recs"]] if n_counts == 8 else None
         if toks is None:  # 16-count move: count k comes from the (k // 8)-th bar of each occurrence
             toks = [r["tokens"][k % 8] for occ in bars_ for r in occ[k // 8]["recs"]]
-        maj = lambda key: Counter(json.dumps(t[key]) for t in toks).most_common(1)[0][0]
+        def maj(key, toks=toks):
+            return Counter(json.dumps(t[key]) for t in toks).most_common(1)[0][0]
         out.append({"arms": json.loads(maj("arms")), "step": json.loads(maj("step")), "legs": json.loads(maj("legs")),
                     "motion": json.loads(maj("motion"))})
     return out
@@ -227,7 +228,7 @@ def build(vocab: dict, sessions: dict, prev: dict | None = None) -> dict:
     for i, b in enumerate(bars):
         seqs[b["wid"]][b["bar"]] = cid.get(i)
     follow = defaultdict(Counter)
-    for w, bs in seqs.items():
+    for bs in seqs.values():
         for bar, c in bs.items():
             if c is not None:
                 follow[c][bs.get(bar + 1)] += 1

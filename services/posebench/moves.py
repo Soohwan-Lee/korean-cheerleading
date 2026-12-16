@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
+from itertools import pairwise
 
 import cv2
 import numpy as np
@@ -30,8 +31,10 @@ from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial.distance import squareform
 
 from clips import media_root, work_root
+from geom3d import angle, unit
 from motion_units import arm_dirs, classify_path, foot_tracks, step_in_count
-from pilot_eval import angle, load_session, members_from_tracks, unit
+from session_io import load_session
+from track_stitch import members_from_tracks
 
 ARM_LINK_DEG = 25.0  # average-linkage cut: same scale as the evaluation's ok band for arms
 MIN_SHARE = 0.004  # arm clusters smaller than this share of samples are folded into their nearest state
@@ -356,7 +359,7 @@ def main() -> None:
     # --- v2: connecting motions between arm positions, and steps
     trans: Counter = Counter()
     for seq in by_member.values():
-        for a, b in zip(seq[:-1], seq[1:]):
+        for a, b in pairwise(seq):
             if b["i"] != a["i"] + 1:
                 continue
             for side in "LR":
@@ -436,7 +439,7 @@ def crop(sess, s, arms=("L", "R")) -> np.ndarray:
     img = img.copy()
     for a in arms:
         pts = [tuple(int(v) for v in p[j, :2]) for j in ARM_KP[a] if not np.isnan(p[j, :2]).any()]
-        for q0, q1 in zip(pts, pts[1:]):
+        for q0, q1 in pairwise(pts):
             cv2.line(img, q0, q1, (0, 140, 255), 3, cv2.LINE_AA)
     xs, ys = p[:17, 0][~np.isnan(p[:17, 0])], p[:17, 1][~np.isnan(p[:17, 1])]
     x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()

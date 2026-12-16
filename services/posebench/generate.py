@@ -23,6 +23,7 @@ import argparse
 import json
 import subprocess
 from collections import Counter, defaultdict
+from itertools import pairwise
 
 import cv2
 import numpy as np
@@ -77,7 +78,7 @@ def build_clips(vocab: dict) -> tuple[dict, list]:
         sess = sessions[seq["clip"]]
         P = sess["norm"][seq["member"] - 1]
         cs = seq["counts"]
-        for a, b in zip(cs, cs[1:]):
+        for a, b in pairwise(cs):
             if b["i"] != a["i"] + 1 or b["frame"] <= a["frame"]:
                 continue
             fr = P[a["frame"]:b["frame"] + 1]
@@ -143,8 +144,8 @@ def regularise_counts(counts: list[dict], lo_bpm=110.0, hi_bpm=190.0) -> list[di
         return counts
     p = float(np.median(d[ok]))
     out = [t[0]]
-    for a, b in zip(t, t[1:]):
-        k = max(1, int(round((b - a) / p)))
+    for a, b in pairwise(t):
+        k = max(1, round((b - a) / p))
         out += [a + (b - a) * j / k for j in range(1, k + 1)]
     first1 = next((c["t"] for c in counts if c["count"] == 1), t[0])
     i1 = int(np.argmin(np.abs(np.array(out) - first1)))
@@ -196,7 +197,7 @@ def choose(seq: list[tuple], clips: dict, rng, start_pose=None, top_k=3, mirror_
     for k in range(1, len(seq)):
         key = seq[k]
 
-        def cost(c):
+        def cost(c, cur=cur, prev_key=prev_key):
             d = 0.0 if cur is None else float(np.linalg.norm(c["frames"][0, :17] - cur[:17], axis=-1).mean())
             return d + (0.3 if prev_key is not None and c["from"] != prev_key else 0.0) + (mirror_cost if c["mirrored"] else 0.0)
         ranked = sorted(clips[key], key=cost)[:top_k]
@@ -348,7 +349,7 @@ def draw_figure(img, P, cx, base_y, s, tone):
     parts.append((float(P[[5, 6, 11, 12], 2].mean()), "torso", torso))
     for a, b in BONES:
         parts.append((float((P[a, 2] + P[b, 2]) / 2), "limb", (a, b)))
-    for side, (w, tip) in {"L": (9, 19), "R": (10, 23)}.items():
+    for w, tip in {"L": (9, 19), "R": (10, 23)}.values():
         parts.append((float(P[w, 2]) + 0.01, "hand", (w, tip)))
     parts.sort(key=lambda p: p[0])  # far (negative z = away from the viewer) first
     outline = tuple(int(v * 0.55) for v in fill)
@@ -495,7 +496,7 @@ def main() -> None:
     raw.unlink()
     print(f"{len(seq)} counts, {a.members} members; holds {holds:.2f}, copied 4-grams {copied:.2f}, "
           f"mean join gap {routine['mean_join_gap']} torso -> {final}")
-    for k in range(0, min(len(seq), 17)):
+    for k in range(min(len(seq), 17)):
         print(f"  {sel[k]['bar']}-{sel[k]['count']}: {labels[k]}")
 
 

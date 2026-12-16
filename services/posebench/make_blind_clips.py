@@ -1,4 +1,8 @@
-"""Generate strictly blind review clips & landing strips for Stage 3 visual judgement.
+"""Generate strictly blind review clips & landing strips for visual judgement (Stage 3).
+
+Why this exists:
+  Evaluating our grading rules fairly requires human/AI labels made without seeing skeletons,
+  rule colours, or scores, on clips that were not used for threshold tuning.
 
 Rules enforced:
   - Excludes clip-36 (20-30 s was used for earlier tuning) — picks segments ONLY from clip-37,
@@ -17,7 +21,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -51,7 +54,7 @@ def draw_id_tags(img: np.ndarray, fi: int, member_cols: list[list[int]], tids: l
         mine = [boxes[tids[c]][fi] for c in cols if fi in boxes[tids[c]]]
         if not mine:
             continue
-        x1, y1, x2, y2 = [int(v * scale) for v in mine[0][:4]]
+        x1, y1, x2, _y2 = [int(v * scale) for v in mine[0][:4]]
         cx = (x1 + x2) // 2
         ty = max(18, y1 - 8)
         label = f"#{m + 1}"
@@ -124,7 +127,7 @@ def main() -> None:
         H, W = sample_img.shape[:2]
         out_w = 960
         scale = out_w / W
-        out_h = int(round(H * scale))
+        out_h = round(H * scale)
 
         mp4_name = f"{seg_id}_{alias}_bar{target_bar:02d}.mp4"
         strip_name = f"{seg_id}_{alias}_bar{target_bar:02d}_strip.jpg"
@@ -157,7 +160,7 @@ def main() -> None:
 
         # High-res 2x4 strip of the 8 beat-landing frames for crisp arm/elbow inspection
         tiles = []
-        tile_w, tile_h = 640, int(round(640 * H / W))
+        tile_w, tile_h = 640, round(640 * H / W)
         tile_scale = tile_w / W
         for i_b in bar_indices[:8]:
             fi = int(np.clip(round((beats[i_b] - C["t0"]) * C["fps"]), 0, len(C["t"]) - 1))

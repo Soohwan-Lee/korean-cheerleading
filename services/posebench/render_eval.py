@@ -1,6 +1,12 @@
-"""Review video for pilot_eval: skeletons coloured by how far each member is from the group on the
-current count (green = inside the ok band, amber = slight, red = off), hit timing and the relation
-found for the current 8-count. usage: python render_eval.py <window id> <model> [start_s end_s]"""
+"""Render a diagnostic review video for `pilot_eval` outputs.
+
+Why this exists:
+  Numbers in `eval_<model>.json` are hard to sanity-check without seeing the dancers; overlaying
+  colour-coded skeletons (green = ok, amber = slight, red = off), hit timing, and the detected
+  8-count relation lets you verify by eye whether flagged counts are real errors or pose glitches.
+
+usage: python render_eval.py <window id> <model> [start_s end_s]
+"""
 
 from __future__ import annotations
 
@@ -30,7 +36,6 @@ def main() -> None:
     kp = z["kp"]
     rows = rep["per_count"]
     ct = np.array([r["t"] for r in rows])
-    M = rep["members"]
 
     member_cols = rep["member_track_cols"]
     rel_by_bar: dict[int, list[str]] = {}

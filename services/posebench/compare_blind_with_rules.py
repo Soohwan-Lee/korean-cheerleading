@@ -1,5 +1,9 @@
-"""Stage 3 Pass 2: Compare sealed blind visual judgments against rule outputs (team_sync + standard_form)
-and render zoomed 2D/3D skeleton overlay crops for every disagreement so each can be audited by eye.
+"""Check automated evaluation rules against sealed blind human/AI judgements (Stage 3 Pass 2).
+
+Why this exists:
+  Threshold tuning can easily overfit to known clips; comparing `team_sync` and `standard_form`
+  against judgements made without seeing rule outputs reveals true false alarms and misses, and
+  renders zoomed 2D/3D skeleton overlay crops for every disagreement so each can be audited by eye.
 
 usage:
   $env:KC_MEDIA_ROOT="$env:USERPROFILE\\Desktop\\github\\KC-local"
@@ -10,7 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -138,9 +141,8 @@ def main() -> None:
         if bv == "uncertain":
             if rule_verdict == "wrong":
                 is_dis = True
-        elif bv in ("ok", "wrong"):
-            if rule_verdict != bv:
-                is_dis = True
+        elif bv in ("ok", "wrong") and rule_verdict != bv:
+            is_dis = True
         if is_dis:
             disagreements.append(rec)
 
@@ -154,11 +156,6 @@ def main() -> None:
     def_items = [r for r in records if r["verdict"] in ("ok", "wrong")]
     graded_def = [r for r in def_items if r["rule_verdict"] in ("ok", "wrong")]
     ungraded_def = [r for r in def_items if r["rule_verdict"] == "ungraded"]
-
-    tp = sum(r["verdict"] == "wrong" and r["rule_verdict"] == "wrong" for r in graded_def)
-    tn = sum(r["verdict"] == "ok" and r["rule_verdict"] == "ok" for r in graded_def)
-    fp = sum(r["verdict"] == "ok" and r["rule_verdict"] == "wrong" for r in graded_def)
-    fn = sum(r["verdict"] == "wrong" and r["rule_verdict"] == "ok" for r in graded_def)
 
     # Separate breakdown: team_sync ONLY vs standard_form ONLY vs combined
     def metrics_for(key_fn):
@@ -201,7 +198,7 @@ def main() -> None:
     seg04_jumps = [(r["member"], r["step"]) for r in records if r["seg_id"] == "seg04" and r["count"] == 7 and r["category"] == "step"]
     print(f"  seg04 c7 real jump check (expect jump): {seg04_jumps}")
 
-    print(f"\n=== ALL DISAGREEMENTS (under combined sync>=1 OR std>=2, plus ungraded wrongs) ===")
+    print("\n=== ALL DISAGREEMENTS (under combined sync>=1 OR std>=2, plus ungraded wrongs) ===")
     dis_audit = []
     for r in records:
         bv = r["verdict"]

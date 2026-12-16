@@ -79,8 +79,8 @@ def main() -> None:
         rw = 1280
         cmd = ["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{times[0]:.3f}", "-t", f"{times[-1] - times[0]:.3f}",
                "-i", str(vid), "-i", str(b_raw), "-filter_complex",
-               f"[0:v]crop={w}:{h}:{x}:{y},scale={SIDE_W}:{SIDE_H},setsar=1[a];"
-               f"[1:v]crop={SIDE_W}:{SIDE_H}:{(rw - SIDE_W) // 2}:0,setsar=1[b];[a][b]hstack=inputs=2[v]",
+               (f"[0:v]crop={w}:{h}:{x}:{y},scale={SIDE_W}:{SIDE_H},setsar=1[a];"
+                f"[1:v]crop={SIDE_W}:{SIDE_H}:{(rw - SIDE_W) // 2}:0,setsar=1[b];[a][b]hstack=inputs=2[v]"),
                "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", "-c:a", "aac",
                "-shortest", str(ab)]
         subprocess.run(cmd, check=True)

@@ -1,6 +1,9 @@
-"""Stage 4 Part 2: Quantitative before/after comparison on identical seed (same song, 8 bars, 5 members).
+"""Measure whether choreography generation changes actually improve physical motion quality (Stage 4 Part 2).
 
-Measures the 5 physical/kinematic metrics directly on rendered MHR meshes:
+Why this exists:
+  Visual checks alone miss subtle foot sliding, join snaps, or bone stretching. Comparing before/after
+  renders on the same seed, song, and 8-bar routine quantifies 5 physical/kinematic metrics directly
+  on the rendered MHR meshes:
   1. Stance foot slide (m/s, median & p90) using true rest-body sole vertices within 5 cm of floor
   2. Pelvis vertical trajectory (range, crouch dip, jump peak in m)
   3. Join velocity discontinuity across all 15 unit joins (mean & worst-case ratio vs median speed)
@@ -27,7 +30,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from avatar import MHRBody, MHR_L_HIP, MHR_L_SHO, MHR_R_HIP, MHR_R_SHO
+from avatar import MHR_L_HIP, MHR_L_SHO, MHR_R_HIP, MHR_R_SHO, MHRBody
 from clips import media_root, work_root
 from generate import OUT_FPS
 from moves import load_sources
@@ -133,7 +136,7 @@ def compute_metrics(track_path: Path, routine_path: Path, vsets: dict) -> dict:
     return {
         "stance_slide_med_mps": round(slide_med, 3),
         "stance_slide_p90_mps": round(slide_p90, 3),
-        "grounded_samples": int(len(slides)),
+        "grounded_samples": len(slides),
         "pelvis_y_range_m": round(pelvis_range, 3),
         "pelvis_crouch_dip_m": round(pelvis_dip, 3),
         "pelvis_jump_peak_m": round(pelvis_peak, 3),
@@ -241,7 +244,7 @@ def main() -> None:
         "mean_join_gap", "max_join_gap", "max_mirror_gap", "zero_graded_units",
     ]
     for k in keys:
-        print(f"  {k:24s}: BEFORE={str(m_before[k]):>8s}  ->  AFTER={str(m_after[k]):>8s}")
+        print(f"  {k:24s}: BEFORE={m_before[k]!s:>8s}  ->  AFTER={m_after[k]!s:>8s}")
 
     make_side_by_side(
         gen_root / before_name / "preview.mp4",

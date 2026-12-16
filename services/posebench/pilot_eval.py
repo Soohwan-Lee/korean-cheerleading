@@ -7,34 +7,172 @@ camera angle and the dancer's facing do not change the numbers. Outputs <window>
 
 Tolerances are not fixed by hand: the noise floor (how much a still pose jitters) and the team's own
 typical spread set the bands, and joint groups get different weights (see TOL below).
+
+Supporting primitives live in dedicated modules (`geom3d`, `track_stitch`, `hit_timing`, `session_io`)
+so downstream tools can import them without pulling in the grading layer; all of their symbols are
+re-exported here so existing imports from `pilot_eval` keep working unchanged.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import sys
+import warnings
 from collections import defaultdict
 from itertools import combinations, pairwise
 
 import numpy as np
 
-from clips import work_root
+from geom3d import (
+    BODY_LIMBS,
+    BODY_RADIUS,
+    FUSE_CHAINS,
+    FUSE_MIN_LEN,
+    FUSE_MIN_SCORE,
+    HAND,
+    L_ANK,
+    L_EAR,
+    L_ELB,
+    L_HIP,
+    L_KNE,
+    L_MID,
+    L_SHO,
+    L_WRI,
+    MIRROR,
+    NOSE,
+    R_ANK,
+    R_EAR,
+    R_ELB,
+    R_HIP,
+    R_KNE,
+    R_MID,
+    R_SHO,
+    R_WRI,
+    SEGMENTS,
+    angle,
+    body_frame,
+    covered_by_bodies,
+    fuse_2d_inplane,
+    mirrored,
+    segment_dirs,
+    unit,
+)
+from hit_timing import (
+    ARM_TO_TORSO,
+    BONE_TOL,
+    BONES,
+    FILL_MAX,
+    KNEE_FORWARD_DEG,
+    fill_short_glitches,
+    hit_offsets,
+    plausibility,
+    wrist_speed,
+)
+from session_io import derive, load_audio, load_session
+from track_stitch import (
+    HANDOVER_OVERLAP,
+    HANDOVER_SPAN_S,
+    LINK_DIST_W,
+    LINK_SIZE_W,
+    LINK_SPEED,
+    REID_MID,
+    REID_W,
+    SOLO_CROSSFADE_S,
+    STITCH,
+    _BoxesWithCuts,
+    _stitch_tracks,
+    duplicate_frames,
+    greedy_stitch,
+    link_tracklets,
+    load_appearance,
+    members_from_tracks,
+)
 
-# KC 25-point layout: COCO-17, then left hand (thumb tip, index MCP, middle tip, pinky MCP), right hand.
-L_SHO, R_SHO, L_ELB, R_ELB, L_WRI, R_WRI = 5, 6, 7, 8, 9, 10
-L_HIP, R_HIP, L_KNE, R_KNE, L_ANK, R_ANK = 11, 12, 13, 14, 15, 16
-L_MID, R_MID = 19, 23  # middle finger tips
-NOSE, L_EAR, R_EAR = 0, 3, 4
+__all__ = [
+    "ARM_SLIGHT",
+    "ARM_TO_TORSO",
+    "BODY_LIMBS",
+    "BODY_RADIUS",
+    "BONES",
+    "BONE_TOL",
+    "DIFFERENT_DEG",
+    "ELBOW_2D_STRAIGHT",
+    "FILL_MAX",
+    "FLOOR_DEG",
+    "FULL_REACH",
+    "FUSE_CHAINS",
+    "FUSE_MIN_LEN",
+    "FUSE_MIN_SCORE",
+    "GRADED",
+    "GROUP",
+    "HABIT_MAX_DEG",
+    "HABIT_MIN_BARS",
+    "HABIT_MIN_COUNTS",
+    "HABIT_REPORT_DEG",
+    "HAND",
+    "HANDOVER_OVERLAP",
+    "HANDOVER_SPAN_S",
+    "KNEE_FORWARD_DEG",
+    "LINK_DEG",
+    "LINK_DIST_W",
+    "LINK_SIZE_W",
+    "LINK_SPEED",
+    "L_ANK",
+    "L_EAR",
+    "L_ELB",
+    "L_HIP",
+    "L_KNE",
+    "L_MID",
+    "L_SHO",
+    "L_WRI",
+    "MAX_NEIGH_HOLD_BEATS",
+    "MIRROR",
+    "NOSE",
+    "OWN_BAR_SHARE",
+    "OWN_PART_SHARE",
+    "PLANE",
+    "PLANE_GROUP_MAX_DEG",
+    "REID_MID",
+    "REID_W",
+    "R_ANK",
+    "R_EAR",
+    "R_ELB",
+    "R_HIP",
+    "R_KNE",
+    "R_MID",
+    "R_SHO",
+    "R_WRI",
+    "SEGMENTS",
+    "SOLO_CROSSFADE_S",
+    "STITCH",
+    "TIME_SHIFT_DIAG_S",
+    "TOL",
+    "_BoxesWithCuts",
+    "_stitch_tracks",
+    "angle",
+    "body_frame",
+    "covered_by_bodies",
+    "derive",
+    "duplicate_frames",
+    "evaluate",
+    "fill_short_glitches",
+    "fuse_2d_inplane",
+    "greedy_stitch",
+    "hit_offsets",
+    "link_tracklets",
+    "load_appearance",
+    "load_audio",
+    "load_session",
+    "main",
+    "majority_side",
+    "members_from_tracks",
+    "mirrored",
+    "plausibility",
+    "segment_dirs",
+    "unit",
+    "wrist_speed",
+]
 
-# segment name -> (from, to); the mirror partner swaps L/R
-SEGMENTS = {
-    "L upper arm": (L_SHO, L_ELB), "L forearm": (L_ELB, L_WRI), "L hand": (L_WRI, L_MID),
-    "R upper arm": (R_SHO, R_ELB), "R forearm": (R_ELB, R_WRI), "R hand": (R_WRI, R_MID),
-    "L thigh": (L_HIP, L_KNE), "L shin": (L_KNE, L_ANK),
-    "R thigh": (R_HIP, R_KNE), "R shin": (R_KNE, R_ANK),
-}
-MIRROR = {k: (k.replace("L ", "R ") if k.startswith("L ") else k.replace("R ", "L ")) for k in SEGMENTS}
 GROUP = {"upper arm": "arms", "forearm": "arms", "hand": "hands", "thigh": "legs", "shin": "legs", "arm plane": "arms"}
 # Arm plane: how far the whole arm (shoulder -> hand) is in front of (+) or behind (-) the body's frontal
 # plane. Graded only on counts where the group holds that arm in the plane (side, diagonals, up, T, V):
@@ -61,396 +199,6 @@ MAX_NEIGH_HOLD_BEATS = 2  # maximum beat distance between two holds to promote a
 TIME_SHIFT_DIAG_S = 0.25  # local window (+-s) to separate late/early arrival from a static posture error
 
 
-def unit(v: np.ndarray) -> np.ndarray:
-    return v / np.linalg.norm(v, axis=-1, keepdims=True)
-
-
-def body_frame(k3: np.ndarray) -> np.ndarray:
-    """(..., 25, 3) -> rotation (..., 3, 3) whose rows are the dancer's left, up and forward axes."""
-    x = unit(k3[..., L_SHO, :] - k3[..., R_SHO, :] + k3[..., L_HIP, :] - k3[..., R_HIP, :])
-    up = (k3[..., L_SHO, :] + k3[..., R_SHO, :] - k3[..., L_HIP, :] - k3[..., R_HIP, :]) / 2
-    y = unit(up - (up * x).sum(-1, keepdims=True) * x)
-    z = np.cross(x, y)
-    return np.stack([x, y, z], axis=-2)
-
-
-def segment_dirs(k3: np.ndarray) -> dict[str, np.ndarray]:
-    """Unit direction of every segment in the dancer's body frame, (F, 3) each."""
-    R = body_frame(k3)
-    out = {}
-    for name, (a, b) in SEGMENTS.items():
-        d = k3[:, b] - k3[:, a]
-        out[name] = unit(np.einsum("fij,fj->fi", R, d))
-    return out
-
-
-def angle(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    return np.degrees(np.arccos(np.clip((a * b).sum(-1), -1, 1)))
-
-
-def mirrored(dirs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-    flip = np.array([-1.0, 1.0, 1.0])
-    return {name: dirs[MIRROR[name]] * flip for name in dirs}
-
-
-# ---------------------------------------------------------------- members from tracks
-
-STITCH = os.environ.get("KC_STITCH", "flow")  # "greedy" = the earlier stitching, kept for comparison
-REID_W = 20  # frames of link cost per unit of appearance distance above REID_MID (negative below: a bonus)
-REID_MID = 0.38  # clip-101: same person 8-sample means median 0.33, different people 0.45 (weak, so soft)
-LINK_SPEED = 0.5  # box heights per second a dancer can plausibly travel while unseen (walk / formation change)
-HANDOVER_OVERLAP = 2  # max frames two linked track ids may both have a box in (tracker ID hand-over)
-# Edited solo tutorial videos (n_members == 1) use short crossfade dissolves (~0.1-0.35 s, 4-10 frames at 30 fps)
-# between cuts where the outgoing and incoming boxes of the same solo dancer coexist; keep HANDOVER_OVERLAP = 2
-# for multi-dancer videos so two dancers' overlapping tracklets still cannot pile onto one member.
-SOLO_CROSSFADE_S = 0.35
-# A new track id may start up to this long before the old one's last box, as long as they share at most
-# HANDOVER_OVERLAP frames: the old id often flickers on for a few frames after the tracker has already switched
-# (clip-37: 0.2-0.7 s, no shared frame). Longer than this, the two ids are two people standing together.
-HANDOVER_SPAN_S = 1.0
-LINK_DIST_W = 80.0  # concave spatial link cost: 80 * sqrt(dist) avoids cross-stage teleports while keeping close links
-LINK_SIZE_W = 40.0  # height-ratio link cost: separates front-row vs back-row dancers in multi-row shows
-
-
-class _BoxesWithCuts(dict):
-    """Dict of `{tid: {fi: box}}` carrying optional intra-tracklet swap cuts so external callers
-    (e.g. `members_from_tracks(kp, S["boxes"], S["tids"], ...)`) reuse the exact same cuts."""
-
-    def __init__(self, data: dict, cuts: dict[int, list[int]] | None = None, cut_events: list[dict] | None = None):
-        super().__init__(data)
-        self.cuts = cuts or {}
-        self.cut_events = cut_events or []
-
-
-def greedy_stitch(spans: list[dict], n_members: int, fps: float) -> list[dict]:
-    """Earlier stitching: join the closest end->start pair first, then keep the n longest chains."""
-    # Greedy global stitching: always join the closest (end of one fragment -> start of a later one)
-    # pair first. Dancers hidden behind others in a formation change reappear several seconds later,
-    # so long gaps are allowed, with a reach that grows with the gap (up to 2.5 body heights).
-    while True:
-        best = None
-        for a, b in combinations(range(len(spans)), 2):
-            A, B = spans[a], spans[b]
-            if len(A["frames"] & B["frames"]) > 2:
-                continue
-            first, second = (A, B) if A["last"] < B["first"] else (B, A)
-            gap = second["first"] - first["last"]
-            if gap > 20 * fps:  # > 20 s apart: do not guess
-                continue
-            e, s = np.array(first["end_box"][:4]), np.array(second["start_box"][:4])
-            h = max(e[3] - e[1], s[3] - s[1])
-            dist = np.linalg.norm((e[:2] + e[2:]) / 2 - (s[:2] + s[2:]) / 2) / h
-            reach = min(0.8 + gap / 60.0, 2.5)
-            if dist < reach and (best is None or dist < best[0]):
-                best = (dist, first, second)
-        if best is None:
-            break
-        _, first, second = best
-        first["cols"] += second["cols"]
-        if "pieces" in first and "pieces" in second:
-            first["pieces"] += second["pieces"]
-        first["frames"] |= second["frames"]
-        first["last"], first["end_box"] = second["last"], second["end_box"]
-        spans.remove(second)
-    return sorted(spans, key=lambda s: -len(s["frames"]))[:n_members]
-
-
-def load_appearance(d) -> dict[int, tuple]:
-    """Track column -> (mean descriptor of its first 8 samples, of its last 8), from reid.py."""
-    f = d / "appearance.npz"
-    if not f.exists():
-        return {}
-    z = np.load(f)
-    by: dict[int, list] = {}
-    for (fi, c), x in zip(z["rows"], z["feats"]):
-        by.setdefault(int(c), []).append(x)
-    import warnings
-    out = {}
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        for c, xs in by.items():
-            xs = np.array(xs)
-            out[c] = (np.nanmean(xs[:8], axis=0), np.nanmean(xs[-8:], axis=0))
-    return out
-
-
-def link_tracklets(spans: list[dict], n_members: int, fps: float, app: dict | None = None) -> list[dict]:
-    """Choose n member paths through the track fragments together, not one join at a time.
-
-    Offline multi-object tracking as min-cost flow (one unit of flow per member): every fragment can be
-    used by one member and is worth its length in frames; a member may go from fragment i to a later
-    fragment j when j starts where i ended, allowing for the time in between (LINK_SPEED box heights per
-    second, at most 20 s); the link costs up to 15 frames for the distance and 1 frame per second of gap.
-    The greedy version joined the closest pair first and then kept the n longest chains, so an early
-    wrong join could leave long fragments (up to 48 s on the 10-member clip) with no member at all.
-    With `app` (costume/hair colour, reid.py) a link also costs REID_W per unit of colour distance above
-    REID_MID (and gains below it): position alone swaps two dancers who cross."""
-    import networkx as nx
-
-    from reid import distance as app_distance
-
-    spans = sorted(spans, key=lambda s: s["first"])
-    span_tol = round(HANDOVER_SPAN_S * fps)
-    ov_tol = max(HANDOVER_OVERLAP, round(SOLO_CROSSFADE_S * fps)) if n_members == 1 else HANDOVER_OVERLAP
-    G = nx.DiGraph()
-    G.add_node("S", demand=-n_members)
-    G.add_node("T", demand=n_members)
-    G.add_edge("S", "T", weight=0, capacity=n_members)  # fewer members than slots is allowed
-    for i, a in enumerate(spans):
-        G.add_edge(("in", i), ("out", i), weight=-len(a["frames"]), capacity=1)
-        G.add_edge("S", ("in", i), weight=0, capacity=1)
-        G.add_edge(("out", i), "T", weight=0, capacity=1)
-        e = np.array(a["end_box"][:4], float)
-        he = max(e[3] - e[1], 1.0)
-        for j in range(i + 1, len(spans)):
-            b = spans[j]
-            if b["first"] < a["last"] - span_tol or b["last"] <= a["last"] + ov_tol:
-                continue  # forbid long overlaps and nested tracklets (allow a short hand-over)
-            if len(a["frames"] & b["frames"]) > ov_tol:
-                continue
-            # Never immediately re-join two pieces that were just separated at a detected intra-tracklet swap.
-            if (a.get("orig_col") is not None and a["orig_col"] == b.get("orig_col")
-                    and b.get("piece_idx") == a.get("piece_idx", -99) + 1):
-                continue
-            gap = max((b["first"] - a["last"]) / fps, 0.0)
-            if gap > 20:
-                break  # sorted by start: later ones are further away in time
-            st = np.array(b["start_box"][:4], float)
-            hs = max(st[3] - st[1], 1.0)
-            h = 0.5 * (he + hs)
-            dist = np.linalg.norm((e[:2] + e[2:]) / 2 - (st[:2] + st[2:]) / 2) / h
-            dh_r = abs(hs - he) / max(he, hs)
-            reach = 0.8 + LINK_SPEED * gap
-            if dist < reach:
-                w = LINK_DIST_W * np.sqrt(dist) + LINK_SIZE_W * dh_r + gap
-                if app:
-                    ea, sb = app.get(a["cols"][-1]), app.get(b["cols"][0])
-                    if ea is not None and sb is not None:
-                        da = app_distance(ea[1], sb[0])
-                        if np.isfinite(da):
-                            w += REID_W * (da - REID_MID)
-                G.add_edge(("out", i), ("in", j), weight=round(w), capacity=1)
-    flow = nx.min_cost_flow(G)
-    members = []
-    for i, a in enumerate(spans):
-        if flow["S"].get(("in", i), 0) != 1:
-            continue
-        path, k = [a], i
-        while True:
-            nxt = [node[1] for node, f in flow.get(("out", k), {}).items() if isinstance(node, tuple) and f == 1]
-            if not nxt:
-                break
-            k = nxt[0]
-            path.append(spans[k])
-        if sum(len(x["frames"]) for x in path) == 0:
-            continue
-        m = {"cols": [c for x in path for c in x["cols"]],
-             "pieces": [p for x in path for p in x.get("pieces", [(x["cols"][0], x["frames"])])],
-             "frames": set().union(*[x["frames"] for x in path]),
-             "first": path[0]["first"], "last": path[-1]["last"],
-             "start_box": path[0]["start_box"], "end_box": path[-1]["end_box"]}
-        members.append(m)
-    return sorted(members, key=lambda m: -len(m["frames"]))[:n_members]
-
-
-def duplicate_frames(
-    member_cols: list[list[int]],
-    tids: list[int],
-    boxes: dict[int, dict[int, list]],
-    member_pieces: list[list[tuple[int, set[int]]]] | None = None,
-) -> list[int]:
-    """Per member, count frames where more than one assigned tracklet piece has a box."""
-    out = []
-    if member_pieces is not None:
-        for pieces in member_pieces:
-            seen: set[int] = set()
-            dups: set[int] = set()
-            for _, fr in pieces:
-                for fi in fr:
-                    if fi in seen:
-                        dups.add(fi)
-                    else:
-                        seen.add(fi)
-            out.append(len(dups))
-        return out
-    for cols in member_cols:
-        seen = set()
-        dups = set()
-        for c in cols:
-            for fi in boxes[tids[c]]:
-                if fi in seen:
-                    dups.add(fi)
-                else:
-                    seen.add(fi)
-        out.append(len(dups))
-    return out
-
-
-def _stitch_tracks(
-    kp3: np.ndarray,
-    boxes: dict[int, dict[int, list]],
-    tids,
-    n_members: int | None,
-    fps: float = 15.0,
-    app: dict | None = None,
-    cuts: dict[int, list[int]] | None = None,
-) -> tuple[np.ndarray, int, list[list[int]], list[list[tuple[int, set[int]]]]]:
-    """Split tracklets at swap cuts (when provided/attached), stitch into members, and sort L->R."""
-    from track_split import split_spans, stitch_member_array
-
-    F = kp3.shape[0]
-    if cuts is None and os.environ.get("KC_SPLIT_SWAPS", "1") != "0":
-        cuts = getattr(boxes, "cuts", None)
-    spans = split_spans(boxes, tids, cuts)
-    spans.sort(key=lambda s: -len(s["frames"]))
-    if n_members is None:
-        counts = np.bincount([f for s in spans for f in s["frames"]], minlength=F)
-        n_members = int(np.median(counts[counts > 0]))
-    # off by default: on clip-101 an AI review counted 17 vs 18 identity switches without / with it, at the
-    # same moments: the swaps happen inside the tracker's own fragments at crossings, before stitching
-    use_app = app if os.environ.get("KC_REID", "0") == "1" else None
-    spans = link_tracklets(spans, n_members, fps, use_app) if STITCH == "flow" else greedy_stitch(spans, n_members, fps)
-    raw_pieces = [s["pieces"] for s in spans]
-    out = stitch_member_array(kp3, raw_pieces)
-    xs = [
-        np.nanmedian([(boxes[tids[c]][f][0] + boxes[tids[c]][f][2]) / 2 for c, fr in pieces for f in fr])
-        for pieces in raw_pieces
-    ]
-    order = np.argsort(xs)  # number members left to right as seen by the camera
-    return out[:, order], len(spans), [spans[i]["cols"] for i in order], [raw_pieces[i] for i in order]
-
-
-def members_from_tracks(kp3: np.ndarray, boxes: dict[int, dict[int, list]], tids, n_members: int | None, fps: float = 15.0,
-                        app: dict | None = None):
-    """Stitch track fragments into members (no time overlap, close in space), keep the n longest."""
-    out, M, cols, _ = _stitch_tracks(kp3, boxes, tids, n_members, fps=fps, app=app)
-    return out, M, cols
-
-
-# ---------------------------------------------------------------- timing
-
-BONES = {"L upper arm": (5, 7), "R upper arm": (6, 8), "L forearm": (7, 9), "R forearm": (8, 10),
-         "L thigh": (11, 13), "R thigh": (12, 14), "L shin": (13, 15), "R shin": (14, 16)}
-BONE_TOL = 0.25  # a bone more than 25% longer / shorter than the person's own median length: bad estimate
-KNEE_FORWARD_DEG = 25.0  # the shin bent this far to the FRONT of the thigh line: knees do not bend that way
-
-
-def plausibility(k3m: np.ndarray) -> dict:
-    """Per frame: is this 3D estimate of one person anatomically possible? Two checks a body cannot fail:
-    bone lengths stay the person's own (a limb does not stretch or shrink), and a knee bends only
-    backwards. Frames that fail are estimation errors: they are not graded rather than called mistakes."""
-    T_ = len(k3m)
-    bad = np.zeros(T_, bool)
-    why = np.full(T_, "", dtype=object)
-    for name, (a, b) in BONES.items():
-        L = np.linalg.norm(k3m[:, b] - k3m[:, a], axis=-1)
-        med = np.nanmedian(L) if np.isfinite(L).any() else np.nan
-        off = np.abs(L / med - 1) > BONE_TOL
-        off &= np.isfinite(L)
-        why[off & ~bad] = f"{name} length"
-        bad |= off
-    R = body_frame(k3m)
-    for side, (h, kn, an) in {"L": (11, 13, 15), "R": (12, 14, 16)}.items():
-        th = k3m[:, kn] - k3m[:, h]
-        sh = k3m[:, an] - k3m[:, kn]
-        thu = th / (np.linalg.norm(th, axis=-1, keepdims=True) + 1e-9)
-        # the knee's own front: perpendicular to the thigh in the body's side-view plane (forward when
-        # standing, up when the thigh is lifted forward)
-        n = np.cross(thu, R[:, 0])
-        n /= np.linalg.norm(n, axis=-1, keepdims=True) + 1e-9
-        shu = sh / (np.linalg.norm(sh, axis=-1, keepdims=True) + 1e-9)
-        front = np.degrees(np.arcsin(np.clip(np.sum(shu * n, -1), -1, 1)))
-        off = (front > KNEE_FORWARD_DEG) & np.isfinite(front)
-        why[off & ~bad] = f"{side} knee bends forward"
-        bad |= off
-    return {"ok": ~bad, "why": why}
-
-
-FILL_MAX = 4  # frames (0.27 s at 15 fps): a shorter run of implausible frames between good ones is a glitch
-
-
-def fill_short_glitches(k3m: np.ndarray, ok: np.ndarray, max_run: int = FILL_MAX) -> tuple[np.ndarray, np.ndarray]:
-    """Bridge short runs of anatomically impossible frames with the good frames around them.
-
-    Measured on clip-54 (stage costumes with wide sleeves): 81% of implausible frames are in runs of at most
-    4 frames, and where a 3D arm bone is >25% short its image direction also disagrees with the
-    independent 2D model (median 34 deg vs 7 deg when the length is normal), so these frames are wrong,
-    not just short. Linear interpolation of each joint between the last good frame before and the first
-    good frame after. Returns (filled copy, mask of filled frames). Filled frames are NOT graded; they
-    only let the move dictionary and generation use a performance through a glitch."""
-    out = k3m.copy()
-    filled = np.zeros(len(k3m), bool)
-    bad = ~np.asarray(ok, bool) & np.isfinite(k3m[:, :, 0]).all(axis=1)
-    good = np.asarray(ok, bool) & np.isfinite(k3m[:, :, 0]).all(axis=1)
-    f = 0
-    while f < len(bad):
-        if not bad[f]:
-            f += 1
-            continue
-        g = f
-        while g < len(bad) and bad[g]:
-            g += 1
-        if g - f <= max_run and f > 0 and g < len(bad) and good[f - 1] and good[g]:
-            w = (np.arange(f, g) - (f - 1)) / (g - (f - 1))
-            out[f:g] = k3m[f - 1][None] * (1 - w[:, None, None]) + k3m[g][None] * w[:, None, None]
-            filled[f:g] = True
-        f = g
-    return out, filled
-
-
-ARM_TO_TORSO = 0.97  # median 3D (upper arm + forearm) / torso length on the four pilot clips
-
-
-def wrist_speed(k3: np.ndarray, fps: float) -> np.ndarray:
-    """Hand speed in arm-lengths per second (scaled to torso-equivalent units), both wrists,
-    body frame. Normalising by each dancer's own 3D arm length (upper arm + forearm) makes hit
-    detection and hold classification invariant to arm-to-torso body proportions."""
-    R = body_frame(k3)
-    v = 0.0
-    for sh, el, wr in ((L_SHO, L_ELB, L_WRI), (R_SHO, R_ELB, R_WRI)):
-        al = np.linalg.norm(k3[:, el] - k3[:, sh], axis=-1) + np.linalg.norm(k3[:, wr] - k3[:, el], axis=-1)
-        arm_len = float(np.nanmedian(al)) if np.isfinite(al).any() else np.nan
-        # Arm lengths are converted back to torso-equivalent units with the arm/torso ratio measured on
-        # the pilot clips (0.95-0.99 per member), so the 1.5 snap threshold keeps its earlier meaning
-        scale = arm_len / ARM_TO_TORSO if np.isfinite(arm_len) and arm_len > 1e-6 else np.nan
-        rel = np.einsum("fij,fj->fi", R, k3[:, wr] - k3[:, sh]) / scale
-        v = v + np.linalg.norm(np.gradient(rel, axis=0), axis=-1) * fps
-    return v / 2
-
-
-def hit_offsets(speed: np.ndarray, t: np.ndarray, beats: np.ndarray, beat_s: float) -> np.ndarray:
-    """For each beat, offset (s) of the arrival: the speed minimum right after a fast phase,
-    searched within +-0.5 beat; NaN when the arms were not moving into that beat (no hit)."""
-    out = np.full(len(beats), np.nan)
-    for i, b in enumerate(beats):
-        win = np.where((t >= b - 0.5 * beat_s) & (t <= b + 0.5 * beat_s))[0]
-        pre = np.where((t >= b - beat_s) & (t < b))[0]
-        if len(win) < 3 or len(pre) < 2 or np.isnan(speed[win]).any():
-            continue
-        if np.nanmax(speed[pre]) < 1.5:  # torso lengths/s: no real snap into this beat
-            continue
-        j = win[np.argmin(speed[win])]
-        if 0 < j < len(speed) - 1 and not np.isnan(speed[j - 1:j + 2]).any():
-            a, b0, c = speed[j - 1], speed[j], speed[j + 1]
-            den = a - 2 * b0 + c
-            frac = 0.5 * (a - c) / den if den > 1e-9 else 0.0
-            out[i] = t[j] + np.clip(frac, -0.5, 0.5) * (t[1] - t[0]) - b
-    return out
-
-
-# ---------------------------------------------------------------- main
-
-def load_audio(path: str) -> dict:
-    """The analyzer's `audio` block, from a library analysis.json or a `kc-analyze audio` output."""
-    with open(path, encoding="utf-8") as fh:
-        an = json.loads(fh.read())
-    return an.get("audio", an)
-
-
-BODY_LIMBS = [(5, 7), (7, 9), (6, 8), (8, 10), (11, 13), (13, 15), (12, 14), (14, 16), (5, 6), (11, 12), (5, 11), (6, 12)]
-BODY_RADIUS = 0.22  # limb thickness incl. costume, in torso lengths (shoulder centre to hip centre)
-
-
 def majority_side(pattern: str | None, m: int) -> bool | None:
     """Was member m (0-based) in the group's majority at a graded count? None when not graded/unclear."""
     if not pattern or pattern.startswith("unclear"):
@@ -466,232 +214,6 @@ def majority_side(pattern: str | None, m: int) -> bool | None:
         first = main.split("groups ", 1)[1].split(" | ")[0]
         return str(m + 1) in first.split(",")
     return None
-
-
-def covered_by_bodies(pts: np.ndarray, bodies: np.ndarray) -> np.ndarray:
-    """pts (M, J, 2) image points, bodies (P, 17, 2) other people's 2D skeletons -> (M, J, P): point lies on
-    that person's body, drawn as thick limbs, the torso quad and the head. NaN points or a skeleton
-    without shoulders and hips cover nothing."""
-    M, J, P = pts.shape[0], pts.shape[1], bodies.shape[0]
-    out = np.zeros((M, J, P), bool)
-    if P == 0:
-        return out
-    torso = np.linalg.norm((bodies[:, 5] + bodies[:, 6]) / 2 - (bodies[:, 11] + bodies[:, 12]) / 2, axis=-1)  # (P,)
-    usable = np.isfinite(bodies[:, [5, 6, 11, 12]]).all((1, 2)) & (torso > 1)
-    r = BODY_RADIUS * np.where(usable, torso, 0)
-    q = pts[:, :, None, :]  # (M, J, 1, 2)
-    ok = np.isfinite(pts).all(-1)[:, :, None] & usable[None, None]
-    with np.errstate(invalid="ignore"):
-        for a, b in BODY_LIMBS:
-            A, B = bodies[:, a], bodies[:, b]  # (P, 2)
-            ab = B - A
-            u = np.clip(((q - A) * ab).sum(-1) / np.maximum((ab * ab).sum(-1), 1e-6), 0, 1)
-            dd = np.linalg.norm(q - (A + u[..., None] * ab), axis=-1)
-            out |= ok & (dd < r)
-        quad = bodies[:, [5, 6, 12, 11]]  # (P, 4, 2) torso polygon (convex)
-        cr = []
-        for i in range(4):
-            e, w = quad[:, (i + 1) % 4] - quad[:, i], q - quad[:, i]
-            cr.append(e[:, 0] * w[..., 1] - e[:, 1] * w[..., 0])
-        cr = np.stack(cr)
-        out |= ok & ((cr > 0).all(0) | (cr < 0).all(0))
-        head = np.linalg.norm(q - bodies[:, 0], axis=-1)
-        out |= ok & (head < 0.45 * torso)
-    return out
-
-
-FUSE_MIN_SCORE = 0.4  # both ends of a limb at least this confident in the 2D model
-FUSE_MIN_LEN = 0.2  # limb at least this long on screen (torso lengths): shorter, its image direction is noise
-FUSE_CHAINS = ((L_SHO, L_ELB, L_WRI), (R_SHO, R_ELB, R_WRI), (L_HIP, L_KNE, L_ANK), (R_HIP, R_KNE, R_ANK))
-HAND = {L_WRI: list(range(17, 21)), R_WRI: list(range(21, 25))}
-
-
-def fuse_2d_inplane(k3: np.ndarray, k2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Limb directions in the image plane from an independent 2D model, depth from the 3D model.
-
-    From a front camera, where an arm points ON the image (up, down, out to the side) is exactly what a
-    2D keypoint model sees, and wide sleeves or blur mislead the per-frame 3D model there more than the
-    2D one (clip-54: a held T read as an arm overhead for a frame). Only the part the image cannot show,
-    how far the limb leans towards / away from the camera, is kept from 3D: each limb is turned about the
-    viewing axis until its projection points where the 2D limb points, keeping its 3D length and its
-    depth component. Chains are rebuilt from the shoulder / hip outwards (hand points move with the wrist).
-    k3 (F, M, 25, 3) camera frame (x right, y down); k2 (F, M, 25, 3) pixels + score, same members.
-    Returns (fused k3, (F, M, 4, 2) bool: which limbs were turned)."""
-    out = k3.copy()
-    used = np.zeros(k3.shape[:2] + (4, 2), bool)
-    torso2 = np.linalg.norm((k2[..., L_SHO, :2] + k2[..., R_SHO, :2]) / 2 - (k2[..., L_HIP, :2] + k2[..., R_HIP, :2]) / 2,
-                            axis=-1)
-    for c, (a, b, e) in enumerate(FUSE_CHAINS):
-        for j, (p, q) in enumerate(((a, b), (b, e))):
-            v = k3[..., q, :] - k3[..., p, :]
-            L = np.linalg.norm(v, axis=-1)
-            zc = np.clip(v[..., 2] / np.maximum(L, 1e-9), -1, 1)
-            d2 = k2[..., q, :2] - k2[..., p, :2]
-            l2 = np.linalg.norm(d2, axis=-1)
-            ok = ((np.minimum(k2[..., p, 2], k2[..., q, 2]) >= FUSE_MIN_SCORE) & (l2 >= FUSE_MIN_LEN * torso2)
-                  & np.isfinite(L) & np.isfinite(l2))
-            u2 = d2 / np.maximum(l2, 1e-9)[..., None]
-            r = np.sqrt(1 - zc ** 2)
-            nv = np.stack([u2[..., 0] * r, u2[..., 1] * r, zc], -1) * L[..., None]
-            new_q = out[..., p, :] + nv
-            keep_q = out[..., p, :] + v  # unfused limbs still follow a moved parent
-            moved = np.where(ok[..., None], new_q, keep_q) - out[..., q, :]
-            out[..., q, :] += moved
-            used[..., c, j] = ok
-            if j == 0:  # the chain's end and hand points ride along with the middle joint
-                out[..., e, :] += moved
-            if q in HAND or (j == 0 and e in HAND):
-                out[..., HAND[e], :] += moved[..., None, :]
-    return out, used
-
-
-def load_session(wid: str, model: str, audio_path: str, n_members: int | None = None) -> dict:
-    """Members' 3D poses on the beat grid: stitched members (occluded frames NaN), body-frame segment
-    directions, wrist speeds, hit offsets and the frame where the group lands on every beat."""
-    d = work_root() / wid
-    z = np.load(d / f"pose_{model}.npz")
-    tr = json.loads((d / "tracks.json").read_text())
-    fps = float(tr["fps"])
-    t0 = float(tr["frames"][0]["t"])
-    t = t0 + np.arange(len(tr["frames"])) / fps
-    tids = [int(x) for x in z["tids"]]
-    raw_boxes: dict[int, dict[int, list]] = {tid: {} for tid in tids}
-    for fi, f in enumerate(tr["frames"]):
-        for r in f["boxes"]:
-            raw_boxes[int(r[5])][fi] = r
-    rt = d / "pose_rtmw-x.npz"
-    rtmw_kp = None
-    if rt.exists():
-        zr = np.load(rt)
-        if "tids" not in zr.files or [int(x) for x in zr["tids"]] == tids:
-            rtmw_kp = zr["kp"]
-    if os.environ.get("KC_SPLIT_SWAPS", "1") != "0":
-        from track_split import detect_tracklet_swaps
-        cuts, cut_events = detect_tracklet_swaps(raw_boxes, tids, rtmw_kp, frames_dir=d / "frames")
-    else:
-        cuts, cut_events = {}, []
-    boxes = _BoxesWithCuts(raw_boxes, cuts=cuts, cut_events=cut_events)
-    app = load_appearance(d)
-    k3, M, member_cols, member_pieces = _stitch_tracks(z["kp3d"], boxes, tids, n_members, fps=fps, app=app, cuts=cuts)
-    # Visibility, per joint: a joint covered by the body of a dancer in front (feet lower = closer to the
-    # camera) is hidden; the 3D model still returns it, but as a guess, so it is not graded. The front
-    # dancer's body is their skeleton drawn thick (torso, limbs, head), not their box: a box also covers
-    # the gaps beside their arms and legs, where the dancer behind is in plain view. Only hidden joints
-    # are dropped (an arm on the free side is still graded); a hidden torso drops the whole member.
-    from track_split import stitch_member_array
-    kp2_all = z["kp"]  # loaded once (indexing the npz itself decompresses the array again every time)
-    k2m = stitch_member_array(kp2_all, member_pieces)
-    col_of = {tid: i for i, tid in enumerate(tids)}
-    hidden = np.zeros(k3.shape[:3], bool)
-    for fi in range(k3.shape[0]):
-        present = [tid for tid in tids if fi in boxes[tid]]
-        own = []  # the track each member is at this frame
-        for pieces in member_pieces:
-            mine = [tids[c] for c, fr in pieces if fi in fr]
-            own.append(mine[0] if mine else None)
-        if len(present) < 2:
-            continue
-        cov = covered_by_bodies(k2m[fi, :, :17, :2], kp2_all[fi, [col_of[t_] for t_ in present], :17, :2])
-        feet = np.array([boxes[t_][fi][3] for t_ in present])
-        for m, tid in enumerate(own):
-            if tid is None:
-                continue
-            front = (feet >= boxes[tid][fi][3]) & (np.array(present) != tid)
-            hidden[fi, m, :17] = cov[m][:, front].any(-1)
-    # Phantom elbow bend: where an independent 2D model (pose_crosscheck.py) sees the arm straight at the
-    # member's full reach, the arm cannot be bent, so a 3D bend there is an estimation error: the elbow is
-    # put back on the shoulder-wrist line (keeping where the hand is). Elsewhere the 3D arm is kept.
-    straightened = np.zeros((k3.shape[0], k3.shape[1]), float)
-    xc = d / f"xcheck_{model}.npz"
-    elbow2d = reach2d = None
-    st = None
-    if xc.exists() and rtmw_kp is not None:
-        # recomputed on this session's own member stitching, so member slots always line up (the cached
-        # file follows whatever stitching was current when it was written)
-        from pose_crosscheck import straight_arms_2d
-        st, elbow2d, reach2d = straight_arms_2d(stitch_member_array(rtmw_kp, member_pieces))
-    elif xc.exists():
-        xz = np.load(xc)
-        st = xz["straight"]
-        if xz["elbow2d"].shape[:2] == k3.shape[:2]:
-            elbow2d, reach2d = xz["elbow2d"], (xz["reach"] if "reach" in xz.files else None)
-    if st is not None and st.shape[:2] == k3.shape[:2]:
-        for j, (s_, e_, w_) in enumerate(((L_SHO, L_ELB, L_WRI), (R_SHO, R_ELB, R_WRI))):
-            fm = st[..., j]
-            up = np.linalg.norm(k3[..., e_, :] - k3[..., s_, :], axis=-1)
-            lo = np.linalg.norm(k3[..., w_, :] - k3[..., e_, :], axis=-1)
-            share = (up / np.maximum(up + lo, 1e-9))[..., None]
-            fixed = k3[..., s_, :] + (k3[..., w_, :] - k3[..., s_, :]) * share
-            k3[..., e_, :] = np.where(fm[..., None], fixed, k3[..., e_, :])
-            straightened += fm / 2
-    fused = None
-    if os.environ.get("KC_FUSE2D", "0") == "1" and rtmw_kp is not None:
-        k2r = stitch_member_array(rtmw_kp, member_pieces)
-        k2r[np.isnan(k3[:, :, 0, 0])] = np.nan
-        k3, fused = fuse_2d_inplane(k3, k2r)
-    occluded = hidden[:, :, [L_SHO, R_SHO, L_HIP, R_HIP]].sum(-1) >= 2
-    hidden[occluded] = True
-    k3[hidden] = np.nan
-    S = {"app": app, "d": d, "t": t, "t0": t0, "fps": fps, "k3": k3, "M": M, "member_cols": member_cols,
-         "member_pieces": member_pieces, "track_cuts": cut_events, "_rtmw_kp": rtmw_kp,
-         "dup_frames": duplicate_frames(member_cols, tids, boxes, member_pieces), "tids": tids,
-         "boxes": boxes, "occluded": occluded, "hidden": hidden, "straightened": straightened,
-         "elbow2d": elbow2d, "reach2d": reach2d, "fused2d": fused, "audio": load_audio(audio_path)}
-    return derive(S)
-
-
-def derive(S: dict) -> dict:
-    """Everything measured from the members' 3D poses S["k3"] on the beat grid. Call again after changing
-    k3 (the self-test plants known errors this way)."""
-    t, t0, fps, k3, M, audio = S["t"], S["t0"], S["fps"], S["k3"], S["M"], S["audio"]
-    beats = np.array(audio["beats"], float)
-    counts = audio["counts"]
-    beat_s = float(np.median(np.diff(beats)))
-    beats_in = (beats >= t[0] + beat_s) & (beats <= t[-1] - beat_s)
-
-    dirs = [segment_dirs(k3[:, m]) for m in range(M)]
-    mdirs = [mirrored(x) for x in dirs]
-    speeds = [wrist_speed(k3[:, m], fps) for m in range(M)]
-    plaus = [plausibility(k3[:, m]) for m in range(M)]
-    fills = [fill_short_glitches(k3[:, m], plaus[m]["ok"]) for m in range(M)]
-    k3_fill = np.stack([f_[0] for f_ in fills], axis=1) if M else k3
-
-    # --- noise floor: frame-to-frame direction change while the hands are still (holds)
-    still = []
-    for m in range(M):
-        s = speeds[m]
-        calm = max(0.3, float(np.nanpercentile(s, 15))) if np.isfinite(s).any() else 0.3
-        for name in ("L upper arm", "R upper arm", "L forearm", "R forearm"):
-            a = angle(dirs[m][name][1:], dirs[m][name][:-1])
-            ok = (s[1:] < calm) & (s[:-1] < calm) & ~np.isnan(a)
-            still.append(a[ok])
-    still = np.concatenate(still) if still else np.array([])
-    noise = float(np.median(still) * 1.4826 / np.sqrt(2)) if len(still) else float("nan")
-
-    # --- hit timing per member, then sample poses where the group actually lands (beat + group offset):
-    # comparing at the bare beat time catches arms mid-snap whenever the whole team hits a little late
-    offsets = np.stack([hit_offsets(speeds[m], t, beats, beat_s) for m in range(M)], axis=1)  # (B, M)
-    with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
-        __import__("warnings").simplefilter("ignore", RuntimeWarning)
-        group_off = np.nanmedian(offsets, axis=1)
-        # the group's lateness against the beat is steady over a few counts: a rolling median over
-        # +-3 counts keeps one member's sudden movement from moving everyone's grading moment
-        gw = np.array([np.nanmedian(offsets[max(0, b - 3):b + 4]) if np.isfinite(offsets[max(0, b - 3):b + 4]).any()
-                       else np.nan for b in range(len(group_off))])
-        group_off = np.where(np.isfinite(gw), gw, group_off)
-    land = beats + np.clip(np.nan_to_num(group_off), -0.4 * beat_s, 0.4 * beat_s)
-    beat_idx = np.clip(np.round((land - t0) * fps).astype(int), 0, len(t) - 1)
-    # holds: the group's hands are (nearly) still at the landing frame -> grade angles; otherwise only timing
-    with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
-        __import__("warnings").simplefilter("ignore", RuntimeWarning)
-        gspeed = np.nanmedian(np.stack(speeds, axis=1), axis=1)
-    hold_thr = float(np.nanpercentile(gspeed, 40))
-    is_hold = gspeed[beat_idx] <= hold_thr
-    S.update({"beats": beats, "counts": counts, "beat_s": beat_s, "beats_in": beats_in, "dirs": dirs, "mdirs": mdirs,
-              "speeds": speeds, "plausible": [p_["ok"] for p_ in plaus], "plaus": plaus,
-              "k3_fill": k3_fill, "filled": [f_[1] for f_ in fills], "noise": noise, "offsets": offsets, "group_off": group_off, "beat_idx": beat_idx,
-              "is_hold": is_hold})
-    return S
 
 
 def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> dict:
@@ -729,8 +251,8 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
             others = [speeds[o][f0 - max_lag:f1 + max_lag + 1] for o in range(M) if o != m]
             if not others:
                 continue
-            with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
-                __import__("warnings").simplefilter("ignore", RuntimeWarning)
+            with np.errstate(all="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
                 ref = np.nanmedian(np.stack(others), axis=0)
             mine = speeds[m][f0:f1 + 1]
             if np.isnan(mine).mean() > 0.2 or np.isnan(ref).mean() > 0.2:
@@ -1099,8 +621,8 @@ def evaluate(S: dict, wid: str = "", model: str = "", standard_profile=None) -> 
                        "off_counts": int((v > hi).sum()), "slight_counts": int(((v > lo) & (v <= hi)).sum()),
                        "graded_counts": len(v)}
         # vs group: against the median of the OTHER members (including oneself halves a lone late member)
-        with np.errstate(all="ignore"), __import__("warnings").catch_warnings():
-            __import__("warnings").simplefilter("ignore", RuntimeWarning)
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
             others_med = np.nanmedian(np.delete(offsets, m, axis=1), axis=1) if M > 1 else group_off
         o = offsets[:, m] - others_med
         o_beat = offsets[:, m]

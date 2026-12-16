@@ -26,18 +26,17 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 
 import cv2
 import numpy as np
 
-from avatar import MHRBody, MHR_L_HIP, MHR_L_SHO, MHR_R_HIP, MHR_R_SHO, Renderer, mirror_verts, smooth_params, to_front
+from avatar import MHR_L_HIP, MHR_L_SHO, MHR_R_HIP, MHR_R_SHO, MHRBody, Renderer, mirror_verts, smooth_params, to_front
 from clips import media_root, work_root
 from generate import OUT_FPS
 from generate2 import JOIN_S, SHOULDER_TO_ANKLE_M, jump_height
 from motion_units import foot_tracks, step_in_count
 from moves import load_sources
-from pilot_eval import load_session, members_from_tracks, unit
+from pilot_eval import load_session, members_from_tracks
 
 # MHR70 keypoint indices for bone length & foot metrics (shoulders 5,6; elbows 7,8; wrists 62,41 or ankles 13,14; knees 11,12; hips 9,10)
 # Note: in MHR70 standard layout: 5=L_sho, 6=R_sho, 7=L_elb, 8=R_elb, 9=L_hip, 10=R_hip, 11=L_kne, 12=R_kne, 13=L_ank, 14=R_ank

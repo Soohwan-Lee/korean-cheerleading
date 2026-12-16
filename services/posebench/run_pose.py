@@ -17,9 +17,9 @@ import sys
 import time
 from pathlib import Path
 
-import torch  # noqa: F401  (load CUDA/cuDNN DLLs before onnxruntime on Windows)
 import cv2
 import numpy as np
+import torch  # load CUDA/cuDNN DLLs before onnxruntime on Windows
 
 from clips import load_windows, window_id, work_root
 
@@ -148,8 +148,9 @@ class Sam3dBody(Runner):
     PARAM_MAX = 1024
 
     def __init__(self, repo: str = "facebook/sam-3d-body-dinov3", mode: str = "full"):
-        import io
         import contextlib
+        import io
+
         from sam_3d_body import SAM3DBodyEstimator, load_sam_3d_body_hf
         model, cfg = load_sam_3d_body_hf(repo)
         self.est = SAM3DBodyEstimator(sam_3d_body_model=model, model_cfg=cfg)

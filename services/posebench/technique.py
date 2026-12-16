@@ -16,8 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from motion_units import arm_dirs, classify_path, front_sweep
-from pilot_eval import angle, unit
+from motion_units import arm_dirs, classify_path
 from standard_form import StandardProfile, grade_circle_standard
 
 SMALL_SHARE = 0.75

@@ -7,6 +7,8 @@ Needs the `sam3d` dependency group and PYTHONPATH=<sam-3d-body repo>.
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import numpy as np
 import torch
 from scipy.signal import savgol_filter
@@ -406,7 +408,7 @@ def _perspective(fovy, aspect, near, far):
 
 
 def _look_at(eye, target, up=(0, 1, 0)):
-    eye, target, up = map(lambda a: np.asarray(a, np.float32), (eye, target, up))
+    eye, target, up = (np.asarray(a, np.float32) for a in (eye, target, up))
     f = target - eye
     f /= np.linalg.norm(f)
     s = np.cross(f, up)
@@ -459,7 +461,7 @@ class Renderer:
             ang = np.linspace(0, 2 * np.pi, 33)
             pts = [[cx + 0.32 * np.cos(a), 0.002, cz + 0.2 * np.sin(a)] for a in ang]
             tri = []
-            for a, b in zip(pts, pts[1:]):
+            for a, b in pairwise(pts):
                 tri += [[cx, 0.002, cz], a, b]
             data = np.hstack([np.array(tri, np.float32), np.tile([0, 1, 0], (len(tri), 1))]).astype(np.float32)
             self.shadow.write(data.tobytes())

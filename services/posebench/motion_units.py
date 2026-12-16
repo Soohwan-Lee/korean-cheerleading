@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from pilot_eval import L_HIP, R_HIP, L_SHO, R_SHO, angle, body_frame, unit
+from geom3d import L_HIP, L_SHO, R_HIP, R_SHO, angle, body_frame, unit
 
 ARM = {"L": (5, 9), "R": (6, 10)}  # shoulder, wrist (KC-25)
 STAY_DEG = 15.0

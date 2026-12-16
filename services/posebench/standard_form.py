@@ -34,9 +34,9 @@ from pathlib import Path
 
 import numpy as np
 
-from motion_units import arm_dirs, front_sweep
+from geom3d import L_ELB, L_SHO, L_WRI, R_ELB, R_SHO, R_WRI, angle, body_frame, unit
+from motion_units import front_sweep
 from moves import CHEER_SHAPES, name_arm
-from pilot_eval import L_ELB, L_SHO, L_WRI, R_ELB, R_SHO, R_WRI, angle, body_frame, unit
 
 FLIP = np.array([-1.0, 1.0, 1.0])
 ELBOW_IDX = {"L": (L_SHO, L_ELB, L_WRI), "R": (R_SHO, R_ELB, R_WRI)}
@@ -89,7 +89,7 @@ class StandardProfile:
         Path(path).write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
 
     @classmethod
-    def from_json(cls, path: str | Path) -> "StandardProfile":
+    def from_json(cls, path: str | Path) -> StandardProfile:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         return cls(**data)
 
@@ -501,8 +501,6 @@ def grade_step_standard(
         ok = ~np.isnan(k3_seg[:, [L_SHO, R_SHO, 11, 12]]).any(axis=(1, 2))
         if ok.sum() >= 2:
             k = k3_seg[ok]
-            torso = (k[:, L_SHO] + k[:, R_SHO]) / 2 - (k[:, 11] + k[:, 12]) / 2
-            tu = unit(torso)
             # In camera-space SAM3D, vertical up is close to the clip's median torso; here we measure
             # forward pitch via torso vs leg-hip plane only when standing, skipped if world up unavailable.
             R = body_frame(k)

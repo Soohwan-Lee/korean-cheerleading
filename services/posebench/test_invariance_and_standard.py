@@ -1,4 +1,11 @@
-"""Verification suite for Stage 2:
+"""Regression tests verifying evaluator invariance and standard-form rules (Stage 2).
+
+Why this exists:
+  Guards against silent regressions in proportion/camera invariance, kneel-height stability,
+  standard-form vs team-sync separation, and timing-vs-pose diagnostics on both synthetic skeletons
+  and real pilot clips.
+
+Checks covered:
   1. Body-proportion invariance (+-15% arm & leg bone length scaling on real clip data)
   2. Camera-distance / row-change invariance (0.75x -> 1.35x 2D scale shift)
   3. Kneel-normalisation fix (bh stability during kneels + false-jump reduction across 4 clips)
@@ -15,21 +22,34 @@ usage:
 from __future__ import annotations
 
 import copy
-import json
-import sys
-from pathlib import Path
 
 import numpy as np
 
-from clips import media_root, work_root
+from clips import media_root
 from motion_units import foot_tracks, step_in_count
 from moves import load_sources
 from pilot_eval import (
-    L_ANK, L_ELB, L_HIP, L_KNE, L_SHO, L_WRI,
-    R_ANK, R_ELB, R_HIP, R_KNE, R_SHO, R_WRI,
-    MAX_NEIGH_HOLD_BEATS, derive, evaluate, load_session, members_from_tracks, segment_dirs, unit,
+    L_ANK,
+    L_ELB,
+    L_HIP,
+    L_KNE,
+    L_SHO,
+    L_WRI,
+    MAX_NEIGH_HOLD_BEATS,
+    R_ANK,
+    R_ELB,
+    R_HIP,
+    R_KNE,
+    R_SHO,
+    R_WRI,
+    derive,
+    evaluate,
+    load_session,
+    members_from_tracks,
+    segment_dirs,
+    unit,
 )
-from standard_form import PROFILES, grade_circle_standard, grade_hold_standard, grade_step_standard
+from standard_form import grade_circle_standard, grade_hold_standard, grade_step_standard
 from technique import circle_events
 
 L_HAND = [17, 18, 19, 20]
@@ -71,7 +91,7 @@ def make_synthetic_skeleton(
     k[0, L_HIP] = [0.12, 0.92, 0.0]
     k[0, R_HIP] = [-0.12, 0.92, 0.0]
     lu, lf = arm_len * 0.5, arm_len * 0.5
-    l_u, l_f, r_u, r_f = map(lambda v: unit(np.asarray(v, float)), (l_u, l_f, r_u, r_f))
+    l_u, l_f, r_u, r_f = (unit(np.asarray(v, float)) for v in (l_u, l_f, r_u, r_f))
     k[0, L_ELB] = k[0, L_SHO] + lu * l_u
     k[0, L_WRI] = k[0, L_ELB] + lf * l_f
     k[0, 19] = k[0, L_WRI] + 0.14 * l_f
@@ -104,12 +124,7 @@ def make_circle_sequence(n_frames: int = 24, wiper: bool = False, elbow_deg: flo
             else:
                 f = u
         else:
-            # Wiper: upper arm stays roughly pointing out-down (-30 deg), forearm swings +/-75 deg around elbow!
-            u = unit(np.array([-np.cos(np.radians(-20)), np.sin(np.radians(-20)), 0.05]))
-            ang = np.radians(20 + 85 * np.sin(th))  # big forearm sweep (~170+ deg back and forth)
-            # Make forearm sweep nearly 300 deg around elbow in frontal plane while elbow stays ~65 deg bent
-            f = unit(np.array([-np.cos(th), np.sin(th), 0.2]))
-            # Keep elbow clearly bent (~65 deg) by holding upper arm almost still
+            # Keep elbow clearly bent (~65 deg) by holding upper arm almost still while forearm sweeps
             u = unit(np.array([-0.85, -0.35 + 0.10 * np.sin(th), 0.1]))
             f = unit(np.array([-0.15 + 0.70 * np.cos(th), 0.50 + 0.70 * np.sin(th), 0.15]))
         frames.append(make_synthetic_skeleton([1, -0.2, 0], [1, -0.2, 0], u, f, arm_len=arm_len)[0])
@@ -285,10 +300,14 @@ def test_real_clip_invariance() -> None:
     straight_shapes = {"T", "High V", "Low V", "Touchdown", "Diagonal"}
     cand_i = None
     for row_idx, r in enumerate(rep0["per_count"]):
-        if r["hold"] and r["pattern"] == "unison" and all(s == 0 for s in r["status"]):
-            if all(ss == 0 and sh in straight_shapes for ss, sh in zip(r["standard_status"], r["standard_shape"])):
-                cand_i = row_idx
-                break
+        if (
+            r["hold"]
+            and r["pattern"] == "unison"
+            and all(s == 0 for s in r["status"])
+            and all(ss == 0 and sh in straight_shapes for ss, sh in zip(r["standard_status"], r["standard_shape"]))
+        ):
+            cand_i = row_idx
+            break
     if cand_i is None:
         # Fallback: any unison hold where all members are ok on standard_status (including single straight arm)
         for row_idx, r in enumerate(rep0["per_count"]):
@@ -305,13 +324,8 @@ def test_real_clip_invariance() -> None:
     from eval_selftest import rodrigues
     for m in range(S0["M"]):
         for f in range(max(0, f_cand - 3), min(len(S_all["k3"]), f_cand + 4)):
-            R = np.linalg.inv(np.eye(3))
-            # Rotate forearm + hand about body forward axis at elbow
-            bf = np.stack([
-                unit(S_all["k3"][f, m, L_SHO] - S_all["k3"][f, m, R_SHO]),
-            ])
+            # Rotate forearm + hand about an axis perpendicular to the upper arm at the elbow
             u = S_all["k3"][f, m, R_ELB] - S_all["k3"][f, m, R_SHO]
-            fv = S_all["k3"][f, m, R_WRI] - S_all["k3"][f, m, R_ELB]
             # Pick rotation axis perpendicular to u (using body up ~ y)
             up = (S_all["k3"][f, m, L_SHO] + S_all["k3"][f, m, R_SHO] - S_all["k3"][f, m, L_HIP] - S_all["k3"][f, m, R_HIP]) / 2
             ax = np.cross(u, up)

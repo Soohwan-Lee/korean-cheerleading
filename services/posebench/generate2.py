@@ -24,16 +24,17 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import subprocess
-from collections import Counter, defaultdict
+from collections import Counter
+from itertools import pairwise
+from pathlib import Path
 
 import numpy as np
 
 from clips import media_root, work_root
-from generate import OUT_FPS, MeshSource, jittered, mirror_pose, normalise, regularise_counts, render_mesh
-from moves import CHEER_SHAPES, load_sources
+from generate import OUT_FPS, MeshSource, mirror_pose, normalise, regularise_counts, render_mesh
 from motion_units import foot_tracks
+from moves import CHEER_SHAPES, load_sources
 from pilot_eval import L_HIP, L_SHO, R_HIP, R_SHO, load_audio, load_session, majority_side, members_from_tracks, unit
 
 BODY_KP = list(range(5, 17))  # shoulders .. ankles: the boundary pose
@@ -135,7 +136,7 @@ def build_units(vocab: dict, require_graded: bool = True) -> tuple[list[dict], d
             if any(x is None for x in cs):
                 continue
             L = [x["frame"] for x in cs]
-            if any(b <= a for a, b in zip(L, L[1:])):
+            if any(b <= a for a, b in pairwise(L)):
                 continue
             P = sess["norm"][m][L[0]:L[-1] + 1]
             if np.isnan(P[:, :17]).any() or not S["plausible"][m][L[0]:L[-1] + 1].all():

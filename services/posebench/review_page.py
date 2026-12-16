@@ -546,7 +546,7 @@ def serve(port: int) -> None:
             a = int(m.group(1)) if m.group(1) else max(0, size - int(m.group(2) or 0))
             b = int(m.group(2)) if m.group(1) and m.group(2) else size - 1
             b = min(b, size - 1)
-            f = open(path, "rb")
+            f = open(path, "rb")  # noqa: SIM115 -- returned to do_GET, which copies and closes it
             f.seek(a)
             self.send_response(206)
             self.send_header("Content-Type", self.guess_type(str(path)))
@@ -576,7 +576,7 @@ def serve(port: int) -> None:
             n = int(self.headers.get("Content-Length", 0))
             try:
                 body = json.loads(self.rfile.read(min(n, 1 << 20)).decode("utf-8"))
-            except Exception:
+            except Exception:  # noqa: BLE001 -- any bad request body is a 400
                 self.send_error(400)
                 return
             if u.path == "/api/curation" and isinstance(body.get("moves"), dict):

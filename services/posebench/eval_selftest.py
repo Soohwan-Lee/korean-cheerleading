@@ -16,10 +16,11 @@ from __future__ import annotations
 
 import copy
 import sys
+from itertools import pairwise
 
 import numpy as np
 
-from pilot_eval import (L_HIP, R_HIP, body_frame, derive, evaluate, load_session)
+from pilot_eval import L_HIP, R_HIP, body_frame, derive, evaluate, load_session
 
 R_SHO, R_ELB, R_WRI = 6, 8, 10
 R_ARM = [R_ELB, R_WRI, 21, 22, 23, 24]
@@ -219,7 +220,7 @@ def main() -> None:
         idx = [i for i in beats_in if base["counts"][i]["bar"] == bar]
         d = base["dirs"][target]
         ch = [np.nanmean([angle(d[n][int(beat_idx[a])], d[n][int(beat_idx[b])]) for n in arm_names])
-              for a, b in zip(idx[:-1], idx[1:])]
+              for a, b in pairwise(idx)]
         return len(ch) >= 6 and float(np.nanmedian(ch)) > 30
 
     movers = [b for b in bars[2:-2] if moving_bar(b)]

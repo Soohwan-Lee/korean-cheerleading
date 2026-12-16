@@ -63,7 +63,7 @@ def plan_C(d, sessions, n_bars, rng, top_k=4):
     pool = [b for b in d["danced_bars"] if b["rep"]]
     used, plan, cur = Counter(), [], None
     for _ in range(n_bars):
-        def cost(b):
+        def cost(b, cur=cur):
             u = unit_of(b["rep"], "", [], None)
             return (0 if cur is None else gap(start_pose(sessions, u), cur)) + 0.4 * used[(b["clip"], b["bar"])]
         ranked = sorted(pool, key=cost)[:top_k]
@@ -105,7 +105,7 @@ def plan_E(d, sessions, n_bars, sections, rng, cur_moves, top_k=3, style=None):
         elif queue:
             mid, why = queue.pop(0), "phrase continues"
         else:
-            def cost(mid):
+            def cost(mid, cur=cur, last=last):
                 m = moves[mid]
                 g = 0.0 if cur is None else gap(start_pose(sessions, unit_of(m["representative"], "", [], mid)), cur)
                 st = 0.0 if last is None else STANCE_W * (moves[last]["end"]["feet"] != m["start"]["feet"])
