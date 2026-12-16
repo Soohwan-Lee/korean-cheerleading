@@ -12,6 +12,7 @@ The 25 KC points are KC_POINTS below: COCO-17 body + per hand thumb tip / index 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -203,9 +204,49 @@ class Rtmw3d(Runner):
         return np.concatenate([k2[:, WB_MAP, :2], np.clip(sc[:, WB_MAP], 0, 1)[..., None]], axis=2).astype(np.float32)
 
 
+class Nlf(Runner):
+    """NLF (Neural Localizer Fields, NeurIPS 2024; github.com/isarandi/nlf, torchscript release v0.3.2, code MIT,
+    weights non-commercial research), top-down on our boxes (estimate_smpl_batched, boxes as x, y, w, h).
+    SMPL output mapped to the 25 KC points: body joints from the SMPL joints, face and fingertips from the
+    usual SMPL vertex ids (nose 332, eyes 2800 / 6260, ears 583 / 4071; thumb 2746 / 6191, middle 2445 / 5905);
+    the index / pinky knuckles are approximated by the SMPL hand joint. 3D in metres (camera frame)."""
+
+    PATH = os.path.join(os.environ.get("KC_MEDIA_ROOT", ""), "third_party", "nlf", "nlf_l_multi_0.3.2.torchscript")
+    # per KC point: ("j", SMPL joint) or ("v", SMPL vertex)
+    SRC = (("v", 332), ("v", 2800), ("v", 6260), ("v", 583), ("v", 4071), ("j", 16), ("j", 17), ("j", 18), ("j", 19),
+           ("j", 20), ("j", 21), ("j", 1), ("j", 2), ("j", 4), ("j", 5), ("j", 7), ("j", 8),
+           ("v", 2746), ("j", 22), ("v", 2445), ("j", 22), ("v", 6191), ("j", 23), ("v", 5905), ("j", 23))
+
+    def __init__(self):
+        import torchvision  # noqa: F401  (registers the nms op the torchscript calls)
+        torch.set_grad_enabled(False)
+        self.m = torch.jit.load(self.PATH, map_location="cuda")
+        self.last3d = None
+
+    def __call__(self, img, boxes):
+        n = len(boxes)
+        self.last3d = np.full((n, NK, 3), np.nan, np.float32)
+        arr = np.full((n, NK, 3), np.nan, np.float32)
+        if n == 0:
+            return arr
+        x = torch.from_numpy(np.ascontiguousarray(img[:, :, ::-1])).permute(2, 0, 1)[None].cuda()
+        b = np.asarray(boxes, np.float32)
+        xywh = torch.tensor(np.c_[b[:, :2], b[:, 2:4] - b[:, :2]], device="cuda")
+        out = self.m.estimate_smpl_batched(x, [xywh])
+        j2, v2 = out["joints2d"][0].cpu().numpy(), out["vertices2d"][0].cpu().numpy()
+        j3, v3 = out["joints3d"][0].cpu().numpy() / 1000, out["vertices3d"][0].cpu().numpy() / 1000
+        for k, (kind, i) in enumerate(self.SRC):
+            arr[:, k, :2] = (j2 if kind == "j" else v2)[:, i]
+            self.last3d[:, k] = (j3 if kind == "j" else v3)[:, i]
+        arr[:, :, 2] = 1.0
+        return arr
+
+
 def make(name: str) -> Runner:
     if name == "rtmw3d-x":
         return Rtmw3d()
+    if name == "nlf-l":
+        return Nlf()
     if name == "sam3d-body":
         return Sam3dBody()
     if name == "sam3d-body-fast":
