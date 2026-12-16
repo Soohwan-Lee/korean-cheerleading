@@ -211,3 +211,23 @@ export const countAt = (sheet: KcSheetV1, t: number): number => {
 };
 
 export type { SheetCount };
+
+/** Members left to right as they stand in the video (median horizontal centre of their boxes). */
+export function stageOrder(sheet: KcSheetV1): string[] {
+  const x = (m: string) => {
+    const xs = sheet.counts.flatMap((c) => (c.cells[m]?.box ? [(c.cells[m].box![0] + c.cells[m].box![2]) / 2] : [])).sort((a, b) => a - b);
+    return xs.length ? xs[Math.floor(xs.length / 2)] : 1;
+  };
+  return [...sheet.members].sort((a, b) => x(a) - x(b));
+}
+
+/** Arm-counts marked off in one bar, for one member or (null) everyone. */
+export function offInBar(sheet: KcSheetV1, bar: Bar, member: string | null): number {
+  let n = 0;
+  for (const i of bar.idx)
+    for (const m of member ? [member] : sheet.members) {
+      const c = sheet.counts[i].cells[m];
+      n += Number(c?.relL === 'off') + Number(c?.relR === 'off');
+    }
+  return n;
+}

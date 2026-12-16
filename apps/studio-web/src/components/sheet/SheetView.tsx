@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { KcSheetV1 } from '@kc/shared-domain';
-import { ArmFigure } from './ArmFigure';
+import type { KcSheetV1, SheetCell } from '@kc/shared-domain';
+import { ArmFigure, type ArmTone } from './ArmFigure';
 import { FreezeLineup } from './FreezeLineup';
-import { barLead, barsOf, cellMark, countAt, fixesInBar, partGist, rowsOfBar, shapeKo } from '@/lib/sheet/shapes';
+import { barLead, barsOf, cellMark, countAt, fixesInBar, offInBar, partGist, rowsOfBar, shapeKo, stageOrder, type Bar } from '@/lib/sheet/shapes';
+import s from './sheet.module.css';
 
 /** "[club] event - song" -> song as the title, the rest as the subtitle. */
 function splitTitle(title: string): { main: string; sub: string | null } {
@@ -14,29 +15,39 @@ function splitTitle(title: string): { main: string; sub: string | null } {
   return { main: title, sub: null };
 }
 
-const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const fmt = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+const toneOf = (c: SheetCell | undefined, side: 'L' | 'R'): ArmTone => {
+  const r = side === 'L' ? c?.relL : c?.relR;
+  return r === 'off' ? 'off' : r === 'near' ? 'near' : 'plain';
+};
 
 /**
- * The analysis screen built around the count sheet (docs/rebuild/PLAN-redesign.md D1): the video with a bar
- * scrubber, what to fix in the current 8-count, the sheet itself grouped by part, and everyone frozen at one count.
+ * The analysis screen built around the count sheet (docs/rebuild/PLAN-redesign.md D1). Top to bottom it answers:
+ * who (pick a member, or the team), where (which 8-counts went off), what now (video and the fixes in this
+ * 8-count), how exactly (the count sheet against each part's reference), and what it looked like (frozen line-up).
  */
 export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcSheetV1; title: string | null }) {
   const src = `/api/library/${encodeURIComponent(clipId)}/video`;
   const video = useRef<HTMLVideoElement>(null);
   const [t, setT] = useState(sheet.counts[0]?.t ?? 0);
   const [playing, setPlaying] = useState(false);
+  const [who, setWho] = useState<string | null>(null);
   const bars = useMemo(() => barsOf(sheet), [sheet]);
+  const order = useMemo(() => stageOrder(sheet), [sheet]);
   const ci = countAt(sheet, t);
   const cur = sheet.counts[ci];
-  const bar = bars.find((b) => b.bar === cur?.bar) ?? bars[0];
-  const fixes = useMemo(() => (bar ? fixesInBar(sheet, bar) : []), [sheet, bar]);
+  const bi = Math.max(0, bars.findIndex((b) => b.bar === cur?.bar));
+  const bar = bars[bi];
+  const offs = useMemo(() => bars.map((b) => offInBar(sheet, b, who)), [bars, sheet, who]);
+  const maxOff = Math.max(1, ...offs);
+  const worst = useMemo(() => bars.map((b, k) => ({ b, k })).sort((a, z) => offs[z.k] - offs[a.k])[0], [bars, offs]);
+  const fixes = useMemo(() => (bar ? fixesInBar(sheet, bar).filter((f) => !who || f.member === who) : []), [sheet, bar, who]);
   const rows = useMemo(() => (bar ? rowsOfBar(sheet, bar.bar) : []), [sheet, bar]);
-  // bars worth a look: the quarter of 8-counts with the most cells off their part (at least 3 cells)
-  const offBars = useMemo(() => {
-    const n = bars.map((b) => ({ bar: b.bar, off: b.idx.reduce((k, i) => k + sheet.members.filter((m) => cellMark(sheet.counts[i].cells[m]) === 'off').length, 0) }));
-    const cut = [...n].sort((a, b) => b.off - a.off)[Math.max(0, Math.floor(n.length / 4) - 1)]?.off ?? Infinity;
-    return new Set(n.filter((x) => x.off >= Math.max(3, cut)).map((x) => x.bar));
-  }, [bars, sheet]);
+  const teamAvg = useMemo(() => {
+    const v = Object.values(sheet.summary);
+    return v.length ? v.reduce((a, x) => a + x.matchOrNear, 0) / v.length : 0;
+  }, [sheet]);
 
   // follow the video smoothly while it plays
   useEffect(() => {
@@ -52,11 +63,20 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
 
   const seek = useCallback((sec: number) => {
     const v = video.current;
-    if (!v) return;
-    v.pause();
-    v.currentTime = sec + 0.01;
+    if (v) {
+      v.pause();
+      v.currentTime = sec + 0.01;
+    }
     setT(sec + 0.01);
   }, []);
+  const goBar = useCallback((b: Bar | undefined) => b && seek(sheet.counts[b.idx[0]].t), [seek, sheet]);
+  const nextOff = useMemo(() => {
+    for (let k = 1; k < bars.length; k++) {
+      const j = (bi + k) % bars.length;
+      if (offs[j] > 0) return bars[j];
+    }
+    return undefined;
+  }, [bars, bi, offs]);
 
   // arrow keys step by count, shift+arrow by 8-count
   useEffect(() => {
@@ -65,101 +85,203 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
       e.preventDefault();
       const step = e.key === 'ArrowRight' ? 1 : -1;
-      if (e.shiftKey) {
-        const bi = bars.findIndex((b) => b.bar === bar?.bar) + step;
-        if (bars[bi]) seek(sheet.counts[bars[bi].idx[0]].t);
-      } else {
-        const n = sheet.counts[ci + step];
-        if (n) seek(n.t);
-      }
+      if (e.shiftKey) goBar(bars[bi + step]);
+      else if (sheet.counts[ci + step]) seek(sheet.counts[ci + step].t);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [bars, bar, ci, seek, sheet]);
-
-  const { main, sub } = splitTitle(title ?? clipId);
-  const first = sheet.counts[0]?.t ?? 0;
-  const last = sheet.counts[sheet.counts.length - 1]?.t ?? 0;
-  const side = (s: 'L' | 'R') => (s === 'L' ? '왼팔' : '오른팔');
-  const countLabel = (i: number) => sheet.counts[i].count;
+  }, [bars, bi, ci, goBar, seek, sheet]);
 
   if (!cur || !bar) return null;
+  const { main, sub } = splitTitle(title ?? clipId);
+  const first = sheet.counts[0].t;
+  const last = sheet.counts[sheet.counts.length - 1].t;
+  const whoName = who ? `${who}번이` : '팀 전체에서';
+  const sideKo = (x: 'L' | 'R') => (x === 'L' ? '왼팔' : '오른팔');
+
   return (
-    <div className="mx-auto max-w-[1240px] px-5 pb-20 pt-8 sm:px-10">
-      <header className="mb-7">
-        <h1 className="text-[28px] font-bold leading-tight tracking-[-0.02em]">{main}</h1>
-        <p className="mt-1.5 text-[15px] text-muted">
-          {sub ? `${sub}. ` : ''}
-          {sheet.members.length}명, {fmt(last - first)} 분량.{' '}
-          {sheet.refMember ? `${sheet.refMember}번을 기준으로, 각자 자기 파트와 맞춰 봤어요.` : '각자 자기 파트와 맞춰 봤어요.'}
-        </p>
+    <div className={s.page}>
+      <header className={s.head}>
+        <div>
+          <h1 className={s.title}>{main}</h1>
+          <p className={s.sub}>
+            {sub ? `${sub}. ` : ''}
+            {sheet.members.length}명, {fmt(last - first)} 분량
+          </p>
+        </div>
+        <Link href={`/analyze/${encodeURIComponent(clipId)}?view=classic`} className={s.classic}>
+          예전 분석 화면
+        </Link>
       </header>
 
-      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <div>
-          <div className="overflow-hidden rounded-md bg-black">
-            <video
-              ref={video}
-              src={src}
-              controls
-              playsInline
-              preload="auto"
-              className="block aspect-video w-full"
-              onPlay={() => setPlaying(true)}
-              onPause={() => {
-                setPlaying(false);
-                if (video.current) setT(video.current.currentTime);
-              }}
-              onSeeked={() => video.current && setT(video.current.currentTime)}
-              onLoadedMetadata={() => video.current && (video.current.currentTime = t)}
-            />
-          </div>
-          <BarScrubber bars={bars} current={bar.bar} withParts={sheet.parts} offBars={offBars} onPick={(b) => seek(sheet.counts[b.idx[0]].t)} progress={(ci - bar.idx[0] + 0.5) / bar.idx.length} />
-          <p className="mt-1 text-[13px] text-faint">한 칸이 한 8카운트예요. 회색은 파트가 나뉘는 곳, 빨간 점은 어긋난 칸이 가장 많은 곳이에요. ← → 키로 한 카운트씩, Shift를 같이 누르면 8카운트씩 움직여요.</p>
+      {/* who */}
+      <section>
+        <h2 className={s.h2}>누구를 볼까요?</h2>
+        <p className={s.hint}>무대 왼쪽부터 선 순서예요. 막대는 판단한 카운트 중 자기 파트와 같은 팔 모양을 한 비율이에요(한 칸 차이까지 포함).{sheet.refMember ? ` '기준'은 표가 갈릴 때 따르는 사람이에요.` : ''}</p>
+        <div className={s.roster} style={{ '--n': order.length } as React.CSSProperties} role="group" aria-label="멤버 고르기">
+          <button type="button" className={s.who} aria-pressed={who === null} onClick={() => setWho(null)}>
+            <span className={s.whoAll}>팀 전체</span>
+            <span className={s.meter}>
+              <i style={{ width: pct(teamAvg) }} />
+            </span>
+            <span className={s.pct}>
+              평균 <b>{pct(teamAvg)}</b>
+            </span>
+          </button>
+          {order.map((m) => {
+            const sm = sheet.summary[m];
+            return (
+              <button key={m} type="button" className={s.who} aria-pressed={who === m} onClick={() => setWho(who === m ? null : m)} aria-label={`${m}번 보기`}>
+                <span className={s.whoNum}>
+                  {m}
+                  {m === sheet.refMember && <small className={s.whoTag}>기준</small>}
+                </span>
+                <span className={s.meter}>
+                  <i style={{ width: pct(sm?.matchOrNear ?? 0) }} />
+                </span>
+                <span className={s.pct}>
+                  <b>{sm ? pct(sm.matchOrNear) : '-'}</b>
+                                  </span>
+              </button>
+            );
+          })}
         </div>
+      </section>
 
-        <aside>
-          <h2 className="text-[17px] font-semibold">
-            {bar.bar}번째 8카운트, 지금 <span className="font-num text-[19px] font-semibold">{cur.count}</span>카운트
-          </h2>
-          <p className="mb-4 mt-1 text-muted">{barLead(sheet, bar.bar)}</p>
+      {/* where */}
+      <section className={s.section}>
+        <div className={s.sectionHead}>
+          <h2 className={s.h2}>어디서 어긋났나요?</h2>
+          {worst && offs[worst.k] > 0 && (
+            <button type="button" className={s.btn} onClick={() => goBar(worst.b)}>
+              가장 많이 어긋난 {worst.b.bar}번째 8카운트로 가기
+            </button>
+          )}
+        </div>
+        <p className={s.hint}>
+          막대 하나가 8카운트 하나예요. 높을수록 {whoName} 어긋난 팔이 많아요. 막대 아래 회색 줄은 파트가 나뉘는 곳이에요. 누르면 그 8카운트로 가요.
+        </p>
+        <div className={s.trend}>
+          <div className={s.cols}>
+            {bars.map((b, k) => (
+              <button
+                key={b.bar}
+                type="button"
+                className={s.col}
+                data-now={k === bi}
+                onClick={() => goBar(b)}
+                title={`${b.bar}번째 8카운트: 어긋난 팔 ${offs[k]}개`}
+                aria-label={`${b.bar}번째 8카운트, 어긋난 팔 ${offs[k]}개`}
+              >
+                <i style={{ height: `${(offs[k] / maxOff) * 100}%` }} />
+              </button>
+            ))}
+          </div>
+          <div className={s.axis} aria-hidden>
+            {bars.map((b) => (
+              <span key={b.bar}>{sheet.parts[String(b.bar)] ? <i className={s.split} /> : null}</span>
+            ))}
+          </div>
+          <div className={s.axis} aria-hidden>
+            {bars.map((b, k) => (
+              <span key={b.bar}>{k === 0 || b.bar % 4 === 1 ? b.bar : ''}</span>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* now */}
+      <div className={s.main}>
+        <video
+          ref={video}
+          src={src}
+          controls
+          playsInline
+          preload="auto"
+          className={s.video}
+          onPlay={() => setPlaying(true)}
+          onPause={() => {
+            setPlaying(false);
+            if (video.current) setT(video.current.currentTime);
+          }}
+          onSeeked={() => video.current && setT(video.current.currentTime)}
+          onLoadedMetadata={() => {
+            if (video.current) video.current.currentTime = t;
+          }}
+        />
+        <aside className={s.now} aria-live="polite">
+          <div className={s.where}>
+            <p className={s.whereText}>
+              <span className={s.n}>{bar.bar}</span>번째 8카운트의 <span className={s.n}>{cur.count}</span>카운트
+            </p>
+            <div className={s.stepper}>
+              <button type="button" className={s.btn} onClick={() => goBar(bars[bi - 1])} disabled={bi === 0}>
+                이전
+              </button>
+              <button type="button" className={s.btn} onClick={() => goBar(bars[bi + 1])} disabled={bi === bars.length - 1}>
+                다음
+              </button>
+            </div>
+          </div>
+          <p className={s.lead}>{barLead(sheet, bar.bar)}</p>
           {fixes.length === 0 ? (
-            <p className="border-y border-line2 py-4 text-muted">이 8카운트는 모두 자기 파트와 맞았어요.</p>
+            <p className={s.allClear}>이 8카운트는 {who ? `${who}번이` : '모두'} 자기 파트와 맞았어요.</p>
           ) : (
-            <ol className="m-0 list-none border-b border-line2 p-0">
-              {fixes.slice(0, 3).map((f) => (
-                <li key={`${f.member}${f.side}${f.from}`} className="grid grid-cols-[40px_1fr] gap-3 border-t border-line2 py-3.5">
-                  <span className="font-num text-[30px] font-bold leading-none">{f.member}</span>
-                  <div>
-                    <button type="button" onClick={() => seek(sheet.counts[f.from].t)} className="font-num text-[16px] font-semibold underline decoration-line2 underline-offset-4 hover:decoration-fg">
-                      {countLabel(f.from)}
-                      {f.to > f.from ? `–${countLabel(f.to)}` : ''}카운트
-                    </button>
-                    <p className="mt-0.5 text-muted">
-                      <b className="font-semibold text-fg">{side(f.side)}</b>을 <b className="font-semibold text-fg">{shapeKo(f.ref)}</b>로 해야 하는데{' '}
-                      <b className="font-semibold text-fg">{shapeKo(f.mine)}</b>로 했어요{f.near ? ', 한 칸 차이예요' : ''}.
-                    </p>
-                  </div>
-                </li>
-              ))}
+            <ol className={s.fixes}>
+              {fixes.slice(0, who ? 4 : 3).map((f) => {
+                const c = sheet.counts[f.from].cells[f.member];
+                const tone = { L: f.side === 'L' ? toneOf(c, 'L') : 'plain', R: f.side === 'R' ? toneOf(c, 'R') : 'plain' } as const;
+                return (
+                  <li key={`${f.member}${f.side}${f.from}`} className={s.fix}>
+                    <span className={s.fixNum}>{f.member}</span>
+                    <div>
+                      <button type="button" className={s.fixWhen} onClick={() => seek(sheet.counts[f.from].t)}>
+                        {sheet.counts[f.from].count}
+                        {f.to > f.from ? `–${sheet.counts[f.to].count}` : ''}카운트 {sideKo(f.side)}
+                      </button>
+                      <p className={s.fixText}>
+                        <b>{shapeKo(f.ref)}</b>여야 하는데 <b>{shapeKo(f.mine)}</b>로 했어요{f.near ? '. 한 칸 차이예요' : ''}.
+                      </p>
+                    </div>
+                    <div className={s.pair} aria-hidden>
+                      <figure>
+                        <ArmFigure L={c?.refL ?? null} R={c?.refR ?? null} className={s.figSm} />
+                        <figcaption>기준</figcaption>
+                      </figure>
+                      <figure>
+                        <ArmFigure L={c?.L ?? null} R={c?.R ?? null} tone={tone} should={{ L: c?.refL, R: c?.refR }} className={s.figSm} />
+                        <figcaption>{f.member}번</figcaption>
+                      </figure>
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
           )}
-          {fixes.length > 3 && <p className="mt-2 text-[13px] text-faint">그 밖에 {fixes.length - 3}곳은 아래 악보에 표시했어요.</p>}
+          {fixes.length > (who ? 4 : 3) && <p className={s.more}>그 밖에 {fixes.length - (who ? 4 : 3)}곳은 아래 악보에 빨갛게 표시했어요.</p>}
+          {nextOff && (
+            <button type="button" className={`${s.btn} ${s.btnInk} ${s.jump}`} onClick={() => goBar(nextOff)}>
+              {who ? `${who}번이 ` : ''}다음으로 어긋난 곳 보기 ({nextOff.bar}번째 8카운트)
+            </button>
+          )}
         </aside>
       </div>
 
-      <section className="mt-12">
-        <div className="mb-3 flex items-baseline justify-between gap-4">
-          <h2 className="text-[20px] font-bold">카운트 악보</h2>
-          <span className="text-[13px] text-muted">칸을 누르면 그 카운트로 가요</span>
+      {/* how exactly */}
+      <section className={s.section}>
+        <div className={s.sectionHead}>
+          <div>
+            <h2 className={s.h2}>카운트 악보</h2>
+            <p className={s.hint}>파트마다 맨 위 줄이 기준 동작이에요. 기준과 같으면 흐리게, 다른 팔만 빨갛게 그렸어요. 칸을 누르면 그 카운트로 가요.</p>
+          </div>
         </div>
-        <div className="overflow-x-auto rounded-md border border-line2 bg-surface">
-          <table className="w-full min-w-[640px] border-collapse">
+        <div className={s.sheetWrap}>
+          <table className={s.table}>
             <thead>
-              <tr className="border-b border-line2">
-                <th className="w-16" />
+              <tr>
+                <th className={s.corner} />
                 {bar.idx.map((i) => (
-                  <th key={i} className={`h-10 border-l border-line2 font-num text-[20px] font-semibold ${i === ci ? 'text-fg shadow-[inset_0_-3px_0_var(--color-tape)]' : 'text-muted'}`}>
+                  <th key={i} className={s.cHead} data-now={i === ci} scope="col">
                     {sheet.counts[i].count}
                   </th>
                 ))}
@@ -167,79 +289,98 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
             </thead>
             <tbody>
               {rows.map((g) => (
-                <PartRows key={g.label ?? 'all'} label={g.label} gist={g.label === '파트 밖' ? '어느 파트와도 잘 맞지 않아 가장 비슷한 파트와 비교했어요' : g.label ? partGist(sheet, bar, g.members) : null} members={g.members} sheet={sheet} idx={bar.idx} ci={ci} onPick={(i) => seek(sheet.counts[i].t)} />
+                <PartRows
+                  key={g.label ?? 'all'}
+                  label={g.label}
+                  gist={g.label === '파트 밖' ? '어느 파트와도 잘 맞지 않아 가장 비슷한 파트와 비교했어요' : partGist(sheet, bar, g.members)}
+                  members={g.members}
+                  sheet={sheet}
+                  idx={bar.idx}
+                  ci={ci}
+                  who={who}
+                  onPick={(i) => seek(sheet.counts[i].t)}
+                />
               ))}
             </tbody>
           </table>
         </div>
-        <div className="mt-2.5 flex flex-wrap gap-x-6 gap-y-1 text-[13px] text-muted">
-          <span className="inline-flex items-center gap-2"><i className="inline-block size-3.5 rounded-full border-2 border-off" />자기 파트와 다른 동작</span>
-          <span className="inline-flex items-center gap-2"><i className="inline-block h-0.5 w-4 bg-[#c98a1b]" />한 칸 차이</span>
-          <span className="inline-flex items-center gap-2"><i className="inline-block size-3.5 rounded-sm border border-line2 bg-[repeating-linear-gradient(135deg,transparent_0_2px,#c3c9d3_2px_3px)]" />움직이는 중이거나 기준이 갈려서 판단하지 않음</span>
+        <div className={s.legend}>
+          <span>
+            <ArmFigure L="T side" R="T side" quiet className={s.legendFig} />
+            기준과 같음
+          </span>
+          <span>
+            <ArmFigure L="T side" R="up" tone={{ L: 'plain', R: 'off' }} should={{ R: 'T side' }} className={s.legendFig} />
+            다른 팔은 빨강, 점선은 해야 할 위치
+          </span>
+          <span>
+            <ArmFigure L="T side" R="high diagonal out" tone={{ L: 'plain', R: 'near' }} should={{ R: 'T side' }} className={s.legendFig} />
+            한 칸 차이
+          </span>
+          <span>
+            <i className={s.legendHatch} />
+            움직이는 중이라 판단 안 함
+          </span>
         </div>
       </section>
 
-      <section className="mt-12">
-        <h2 className="text-[20px] font-bold">
-          <span className="font-num text-[22px]">{cur.count}</span>카운트에 멈춘 모습
-        </h2>
-        <p className="mb-3.5 mt-1 text-muted">같은 순간의 전원이에요. 빨간 테두리는 자기 파트와 다른 사람이에요.</p>
-        <FreezeLineup sheet={sheet} src={src} countIndex={ci} order={rows.flatMap((g) => g.members)} />
+      {/* what it looked like */}
+      <section className={s.section}>
+        <h2 className={s.h2}>{cur.count}카운트에 멈춘 모습</h2>
+        <p className={s.hint}>같은 순간의 전원을 무대 왼쪽부터 보여줘요. 빨간 테두리는 자기 파트와 다른 사람이에요.</p>
+        <div style={{ marginTop: 14 }}>
+          <FreezeLineup sheet={sheet} src={src} countIndex={ci} order={order} mine={who} />
+        </div>
       </section>
 
-      <p className="mt-12 text-[13px] text-faint">
-        팔 모양은 영상에서 추정한 3D 자세를 응원 기본 동작으로 읽은 결과라 틀릴 수 있어요.{' '}
-        <Link href={`/analyze/${encodeURIComponent(clipId)}?view=classic`} className="underline underline-offset-4">
-          예전 분석 화면 보기
-        </Link>
+      <p className={s.foot}>
+        팔 모양은 영상에서 추정한 3D 자세를 응원 기본 동작으로 읽은 결과라 틀릴 수 있어요. 기준은 각 파트에서 가장 많은 사람이 한 동작이에요.
+        {sheet.refMember ? ` 표가 갈리면 ${sheet.refMember}번을 따라요.` : ''}
       </p>
     </div>
   );
 }
 
-function BarScrubber({ bars, current, withParts, offBars, onPick, progress }: { bars: { bar: number; idx: number[] }[]; current: number; withParts: KcSheetV1['parts']; offBars: Set<number>; onPick: (b: { bar: number; idx: number[] }) => void; progress: number }) {
-  const ci = bars.findIndex((b) => b.bar === current);
-  return (
-    <div className="relative mt-3 h-9">
-      <div className="absolute inset-x-0 top-2 flex h-4 gap-[2px]">
-        {bars.map((b) => (
-          <button
-            key={b.bar}
-            type="button"
-            title={`${b.bar}번째 8카운트`}
-            aria-label={`${b.bar}번째 8카운트로 가기`}
-            onClick={() => onPick(b)}
-            className={`relative flex-1 rounded-[2px] ${b.bar === current ? 'bg-fg' : withParts[String(b.bar)] ? 'bg-[#cfd5df] hover:bg-[#b9c1ce]' : 'bg-hover hover:bg-line2'}`}
-          >
-            {offBars.has(b.bar) && <i className="absolute -bottom-2 left-1/2 size-1 -translate-x-1/2 rounded-full bg-off" />}
-          </button>
-        ))}
-      </div>
-      <div className="pointer-events-none absolute top-0 h-8 w-[3px] rounded-sm bg-tape" style={{ left: `calc(${((ci + Math.min(Math.max(progress, 0), 1)) / bars.length) * 100}% - 1px)` }} />
-    </div>
-  );
-}
-
-function PartRows({ label, gist, members, sheet, idx, ci, onPick }: { label: string | null; gist: string | null; members: string[]; sheet: KcSheetV1; idx: number[]; ci: number; onPick: (i: number) => void }) {
+function PartRows({ label, gist, members, sheet, idx, ci, who, onPick }: { label: string | null; gist: string; members: string[]; sheet: KcSheetV1; idx: number[]; ci: number; who: string | null; onPick: (i: number) => void }) {
   return (
     <>
-      {label && (
-        <tr>
-          <td colSpan={idx.length + 1} className="border-t border-line2 bg-bg px-4 pb-1.5 pt-2.5 text-[13px] text-muted">
-            <b className="font-semibold text-fg">{label}</b>&nbsp; {members.join('·')}번, {gist}
-          </td>
+      <tr className={s.groupRow}>
+        <td colSpan={idx.length + 1}>
+          <b>{label ?? '모두'}</b>
+          {label ? `${members.join('·')}번, ` : ''}
+          {gist}
+        </td>
+      </tr>
+      {label !== '파트 밖' && (
+        <tr className={s.refRow}>
+          <th scope="row" className={s.rowHead}>
+            <span className={s.rowRef}>기준</span>
+          </th>
+          {idx.map((i) => {
+            const c = members.map((m) => sheet.counts[i].cells[m]).find((x) => x?.refL || x?.refR);
+            return (
+              <td key={i} className={s.cell} data-now={i === ci}>
+                <button type="button" className={s.cellBtn} onClick={() => onPick(i)} aria-label={`기준 ${sheet.counts[i].count}카운트`}>
+                  <ArmFigure L={c?.refL ?? null} R={c?.refR ?? null} />
+                </button>
+              </td>
+            );
+          })}
         </tr>
       )}
       {members.map((m) => (
-        <tr key={m}>
-          <td className="w-16 text-center font-num text-[24px] font-bold">{m}</td>
+        <tr key={m} className={m === who ? s.mine : undefined}>
+          <th scope="row" className={s.rowHead}>
+            <span className={s.rowNum}>{m}</span>
+          </th>
           {idx.map((i) => {
             const c = sheet.counts[i].cells[m];
             const mark = cellMark(c);
+            const tone = { L: toneOf(c, 'L'), R: toneOf(c, 'R') };
             return (
-              <td key={i} className={`border-l border-line2 p-0 ${i === ci ? 'bg-tape-soft' : ''}`}>
-                <button type="button" onClick={() => onPick(i)} className={`sheet-cell relative block h-[62px] w-full ${mark === 'unsure' ? 'sheet-unsure' : ''}`} data-mark={mark} aria-label={`${m}번 ${sheet.counts[i].count}카운트: 왼팔 ${shapeKo(c?.L)}, 오른팔 ${shapeKo(c?.R)}`}>
-                  <ArmFigure L={c?.L ?? null} R={c?.R ?? null} className="mx-auto block h-[52px] w-[46px]" />
+              <td key={i} className={s.cell} data-now={i === ci}>
+                <button type="button" onClick={() => onPick(i)} className={`${s.cellBtn} ${mark === 'unsure' ? s.unsure : ''}`} aria-label={`${m}번 ${sheet.counts[i].count}카운트: 왼팔 ${shapeKo(c?.L)}, 오른팔 ${shapeKo(c?.R)}`}>
+                  <ArmFigure L={c?.L ?? null} R={c?.R ?? null} tone={tone} should={{ L: c?.refL, R: c?.refR }} quiet={mark === 'ok' || mark === 'unsure'} />
                 </button>
               </td>
             );

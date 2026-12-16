@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KcSheetV1 } from '@kc/shared-domain';
 import { cellMark, shapeKo } from '@/lib/sheet/shapes';
+import s from './sheet.module.css';
 
 const W = 216;
 const H = 300;
@@ -11,7 +12,7 @@ const H = 300;
  * Everyone frozen at one count, cut out of the video itself (a second, hidden video element seeks to the count so
  * playback is not disturbed). Members whose arm differs from their own part get a red frame.
  */
-export function FreezeLineup({ sheet, src, countIndex, order }: { sheet: KcSheetV1; src: string; countIndex: number; order: string[] }) {
+export function FreezeLineup({ sheet, src, countIndex, order, mine }: { sheet: KcSheetV1; src: string; countIndex: number; order: string[]; mine: string | null }) {
   const vid = useRef<HTMLVideoElement>(null);
   const canvases = useRef<Record<string, HTMLCanvasElement | null>>({});
   const [ready, setReady] = useState(false);
@@ -65,24 +66,25 @@ export function FreezeLineup({ sheet, src, countIndex, order }: { sheet: KcSheet
   if (!count) return null;
   return (
     <div>
-      <video ref={vid} src={src} muted playsInline preload="auto" className="hidden" />
-      <div className={`grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-7 ${ready ? '' : 'opacity-60'}`}>
+      <video ref={vid} src={src} muted playsInline preload="auto" hidden />
+      <div className={s.lineup} style={{ '--n': order.length, opacity: ready ? 1 : 0.6 } as React.CSSProperties}>
         {order.map((m) => {
           const c = count.cells[m];
-          const mark = cellMark(c);
-          const off = mark === 'off';
+          const off = cellMark(c) === 'off';
           const note = off
             ? (['L', 'R'] as const)
-                .filter((s) => (s === 'L' ? c?.relL : c?.relR) === 'off')
-                .map((s) => `${s === 'L' ? '왼팔' : '오른팔'} ${shapeKo(c?.[s])}`)
+                .filter((side) => (side === 'L' ? c?.relL : c?.relR) === 'off')
+                .map((side) => `${side === 'L' ? '왼팔' : '오른팔'}이 ${shapeKo(c?.[side])}`)
                 .join(', ')
-            : `${shapeKo(c?.L)} / ${shapeKo(c?.R)}`;
+            : c?.L || c?.R
+              ? `${shapeKo(c?.L)} / ${shapeKo(c?.R)}`
+              : '움직이는 중';
           return (
-            <figure key={m} className={`m-0 overflow-hidden rounded-md border bg-surface ${off ? 'border-off ring-1 ring-off' : 'border-line2'}`}>
-              <canvas ref={(el) => void (canvases.current[m] = el)} width={W} height={H} className="block aspect-[216/300] w-full" />
-              <figcaption className="flex items-baseline gap-2 px-2.5 pb-2.5 pt-2">
-                <span className="font-num text-[22px] font-bold leading-none">{m}</span>
-                <span className={`text-[12.5px] leading-snug ${off ? 'text-off' : 'text-muted'}`}>{note}</span>
+            <figure key={m} className={s.shot} data-off={off} data-mine={m === mine}>
+              <canvas ref={(el) => void (canvases.current[m] = el)} width={W} height={H} aria-label={`${m}번 ${note}`} />
+              <figcaption>
+                <span className={s.shotNum}>{m}</span>
+                <span className={s.shotNote}>{note}</span>
               </figcaption>
             </figure>
           );
