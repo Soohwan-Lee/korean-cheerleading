@@ -1,0 +1,183 @@
+"""Export a part-aware 8-count cheer sheet (`kc-sheet-v1`) for the studio web app.
+
+Loads a posebench window (reusing `<work_root>/notation/<wid>_canon.json` when present, else decoding every
+member with `cheer_canon.decode_member`), computes part-aware references and arm relations via `canon_eval`,
+adds per-count normalised 2D bounding boxes, and writes `$KC_MEDIA_ROOT/library/<video_id>/sheet.json`.
+
+usage: uv run python sheet_export.py <window_id> [--ref N]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from collections import Counter
+
+import numpy as np
+
+from canon_eval import kind, part_references, relation
+from cheer_canon import decode_member
+from clips import media_root, work_root
+from notation import source_row
+from pilot_eval import load_session
+
+SCHEMA = "kc-sheet-v1"
+BOX_PAD = 0.15
+
+
+def stitch_2d_keypoints(S: dict, model: str) -> np.ndarray:
+    """Member-stitched 2D keypoints `(F, M, K, 3)` aligned with `S['member_cols']`."""
+    kp_raw = np.load(S["d"] / f"pose_{model}.npz")["kp"]
+    k2 = np.full((kp_raw.shape[0], S["M"], kp_raw.shape[2], 3), np.nan, np.float32)
+    for m, cols in enumerate(S["member_cols"]):
+        for c in cols:
+            has = ~np.isnan(kp_raw[:, c, 0, 0])
+            k2[has, m] = kp_raw[has, c]
+    return k2
+
+
+def keypoint_box(kp_frame: np.ndarray, width: float, height: float, pad: float = BOX_PAD) -> list[float] | None:
+    """Normalised `[x0, y0, x1, y1]` in `[0, 1]` from valid 2D keypoints at one frame, padded on each side."""
+    ok = np.isfinite(kp_frame[:, 0]) & np.isfinite(kp_frame[:, 1]) & (kp_frame[:, 2] > 0)
+    if not ok.any():
+        return None
+    pts = kp_frame[ok, :2]
+    x0, y0 = float(pts[:, 0].min()), float(pts[:, 1].min())
+    x1, y1 = float(pts[:, 0].max()), float(pts[:, 1].max())
+    px = (x1 - x0) * pad
+    py = (y1 - y0) * pad
+    nx0 = max(0.0, min(1.0, (x0 - px) / width))
+    ny0 = max(0.0, min(1.0, (y0 - py) / height))
+    nx1 = max(0.0, min(1.0, (x1 + px) / width))
+    ny1 = max(0.0, min(1.0, (y1 + py) / height))
+    if nx1 <= nx0 or ny1 <= ny0:
+        return None
+    return [round(nx0, 4), round(ny0, 4), round(nx1, 4), round(ny1, 4)]
+
+
+def map_relation(raw_rel: str) -> str:
+    if raw_rel == "match":
+        return "match"
+    if raw_rel == "near (one grid step)":
+        return "near"
+    return "off"
+
+
+def sort_member_ids(member_ids: list[str]) -> list[str]:
+    return sorted(member_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
+
+
+def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str]:
+    row = source_row(wid)
+    audio_path = str(media_root() / row["audio"].replace("\\", "/"))
+    S = load_session(wid, row["model"], audio_path, row["members"])
+    tr = json.loads((S["d"] / "tracks.json").read_text(encoding="utf-8"))
+    width, height = int(tr["size"][0]), int(tr["size"][1])
+    fps_val = float(S["fps"])
+    fps: int | float = int(fps_val) if fps_val.is_integer() else fps_val
+
+    canon_path = work_root() / "notation" / f"{wid}_canon.json"
+    if canon_path.exists():
+        doc = json.loads(canon_path.read_text(encoding="utf-8"))
+        source_kind = f"cached ({canon_path.name})"
+    else:
+        doc = {"window": wid, "members": {str(m + 1): decode_member(S, m)["counts"] for m in range(S["M"])}}
+        source_kind = "decoded"
+
+    members_counts: dict[str, list[dict]] = doc["members"]
+    member_ids = sort_member_ids(list(members_counts.keys()))
+    ref_num = ref_override if ref_override is not None else row["ref"]
+    ref_key = str(ref_num) if ref_num is not None else None
+
+    part_refs, found_parts = part_references(members_counts, ref_key)
+    k2 = stitch_2d_keypoints(S, row["model"])
+
+    n_counts = min(len(v) for v in members_counts.values()) if members_counts else 0
+    rel_counts: dict[str, Counter] = {m_id: Counter() for m_id in member_ids}
+    counts_out: list[dict] = []
+
+    for i in range(n_counts):
+        base = members_counts[member_ids[0]][i]
+        base_fi = base.get("fi")
+        # S["t"] starts at tracks.json frames[0]["t"], which prep.sample_frames writes in source-video seconds.
+        t_sec = round(float(S["t"][base_fi]), 3) if base_fi is not None and 0 <= base_fi < len(S["t"]) else round(float(base["t"]), 3)
+        cells: dict[str, dict] = {}
+        for m_id in member_ids:
+            rec = members_counts[m_id][i]
+            ref = part_refs[m_id][i]
+            rels: dict[str, str | None] = {}
+            for side in "LR":
+                mine = rec[side]
+                r_shape = ref[side]
+                if r_shape is None or kind(mine) == "none":
+                    rels[side] = None
+                else:
+                    mapped = map_relation(relation(mine, r_shape))
+                    rels[side] = mapped
+                    rel_counts[m_id][mapped] += 1
+            m_fi = rec.get("fi", base_fi)
+            m_idx = int(m_id) - 1 if m_id.isdigit() else -1
+            if 0 <= m_idx < S["M"] and m_fi is not None and 0 <= m_fi < len(k2):
+                box = keypoint_box(k2[m_fi, m_idx], width, height)
+            else:
+                box = None
+            cells[m_id] = {
+                "L": rec["L"],
+                "R": rec["R"],
+                "refL": ref["L"],
+                "refR": ref["R"],
+                "relL": rels["L"],
+                "relR": rels["R"],
+                "box": box,
+            }
+        counts_out.append({"t": t_sec, "bar": int(base["bar"]), "count": int(base["count"]), "cells": cells})
+
+    parts_out = {str(bar): found_parts[bar] for bar in sorted(found_parts)}
+    summary_out: dict[str, dict] = {}
+    for m_id in member_ids:
+        c = rel_counts[m_id]
+        judged = sum(c.values())
+        summary_out[m_id] = {
+            "judged": judged,
+            "match": round(c["match"] / max(judged, 1), 3),
+            "matchOrNear": round((c["match"] + c["near"]) / max(judged, 1), 3),
+        }
+
+    sheet = {
+        "schema": SCHEMA,
+        "window": wid,
+        "fps": fps,
+        "refMember": ref_key,
+        "video": {"width": width, "height": height},
+        "members": member_ids,
+        "counts": counts_out,
+        "parts": parts_out,
+        "summary": summary_out,
+    }
+    return sheet, source_kind
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Export a part-aware 8-count sheet (kc-sheet-v1) for the web app.")
+    ap.add_argument("wid", help="posebench window id (e.g. <video_id>_002-094_f30)")
+    ap.add_argument("--ref", type=int, default=None, help="1-based reference member id (default: sources.tsv ref)")
+    args = ap.parse_args()
+
+    sheet, source_kind = export_sheet(args.wid, args.ref)
+    # YouTube ids may contain "_" themselves: strip the window suffix (_SSS-EEE, optional _fNN) instead
+    video_id = re.sub(r"_\d+-\d+(?:_f\d+(?:\.\d+)?)?$", "", args.wid)
+    out_path = media_root() / "library" / video_id / "sheet.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(sheet, ensure_ascii=False), encoding="utf-8")
+
+    bars_with_parts = sorted(sheet["parts"].keys(), key=int)
+    print(f"{args.wid} ({source_kind}): {len(sheet['counts'])} counts, {len(sheet['members'])} members, parts on bars {bars_with_parts}")
+    for m_id in sheet["members"]:
+        s = sheet["summary"][m_id]
+        print(f"  member {m_id}: judged={s['judged']}, match={s['match']}, matchOrNear={s['matchOrNear']}")
+    print("->", out_path)
+
+
+if __name__ == "__main__":
+    main()

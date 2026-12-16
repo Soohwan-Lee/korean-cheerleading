@@ -1,0 +1,302 @@
+/**
+ * `kc-sheet-v1`: part-aware 8-count cheer sheet exported by `services/posebench/sheet_export.py`
+ * and consumed by `apps/studio-web` (`GET /api/library/[clipId]/sheet`). See docs/rebuild/CONTRACT.md.
+ *
+ * Conventions: `t` in seconds of the source video; `box` normalised 0..1 (`[x0, y0, x1, y1]`);
+ * arm shapes use the English labels of `cheer_canon.VOCAB` (`"moving"` = transit). Missing values are `null`, never NaN.
+ */
+
+export const SHEET_SCHEMA = 'kc-sheet-v1' as const;
+
+export const SHEET_SHAPES = [
+  'up',
+  'high diagonal out',
+  'T side',
+  'low diagonal out',
+  'down',
+  'front high',
+  'front',
+  'front low',
+  'across high',
+  'across',
+  'across low',
+  'hand on hip',
+  'hand on opposite shoulder',
+  'hand at neck',
+  'hand beside own ear / back of head',
+  'hand beside opposite ear / back of head',
+  'over face',
+  'fist at chest',
+  'moving',
+] as const;
+
+export type SheetShape = (typeof SHEET_SHAPES)[number] | (string & {});
+
+export const SHEET_RELATIONS = ['match', 'near', 'off'] as const;
+export type SheetRelation = (typeof SHEET_RELATIONS)[number];
+
+export const PART_RELATION_KINDS = ['different', 'canon', 'mirror'] as const;
+export type PartRelationKind = (typeof PART_RELATION_KINDS)[number];
+
+export interface SheetVideo {
+  width: number;
+  height: number;
+}
+
+export interface SheetCell {
+  L: SheetShape | null;
+  R: SheetShape | null;
+  refL: SheetShape | null;
+  refR: SheetShape | null;
+  relL: SheetRelation | null;
+  relR: SheetRelation | null;
+  /** Normalised `[x0, y0, x1, y1]` in `0..1` around the member's 2D keypoints (padded 15%), or `null` if missing. */
+  box: [number, number, number, number] | null;
+}
+
+export interface SheetCount {
+  /** Seconds in the source video. */
+  t: number;
+  bar: number;
+  /** 1..8 */
+  count: number;
+  cells: Record<string, SheetCell>;
+}
+
+export interface SheetPartRelation {
+  kind: PartRelationKind;
+  share?: number;
+  counts_later?: number;
+}
+
+export interface SheetBarParts {
+  parts: string[][];
+  relations: SheetPartRelation[];
+}
+
+export interface SheetMemberSummary {
+  judged: number;
+  match: number;
+  matchOrNear: number;
+}
+
+export interface KcSheetV1 {
+  schema: typeof SHEET_SCHEMA;
+  window: string;
+  fps: number;
+  refMember: string | null;
+  video: SheetVideo;
+  members: string[];
+  counts: SheetCount[];
+  parts: Record<string, SheetBarParts>;
+  summary: Record<string, SheetMemberSummary>;
+}
+
+export class SheetParseError extends TypeError {
+  readonly path: string;
+  constructor(path: string, message: string) {
+    super(`${path || '(root)'}: ${message}`);
+    this.name = 'SheetParseError';
+    this.path = path;
+  }
+}
+
+function fail(path: string, message: string): never {
+  throw new SheetParseError(path, message);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function obj(value: unknown, path: string): Record<string, unknown> {
+  if (!isRecord(value)) fail(path, 'must be an object');
+  return value;
+}
+
+function arr(value: unknown, path: string): unknown[] {
+  if (!Array.isArray(value)) fail(path, 'must be an array');
+  return value;
+}
+
+function num(value: unknown, path: string): number {
+  if (typeof value !== 'number') fail(path, `must be a number (got ${value === null ? 'null' : typeof value})`);
+  if (!Number.isFinite(value)) fail(path, 'must be finite (NaN/Infinity are not allowed; use null for missing)');
+  return value;
+}
+
+function posNum(value: unknown, path: string): number {
+  const n = num(value, path);
+  if (n <= 0) fail(path, 'must be > 0');
+  return n;
+}
+
+function unitNum(value: unknown, path: string): number {
+  const n = num(value, path);
+  if (n < 0 || n > 1) fail(path, 'must be in 0..1');
+  return n;
+}
+
+function nonNegInt(value: unknown, path: string): number {
+  const n = num(value, path);
+  if (!Number.isInteger(n) || n < 0) fail(path, 'must be a non-negative integer');
+  return n;
+}
+
+function nonEmptyStr(value: unknown, path: string): string {
+  if (typeof value !== 'string' || value.length === 0) fail(path, 'must be a non-empty string');
+  return value;
+}
+
+function nullableShape(value: unknown, path: string): SheetShape | null {
+  if (value === null || value === undefined) return null;
+  return nonEmptyStr(value, path);
+}
+
+function oneOf<T extends string>(value: unknown, tokens: readonly T[], path: string): T {
+  if (typeof value !== 'string' || !tokens.includes(value as T)) {
+    fail(path, `must be one of ${tokens.join(' | ')} (got ${JSON.stringify(value)})`);
+  }
+  return value as T;
+}
+
+function nullableOneOf<T extends string>(value: unknown, tokens: readonly T[], path: string): T | null {
+  return value === null || value === undefined ? null : oneOf(value, tokens, path);
+}
+
+function parseBox(value: unknown, path: string): [number, number, number, number] | null {
+  if (value === null || value === undefined) return null;
+  const a = arr(value, path);
+  if (a.length !== 4) fail(path, 'must be [x0, y0, x1, y1]');
+  const x0 = unitNum(a[0], `${path}[0]`);
+  const y0 = unitNum(a[1], `${path}[1]`);
+  const x1 = unitNum(a[2], `${path}[2]`);
+  const y1 = unitNum(a[3], `${path}[3]`);
+  if (x1 < x0 || y1 < y0) fail(path, 'must satisfy x0 <= x1 and y0 <= y1');
+  return [x0, y0, x1, y1];
+}
+
+function parseCell(value: unknown, path: string): SheetCell {
+  const o = obj(value, path);
+  return {
+    L: nullableShape(o.L, `${path}.L`),
+    R: nullableShape(o.R, `${path}.R`),
+    refL: nullableShape(o.refL, `${path}.refL`),
+    refR: nullableShape(o.refR, `${path}.refR`),
+    relL: nullableOneOf(o.relL, SHEET_RELATIONS, `${path}.relL`),
+    relR: nullableOneOf(o.relR, SHEET_RELATIONS, `${path}.relR`),
+    box: parseBox(o.box, `${path}.box`),
+  };
+}
+
+function parseCounts(value: unknown, memberIds: Set<string>): SheetCount[] {
+  let prevT = -Infinity;
+  return arr(value, 'counts').map((item, i): SheetCount => {
+    const p = `counts[${i}]`;
+    const c = obj(item, p);
+    const t = num(c.t, `${p}.t`);
+    if (t < prevT) fail(`${p}.t`, 'counts must be sorted by time');
+    prevT = t;
+    const bar = nonNegInt(c.bar, `${p}.bar`);
+    const count = num(c.count, `${p}.count`);
+    if (!Number.isInteger(count) || count < 1 || count > 8) fail(`${p}.count`, 'must be an integer 1..8');
+    const cellsRaw = obj(c.cells, `${p}.cells`);
+    const cells: Record<string, SheetCell> = {};
+    for (const [id, rawCell] of Object.entries(cellsRaw)) {
+      if (!memberIds.has(id)) fail(`${p}.cells.${id}`, 'unknown member id');
+      cells[id] = parseCell(rawCell, `${p}.cells.${id}`);
+    }
+    return { t, bar, count, cells };
+  });
+}
+
+function parseParts(value: unknown, memberIds: Set<string>): Record<string, SheetBarParts> {
+  const o = obj(value, 'parts');
+  const out: Record<string, SheetBarParts> = {};
+  for (const [barKey, rawBar] of Object.entries(o)) {
+    const p = `parts[${JSON.stringify(barKey)}]`;
+    if (!barKey) fail(p, 'bar key must not be empty');
+    const b = obj(rawBar, p);
+    const parts = arr(b.parts, `${p}.parts`).map((group, gi) =>
+      arr(group, `${p}.parts[${gi}]`).map((id, mi) => {
+        const m = nonEmptyStr(id, `${p}.parts[${gi}][${mi}]`);
+        if (!memberIds.has(m)) fail(`${p}.parts[${gi}][${mi}]`, 'unknown member id');
+        return m;
+      }),
+    );
+    const relations = arr(b.relations, `${p}.relations`).map((rel, ri): SheetPartRelation => {
+      const rp = `${p}.relations[${ri}]`;
+      const r = obj(rel, rp);
+      const entry: SheetPartRelation = {
+        kind: oneOf(r.kind, PART_RELATION_KINDS, `${rp}.kind`),
+      };
+      if (r.share !== undefined && r.share !== null) {
+        entry.share = unitNum(r.share, `${rp}.share`);
+      }
+      if (r.counts_later !== undefined && r.counts_later !== null) {
+        const cl = num(r.counts_later, `${rp}.counts_later`);
+        if (!Number.isInteger(cl)) fail(`${rp}.counts_later`, 'must be an integer');
+        entry.counts_later = cl;
+      }
+      return entry;
+    });
+    out[barKey] = { parts, relations };
+  }
+  return out;
+}
+
+function parseSummary(value: unknown, memberIds: Set<string>): Record<string, SheetMemberSummary> {
+  const o = obj(value, 'summary');
+  const out: Record<string, SheetMemberSummary> = {};
+  for (const [id, raw] of Object.entries(o)) {
+    const p = `summary.${id}`;
+    if (!memberIds.has(id)) fail(p, 'unknown member id');
+    const s = obj(raw, p);
+    out[id] = {
+      judged: nonNegInt(s.judged, `${p}.judged`),
+      match: unitNum(s.match, `${p}.match`),
+      matchOrNear: unitNum(s.matchOrNear, `${p}.matchOrNear`),
+    };
+  }
+  return out;
+}
+
+/** Validates an unknown value as `kc-sheet-v1`; throws {@link SheetParseError} with a JSON path. */
+export function parseKcSheetV1(input: unknown): KcSheetV1 {
+  const o = obj(input, '');
+  if (o.schema !== SHEET_SCHEMA) {
+    fail('schema', `expected ${JSON.stringify(SHEET_SCHEMA)}, got ${JSON.stringify(o.schema)}`);
+  }
+  const windowId = nonEmptyStr(o.window, 'window');
+  const fps = posNum(o.fps, 'fps');
+  const videoRaw = obj(o.video, 'video');
+  const video: SheetVideo = {
+    width: posNum(videoRaw.width, 'video.width'),
+    height: posNum(videoRaw.height, 'video.height'),
+  };
+  const membersRaw = arr(o.members, 'members');
+  if (membersRaw.length === 0) fail('members', 'must list at least one member');
+  const members: string[] = [];
+  const memberIds = new Set<string>();
+  membersRaw.forEach((item, i) => {
+    const id = nonEmptyStr(item, `members[${i}]`);
+    if (memberIds.has(id)) fail(`members[${i}]`, `duplicate member id ${JSON.stringify(id)}`);
+    memberIds.add(id);
+    members.push(id);
+  });
+  const refMember = o.refMember === null || o.refMember === undefined ? null : nonEmptyStr(o.refMember, 'refMember');
+  if (refMember !== null && !memberIds.has(refMember)) {
+    fail('refMember', `unknown member id ${JSON.stringify(refMember)}`);
+  }
+  return {
+    schema: SHEET_SCHEMA,
+    window: windowId,
+    fps,
+    refMember,
+    video,
+    members,
+    counts: parseCounts(o.counts, memberIds),
+    parts: parseParts(o.parts, memberIds),
+    summary: parseSummary(o.summary, memberIds),
+  };
+}

@@ -230,3 +230,44 @@ Semantics (consumers must follow these; the analyzer's A8 `motionlib` should hon
 
 Applying: `applyCuration(library, curation)` is pure and idempotent; `buildProvisionalLibrary(clips, { curation })` applies it before selection (so a rejected snippet is replaced by the next best one); `realizeRoutine(model, library, { curation })` applies it too (omit when the library is already curated). `/api/motion-library` serves the curated library (`?curated=0` = as built, used by the review page so decisions can be undone).
 
+---
+
+# Data contract: `kc-sheet-v1` (part-aware 8-count cheer sheet)
+
+Written by `services/posebench/sheet_export.py` to `$KC_MEDIA_ROOT/library/<clipId>/sheet.json` (local only — derived from club videos; never commit). Validated by `parseKcSheetV1` in `packages/shared-domain/src/sheet.ts` and served by `apps/studio-web` via `GET /api/library/<clipId>/sheet` (404 JSON error when missing, 422 when malformed).
+
+Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (`[x0, y0, x1, y1]`) from the member's 2D keypoints at that count padded 15% on each side (`null` if missing); arm shapes are English labels of `cheer_canon.VOCAB` (`"moving"` = transit); `relL` / `relR` map `canon_eval.relation` (`"match"` -> `"match"`, `"near (one grid step)"` -> `"near"`, any other non-match -> `"off"`, unjudged -> `null`). Missing values are `null`, never NaN.
+
+```jsonc
+{
+  "schema": "kc-sheet-v1",
+  "window": "clip-54_002-094_f30",
+  "fps": 30,
+  "refMember": "4",                              // 1-based reference member id, or null
+  "video": { "width": 1920, "height": 1080 },
+  "members": ["1", "2", "3", "4"],
+  "counts": [
+    {
+      "t": 2.7, "bar": 1, "count": 7,            // source-video seconds; count 1..8
+      "cells": {
+        "1": {
+          "L": "T side", "R": "hand on hip",
+          "refL": "T side", "refR": "hand on hip",
+          "relL": "match", "relR": "match",      // "match" | "near" | "off" | null
+          "box": [0.12, 0.55, 0.24, 0.91]        // normalised 0..1, or null
+        }
+      }
+    }
+  ],
+  "parts": {                                     // keyed by bar number; omitted for unison bars
+    "20": {
+      "parts": [["1", "3"], ["2", "4"]],
+      "relations": [{ "kind": "canon", "counts_later": -4, "share": 0.93 }]  // "different" | "canon" | "mirror"
+    }
+  },
+  "summary": {
+    "4": { "judged": 358, "match": 0.796, "matchOrNear": 0.86 }
+  }
+}
+```
+

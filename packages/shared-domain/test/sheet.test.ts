@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  SHEET_SCHEMA,
+  SheetParseError,
+  parseKcSheetV1,
+  type KcSheetV1,
+} from '../src/index.ts';
+
+function validSheet(): KcSheetV1 {
+  return {
+    schema: SHEET_SCHEMA,
+    window: 'clip-54_002-094_f30',
+    fps: 30,
+    refMember: '2',
+    video: { width: 1920, height: 1080 },
+    members: ['1', '2', '3', '4'],
+    counts: [
+      {
+        t: 2.7,
+        bar: 1,
+        count: 7,
+        cells: {
+          '1': {
+            L: 'T side',
+            R: 'hand on hip',
+            refL: 'T side',
+            refR: 'hand on hip',
+            relL: 'match',
+            relR: 'match',
+            box: [0.12, 0.55, 0.24, 0.91],
+          },
+          '2': {
+            L: 'high diagonal out',
+            R: 'moving',
+            refL: 'T side',
+            refR: 'hand on hip',
+            relL: 'near',
+            relR: null,
+            box: [0.41, 0.52, 0.53, 0.9],
+          },
+          '3': {
+            L: 'down',
+            R: null,
+            refL: 'T side',
+            refR: null,
+            relL: 'off',
+            relR: null,
+            box: null,
+          },
+          '4': {
+            L: 'T side',
+            R: 'hand on hip',
+            refL: 'T side',
+            refR: 'hand on hip',
+            relL: 'match',
+            relR: 'match',
+            box: [0.71, 0.54, 0.85, 0.89],
+          },
+        },
+      },
+      {
+        t: 3.067,
+        bar: 1,
+        count: 8,
+        cells: {
+          '1': { L: 'fist at chest', R: 'fist at chest', refL: 'fist at chest', refR: 'fist at chest', relL: 'match', relR: 'match', box: [0.1, 0.5, 0.25, 0.9] },
+          '2': { L: 'fist at chest', R: 'fist at chest', refL: 'fist at chest', refR: 'fist at chest', relL: 'match', relR: 'match', box: [0.4, 0.5, 0.55, 0.9] },
+          '3': { L: 'fist at chest', R: 'fist at chest', refL: 'fist at chest', refR: 'fist at chest', relL: 'match', relR: 'match', box: [0.55, 0.5, 0.68, 0.9] },
+          '4': { L: 'fist at chest', R: 'fist at chest', refL: 'fist at chest', refR: 'fist at chest', relL: 'match', relR: 'match', box: [0.7, 0.5, 0.85, 0.9] },
+        },
+      },
+    ],
+    parts: {
+      '20': {
+        parts: [['1', '3'], ['2', '4']],
+        relations: [{ kind: 'canon', counts_later: -4, share: 0.93 }],
+      },
+      '21': {
+        parts: [['1', '4'], ['2', '3']],
+        relations: [{ kind: 'different', share: 0.15 }],
+      },
+      '22': {
+        parts: [['1', '2'], ['3', '4']],
+        relations: [{ kind: 'mirror', share: 0.88 }],
+      },
+    },
+    summary: {
+      '1': { judged: 4, match: 1, matchOrNear: 1 },
+      '2': { judged: 3, match: 0.667, matchOrNear: 1 },
+      '3': { judged: 3, match: 0.667, matchOrNear: 0.667 },
+      '4': { judged: 4, match: 1, matchOrNear: 1 },
+    },
+  };
+}
+
+test('parses a valid kc-sheet-v1 document and round-trips through JSON', () => {
+  const input = validSheet();
+  const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(input)));
+  assert.deepEqual(parsed, input);
+});
+
+test('accepts null refMember and empty parts', () => {
+  const input = { ...validSheet(), refMember: null, parts: {} };
+  const parsed = parseKcSheetV1(input);
+  assert.equal(parsed.refMember, null);
+  assert.deepEqual(parsed.parts, {});
+});
+
+test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
+  const clone = (): Record<string, unknown> => JSON.parse(JSON.stringify(validSheet())) as Record<string, unknown>;
+  const cases: [() => unknown, RegExp][] = [
+    [() => null, /\(root\)/],
+    [() => ({ ...clone(), schema: 'kc-sheet-v2' }), /^schema:/],
+    [() => ({ ...clone(), window: '' }), /^window:/],
+    [() => ({ ...clone(), fps: 0 }), /^fps:/],
+    [() => ({ ...clone(), fps: Number.NaN }), /^fps:/],
+    [() => ({ ...clone(), video: { width: 1920, height: -1 } }), /^video\.height:/],
+    [() => ({ ...clone(), members: [] }), /^members:/],
+    [() => ({ ...clone(), members: ['1', '1'] }), /^members\[1\]:/],
+    [() => ({ ...clone(), refMember: '99' }), /^refMember:/],
+    [() => {
+      const s = clone();
+      (s.counts as Record<string, unknown>[])[1].t = 1.0;
+      return s;
+    }, /^counts\[1\]\.t:/],
+    [() => {
+      const s = clone();
+      (s.counts as Record<string, unknown>[])[0].count = 9;
+      return s;
+    }, /^counts\[0\]\.count:/],
+    [() => {
+      const s = clone();
+      const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;
+      cells['1'].relL = 'close';
+      return s;
+    }, /^counts\[0\]\.cells\.1\.relL:/],
+    [() => {
+      const s = clone();
+      const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;
+      cells['1'].box = [0.5, 0.2, 0.4, 0.8];
+      return s;
+    }, /^counts\[0\]\.cells\.1\.box:/],
+    [() => {
+      const s = clone();
+      const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;
+      cells['1'].box = [0.1, 0.2, 1.2, 0.8];
+      return s;
+    }, /^counts\[0\]\.cells\.1\.box\[2\]:/],
+    [() => {
+      const s = clone();
+      const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;
+      cells['9'] = cells['1'];
+      return s;
+    }, /^counts\[0\]\.cells\.9:/],
+    [() => {
+      const s = clone();
+      (s.parts as Record<string, Record<string, unknown>>)['20'].relations = [{ kind: 'wave' }];
+      return s;
+    }, /^parts\["20"\]\.relations\[0\]\.kind:/],
+    [() => {
+      const s = clone();
+      (s.summary as Record<string, Record<string, unknown>>)['1'].match = 1.5;
+      return s;
+    }, /^summary\.1\.match:/],
+  ];
+
+  for (const [make, re] of cases) {
+    assert.throws(
+      () => parseKcSheetV1(make()),
+      (e: unknown) => e instanceof SheetParseError && re.test(e.message),
+      `expected SheetParseError matching ${re}`,
+    );
+  }
+});
