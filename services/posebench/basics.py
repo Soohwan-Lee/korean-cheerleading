@@ -10,6 +10,7 @@ Inputs (all private, in the media folder; the repo names videos only by alias):
 usage:
   python basics.py eval <alias> [model]      decoder (cheer_canon) vs the AI's per-count arm shapes
   python basics.py eval-all [model]          the same over every analysed alias, pooled
+  python basics.py steps                     AI step text vs our leg pose / step tokens, per move and kind
   python basics.py dictionary [model]        per AI move: our per-count arm shapes (cheer vocabulary), leg pose
                                              and step, the tips that apply; pooled statistics (shapes, arm steps,
                                              leg poses, steps) -> <work_root>/basics/dictionary.json (private)
@@ -216,9 +217,32 @@ def sequences(model: str = "sam3d-body-fast+stab") -> list[list[tuple]]:
     return out
 
 
+# words in the AI's step description -> our leg pose / step token for the same thing
+STEP_WORDS = {"heel kick": (("heel", "buttock"), ("heel kick",)), "lunge": (("lunge",), ("lunge",)),
+              "kneel": (("kneel", "knee down", "one knee"), ("kneel",)), "jump": (("jump", "hop"), ("jump",)),
+              "squat": (("squat", "sit"), ("squat",))}
+
+
+def step_check(model: str = "sam3d-body-fast+stab") -> dict:
+    """Per AI move and step kind: does the AI's step text mention it, and do we see it on >= 2 counts?"""
+    doc = json.loads((work_root() / "basics" / "dictionary.json").read_text(encoding="utf-8")) \
+        if (work_root() / "basics" / "dictionary.json").exists() else dictionary(model)
+    res = {k: Counter() for k in STEP_WORDS}
+    for mv in doc["moves"]:
+        text = (mv.get("steps_ai") or "").lower()
+        for kind, (words, ours) in STEP_WORDS.items():
+            ai = any(w in text for w in words)
+            n = sum(c.get("legs") in ours or c.get("step") in ours for c in mv["ours"])
+            res[kind][("AI yes" if ai else "AI no") + (" / ours yes" if n >= 2 else " / ours no")] += 1
+    return {k: dict(v) for k, v in res.items()}
+
+
 def main() -> None:
     cmd = sys.argv[1]
     model = sys.argv[3] if cmd == "eval" and len(sys.argv) > 3 else (sys.argv[2] if cmd == "eval-all" and len(sys.argv) > 2 else "sam3d-body-fast+stab")
+    if cmd == "steps":
+        print(json.dumps(step_check(), ensure_ascii=False, indent=1))
+        return
     if cmd == "dictionary":
         dictionary(sys.argv[2] if len(sys.argv) > 2 else "sam3d-body-fast+stab")
         return
