@@ -1,11 +1,11 @@
-import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AnalysisAudio } from '@kc/shared-domain';
-import { mediaRoot } from './media';
-import { fitBpm } from '@/lib/create/grid';
-import { isValidSongId, parseBeats, slugify } from './songs-core';
+import { mediaRoot } from './media.ts';
+import { fitBpm } from '../create/grid.ts';
+import { isValidSongId, parseBeats, slugify, songIdWithSuffix } from './songs-core.ts';
 
-export { isValidSongId, parseBeats, slugify };
+export { isValidSongId, parseBeats, slugify, songIdWithSuffix };
 
 const AUDIO_EXT = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.flac', '.aac']);
 const MAX_UPLOAD_BYTES = 80 * 1024 * 1024;
@@ -110,23 +110,79 @@ export function audioMime(file: string): string {
   }
 }
 
+let uploadChain: Promise<unknown> = Promise.resolve();
+
+function withUploadLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = uploadChain.then(task, task);
+  uploadChain = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function sameFileBytes(file: string, data: Uint8Array): Promise<boolean> {
+  try {
+    const existing = await readFile(file);
+    return existing.byteLength === data.byteLength && Buffer.compare(existing, data) === 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function saveUpload(fileName: string, data: Uint8Array): Promise<SongEntry> {
   const ext = path.extname(fileName).toLowerCase();
   if (!AUDIO_EXT.has(ext)) throw new RangeError('mp3, m4a, wav, ogg, flac 파일만 올릴 수 있어요.');
   if (data.byteLength === 0 || data.byteLength > MAX_UPLOAD_BYTES) throw new RangeError('파일 크기는 80MB 이하여야 해요.');
   const stem = path.basename(fileName, ext);
-  const songId = slugify(stem);
-  await mkdir(audioDir(), { recursive: true });
-  const target = path.join(audioDir(), `${songId}${ext}`);
-  const tmp = `${target}.${process.pid}.tmp`;
-  await writeFile(tmp, data);
-  await rename(tmp, target);
-  await mkdir(path.join(songsDir(), songId), { recursive: true });
-  const metaFile = path.join(songsDir(), songId, 'meta.json');
-  if (!(await exists(metaFile))) await writeFile(metaFile, JSON.stringify({ title: stem }, null, 1));
-  const song = await findSong(songId);
-  if (!song) throw new Error('업로드한 파일을 찾지 못했어요.');
-  return song;
+  const base = slugify(stem);
+
+  return withUploadLock(async () => {
+    await mkdir(audioDir(), { recursive: true });
+    const existing = await listSongs();
+    const byId = new Map<string, SongEntry[]>();
+    for (const entry of existing) {
+      const list = byId.get(entry.songId);
+      if (list) list.push(entry);
+      else byId.set(entry.songId, [entry]);
+    }
+
+    let songId: string | null = null;
+    for (let n = 1; n < 1000; n++) {
+      const candidate = songIdWithSuffix(base, n);
+      const matches = byId.get(candidate);
+      if (matches && matches.length > 0) {
+        for (const entry of matches) {
+          if (entry.bytes === data.byteLength && (await sameFileBytes(songFilePath(entry), data))) {
+            return entry;
+          }
+        }
+        continue;
+      }
+      // Never reuse an orphaned songs/<id>/beats.json directory for a newly uploaded audio file.
+      if (await exists(beatsPath(candidate))) continue;
+      songId = candidate;
+      break;
+    }
+
+    if (!songId) throw new RangeError('같은 이름의 곡이 너무 많아요.');
+
+    const target = path.join(audioDir(), `${songId}${ext}`);
+    const tmp = `${target}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    try {
+      await writeFile(tmp, data);
+      await rename(tmp, target);
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    await mkdir(path.join(songsDir(), songId), { recursive: true });
+    const metaFile = path.join(songsDir(), songId, 'meta.json');
+    await writeFile(metaFile, JSON.stringify({ title: stem }, null, 1));
+    const song = await findSong(songId);
+    if (!song) throw new Error('업로드한 파일을 찾지 못했어요.');
+    return song;
+  });
 }
 
 export const MAX_UPLOAD_MB = MAX_UPLOAD_BYTES / 1024 / 1024;

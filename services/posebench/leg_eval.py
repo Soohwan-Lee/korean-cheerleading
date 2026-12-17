@@ -544,6 +544,21 @@ def classify_count_leg(
     return {"leg": top_lab, "leg_conf": round(mean_cf * min(1.0, share / 0.75), 3), "leg_low_peak": low_peak_r}
 
 
+def resolve_count_fi(S: dict, rec: dict, *, t_arr: np.ndarray | None = None) -> int | None:
+    """Resolve frame index `fi` from `rec['fi']`, else from the nearest frame in `S['t']` to `rec['t']`."""
+    fi_raw = rec.get("fi")
+    if fi_raw is not None:
+        return int(fi_raw)
+    t_raw = rec.get("t")
+    ts = t_arr if t_arr is not None else (np.asarray(S["t"], dtype=float) if S.get("t") is not None else np.empty(0, dtype=float))
+    if t_raw is None or len(ts) == 0:
+        return None
+    t_val = float(t_raw)
+    if not np.isfinite(t_val):
+        return None
+    return int(np.argmin(np.abs(ts - t_val)))
+
+
 def decode_member_legs(
     S: dict,
     m: int,
@@ -567,12 +582,15 @@ def decode_member_legs(
     sig = leg_signals(k2m, S["k3"][:, m], S["fps"], k2m_rtmw=rtm) if k2m is not None else None
     ft = sig["ft"] if sig is not None else None
 
+    t_arr = np.asarray(S["t"], dtype=float) if S.get("t") is not None else np.empty(0, dtype=float)
     out: list[dict] = []
     prev_fi: int | None = None
     for rec in counts:
-        fi = int(rec["fi"])
+        fi = resolve_count_fi(S, rec, t_arr=t_arr)
         if rec.get("phase") in ("entrance", "exit"):
             out.append({"leg": None, "leg_conf": 0.0, "leg_low_peak": 0.0, "leg_v": LEG_VERSION})
+        elif fi is None:
+            out.append({"leg": LEG_UNKNOWN, "leg_conf": 0.0, "leg_low_peak": 0.0, "leg_v": LEG_VERSION})
         else:
             res = classify_count_leg(S, k2m, ft, m, fi, prev_fi, height, signals=sig)
             res["leg_v"] = LEG_VERSION

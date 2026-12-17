@@ -6,8 +6,19 @@ export function slugify(stem: string): string {
     .normalize('NFC')
     .toLowerCase()
     .replace(/[^a-z0-9\u3131-\u318e\uac00-\ud7a3]+/g, '-')
-    .replace(/^-+|-+$/g, '');
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+    .replace(/-+$/g, '');
   return slug || 'song';
+}
+
+/** `base` for `n <= 1`, else `base-2`, `base-3`, ... bounded to 80 chars so `isValidSongId` always holds. */
+export function songIdWithSuffix(base: string, n: number): string {
+  const clean = base.slice(0, 80).replace(/-+$/g, '') || 'song';
+  if (n <= 1) return clean;
+  const suffix = `-${n}`;
+  const head = clean.slice(0, Math.max(1, 80 - suffix.length)).replace(/-+$/g, '') || 'song';
+  return `${head}${suffix}`;
 }
 
 export const isValidSongId = (id: string) => /^[a-z0-9\u3131-\u318e\uac00-\ud7a3-]{1,80}$/.test(id) && !id.includes('..');

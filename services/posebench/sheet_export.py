@@ -13,21 +13,22 @@ import argparse
 import json
 import re
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 
 from canon_eval import (
     excluded_count_mask,
-    is_excluded_count,
     kind,
+    load_canon_doc,
     outside_part_assignments,
     part_references,
     relation,
 )
-from cheer_canon import count_phases, decode_member
-from clips import media_root, work_root
+from cheer_canon import count_phases
+from clips import media_root
 from formation_check import analyze_session, video_id_from_window
-from leg_eval import LEG_VERSION, apply_level_parts, decode_member_legs, grade_leg, leg_references, load_role_exempt
+from leg_eval import apply_level_parts, grade_leg, leg_references, load_role_exempt, resolve_count_fi
 from notation import source_row
 from pilot_eval import load_session
 
@@ -157,7 +158,12 @@ def build_sheet_formation(
     return out or None
 
 
-def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, list[int], int]:
+def export_sheet(
+    wid: str,
+    ref_override: int | None = None,
+    *,
+    canon_path: Path | None = None,
+) -> tuple[dict, str, list[int], int]:
     row = source_row(wid)
     audio_path = str(media_root() / row["audio"].replace("\\", "/"))
     S = load_session(wid, row["model"], audio_path, row["members"])
@@ -167,27 +173,8 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
     fps_val = float(S["fps"])
     fps: int | float = int(fps_val) if fps_val.is_integer() else fps_val
 
-    cur_active = list(S.get("active_range", (0, len(S["t"]))))
-    canon_path = work_root() / "notation" / f"{wid}_canon.json"
-    doc = None
-    if canon_path.exists():
-        cand = json.loads(canon_path.read_text(encoding="utf-8"))
-        cache_trim = cand.get("trim")
-        if isinstance(cache_trim, dict) and "active_range" in cache_trim:
-            cache_ok = list(cache_trim["active_range"]) == cur_active
-        else:
-            has_phase = any(
-                is_excluded_count(rec)
-                for cs in cand.get("members", {}).values()
-                for rec in cs
-            )
-            cache_ok = (cur_active == [0, len(S["t"])]) and not has_phase
-        if cache_ok:
-            doc = cand
-            source_kind = f"cached ({canon_path.name})"
-    if doc is None:
-        doc = {"window": wid, "members": {str(m + 1): decode_member(S, m)["counts"] for m in range(S["M"])}}
-        source_kind = "decoded"
+    k2 = stitch_2d_keypoints(S, row["model"])
+    doc, source_kind = load_canon_doc(wid, S, canon_path=canon_path, k2=k2, height=float(height))
 
     members_counts: dict[str, list[dict]] = doc["members"]
     member_ids = sort_member_ids(list(members_counts.keys()))
@@ -199,10 +186,7 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
     # Authoritatively derive entrance/exit phases from the current session's active_range so a
     # cache can never disagree with KC_TRIM_EDGES, and promote >=50%-excluded bars to whole-bar
     # exclusion BEFORE computing part references, grading, and formation analysis.
-    if base_counts and all("fi" in c for c in base_counts):
-        phases: list[str | None] = count_phases(S, base_counts)
-    else:
-        phases = [c.get("phase") if is_excluded_count(c) else None for c in base_counts]
+    phases: list[str | None] = count_phases(S, base_counts) if base_counts else []
     bar_idx: dict[int, list[int]] = {}
     for i, c in enumerate(base_counts):
         bar_idx.setdefault(int(c["bar"]), []).append(i)
@@ -230,20 +214,6 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
         eval_members[m_id] = recs
 
     part_refs, found_parts = part_references(eval_members, ref_key)
-    k2 = stitch_2d_keypoints(S, row["model"])
-
-    # Fill per-count leg classes on eval_members if the cached _canon.json predates the current leg_v.
-    for m_id in member_ids:
-        recs = eval_members[m_id]
-        if recs and not all(r.get("leg_v") == LEG_VERSION for r in recs):
-            m_idx = int(m_id) - 1 if m_id.isdigit() else -1
-            if 0 <= m_idx < S["M"]:
-                legs = decode_member_legs(S, m_idx, recs, k2=k2, height=float(height))
-                for rec, lg in zip(recs, legs, strict=True):
-                    rec["leg"] = lg["leg"]
-                    rec["leg_conf"] = lg["leg_conf"]
-                    rec["leg_low_peak"] = lg["leg_low_peak"]
-                    rec["leg_v"] = lg["leg_v"]
     excl_mask, _ = excluded_count_mask(eval_members)
     outside = outside_part_assignments(eval_members, found_parts, excl_mask)
     leg_refs = leg_references(eval_members, found_parts, excl_mask, outside_part=outside)
@@ -255,10 +225,11 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
     raw_legs: dict[str, list[str | None]] = {m_id: [] for m_id in member_ids}
     raw_ref_legs: dict[str, list[str | None]] = {m_id: [] for m_id in member_ids}
     raw_arm_ok: dict[str, list[bool]] = {m_id: [] for m_id in member_ids}
+    t_arr = np.asarray(S["t"], dtype=float)
 
     for i in range(n_counts):
         base = base_counts[i]
-        base_fi = base.get("fi")
+        base_fi = resolve_count_fi(S, base, t_arr=t_arr)
         # S["t"] starts at tracks.json frames[0]["t"], which prep.sample_frames writes in source-video seconds.
         t_sec = round(float(S["t"][base_fi]), 3) if base_fi is not None and 0 <= base_fi < len(S["t"]) else round(float(base["t"]), 3)
         phase = phases[i]
@@ -277,7 +248,7 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
                     mapped = map_relation(relation(mine, r_shape))
                     rels[side] = mapped
                     rel_counts[m_id][mapped] += 1
-            m_fi = rec.get("fi", base_fi)
+            m_fi = resolve_count_fi(S, rec, t_arr=t_arr) if "fi" in rec else base_fi
             m_idx = int(m_id) - 1 if m_id.isdigit() else -1
             if 0 <= m_idx < S["M"] and m_fi is not None and 0 <= m_fi < len(k2):
                 box = keypoint_box(k2[m_fi, m_idx], width, height)

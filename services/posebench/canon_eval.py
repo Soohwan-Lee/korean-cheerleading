@@ -21,12 +21,13 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter
+from pathlib import Path
 
 import numpy as np
 
 from cheer_canon import FOLDS, STRAIGHT, TRANSIT
-from clips import work_root
-from leg_eval import apply_level_parts, grade_leg, leg_references, load_role_exempt
+from clips import media_root, work_root
+from leg_eval import LEG_VERSION, apply_level_parts, decode_member_legs, grade_leg, leg_references, load_role_exempt
 from notation import source_row
 
 MIN_VOTERS = 3
@@ -313,6 +314,87 @@ def outside_part_assignments(
     return assigned
 
 
+def has_current_legs(members: dict[str, list[dict]]) -> bool:
+    """True when `members` is non-empty and every count carries leg labels from the current `LEG_VERSION`."""
+    has_any = False
+    for cs in members.values():
+        for rec in cs:
+            has_any = True
+            if "leg" not in rec or rec.get("leg_v") != LEG_VERSION:
+                return False
+    return has_any
+
+
+def canon_cache_matches_trim(doc: dict, S: dict) -> bool:
+    """True when a cached `_canon.json` matches the session's current `KC_TRIM_EDGES` (`active_range`)."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("members"), dict) or not doc["members"]:
+        return False
+    cur_active = list(S.get("active_range", (0, len(S["t"]))))
+    cache_trim = doc.get("trim")
+    if isinstance(cache_trim, dict) and "active_range" in cache_trim:
+        return list(cache_trim["active_range"]) == cur_active
+    has_phase = any(is_excluded_count(rec) for cs in doc["members"].values() for rec in cs)
+    return (cur_active == [0, len(S["t"])]) and not has_phase
+
+
+def load_canon_doc(
+    wid: str,
+    S: dict,
+    *,
+    canon_path: Path | None = None,
+    k2: np.ndarray | None = None,
+    height: float | None = None,
+    fill_legs: bool = True,
+) -> tuple[dict, str]:
+    """Load `<work_root>/notation/<wid>_canon.json` when it matches `S['active_range']` (`KC_TRIM_EDGES`),
+    else decode every member fresh from `S`. When reusing a cache whose `leg_v` predates `LEG_VERSION`,
+    recompute legs in-memory so callers never grade stale leg labels.
+
+    Returns `(doc, source_kind)` where count records are copied and safe for callers to mutate.
+    """
+    path = canon_path if canon_path is not None else (work_root() / "notation" / f"{wid}_canon.json")
+    cur_active = list(S.get("active_range", (0, len(S["t"]))))
+    doc: dict | None = None
+    source_kind = "decoded"
+
+    if path.exists():
+        cand = json.loads(path.read_text(encoding="utf-8"))
+        if canon_cache_matches_trim(cand, S):
+            doc = {
+                **cand,
+                "window": cand.get("window") or wid,
+                "members": {m_id: [dict(r) for r in cs] for m_id, cs in cand["members"].items()},
+            }
+            source_kind = f"cached ({path.name})"
+
+    if doc is None:
+        from cheer_canon import decode_member
+
+        doc = {
+            "window": wid,
+            "trim": {
+                "start_s": S.get("trim_start_s", 0.0),
+                "end_s": S.get("trim_end_s", 0.0),
+                "active_range": cur_active,
+            },
+            "members": {str(m + 1): decode_member(S, m)["counts"] for m in range(S["M"])},
+        }
+        source_kind = "decoded"
+    elif fill_legs:
+        for m_id, recs in doc["members"].items():
+            if recs and not all("leg" in r and r.get("leg_v") == LEG_VERSION for r in recs):
+                m_idx = int(m_id) - 1 if m_id.isdigit() else -1
+                if 0 <= m_idx < S["M"]:
+                    legs = decode_member_legs(S, m_idx, recs, k2=k2, height=height)
+                    for rec, lg in zip(recs, legs, strict=True):
+                        rec["leg"] = lg["leg"]
+                        rec["leg_conf"] = lg["leg_conf"]
+                        rec["leg_low_peak"] = lg["leg_low_peak"]
+                        rec["leg_v"] = lg["leg_v"]
+
+    return doc, source_kind
+
+
 def evaluate(doc: dict, ref_member: int | None) -> dict:
     members = doc["members"]
     ref_key = str(ref_member) if ref_member else None
@@ -320,7 +402,7 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
     parts: dict = {}
     if USE_PARTS:
         part_refs, parts = part_references(members, ref_key)
-    has_legs = any("leg" in rec for cs in members.values() for rec in cs)
+    has_legs = has_current_legs(members)
     outside = outside_part_assignments(members, parts, excl_mask) if (USE_PARTS and has_legs) else {}
     leg_refs = leg_references(members, parts, excl_mask, outside_part=outside) if has_legs else {}
     role_exempt = load_role_exempt(doc["window"]) if (has_legs and doc.get("window")) else set()
@@ -433,11 +515,16 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
 
 
 def main() -> None:
+    from pilot_eval import load_session
+
     ap = argparse.ArgumentParser()
     ap.add_argument("wid")
     a = ap.parse_args()
-    doc = json.loads((work_root() / "notation" / f"{a.wid}_canon.json").read_text(encoding="utf-8"))
-    ref = source_row(a.wid)["ref"]
+    row = source_row(a.wid)
+    S = load_session(a.wid, row["model"], str(media_root() / row["audio"].replace("\\", "/")), row["members"])
+    S["model"] = row["model"]
+    doc, _ = load_canon_doc(a.wid, S)
+    ref = row["ref"]
     res = evaluate(doc, ref)
     p = work_root() / "notation" / f"{a.wid}_canon_eval.json"
     p.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")

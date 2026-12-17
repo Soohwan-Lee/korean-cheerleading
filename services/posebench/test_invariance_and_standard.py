@@ -22,19 +22,27 @@ usage:
 from __future__ import annotations
 
 import copy
+import json
+import tempfile
+from pathlib import Path
 
 import numpy as np
 
+from canon_eval import canon_cache_matches_trim, has_current_legs, load_canon_doc
+from canon_eval import evaluate as evaluate_canon
 from clips import media_root
 from leg_eval import (
     LEG_UNKNOWN,
+    LEG_VERSION,
     apply_level_parts,
     classify_count_leg,
+    decode_member_legs,
     frame_leg_state,
     grade_leg,
     leg_references,
     leg_signals,
     mirror_leg,
+    resolve_count_fi,
 )
 from motion_units import foot_tracks, step_in_count
 from moves import load_sources
@@ -338,7 +346,32 @@ def test_standard_synthetic() -> None:
     sig_weak = leg_signals(_proj(base_k3), base_k3, fps_s, k2m_rtmw=k2_weak)
     assert frame_leg_state(segment_dirs(base_k3), _proj(base_k3), sig_weak["bh"], 20, signals=sig_weak)[0] == LEG_UNKNOWN
 
-    print("  [PASS] Conservative leg rules: tuck jump vs kneel, step != jump, weak 2D gate, mirror flip, and level parts")
+    # (d) Cache validation (LEG_VERSION + active_range) and old caches missing both `fi` and `leg_v`
+    mock_s = _mock_session(base_k3)
+    mock_s["k3"] = base_k3[:, None, :, :]
+    mock_s["active_range"] = (0, t_len)
+    recs_with_fi = [
+        {"t": round(15 / fps_s, 3), "bar": 1, "count": 1, "fi": 15, "L": "T side", "R": "T side"},
+        {"t": round(25 / fps_s, 3), "bar": 1, "count": 2, "fi": 25, "L": "T side", "R": "T side"},
+    ]
+    recs_no_fi = [{k: v for k, v in r.items() if k != "fi"} for r in recs_with_fi]
+    assert resolve_count_fi(mock_s, recs_no_fi[0]) == 15 and resolve_count_fi(mock_s, recs_no_fi[1]) == 25
+    legs_fi = decode_member_legs(mock_s, 0, recs_with_fi, k2=_proj(base_k3)[:, None, :, :], height=720.0, k2_rtmw=_proj(base_k3)[:, None, :, :])
+    legs_no_fi = decode_member_legs(mock_s, 0, recs_no_fi, k2=_proj(base_k3)[:, None, :, :], height=720.0, k2_rtmw=_proj(base_k3)[:, None, :, :])
+    assert legs_no_fi == legs_fi and all(lg["leg_v"] == LEG_VERSION for lg in legs_no_fi), (legs_no_fi, legs_fi)
+
+    stale_doc = {
+        "window": "syn",
+        "trim": {"active_range": [0, t_len]},
+        "members": {"1": [{**r, "leg": "stand", "leg_conf": 0.9, "leg_low_peak": 0.0, "leg_v": LEG_VERSION - 1} for r in recs_no_fi]},
+    }
+    assert not has_current_legs(stale_doc["members"])
+    assert "leg_summary" not in evaluate_canon(stale_doc, 1)["1"]
+    assert canon_cache_matches_trim(stale_doc, mock_s)
+    trimmed_s = {**mock_s, "active_range": (10, t_len)}
+    assert not canon_cache_matches_trim(stale_doc, trimmed_s)
+
+    print("  [PASS] Conservative leg rules: tuck jump vs kneel, step != jump, weak 2D gate, mirror flip, level parts, and cache validation")
 
 
 def test_real_clip_invariance() -> None:
@@ -515,6 +548,33 @@ def test_real_clip_invariance() -> None:
                     max_gap_all = max(max_gap_all, g)
     assert max_gap_all <= MAX_NEIGH_HOLD_BEATS, f"Found off across gap {max_gap_all} > {MAX_NEIGH_HOLD_BEATS}"
     print(f"  [PASS] Neighbour-hold gap cap across all 4 clips: max off gap = {max_gap_all} beats (cap={MAX_NEIGH_HOLD_BEATS})")
+
+    # 2f. Old _canon.json cache (no `fi`, no `leg_v`) round-trip through shared load_canon_doc and sheet_export
+    from sheet_export import export_sheet, stitch_2d_keypoints
+
+    S_clip = copy.copy(S0)
+    S_clip["model"] = model
+    k2_clip = stitch_2d_keypoints(S_clip, model)
+    tr_clip = json.loads((S_clip["d"] / "tracks.json").read_text(encoding="utf-8"))
+    h_clip = float(tr_clip["size"][1])
+    fresh_doc, _ = load_canon_doc(wid, S_clip, k2=k2_clip, height=h_clip)
+    old_members = {
+        m_id: [{k: v for k, v in rec.items() if k not in ("fi", "leg", "leg_conf", "leg_low_peak", "leg_v")} for rec in cs]
+        for m_id, cs in fresh_doc["members"].items()
+    }
+    old_cache = {"window": wid, "trim": {"active_range": list(S_clip.get("active_range", (0, len(S_clip["t"]))))}, "members": old_members}
+    with tempfile.TemporaryDirectory() as td:
+        old_path = Path(td) / f"{wid}_canon.json"
+        old_path.write_text(json.dumps(old_cache, ensure_ascii=False), encoding="utf-8")
+        reloaded_doc, src_kind = load_canon_doc(wid, S_clip, canon_path=old_path, k2=k2_clip, height=h_clip)
+        assert src_kind.startswith("cached ("), src_kind
+        assert has_current_legs(reloaded_doc["members"])
+        for m_id in fresh_doc["members"]:
+            assert [r["leg"] for r in reloaded_doc["members"][m_id]] == [r["leg"] for r in fresh_doc["members"][m_id]]
+        sh_old, sh_src, _, _ = export_sheet(wid, canon_path=old_path)
+        assert sh_src.startswith("cached ("), sh_src
+        assert len(sh_old["counts"]) == len(fresh_doc["members"]["1"])
+    print("  [PASS] Old _canon.json cache without `fi`/`leg_v`: shared loader and sheet_export recompute identical legs")
 
 
 def test_kneel_jump_fix_across_corpus() -> None:

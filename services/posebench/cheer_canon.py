@@ -325,9 +325,17 @@ def count_phases(S: dict, counts: list[dict]) -> list[str | None]:
     a0, a1 = S.get("active_range", (0, n_frames))
     if a0 <= 0 and a1 >= n_frames:
         return [None] * n
+    t_arr = np.asarray(S["t"], dtype=float)
     phases: list[str | None] = []
     for rec in counts:
-        fi = int(rec["fi"])
+        fi_raw = rec.get("fi")
+        if fi_raw is not None:
+            fi = int(fi_raw)
+        elif rec.get("t") is not None and len(t_arr) > 0:
+            fi = int(np.argmin(np.abs(t_arr - float(rec["t"]))))
+        else:
+            phases.append(rec.get("phase") if rec.get("phase") in ("entrance", "exit") else None)
+            continue
         if fi < a0:
             phases.append("entrance")
         elif fi >= a1:
