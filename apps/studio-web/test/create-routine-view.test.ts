@@ -13,6 +13,7 @@ import {
   nextPollDelayMs,
   positionsAt,
   timeOfCount,
+  travelStepKo,
 } from '../src/lib/create/routine-view.ts';
 
 const c = (over = {}) => ({ pair: ['T side', 'T side'] as [string, string], move: 'snap' as const, leg: 'stand', ...over });
@@ -137,4 +138,13 @@ test('Finding 10: nextPollDelayMs backs off after consecutive failures and caps 
   assert.equal(nextPollDelayMs(3), 12000);
   assert.equal(nextPollDelayMs(4), 15000);
   assert.equal(nextPollDelayMs(10), 15000);
+});
+
+test('travel steps read in club words', () => {
+  assert.equal(travelStepKo('step L (side)'), '왼발 옆으로 딛기');
+  assert.equal(travelStepKo('close R (side)'), '오른발 모으기');
+  assert.equal(travelStepKo('step out (front/back)'), '앞뒤로 딛기');
+  assert.equal(travelStepKo('close (front/back)'), '모으기');
+  assert.equal(travelStepKo(undefined), '스텝 이동');
+  assert.equal(legsKo(c({ travel: true, travel_step: 'step R (side)' })), '오른발 옆으로 딛기');
 });

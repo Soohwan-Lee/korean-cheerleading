@@ -29,10 +29,25 @@ export function armsKo(pair: [string, string]): { both: boolean; text: string; l
   return { both: false, text: `왼 ${left} · 오른 ${right}`, left, right };
 }
 
+/**
+ * A travel step as a squad would call it: `step L (side)` -> "왼발 옆으로", `close R (side)` -> "오른발 모으기",
+ * `step out (front/back)` -> "앞뒤로 딛기", `close (front/back)` -> "모으기". Unknown or missing -> "스텝 이동".
+ */
+export function travelStepKo(step: string | null | undefined): string {
+  if (!step) return '스텝 이동';
+  const m = step.match(/^(step|close)(?:\s+out)?(?:\s+([LR]))?\s*(?:\(([^)]+)\))?$/);
+  if (!m) return '스텝 이동';
+  const [, kind, side, dir] = m;
+  const foot = side ? `${SIDE_KO[side]}발 ` : '';
+  if (kind === 'close') return `${foot}모으기`;
+  const where = dir === 'side' ? '옆으로' : dir === 'front' ? '앞으로' : dir === 'back' ? '뒤로' : dir ? '앞뒤로' : '';
+  return `${foot}${where} 딛기`.replace(/\s+/g, ' ').trim();
+}
+
 /** What the legs do on this count, or '' for plain standing. Travel counts say they step. */
 export function legsKo(c: GenRoutineCount): string {
   const parts: string[] = [];
-  if (c.travel) parts.push('스텝 이동');
+  if (c.travel) parts.push(travelStepKo(c.travel_step));
   else if (c.leg && c.leg !== 'stand') {
     const side = c.leg_side ? (SIDE_KO[c.leg_side] ?? '') : '';
     const name = LEG_KO[c.leg] ?? c.leg;

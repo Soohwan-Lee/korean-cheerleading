@@ -38,6 +38,8 @@ export interface GenRoutineCount {
   jump?: boolean;
   travel?: boolean;
   formation?: string;
+  /** On travel counts, the step taken, e.g. `step L (side)`, `close R (side)`, `step out (front/back)`. */
+  travel_step?: string;
   /** Optional per-member `[x, z]` floor positions in metres for this count (not yet emitted by generate4.py). */
   member_positions?: GenFloorCoord[];
 }
@@ -219,6 +221,7 @@ function parseCount(value: unknown, path: string, expectedMembers?: number): Gen
   if (o.jump !== undefined) count.jump = bool(o.jump, `${path}.jump`);
   if (o.travel !== undefined) count.travel = bool(o.travel, `${path}.travel`);
   if (o.formation !== undefined) count.formation = nonEmptyStr(o.formation, `${path}.formation`);
+  if (o.travel_step !== undefined && o.travel_step !== null) count.travel_step = nonEmptyStr(o.travel_step, `${path}.travel_step`);
   if (o.member_positions !== undefined && o.member_positions !== null) {
     count.member_positions = parseCoordList(o.member_positions, `${path}.member_positions`, expectedMembers);
   }
