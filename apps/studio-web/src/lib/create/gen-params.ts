@@ -16,6 +16,14 @@ export const GEN_SEED_MIN = 0;
 export const GEN_SEED_MAX = 2_147_483_647;
 export const GEN_SEED_DEFAULT = 1;
 
+/**
+ * How the generator builds the routine: `classic` (count-by-count, the default) or `phrase`
+ * (`generate4.py --phrase-first`: whole real 4-count phrases; experimental until a human check).
+ */
+export type GenStyle = 'classic' | 'phrase';
+export const GEN_STYLES: readonly GenStyle[] = ['classic', 'phrase'];
+export const GEN_STYLE_DEFAULT: GenStyle = 'classic';
+
 const GEN_JOB_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$/;
 const REF_SPEC_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(?::[1-9]\d{0,2})?$/;
 
@@ -46,6 +54,7 @@ export interface CreateJobParams {
   members: number;
   seed: number;
   ref: string | null;
+  style: GenStyle;
 }
 
 function parseIntField(
@@ -96,7 +105,15 @@ export function parseCreateJobParams(body: unknown): CreateJobParams {
     ref = trimmed;
   }
 
-  return { songId, startBar, bars, members, seed, ref };
+  let style: GenStyle = GEN_STYLE_DEFAULT;
+  if (o.style !== undefined && o.style !== null) {
+    if (typeof o.style !== 'string' || !(GEN_STYLES as readonly string[]).includes(o.style)) {
+      throw new GenParamError('style', `style은 ${GEN_STYLES.join(' 또는 ')}여야 해요.`);
+    }
+    style = o.style as GenStyle;
+  }
+
+  return { songId, startBar, bars, members, seed, ref, style };
 }
 
 export interface BeatCountPoint {
@@ -344,6 +361,7 @@ export interface CreateGenJobView {
     members: number;
     seed: number;
     ref: string | null;
+    style: GenStyle;
   };
   stage: GenStageId;
   stageLabel: string;

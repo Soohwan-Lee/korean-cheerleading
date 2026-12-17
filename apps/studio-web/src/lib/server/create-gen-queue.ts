@@ -1,5 +1,6 @@
 import {
   GEN_STAGE_LABEL,
+  GEN_STYLE_DEFAULT,
   GEN_WORK_STAGES,
   applyGenLine,
   initialGenProgress,
@@ -7,6 +8,7 @@ import {
   type CreateGenJobView,
   type CreateGenProgress,
   type GenStageId,
+  type GenStyle,
 } from '../create/gen-params.ts';
 import { lastMeaningfulLine, type RunCallbacks, type RunHandle } from './analysis-queue.ts';
 
@@ -20,6 +22,8 @@ export interface CreateGenInput {
   members: number;
   seed: number;
   ref: string | null;
+  /** Missing on jobs persisted before the option existed: treat as `classic`. */
+  style?: GenStyle;
 }
 
 export interface CreateGenAttachInfo {
@@ -104,7 +108,8 @@ function sameGenRequest(a: CreateGenInput, b: CreateGenInput): boolean {
     a.bars === b.bars &&
     a.members === b.members &&
     a.seed === b.seed &&
-    a.ref === b.ref
+    a.ref === b.ref &&
+    (a.style ?? GEN_STYLE_DEFAULT) === (b.style ?? GEN_STYLE_DEFAULT)
   );
 }
 
@@ -534,6 +539,7 @@ export class CreateGenQueue {
         members: job.input.members,
         seed: job.input.seed,
         ref: job.input.ref,
+        style: job.input.style ?? GEN_STYLE_DEFAULT,
       },
       stage,
       stageLabel: GEN_STAGE_LABEL[stage],

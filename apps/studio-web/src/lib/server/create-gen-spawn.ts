@@ -137,6 +137,9 @@ export function buildGenerate4Spawn(
   if (input.ref) {
     args.push(`--ref=${input.ref}`);
   }
+  if (input.style === 'phrase') {
+    args.push('--phrase-first');
+  }
   if (input.audioFilePath) {
     args.push('--video', input.audioFilePath);
   }

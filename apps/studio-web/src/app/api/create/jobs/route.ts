@@ -21,7 +21,7 @@ export async function GET() {
 
 /**
  * Queues one `services/posebench/generate4.py --writer learned` run (serialised one at a time on GPU).
- * Body: `{ songId, startBar?, bars?, members?, seed?, ref? }`.
+ * Body: `{ songId, startBar?, bars?, members?, seed?, ref?, style? }` (`style`: `classic` | `phrase`).
  */
 export async function POST(req: Request) {
   let rawBody: unknown;
@@ -72,6 +72,7 @@ export async function POST(req: Request) {
       members: params.members,
       seed: params.seed,
       ref: resolvedRef,
+      style: params.style,
     });
 
     return NextResponse.json(

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { parseGenRoutineV1, type GenRoutineV1 } from '@kc/shared-domain';
-import { GEN_WORK_STAGES, type CreateGenJobView, type GenWorkStageId } from '@/lib/create/gen-params';
+import { GEN_WORK_STAGES, type CreateGenJobView, type GenStyle, type GenWorkStageId } from '@/lib/create/gen-params';
 import {
   armsKo,
   clock,
@@ -31,6 +31,18 @@ interface Beats {
 
 const LENGTHS = [2, 4, 8, 16];
 const MEMBERS = [4, 5, 6, 7, 8, 9, 10, 11, 12];
+const STYLES: { id: GenStyle; label: string; hint: string }[] = [
+  { id: 'classic', label: '기본', hint: '카운트마다 동작을 골라 깔끔하게 맞춰요.' },
+  {
+    id: 'phrase',
+    label: '실제 동작 기반 (시험 중)',
+    hint: '응원단 영상 속 4카운트 동작을 통째로 가져와요. 몸통과 다리를 더 많이 쓰지만, 아직 사람이 확인하지 않았어요.',
+  },
+];
+/** Short note for job summaries; empty for the default style. */
+function styleNote(style: GenStyle | undefined): string {
+  return style === 'phrase' ? ' · 실제 동작 기반' : '';
+}
 const STAGE_KO: Record<GenWorkStageId, string> = {
   prepare: '곡 박자 읽기',
   write: '팔 동작 짜기',
@@ -47,6 +59,7 @@ export function CreateStudio() {
   const [length, setLength] = useState(4);
   const [members, setMembers] = useState(8);
   const [seed, setSeed] = useState(1);
+  const [style, setStyle] = useState<GenStyle>('classic');
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const posting = useRef(false);
@@ -164,13 +177,14 @@ export function CreateStudio() {
     [jobId, job],
   );
 
-  async function post(p: { songId: string; startBar: number; bars: number; members: number; seed: number }) {
+  async function post(p: { songId: string; startBar: number; bars: number; members: number; seed: number; style: GenStyle }) {
     if (posting.current) return;
     posting.current = true;
     setBusy(true);
     setSubmitError(null);
     try {
-      const r = await fetch('/api/create/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(p) });
+      const body = { songId: p.songId, startBar: p.startBar, bars: p.bars, members: p.members, seed: p.seed, style: p.style };
+      const r = await fetch('/api/create/jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const d = (await r.json()) as { jobId?: string; error?: string };
       if (!r.ok || !d.jobId) throw new Error(d.error ?? `요청이 거절됐어요 (${r.status}).`);
       setSeed(p.seed);
@@ -267,12 +281,29 @@ export function CreateStudio() {
             </div>
           </section>
 
+          <section className={s.step} data-done="true" aria-labelledby="st-style">
+            <span className={s.stepNo}>4</span>
+            <h2 id="st-style" className={s.stepHead}>
+              만드는 방식
+            </h2>
+            <div className={s.stepBody}>
+              <div className={s.chips} role="group" aria-label="만드는 방식">
+                {STYLES.map((o) => (
+                  <button key={o.id} type="button" className={s.chip} aria-pressed={style === o.id} onClick={() => setStyle(o.id)}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+              <p className={s.hint}>{STYLES.find((o) => o.id === style)?.hint}</p>
+            </div>
+          </section>
+
           <div className={s.go}>
             <button
               type="button"
               className={s.primary}
               disabled={busy || !span}
-              onClick={() => span && void post({ songId, startBar: span.first, bars: span.n, members, seed })}
+              onClick={() => span && void post({ songId, startBar: span.first, bars: span.n, members, seed, style })}
             >
               안무 만들기
             </button>
@@ -327,13 +358,15 @@ export function CreateStudio() {
             setStart(job.params.startBar);
             setLength(job.params.bars);
             setMembers(job.params.members);
-            void post({ ...job.params, seed: job.params.seed + 1 });
+            setStyle(job.params.style ?? 'classic');
+            void post({ ...job.params, style: job.params.style ?? 'classic', seed: job.params.seed + 1 });
           }}
           onBack={() => {
             setSongId(job.params.songId);
             setStart(job.params.startBar);
             setLength(job.params.bars);
             setMembers(job.params.members);
+            setStyle(job.params.style ?? 'classic');
             showJob(null);
           }}
         />
@@ -347,7 +380,7 @@ export function CreateStudio() {
           <div className={s.recentList}>
             {recent.slice(0, 8).map((j) => (
               <button key={j.jobId} type="button" onClick={() => showJob(j.jobId)}>
-                {j.params.songTitle} · {j.params.startBar}번째 8카운트부터 {j.params.bars}개 · {j.params.members}명 · {j.params.seed}번째 버전
+                {j.params.songTitle} · {j.params.startBar}번째 8카운트부터 {j.params.bars}개 · {j.params.members}명 · {j.params.seed}번째 버전{styleNote(j.params.style)}
               </button>
             ))}
           </div>
@@ -425,6 +458,7 @@ function Working({ job, reconnecting, onCancel }: { job: CreateGenJobView; recon
       </div>
       <p className={s.workWhat}>
         {job.params.songTitle} · {job.params.startBar}번째 8카운트부터 {job.params.bars}개 · {job.params.members}명
+        {styleNote(job.params.style)}
       </p>
       <div
         className={s.bar}
@@ -568,7 +602,7 @@ function Result({ job, busy, onAgain, onBack }: { job: CreateGenJobView; busy: b
       <div className={s.resultHead}>
         <p className={s.resultMeta}>
           <b>{job.params.songTitle}</b> · {job.params.startBar}번째 8카운트부터 {job.params.bars}개 · {job.params.members}명 ·{' '}
-          {job.params.seed}번째 버전
+          {job.params.seed}번째 버전{styleNote(job.params.style)}
         </p>
         <div className={s.resultActions}>
           <button type="button" className={s.secondary} onClick={onBack}>

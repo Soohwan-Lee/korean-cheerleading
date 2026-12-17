@@ -55,6 +55,7 @@ test('parseCreateJobParams: accepts valid params and applies defaults for omitte
     members: 6,
     seed: 42,
     ref: 'clip-54_002-094:2',
+    style: 'classic',
   });
 
   const defaults = parseCreateJobParams({ songId: '한글-노래-1' });
@@ -65,7 +66,18 @@ test('parseCreateJobParams: accepts valid params and applies defaults for omitte
     members: 5,
     seed: 1,
     ref: null,
+    style: 'classic',
   });
+});
+
+test('parseCreateJobParams: style is classic by default, accepts phrase, rejects anything else', () => {
+  assert.equal(parseCreateJobParams({ songId: 'demo', style: 'phrase' }).style, 'phrase');
+  assert.equal(parseCreateJobParams({ songId: 'demo', style: null }).style, 'classic');
+  for (const bad of ['Phrase', 'phrase-first', 1, true, '']) {
+    assert.throws(() => parseCreateJobParams({ songId: 'demo', style: bad }), (e: unknown) => {
+      return e instanceof GenParamError && e.field === 'style';
+    });
+  }
 });
 
 test('parseCreateJobParams: rejects out-of-range, non-integer, and traversal inputs', () => {
@@ -217,6 +229,22 @@ test('buildGenerate4Spawn constructs safe args array and env with --out derived 
   assert.equal(spec.env.PYTHONIOENCODING, 'utf-8');
   assert.equal(spec.env.PYTHONUNBUFFERED, '1');
   assert.equal(spec.env.KC_FPS, '30');
+
+  const opts = { posebenchDir, mediaRootDir, sam3dDir, uvCmd: 'uv', baseEnv: { PATH: 'x', NODE_ENV: 'test' as const } };
+  const base = {
+    songId: 'demo-song',
+    songTitle: 'Demo',
+    audioJsonPath: path.join(mediaRootDir, 'songs', 'demo-song', 'beats.json'),
+    audioFilePath: null,
+    startBar: 2,
+    bars: 2,
+    members: 4,
+    seed: 1,
+    ref: null,
+  };
+  assert.ok(buildGenerate4Spawn({ ...base, style: 'phrase' }, 'gen-test-2', opts).args.includes('--phrase-first'));
+  assert.ok(!buildGenerate4Spawn({ ...base, style: 'classic' }, 'gen-test-3', opts).args.includes('--phrase-first'));
+  assert.ok(!buildGenerate4Spawn(base, 'gen-test-4', opts).args.includes('--phrase-first'));
 });
 
 test('applyGenLine parses generate4 stdout stages in order', () => {
@@ -684,6 +712,14 @@ test('Finding 9: CreateGenQueue rejects identical active requests and allows ret
   const a = queue.enqueue(sampleInput(1));
   assert.throws(
     () => queue.enqueue(sampleInput(1)),
+    (e: unknown) => e instanceof DuplicateCreateGenJobError && e.jobId === a.jobId,
+  );
+  // Same request with the phrase-first style is a different request; an old job without style counts as classic
+  const aPhrase = queue.enqueue({ ...sampleInput(1), style: 'phrase' });
+  assert.equal(queue.get(aPhrase.jobId)?.params.style, 'phrase');
+  assert.equal(queue.get(a.jobId)?.params.style, 'classic');
+  assert.throws(
+    () => queue.enqueue({ ...sampleInput(1), style: 'classic' }),
     (e: unknown) => e instanceof DuplicateCreateGenJobError && e.jobId === a.jobId,
   );
   // Different seed is allowed
