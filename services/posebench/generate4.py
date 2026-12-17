@@ -239,30 +239,43 @@ def write_routine(rng, vocab: dict, grammar: dict, bars: list[int], section_of: 
 
 
 def arm_track(routine_counts: list[dict], beat_t: np.ndarray, t_out: np.ndarray, vocab: dict, side: str,
-              rng_sign: list[int], shape_fn=None) -> tuple[np.ndarray, np.ndarray]:
-    """Outward-frame (u, f) of one arm on the output frames. routine_counts[i] lands at beat_t[i]."""
+              rng_sign: list[int], shape_fn=None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Outward-frame (u, f, w_floor) of one arm on the output frames. routine_counts[i] lands at beat_t[i].
+
+    w_floor is 1.0 for straight-arm holds/transitions (aimed level with the floor in the dancer's facing
+    plane) and 0.0 for folded holds (kept in the torso frame so hands stay on the hip/chest/head),
+    blended with the same minimum-jerk curve on straight <-> folded transitions.
+    """
     j = 0 if side == "L" else 1
     shapes = [(shape_fn or arm_shape)(c["pair"][j], vocab) for c in routine_counts]
     U = np.zeros((len(t_out), 3))
     Fm = np.zeros((len(t_out), 3))
+    Wf = np.zeros(len(t_out))
     for fi, t in enumerate(t_out):
         i = int(np.searchsorted(beat_t, t, side="right"))  # next landing index
         if i == 0:
             U[fi], Fm[fi] = shapes[0]["u"], shapes[0]["f"]
+            Wf[fi] = 1.0 if shapes[0]["kind"] == "straight" else 0.0
             continue
         if i >= len(shapes):
             U[fi], Fm[fi] = shapes[-1]["u"], shapes[-1]["f"]
+            Wf[fi] = 1.0 if shapes[-1]["kind"] == "straight" else 0.0
             continue
         A, B, c = shapes[i - 1], shapes[i], routine_counts[i]
+        wa = 1.0 if A["kind"] == "straight" else 0.0
+        wb = 1.0 if B["kind"] == "straight" else 0.0
         t0, t1 = beat_t[i - 1], beat_t[i]
         if c["move"] == "hold" or (A["name"] == B["name"] and c["move"] != "circle"):
             U[fi], Fm[fi] = A["u"], A["f"]
+            Wf[fi] = wa
             continue
         start = t0 + (CIRCLE_START if c["move"] == "circle" else HOLD_FRAC) * (t1 - t0)
         s = float(np.clip((t - start) / max(t1 - start, 1e-6), 0, 1))
         if s <= 0:
             U[fi], Fm[fi] = A["u"], A["f"]
+            Wf[fi] = wa
             continue
+        mj = float(minjerk(np.array([s]))[0])
         if c["move"] == "circle":
             a, b = unit(A["u"]), unit(B["u"])
             ta, tb = np.arctan2(a[1], a[0]), np.arctan2(b[1], b[0])
@@ -270,14 +283,16 @@ def arm_track(routine_counts: list[dict], beat_t: np.ndarray, t_out: np.ndarray,
             total = (tb - ta) % (2 * np.pi) if sign > 0 else -((ta - tb) % (2 * np.pi))
             if abs(total) < np.radians(200):
                 total += sign * 2 * np.pi  # an arm circle goes all the way round
-            th = ta + total * minjerk(np.array([s]))[0]
+            th = ta + total * mj
             x, y = np.cos(th), np.sin(th)
             v = unit(np.array([x, y, 0.35 * max(0.0, -x)]))
             U[fi], Fm[fi] = v, v
+            Wf[fi] = 1.0
         else:
-            pu, pf = bend_path(A["u"], A["f"], B["u"], B["f"], 2, prof=np.array([0.0, minjerk(np.array([s]))[0]]))
+            pu, pf = bend_path(A["u"], A["f"], B["u"], B["f"], 2, prof=np.array([0.0, mj]))
             U[fi], Fm[fi] = pu[-1], pf[-1]
-    return unit(U), unit(Fm)
+            Wf[fi] = wa + (wb - wa) * mj
+    return unit(U), unit(Fm), Wf
 
 
 # ---------------------------------------------------------------- legs and torso from the reference dancer
@@ -770,20 +785,50 @@ def _anchor_feet(verts: np.ndarray, kp: np.ndarray, air: np.ndarray, decay: floa
     return out
 
 
-def compose(J: np.ndarray, arms: dict, ref: dict) -> np.ndarray:
-    """Replace the arms of the leg/torso joints with the written arm motion (reference bone lengths)."""
+def floor_frame(k3: np.ndarray, up: np.ndarray) -> np.ndarray:
+    """(..., 25, 3) -> rotation (..., 3, 3) whose rows are the dancer's horizontal left, world `up`,
+    and horizontal forward axes. Straight cheer arms live in this floor-leveled facing frame so T stays
+    flat (0 deg) and diagonals stay at +-45 deg even when the borrowed lower body leans the torso."""
+    y = np.broadcast_to(unit(np.asarray(up, float)), k3.shape[:-2] + (3,)).copy()
+    side = (k3[..., L_SHO, :] - k3[..., R_SHO, :]) + (k3[..., L_HIP, :] - k3[..., R_HIP, :])
+    side = side - (side * y).sum(-1, keepdims=True) * y
+    x = unit(side)
+    z = np.cross(x, y)
+    return np.stack([x, y, z], axis=-2)
+
+
+def compose(J: np.ndarray, arms: dict, ref: dict, up: np.ndarray | None = None) -> np.ndarray:
+    """Replace the arms of the leg/torso joints with the written arm motion (reference bone lengths).
+
+    Straight arms (w_floor == 1) are placed in the floor-leveled facing frame `floor_frame(k, up)` so
+    torso roll/pitch from the borrowed lower body does not tilt T or diagonals off the floor plane;
+    folded arms (w_floor == 0) stay in `body_frame(k)` so hands remain anchored to the torso/head.
+    """
     from notation import ARM
     k = J.copy()
-    Rt = np.transpose(body_frame(k), (0, 2, 1))
+    if up is None:
+        up = unit(np.nanmedian((k[:, L_SHO] + k[:, R_SHO] - k[:, L_HIP] - k[:, R_HIP]) / 2, axis=0))
+    Rt_body = np.transpose(body_frame(k), (0, 2, 1))
+    Rt_floor = np.transpose(floor_frame(k, up), (0, 2, 1))
     raw = ref["clean"]
-    for side, (U, F) in arms.items():
+    for side, track in arms.items():
+        if len(track) == 3:
+            U, F, Wf = track
+        else:
+            U, F = track
+            Wf = np.zeros(len(k))
         s, e, w = ARM[side]
         lu = float(np.nanmedian(np.linalg.norm(raw[:, e] - raw[:, s], axis=-1)))
         lf = float(np.nanmedian(np.linalg.norm(raw[:, w] - raw[:, e], axis=-1)))
         flip = OUTWARD if side == "R" else np.ones(3)
         old = k[:, w].copy()
-        k[:, e] = k[:, s] + lu * np.einsum("fij,fj->fi", Rt, U * flip)
-        k[:, w] = k[:, e] + lf * np.einsum("fij,fj->fi", Rt, F * flip)
+        wf = Wf[:, None]
+        du = unit((1.0 - wf) * np.einsum("fij,fj->fi", Rt_body, U * flip)
+                  + wf * np.einsum("fij,fj->fi", Rt_floor, U * flip))
+        df = unit((1.0 - wf) * np.einsum("fij,fj->fi", Rt_body, F * flip)
+                  + wf * np.einsum("fij,fj->fi", Rt_floor, F * flip))
+        k[:, e] = k[:, s] + lu * du
+        k[:, w] = k[:, e] + lf * df
         k[:, slice(17, 21) if side == "L" else slice(21, 25)] += (k[:, w] - old)[:, None]
     return k
 
@@ -902,14 +947,17 @@ def main() -> None:
         J, G0, B0 = lower_body(ref, plan_bars, bar_beats, t_out)
     signs = list(rng.choice([-1, 1], size=len(flat)))
     arms = {s: arm_track(flat, beat_t, t_out, vocab, s, signs, shape_fn) for s in "LR"}
-    K = compose(J, arms, ref)
+    floor_up = np.array([0.0, -1.0, 0.0]) if a.writer == "learned" else None
+    K = compose(J, arms, ref, up=floor_up)
     body = MHRBody()
     free = None
     if a.writer == "learned":
         from mhr_fit import ARM_PARAMS
-        free = ARM_PARAMS  # legs, spine and root stay the real library dancers': only the arms are fitted
+        # Legs, spine, root and body-proportion sliders (126 shoulder-width, 127 arm-length) stay fixed:
+        # freeing 126 lets Adam collapse shoulder width to ~6 cm chasing torso-taper cosine terms.
+        free = [p for p in ARM_PARAMS if p not in (126, 127)]
         B0 = B0.copy()
-        B0[:, ARM_PARAMS] = 0.0  # start arms neutral: never inherit 2*pi-wrapped arm params from lower-body clips
+        B0[:, ARM_PARAMS] = 0.0  # start arms/girdle neutral: never inherit 2*pi-wrapped arm params from lower-body clips
     g1, b1 = fit_sequence(body, K[:, :17] * CAM_TO_MODEL, G0.astype(np.float32), B0.astype(np.float32), free=free)
     verts, kp = body.posed(g1, b1)
     from mhr_fit import place

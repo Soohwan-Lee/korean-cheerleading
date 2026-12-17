@@ -28,6 +28,15 @@ evaluation runs on tutorial windows. Results over 13 tutorials:
   diagonal 0.99, low diagonal 0.89, up 0.99 (4 tutorials not used for tuning: 0.89-1.00). Down and front/across
   stay excluded.
 
+**Straight arms level with the floor** (`generate4.py`; Gemini, reviewed). With real lower bodies the torso leans
+(single-leg kicks roll it up to ~13 deg, squats pitch it ~20 deg), and straight arms were aimed in the torso frame, so
+a T tilted with it. Straight arms are now aimed in a frame that is level with the floor and faces where the dancer
+faces; folded arms (hand on hip, fist at chest, over face) stay in the torso frame so hands stay on the body, blended
+over a transition. Measured on rendered joints of 3 seeds (204 straight-arm counts): elevation error p90 6.8 -> 0.3
+deg (T 6.7 -> 0.3). Also found: the fit was free to change shoulder width and arm length, and squeezed shoulders to
+6-9 cm on some frames; those two body sliders are now fixed. Arm held-out perplexity unchanged (57.64), 0 disallowed
+steps, 0 backward knees.
+
 **Generated legs** (`canon_grammar.py`, `generate4.py`; Gemini, reviewed). Measured on the 11 decoded squad windows
 (304 full 8-counts): 89% of 8-counts have a non-standing leg move; stand 0.55, kneel 0.19, heel kick 0.17, squat
 0.05, lunge 0.03, leg lift 0.01, jumps 0.11. Heel kicks lock to odd or even counts per song and never come twice in a
@@ -37,8 +46,8 @@ kick or lunge, no kick twice in a row, no kneel to kick or jump within one count
 blocks). Legs are realised from 2,020 clean front-facing one-count lower-body clips of real dancers (7 base windows,
 camera tilt levelled), planted feet held in place. Leg lift is left out: only 11 usable clips. 50 seeds: 0
 disallowed arm or leg steps; stand 0.63, heel kick 0.20, kneel 0.08, lunge 0.05, squat 0.05. Arm held-out perplexity
-unchanged (57.64). On clip-75's song: 0 backward knees, planted-foot slip median 0.31 -> 0.17 m/s. Not fixed: a
-level T can look raised when the borrowed lower body leans the torso (seen on frames).
+unchanged (57.64). On clip-75's song: 0 backward knees, planted-foot slip median 0.31 -> 0.17 m/s. A level T looked
+raised when the borrowed lower body leaned the torso; fixed below.
 
 **Generated routines as busy as real squads** (`canon_grammar.py`, `generate.py`; Gemini, reviewed). Next to a real
 squad on the same song (clip-75), the learned writer looked static: 27 of 64 counts had both hands on hips and one
