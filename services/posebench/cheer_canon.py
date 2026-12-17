@@ -88,6 +88,9 @@ OCC_MODE = "cap"  # "bridge" tested: tutorials 0.748 -> 0.741, clip-54 equal (hi
 BRIDGE_MAX_S = 2.0  # longer hidden stretches are not bridged (the dancer may really have done something)
 MAX_GAP_COUNTS = 2  # an unobserved gap of at most this many counts keeps a held shape when both sides agree
 HOLD_FREE, SIGMA_SPEED = 200.0, 140.0  # deg/s: wobble of a held arm costs nothing up to HOLD_FREE
+CANON_VERSION = 2  # v2: per-count arm competing-shape emission scores (mean over landing frame +- SCORE_WIN)
+SCORE_WIN = 2  # frames on each side of the landing frame when averaging held-shape emission log-likelihoods
+SCORE_TOP_K = 5  # keep top-K held states (+ decoded shape if absent) per count and arm
 # Defaults chosen by grid search against AI (Gemini) labels of clip-54's centre dancer (118 counts): exact-label
 # agreement 0.724 on 192 arms (0.578 before tuning). That is one dancer and an AI viewer, not ground truth.
 
@@ -452,6 +455,9 @@ def decode_member(S: dict, m: int) -> dict:
                             src[side][k] = "2d"
             i = j
     phases = count_phases(S, counts)
+    held_vocab = VOCAB[:-1]  # held shapes only (exclude TRANSIT)
+    held_idx = {lab: idx for idx, lab in enumerate(held_vocab)}
+    n_frames = len(S["t"])
     for k, rec in enumerate(counts):
         if phases[k] is not None:
             rec["phase"] = phases[k]
@@ -459,9 +465,33 @@ def decode_member(S: dict, m: int) -> dict:
             rec["R"] = TRANSIT
             rec["pair"] = None
             rec["src"] = {"L": None, "R": None}
+            rec["scores"] = {"L": {}, "R": {}}
         else:
             rec["pair"] = PAIRS.get((rec["L"], rec["R"]))
             rec["src"] = {"L": src["L"][k], "R": src["R"][k]}
+            fi = rec["fi"]
+            lo_e, hi_e = max(0, fi - SCORE_WIN), min(n_frames, fi + SCORE_WIN + 1)
+            sc_rec: dict[str, dict[str, float]] = {}
+            for side in "LR":
+                lab = rec[side]
+                if lab == TRANSIT or src[side][k] != "3d":
+                    sc_rec[side] = {}
+                    continue
+                m_ok = ev[side]["ok"][lo_e:hi_e]
+                if not m_ok.any():
+                    sc_rec[side] = {}
+                    continue
+                mean_ll = em_ll[side][lo_e:hi_e, :-1][m_ok].mean(axis=0)
+                top = np.argsort(-mean_ll, kind="stable")[:SCORE_TOP_K]
+                d_sc = {
+                    held_vocab[int(idx)]: round(float(mean_ll[int(idx)]), 2)
+                    for idx in top
+                    if np.isfinite(mean_ll[int(idx)])
+                }
+                if lab in held_idx and lab not in d_sc and np.isfinite(mean_ll[held_idx[lab]]):
+                    d_sc[lab] = round(float(mean_ll[held_idx[lab]]), 2)
+                sc_rec[side] = d_sc
+            rec["scores"] = sc_rec
     from leg_eval import decode_member_legs
 
     legs = decode_member_legs(S, m, counts)
@@ -663,6 +693,7 @@ def main() -> None:
     if a.all:
         doc = {
             "window": a.wid,
+            "canon_v": CANON_VERSION,
             "trim": {
                 "start_s": S.get("trim_start_s", 0.0),
                 "end_s": S.get("trim_end_s", 0.0),

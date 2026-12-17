@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cheer_canon import FOLDS, STRAIGHT, TRANSIT
+from cheer_canon import CANON_VERSION, FOLDS, STRAIGHT, TRANSIT
 from clips import load_role_exempt, media_root, role_exempt_key, work_root
 from leg_eval import LEG_VERSION, apply_level_parts, decode_member_legs, grade_leg, leg_references
 from notation import source_row
@@ -77,6 +77,26 @@ NEAR_RELATIONS = ("near (one grid step)", NEAR_LOOK)
 # Arms that count as "the same" when deciding an intentional level part for the legs (leg_eval.apply_level_parts):
 # the plain shape relation only, so the look-alike leniency never turns a leg slip into a level part.
 LEVEL_ARM_OK = ("match", "near (one grid step)")
+# Unsure arm threshold (log-likelihood units, mean over landing frame +-2 valid 3D frames).
+# When an arm would be graded "off" against its part, if the part's shape is nearly as well supported by this
+# member's own 3D emission evidence (score[ref] >= score[mine] - UNSURE_TAU), leave the arm unjudged ("unsure")
+# instead of red "off". Calibrated 2026-12-18 on 80 blind AI-checked pairs (40 readable non-look-alike off pairs):
+# keeps 19/21 (90.5 %) AI-"different" cells off while moving 12/19 (63.2 %) AI-"same"/"sloppy" cells (6/7 "other"
+# decoding errors, 0/5 different lost) to unsure. AI judgement, not a human check.
+UNSURE_TAU = 1.5
+
+
+def is_unsure_arm(rec: dict, side: str, ref_shape: str, raw_rel: str, tau: float = UNSURE_TAU) -> bool:
+    """True when an 'off' arm cell has competing 3D emission evidence supporting `ref_shape` within `tau`."""
+    if raw_rel == "match" or raw_rel in NEAR_RELATIONS:
+        return False
+    scores = (rec.get("scores") or {}).get(side)
+    if not isinstance(scores, dict):
+        return False
+    mine = rec.get(side)
+    if mine not in scores or ref_shape not in scores:
+        return False
+    return float(scores[ref_shape]) >= float(scores[mine]) - tau
 
 
 def relation(mine: str, ref: str) -> str:
@@ -391,6 +411,11 @@ def canon_cache_matches_trim(doc: dict, S: dict) -> bool:
     return (cur_active == [0, len(S["t"])]) and not has_phase
 
 
+def canon_cache_matches_version(doc: dict) -> bool:
+    """True when a cached `_canon.json` matches the current `CANON_VERSION` (arm evidence scores)."""
+    return isinstance(doc, dict) and doc.get("canon_v") == CANON_VERSION
+
+
 def canon_cache_matches_roles(doc: dict, role_exempt: set[str] | list[str]) -> bool:
     """True when a cached `_canon.json` matches the current `roles.json` `roleExempt` list for its window."""
     if not isinstance(doc, dict):
@@ -425,10 +450,15 @@ def load_canon_doc(
 
     if path.exists():
         cand = json.loads(path.read_text(encoding="utf-8"))
-        if canon_cache_matches_trim(cand, S) and canon_cache_matches_roles(cand, cur_roles):
+        if (
+            canon_cache_matches_version(cand)
+            and canon_cache_matches_trim(cand, S)
+            and canon_cache_matches_roles(cand, cur_roles)
+        ):
             doc = {
                 **cand,
                 "window": cand.get("window") or wid,
+                "canon_v": CANON_VERSION,
                 "role_exempt": cur_roles,
                 "members": {m_id: [dict(r) for r in cs] for m_id, cs in cand["members"].items()},
             }
@@ -439,6 +469,7 @@ def load_canon_doc(
 
         doc = {
             "window": wid,
+            "canon_v": CANON_VERSION,
             "trim": {
                 "start_s": S.get("trim_start_s", 0.0),
                 "end_s": S.get("trim_end_s", 0.0),
@@ -500,6 +531,7 @@ def evaluate(
         is_exempt = m in exempt
         refs = part_refs[m]
         rel = Counter()
+        unsure = 0
         per_count = []
         m_grades: list[str] = []
         m_legs: list[str | None] = []
@@ -524,13 +556,20 @@ def evaluate(
                     m_arm_ok.append(False)
                 per_count.append(row)
                 continue
+            level_ok: list[bool] = []
             for side in "LR":
                 mine = counts[i][side]
                 if ref[side] is None or kind(mine) == "none":
                     row[side] = None
                     continue
-                row[side] = relation(mine, ref[side])
-                rel[row[side]] += 1
+                raw_rel = relation(mine, ref[side])
+                level_ok.append(raw_rel in LEVEL_ARM_OK)
+                if is_unsure_arm(counts[i], side, ref[side], raw_rel):
+                    row[side] = None
+                    unsure += 1
+                    continue
+                row[side] = raw_rel
+                rel[raw_rel] += 1
             if has_legs:
                 m_leg = counts[i].get("leg")
                 r_leg = leg_refs[m][i]
@@ -541,8 +580,7 @@ def evaluate(
                 m_grades.append(lg)
                 m_legs.append(m_leg)
                 m_rlegs.append(r_leg)
-                arm_vals = [row[s] for s in "LR" if row[s] is not None]
-                m_arm_ok.append(bool(arm_vals) and all(v in LEVEL_ARM_OK for v in arm_vals))
+                m_arm_ok.append(bool(level_ok) and all(level_ok))
             per_count.append(row)
         if has_legs:
             raw_leg_grades[m] = m_grades
@@ -575,7 +613,8 @@ def evaluate(
                 elif score(0, swap=True) >= s0 + SHIFT_GAIN:
                     timing.append({"bar": bar, "mirrored": True, "matches": [s0, score(0, swap=True)]})
         judged = sum(rel.values())
-        entry: dict = {"judged_arm_counts": judged, "match": round(rel["match"] / max(judged, 1), 3),
+        entry: dict = {"judged_arm_counts": judged, "unsure_arm_counts": unsure,
+                       "match": round(rel["match"] / max(judged, 1), 3),
                        "match_or_near": round((rel["match"] + sum(rel[r] for r in NEAR_RELATIONS)) / max(judged, 1), 3),
                        "relations": dict(rel.most_common()), "timing": timing, "per_count": per_count}
         if is_exempt:
@@ -629,7 +668,7 @@ def main() -> None:
             print(f"member {m}: role-exempt (not graded)")
             continue
         tm = [(t["bar"], t.get("shift_counts", "mirror")) for t in r["timing"]]
-        print(f"member {m}: {r['judged_arm_counts']} arm-counts judged, match {r['match']}, with near {r['match_or_near']}, "
+        print(f"member {m}: {r['judged_arm_counts']} arm-counts judged ({r.get('unsure_arm_counts', 0)} unsure), match {r['match']}, with near {r['match_or_near']}, "
               f"{dict(list(r['relations'].items())[:4])}, shifted bars {tm}")
     print("->", p)
 

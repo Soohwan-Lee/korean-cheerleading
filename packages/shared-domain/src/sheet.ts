@@ -146,6 +146,8 @@ export interface SheetMemberSummary {
   judged: number;
   match: number;
   matchOrNear: number;
+  /** Optional count of arm cells downgraded from "off" to unjudged ("unsure") due to competing local 3D evidence. */
+  unsure?: number;
 }
 
 export interface SheetMemberEntry {
@@ -446,6 +448,9 @@ function parseSummary(
       match: unitNum(s.match, `${p}.match`),
       matchOrNear: unitNum(s.matchOrNear, `${p}.matchOrNear`),
     };
+    if (s.unsure !== undefined) {
+      parsed.unsure = nonNegInt(s.unsure, `${p}.unsure`);
+    }
     if (!exemptIds.has(id)) out[id] = parsed;
   }
   return out;

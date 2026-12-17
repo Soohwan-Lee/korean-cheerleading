@@ -30,15 +30,18 @@ import numpy as np
 
 from canon_eval import (
     LOOK_ALIKE,
+    UNSURE_TAU,
     canon_cache_matches_roles,
     canon_cache_matches_trim,
+    canon_cache_matches_version,
     has_current_legs,
     is_structural_diff,
+    is_unsure_arm,
     load_canon_doc,
     relation,
 )
 from canon_eval import evaluate as evaluate_canon
-from cheer_canon import TRANSIT, VOCAB
+from cheer_canon import CANON_VERSION, TRANSIT, VOCAB
 from clips import load_role_exempt, media_root
 from formation_check import evaluate_bar as evaluate_formation_bar
 from leg_eval import (
@@ -632,7 +635,12 @@ def test_real_clip_invariance() -> None:
         m_id: [{k: v for k, v in rec.items() if k not in ("fi", "leg", "leg_conf", "leg_low_peak", "leg_v")} for rec in cs]
         for m_id, cs in fresh_doc["members"].items()
     }
-    old_cache = {"window": wid, "trim": {"active_range": list(S_clip.get("active_range", (0, len(S_clip["t"]))))}, "members": old_members}
+    old_cache = {
+        "window": wid,
+        "canon_v": CANON_VERSION,
+        "trim": {"active_range": list(S_clip.get("active_range", (0, len(S_clip["t"]))))},
+        "members": old_members,
+    }
     with tempfile.TemporaryDirectory() as td:
         old_path = Path(td) / f"{wid}_canon.json"
         old_path.write_text(json.dumps(old_cache, ensure_ascii=False), encoding="utf-8")
@@ -644,6 +652,14 @@ def test_real_clip_invariance() -> None:
         sh_old, sh_src, _, _ = export_sheet(wid, canon_path=old_path)
         assert sh_src.startswith("cached ("), sh_src
         assert len(sh_old["counts"]) == len(fresh_doc["members"]["1"])
+        # Pre-v2 cache without `canon_v` must invalidate and re-decode with arm evidence scores
+        stale_v_path = Path(td) / f"{wid}_canon_v1.json"
+        stale_v_cache = {k: v for k, v in old_cache.items() if k != "canon_v"}
+        stale_v_path.write_text(json.dumps(stale_v_cache, ensure_ascii=False), encoding="utf-8")
+        assert not canon_cache_matches_version(stale_v_cache)
+        v_doc, v_src = load_canon_doc(wid, S_clip, canon_path=stale_v_path, k2=k2_clip, height=h_clip)
+        assert v_src == "decoded" and v_doc.get("canon_v") == CANON_VERSION, (v_src, v_doc.get("canon_v"))
+        assert any(r.get("scores", {}).get("L") or r.get("scores", {}).get("R") for r in v_doc["members"]["1"])
         # Changing roles.json must invalidate the cached _canon.json and exclude that member from sheet summary/grades
         rf_clip = Path(td) / "roles.json"
         rf_clip.write_text(json.dumps({wid: {"roleExempt": ["2"], "why": "test"}}), encoding="utf-8")
@@ -796,8 +812,73 @@ def test_look_alike_is_near() -> None:
     print("  [PASS] look-alike pairs are near; other relations, parts and leg level parts unchanged")
 
 
+def test_unsure_arm_rule() -> None:
+    """Unclear 'off' arm decoding becomes unsure (unjudged), never affects match/near, and is NOT level-ok."""
+    rec_close = {"L": "down", "R": "T side", "scores": {"L": {"down": -2.0, "T side": -2.0 - UNSURE_TAU}, "R": {"T side": -1.0}}}
+    rec_clear = {"L": "down", "R": "T side", "scores": {"L": {"down": -2.0, "T side": -2.0 - UNSURE_TAU - 0.5}}}
+    rec_missing = {"L": "down", "R": "T side", "scores": {"L": {"down": -2.0}}}
+    assert is_unsure_arm(rec_close, "L", "T side", "wrong direction")
+    assert not is_unsure_arm(rec_clear, "L", "T side", "wrong direction")
+    assert not is_unsure_arm(rec_missing, "L", "T side", "wrong direction")
+    assert not is_unsure_arm({"L": "down", "R": "T side"}, "L", "T side", "wrong direction")
+    # match and near relations are never downgraded to unsure
+    assert not is_unsure_arm(rec_close, "R", "T side", "match")
+    assert not is_unsure_arm(rec_close, "L", "low diagonal out", "near (one grid step)")
+    assert not is_unsure_arm(rec_close, "L", "hand on hip", "near (look-alike)")
+
+    # End-to-end: centre member 3 has L="down" vs team "T side" with competing evidence -> unsure (None),
+    # R="T side" -> match, and leg="stand" vs team "kneel" for 2 counts. Because an unsure arm is NOT ok
+    # for LEVEL_ARM_OK, those 2 counts MUST stay leg_grade="off" (never promoted to "level").
+    def mk(al: str, ar: str, leg: str, scores_l: dict | None = None) -> list[dict]:
+        return [
+            {
+                "t": k * 0.5,
+                "bar": 1,
+                "count": k + 1,
+                "L": al,
+                "R": ar,
+                "scores": {"L": scores_l or {}, "R": {}},
+                "leg": leg,
+                "leg_conf": 0.95,
+                "leg_low_peak": 0.0,
+                "leg_v": LEG_VERSION,
+            }
+            for k in range(8)
+        ]
+
+    team = mk("T side", "T side", "kneel")
+    # Case A: close competing evidence -> 2 unsure L arms, judged drops from 16 to 14, legs stay "off"
+    doc_unsure = {
+        "window": "syn",
+        "canon_v": CANON_VERSION,
+        "members": {
+            "1": team,
+            "2": copy.deepcopy(team),
+            "4": copy.deepcopy(team),
+            "5": copy.deepcopy(team),
+            "3": mk("down", "T side", "stand", {"down": -2.0, "T side": -3.1})[:2] + copy.deepcopy(team)[2:],
+        },
+    }
+    ev_u = evaluate_canon(doc_unsure, 1, role_exempt=set())["3"]
+    assert ev_u["per_count"][0]["L"] is None and ev_u["per_count"][0]["R"] == "match", ev_u["per_count"][0]
+    assert ev_u["per_count"][1]["L"] is None and ev_u["per_count"][1]["R"] == "match", ev_u["per_count"][1]
+    assert ev_u["unsure_arm_counts"] == 2 and ev_u["judged_arm_counts"] == 14, (ev_u["unsure_arm_counts"], ev_u["judged_arm_counts"])
+    assert [r["leg_grade"] for r in ev_u["per_count"][:2]] == ["off", "off"], ev_u["per_count"][:2]
+
+    # Case B: clear evidence gap -> stays "wrong direction" (off), unsure=0, legs stay "off"
+    doc_clear = copy.deepcopy(doc_unsure)
+    for k in range(2):
+        doc_clear["members"]["3"][k]["scores"]["L"] = {"down": -2.0, "T side": -6.0}
+    ev_c = evaluate_canon(doc_clear, 1, role_exempt=set())["3"]
+    assert ev_c["per_count"][0]["L"] == "wrong direction", ev_c["per_count"][0]
+    assert ev_c["unsure_arm_counts"] == 0 and ev_c["judged_arm_counts"] == 16
+    assert [r["leg_grade"] for r in ev_c["per_count"][:2]] == ["off", "off"], ev_c["per_count"][:2]
+    print("  [PASS] unsure arm rule (threshold, match/near preserved, unsure arm is not level-ok)")
+
+
 if __name__ == "__main__":
     test_look_alike_is_near()
+    test_unsure_arm_rule()
     test_standard_synthetic()
     test_real_clip_invariance()
     test_kneel_jump_fix_across_corpus()

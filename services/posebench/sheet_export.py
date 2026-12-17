@@ -21,6 +21,7 @@ from canon_eval import (
     LEVEL_ARM_OK,
     NEAR_RELATIONS,
     excluded_count_mask,
+    is_unsure_arm,
     kind,
     load_canon_doc,
     outside_part_assignments,
@@ -236,6 +237,7 @@ def export_sheet(
     leg_refs = leg_references(eval_members, found_parts, excl_mask, outside_part=outside, role_exempt=role_exempt)
 
     rel_counts: dict[str, Counter] = {m_id: Counter() for m_id in member_ids}
+    unsure_counts: dict[str, int] = {m_id: 0 for m_id in member_ids}
     counts_out: list[dict] = []
     raw_leg_grades: dict[str, list[str]] = {m_id: [] for m_id in member_ids}
     raw_legs: dict[str, list[str | None]] = {m_id: [] for m_id in member_ids}
@@ -265,9 +267,13 @@ def export_sheet(
                 else:
                     raw_rel = relation(mine, r_shape)
                     level_ok.append(raw_rel in LEVEL_ARM_OK)
-                    mapped = map_relation(raw_rel)
-                    rels[side] = mapped
-                    rel_counts[m_id][mapped] += 1
+                    if is_unsure_arm(rec, side, r_shape, raw_rel):
+                        rels[side] = None
+                        unsure_counts[m_id] += 1
+                    else:
+                        mapped = map_relation(raw_rel)
+                        rels[side] = mapped
+                        rel_counts[m_id][mapped] += 1
             m_fi = resolve_count_fi(S, rec, t_arr=t_arr) if "fi" in rec else base_fi
             m_idx = int(m_id) - 1 if m_id.isdigit() else -1
             if 0 <= m_idx < S["M"] and m_fi is not None and 0 <= m_fi < len(k2):
@@ -326,6 +332,7 @@ def export_sheet(
             "judged": judged,
             "match": round(c["match"] / max(judged, 1), 3),
             "matchOrNear": round((c["match"] + c["near"]) / max(judged, 1), 3),
+            "unsure": unsure_counts[m_id],
         }
 
     members_out: list[str | dict] = [
@@ -383,7 +390,7 @@ def main() -> None:
             print(f"  member {m_id}: role-exempt (not graded)")
         else:
             s = sheet["summary"][m_id]
-            print(f"  member {m_id}: judged={s['judged']}, match={s['match']}, matchOrNear={s['matchOrNear']}")
+            print(f"  member {m_id}: judged={s['judged']}, unsure={s.get('unsure', 0)}, match={s['match']}, matchOrNear={s['matchOrNear']}")
     print("->", out_path)
 
 

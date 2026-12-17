@@ -236,7 +236,7 @@ Applying: `applyCuration(library, curation)` is pure and idempotent; `buildProvi
 
 Written by `services/posebench/sheet_export.py` to `$KC_MEDIA_ROOT/library/<clipId>/sheet.json` (local only — derived from club videos; never commit). Validated by `parseKcSheetV1` in `packages/shared-domain/src/sheet.ts` and served by `apps/studio-web` via `GET /api/library/<clipId>/sheet` (404 JSON error when missing, 422 when malformed).
 
-Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (`[x0, y0, x1, y1]`) from the member's 2D keypoints at that count padded 15% on each side (`null` if missing); arm shapes are English labels of `cheer_canon.VOCAB` (`"moving"` = transit); `relL` / `relR` map `canon_eval.relation` (`"match"` -> `"match"`, `"near (one grid step)"` and `"near (look-alike)"` (a `canon_eval.LOOK_ALIKE` camera look-alike pair) -> `"near"`, any other non-match -> `"off"`, unjudged -> `null`). Missing values are `null`, never NaN.
+Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (`[x0, y0, x1, y1]`) from the member's 2D keypoints at that count padded 15% on each side (`null` if missing); arm shapes are English labels of `cheer_canon.VOCAB` (`"moving"` = transit); `relL` / `relR` map `canon_eval.relation` (`"match"` -> `"match"`, `"near (one grid step)"` and `"near (look-alike)"` (a `canon_eval.LOOK_ALIKE` camera look-alike pair) -> `"near"`, any other non-match -> `"off"`, unjudged -> `null`). An otherwise `"off"` held arm whose member's own local 3D emission evidence (mean over landing frame `+-2` valid frames in `_canon.json` v2 `scores`) supports the part's shape within `canon_eval.UNSURE_TAU` (`score[ref] >= score[mine] - TAU`) is downgraded to unjudged (`relL`/`relR = null`, shown as grey "unsure" in the studio) and counted in `summary[id].unsure`; it is excluded from `judged` and is NOT ok for `LEVEL_ARM_OK` leg level parts. Missing values are `null`, never NaN.
 
 ```jsonc
 {
@@ -282,10 +282,12 @@ Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (
     }
   },
   "summary": {                                   // role-exempt members are omitted from summary and all team averages
-    "4": { "judged": 358, "match": 0.796, "matchOrNear": 0.86 }
+    "4": { "judged": 358, "match": 0.796, "matchOrNear": 0.86, "unsure": 12 } // `unsure` optional: arm cells downgraded off -> unsure
   }
 }
 ```
 
 Role-exempt members (members performing a different role from the squad) are configured privately per posebench window in `$KC_MEDIA_ROOT/posebench/roles.json` (`{ "<window_id>": { "roleExempt": ["3"], "why": "..." } }`; posebench never reads `kc-ids` `ids.json` because member numbering differs). Exempt members are excluded from part clustering, arm/leg majority voting, reference member selection, formation symmetry pairs (their floor position stays visible in `formation[bar].positions`, unjudged), and `summary`; their cells keep decoded arm/leg labels (`L`, `R`, `leg`, `box`) with `refL/refR/relL/relR/refLeg = null` and `legGrade = "none"`. `parseKcSheetV1` normalises `members[]` into `members: string[]` plus optional `roleExempt?: string[]`.
+
+Internal posebench canon cache (`$KC_MEDIA_ROOT/posebench/notation/<wid>_canon.json`): carries top-level `canon_v: 2`, `trim`, `role_exempt`, and per-member count records with `scores: { "L": { <shape>: <mean_ll> }, "R": { ... } }` storing the top-5 held-shape mean emission log-likelihoods over landing frame `+-2` valid 3D frames (plus the decoded held shape if outside the top 5; empty `{}` for transit/2D/edge counts). `canon_eval.load_canon_doc` invalidates caches whose `canon_v`, `trim.active_range`, or `role_exempt` do not match the current session.
 

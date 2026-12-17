@@ -206,6 +206,19 @@ test('accepts optional leg, refLeg, and legGrade fields and preserves old sheets
   assert.deepEqual(parsed, input);
 });
 
+test('accepts optional summary.unsure count and keeps old sheets without it compatible', () => {
+  const oldParsed = parseKcSheetV1(JSON.parse(JSON.stringify(validSheet())));
+  assert.equal(oldParsed.summary['1'].unsure, undefined);
+
+  const input = validSheet();
+  input.summary['1'].unsure = 0;
+  input.summary['3'].unsure = 4;
+  const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(input)));
+  assert.deepEqual(parsed, input);
+  assert.equal(parsed.summary['1'].unsure, 0);
+  assert.equal(parsed.summary['3'].unsure, 4);
+});
+
 test('drops stray relL/relR and legGrade on entrance/exit phase counts and preserves trim metadata', () => {
   const input = validSheet();
   input.counts[0].phase = 'entrance';
@@ -352,6 +365,11 @@ test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
       (s.summary as Record<string, Record<string, unknown>>)['1'].match = 1.5;
       return s;
     }, /^summary\.1\.match:/],
+    [() => {
+      const s = clone();
+      (s.summary as Record<string, Record<string, unknown>>)['1'].unsure = -1;
+      return s;
+    }, /^summary\.1\.unsure:/],
     [() => ({
       ...clone(),
       formation: {
