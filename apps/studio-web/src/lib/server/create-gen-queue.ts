@@ -81,7 +81,7 @@ const isOver = (s: CreateGenJobState) => s !== 'running' && s !== 'queued';
 export function genResultsUrls(jobId: string) {
   const id = encodeURIComponent(jobId);
   return {
-    previewUrl: `/api/create/results/${id}/preview.mp4`,
+    previewUrl: `/api/create/results/${id}/preview`,
     routineUrl: `/api/create/results/${id}/routine.json`,
     sheetUrl: `/api/create/results/${id}/sheet`,
   };

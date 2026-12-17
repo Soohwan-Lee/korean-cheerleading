@@ -288,7 +288,7 @@ test('CreateGenQueue runs strictly one job at a time in FIFO order and exposes r
   const aDone = queue.get(a.jobId);
   assert.equal(aDone?.state, 'done');
   assert.equal(aDone?.progress, 1);
-  assert.equal(aDone?.results?.previewUrl, `/api/create/results/${a.jobId}/preview.mp4`);
+  assert.equal(aDone?.results?.previewUrl, `/api/create/results/${a.jobId}/preview`);
   assert.equal(aDone?.results?.routineUrl, `/api/create/results/${a.jobId}/routine.json`);
   assert.equal(aDone?.results?.sheetUrl, `/api/create/results/${a.jobId}/sheet`);
 
