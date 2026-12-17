@@ -39,8 +39,9 @@ HALF = 2  # frames either side of the landing averaged into one measurement
 # bent (0.60) and 1 of 50 unflagged; at 50 deg 26 of 34 (0.76). 50 was picked on that same set (not held out).
 ELBOW_MAX = 50.0
 # heel to the buttock: on a heel-kick count the knee folds 108 deg (median; p10 84) for tutorial demonstrators,
-# 98 (p10 73) for the costumed squad clip-54
-HEEL_MIN = 85.0
+# 98 (p10 73) for the costumed squad clip-54. Kept lenient on purpose: only a kick that barely folds the knee (under
+# the squad's p10) gets a tip, and the heel never counts against a member's match with their part.
+HEEL_MIN = 70.0
 BEHIND_MAX = 20.0
 TIPS_KO = {"heel": "뒤꿈치를 엉덩이 쪽으로 더 차기", "elbow": "팔꿈치를 끝까지 펴기", "grid": "정확한 각도(T는 수평, 대각은 45도)", "behind": "팔이 몸 뒤로 빠지지 않게"}
 
