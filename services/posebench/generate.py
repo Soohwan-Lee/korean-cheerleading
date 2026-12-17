@@ -154,6 +154,17 @@ def regularise_counts(counts: list[dict], lo_bpm=110.0, hi_bpm=190.0) -> list[di
     return [{"t": round(float(x), 3), "bar": bar0 + (i - i1) // 8, "count": (i - i1) % 8 + 1} for i, x in enumerate(out)]
 
 
+def start_bar_index(counts: list[dict], start_bar: int) -> int:
+    """Index in `counts` of count 1 of song bar `start_bar` (nearest bar >= start_bar, else last bar)."""
+    bar_starts = [(int(c["bar"]), i) for i, c in enumerate(counts) if c["count"] == 1]
+    if not bar_starts:
+        return 0
+    for b, i in bar_starts:
+        if b >= start_bar:
+            return i
+    return bar_starts[-1][1]
+
+
 def mirror_key(t):
     return (t[1], t[0], t[2])
 
@@ -407,7 +418,7 @@ def main() -> None:
     ap.add_argument("audio")
     ap.add_argument("--members", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--start-bar", type=int, default=2)
+    ap.add_argument("--start-bar", type=int, default=2, help="song bar number to start from")
     ap.add_argument("--bars", type=int, default=8)
     ap.add_argument("--video", help="source of the song audio for the preview (local only)")
     ap.add_argument("--out", default="demo")
@@ -425,8 +436,7 @@ def main() -> None:
 
     audio = load_audio(a.audio)
     counts = regularise_counts(audio["counts"])
-    bars_idx = [i for i, c in enumerate(counts) if c["count"] == 1]
-    start = bars_idx[min(a.start_bar, len(bars_idx) - 1)]
+    start = start_bar_index(counts, a.start_bar)
     n_counts = min(a.bars * 8, len(counts) - start - 1)
     sel = counts[start:start + n_counts + 1]
     beat_times = np.array([c["t"] for c in sel])

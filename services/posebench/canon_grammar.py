@@ -29,6 +29,7 @@ from __future__ import annotations
 import heapq
 import itertools
 import json
+import warnings
 from collections import Counter, defaultdict
 
 import numpy as np
@@ -391,6 +392,77 @@ def _disallowed_count(model: dict, seq: list[tuple]) -> int:
     return sum(1 for a, b in itertools.pairwise(seq) for s in (0, 1) if b[s] not in model["allowed"].get(a[s], ()))
 
 
+def _arm_bar_score(model: dict, bar: list[tuple], tail: list[tuple]) -> tuple[int, int, int, int]:
+    """(disallowed_steps, hold_or_hip_run_over, distinct_pair_shortfall, bar_hip_over) for a candidate 8-count."""
+    full = tail[-MAX_HOLD:] + bar
+    bad_n = _disallowed_count(model, full)
+    r_any, r_hip = _max_runs(full)
+    run_over = max(0, r_any - MAX_HOLD) + max(0, r_hip - MAX_HIP_HOLD)
+    pair_short = max(0, MIN_BAR_PAIRS - len(set(bar)))
+    hip_over = max(0, sum(p == HIP_PAIR for p in bar) - MAX_BAR_HIP)
+    return (bad_n, run_over, pair_short, hip_over)
+
+
+def _fallback_arm_bar(model: dict, cur: tuple | None, tail: list[tuple], beam_width: int = 48) -> list[tuple] | None:
+    """Deterministic bounded beam search for a legal 8-count when random BAR_RETRIES all fail."""
+    pairs_sorted = [p for p, _ in model["pairs"].most_common()]
+    if not pairs_sorted:
+        return None
+    allowed = model["allowed"]
+    hist_prefix = tail[-MAX_HOLD:]
+    beam: list[list[tuple]] = [[]]
+    for _ in range(8):
+        nxt_beam: list[tuple[tuple[int, int, int], list[tuple]]] = []
+        seen_states: set[tuple] = set()
+        for seq in beam:
+            prev = seq[-1] if seq else cur
+            hist = hist_prefix + seq
+            hip_n = sum(p == HIP_PAIR for p in seq)
+            for rank, p in enumerate(pairs_sorted):
+                if prev is not None and (p[0] not in allowed.get(prev[0], ()) or p[1] not in allowed.get(prev[1], ())):
+                    continue
+                if p == HIP_PAIR and hip_n >= MAX_BAR_HIP:
+                    continue
+                r_any, r_hip = _max_runs(hist + [p])
+                if r_any > MAX_HOLD or r_hip > MAX_HIP_HOLD:
+                    continue
+                cand = seq + [p]
+                sig = (p, _trailing_run(hist + [p]), min(len(set(cand)), MIN_BAR_PAIRS), sum(x == HIP_PAIR for x in cand))
+                if sig in seen_states:
+                    continue
+                seen_states.add(sig)
+                # Prefer hitting MIN_BAR_PAIRS quickly, low hip usage, then common squad pairs
+                prio = (-min(len(set(cand)), MIN_BAR_PAIRS), sum(x == HIP_PAIR for x in cand), rank)
+                nxt_beam.append((prio, cand))
+        if not nxt_beam:
+            return None
+        nxt_beam.sort(key=lambda x: x[0])
+        beam = [cand for _, cand in nxt_beam[:beam_width]]
+    for bar in beam:
+        if _arm_bar_score(model, bar, tail) == (0, 0, 0, 0):
+            return bar
+    return None
+
+
+def _leg_seq_valid(cand_legs: list[str], prev_leg: str, prev_run: int) -> bool:
+    """True when appending `cand_legs` after `prev_leg` (repeated `prev_run` times) obeys all hard leg rules."""
+    cur_lg, cur_run = prev_leg, prev_run
+    for lg in cand_legs:
+        if cur_run > 0 and lg not in LEG_ALLOWED.get(cur_lg, set()):
+            return False
+        if cur_run > 0 and lg == cur_lg:
+            cur_run += 1
+        else:
+            if cur_run > 0 and cur_lg == "kneel" and cur_run < MIN_KNEEL_BLOCK:
+                return False
+            cur_lg, cur_run = lg, 1
+        if cur_lg == "squat" and cur_run > MAX_SQUAT_RUN:
+            return False
+        if cur_lg == "lunge" and cur_run > MAX_LUNGE_RUN:
+            return False
+    return not (cur_lg == "kneel" and cur_run < MIN_KNEEL_BLOCK)
+
+
 def _realise_bar(model: dict, want: list[tuple], cur: tuple | None) -> list[tuple]:
     """Make every count reachable from the one before it: a jump becomes connecting shape(s)."""
     bar, c = [], cur
@@ -496,37 +568,38 @@ def attach_legs(rng, model: dict, routine: list[list[dict]], bars: list[int], se
 
     for b, bar in zip(bars, routine):
         key = section_of.get(b)
-        if key in written_legs:
-            saved = written_legs[key]
-            # Verify bar-join legality; repair count 1 to stand if coming from an incompatible state (e.g. kneel -> heel kick)
-            first_leg = saved[0][0]
-            if first_leg not in LEG_ALLOWED[prev_leg]:
-                repaired = [("stand", None, False)] + list(saved[1:])
-                if len(repaired) > 1 and repaired[1][0] not in LEG_ALLOWED["stand"]:
-                    repaired[1] = ("stand", None, False)
-            else:
+        bar_pairs = [c["pair"] for c in bar]
+        if key in written_legs and written_legs[key][0] == bar_pairs:
+            saved = written_legs[key][1]
+            repaired: list[tuple[str, str | None, bool]] | None = None
+            if _leg_seq_valid([x[0] for x in saved], prev_leg, run_len):
                 repaired = list(saved)
-            # Never allow jump on a forbidden transition
-            for i, (lg, sd, jp) in enumerate(repaired):
-                pl = prev_leg if i == 0 else repaired[i - 1][0]
-                jp_ok = jp and (pl in JUMP_ALLOWED_PREV) and (lg in JUMP_ALLOWED_CUR)
-                bar[i]["leg"], bar[i]["leg_side"], bar[i]["jump"] = lg, sd, jp_ok
-            prev_leg = bar[-1]["leg"]
-            prev_side = bar[-1]["leg_side"]
-            run_len = 1
-            for k in range(6, -1, -1):
-                if bar[k]["leg"] == prev_leg:
-                    run_len += 1
-                else:
-                    break
-            continue
+            else:
+                # Repair count 1 to stand if coming from an incompatible state or exceeding a run cap,
+                # but only accept if all rules (incl. MIN_KNEEL_BLOCK and squat/lunge caps) still hold.
+                cand_rep = [("stand", None, False)] + list(saved[1:])
+                if _leg_seq_valid([x[0] for x in cand_rep], prev_leg, run_len):
+                    repaired = cand_rep
+            if repaired is not None:
+                # Never allow jump on a forbidden transition
+                for i, (lg, sd, jp) in enumerate(repaired):
+                    pl = prev_leg if i == 0 else repaired[i - 1][0]
+                    jp_ok = jp and (pl in JUMP_ALLOWED_PREV) and (lg in JUMP_ALLOWED_CUR)
+                    bar[i]["leg"], bar[i]["leg_side"], bar[i]["jump"] = lg, sd, jp_ok
+                for i in range(len(bar)):
+                    lg, sd = bar[i]["leg"], bar[i]["leg_side"]
+                    run_len = run_len + 1 if (run_len > 0 and lg == prev_leg) else 1
+                    prev_leg, prev_side = lg, sd
+                    if lg in SINGLE_LEG_STATES:
+                        last_single_side = sd
+                continue
 
-        arm_half_repeat = [c["pair"] for c in bar[:4]] == [c["pair"] for c in bar[4:]]
+        arm_half_repeat = bar_pairs[:4] == bar_pairs[4:]
         bar_legs: list[tuple[str, str | None, bool]] = []
         for half_idx in (0, 1):
             half = bar[half_idx * 4:(half_idx + 1) * 4]
-            # Repeat legs on repeated second half if arms repeat and join is legal (not mid-kneel exit mismatch)
-            if half_idx == 1 and arm_half_repeat and bar_legs[0][0] in LEG_ALLOWED[prev_leg]:
+            # Repeat legs on repeated second half only if arms repeat AND join obeys all transition/run/kneel rules
+            if half_idx == 1 and arm_half_repeat and _leg_seq_valid([x[0] for x in bar_legs[:4]], prev_leg, run_len):
                 # Mirror single-leg side on repeated half for balanced L/R cheer look
                 rep_half = []
                 for j, (lg, sd, jp) in enumerate(bar_legs[:4]):
@@ -537,10 +610,7 @@ def attach_legs(rng, model: dict, routine: list[list[dict]], bars: list[int], se
                 for j, (lg, sd, jp) in enumerate(rep_half):
                     half[j]["leg"], half[j]["leg_side"], half[j]["jump"] = lg, sd, jp
                     bar_legs.append((lg, sd, jp))
-                    if lg == prev_leg:
-                        run_len += 1
-                    else:
-                        run_len = 1
+                    run_len = run_len + 1 if (run_len > 0 and lg == prev_leg) else 1
                     prev_leg, prev_side = lg, sd
                     if lg in SINGLE_LEG_STATES:
                         last_single_side = sd
@@ -590,7 +660,7 @@ def attach_legs(rng, model: dict, routine: list[list[dict]], bars: list[int], se
                 prev_leg, prev_side = lg, sd
 
         if key is not None and key not in written_legs:
-            written_legs[key] = bar_legs
+            written_legs[key] = (bar_pairs, bar_legs)
     return routine
 
 
@@ -606,7 +676,7 @@ def write_routine(rng, model: dict, bars: list[int], section_of: dict) -> list[l
         if key in written:
             want = [c["pair"] for c in written[key]]
             bar = _realise_bar(model, want, cur)
-            if _disallowed_count(model, tail[-1:] + bar) == 0:
+            if _arm_bar_score(model, bar, tail) == (0, 0, 0, 0):
                 reused = True
         if not reused:
             best_bar, best_score = None, (999, 999, 999, 999)
@@ -626,18 +696,23 @@ def write_routine(rng, model: dict, bars: list[int], section_of: dict) -> list[l
                     c = next_pair(rng, model, c, hold_ok=hold_ok, hip_scale=HIP_WEIGHT if hip_ok else 0.0)
                     want.append(c)
                 bar = _realise_bar(model, want, cur)
-                full = tail[-MAX_HOLD:] + bar
-                bad_n = _disallowed_count(model, full)
-                r_any, r_hip = _max_runs(full)
-                run_over = max(0, r_any - MAX_HOLD) + max(0, r_hip - MAX_HIP_HOLD)
-                pair_short = max(0, MIN_BAR_PAIRS - len(set(bar)))
-                hip_over = max(0, sum(p == HIP_PAIR for p in bar) - MAX_BAR_HIP)
-                score = (bad_n, run_over, pair_short, hip_over)
+                score = _arm_bar_score(model, bar, tail)
                 if score == (0, 0, 0, 0):
-                    best_bar = bar
+                    best_bar, best_score = bar, score
                     break
                 if score < best_score:
                     best_score, best_bar = score, bar
+            if best_score != (0, 0, 0, 0):
+                fb = _fallback_arm_bar(model, cur, tail)
+                if fb is not None:
+                    best_bar, best_score = fb, (0, 0, 0, 0)
+                else:
+                    warnings.warn(
+                        f"write_routine: bar {b} could not satisfy arm rules after {BAR_RETRIES} retries "
+                        f"and fallback (score={best_score})",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
             bar = best_bar
         out = []
         prev = cur
@@ -709,6 +784,8 @@ def check_legs(routine: list[list[dict]]) -> dict:
                 bad += 1
             if run_lg == "squat" and run_n > MAX_SQUAT_RUN:
                 bad += 1
+            if run_lg == "lunge" and run_n > MAX_LUNGE_RUN:
+                bad += 1
             run_lg, run_n = lg, 1
     n = max(len(flat), 1)
     ctr = Counter(legs)
@@ -718,10 +795,29 @@ def check_legs(routine: list[list[dict]]) -> dict:
 
 
 def check(model: dict, routine: list[list[dict]]) -> dict:
-    """How the written counts sit in the data: steps never allowed, asymmetric pairs, holds, legs."""
+    """How the written counts sit in the data: steps never allowed, arm rule violations, holds, legs."""
     flat = [c["pair"] for bar in routine for c in bar]
-    bad = sum(1 for a, b in itertools.pairwise(flat) for s in (0, 1) if b[s] not in model["allowed"].get(a[s], ()))
-    out = {"counts": len(flat), "disallowed_steps": bad, "symmetric": round(np.mean([L == R for L, R in flat]), 2),
+    bad = _disallowed_count(model, flat)
+    arm_viol = 0
+    cur_p, run = None, 0
+    for p in flat + [None]:
+        if p == cur_p:
+            run += 1
+        else:
+            if cur_p is not None:
+                if run > MAX_HOLD:
+                    arm_viol += 1
+                if cur_p == HIP_PAIR and run > MAX_HIP_HOLD:
+                    arm_viol += 1
+            cur_p, run = p, 1
+    for bar in routine:
+        bp = [c["pair"] for c in bar]
+        if len(set(bp)) < MIN_BAR_PAIRS:
+            arm_viol += 1
+        if sum(p == HIP_PAIR for p in bp) > MAX_BAR_HIP:
+            arm_viol += 1
+    out = {"counts": len(flat), "disallowed_steps": bad, "arm_rule_violations": arm_viol,
+           "symmetric": round(np.mean([L == R for L, R in flat]), 2),
            "holds": round(np.mean([a == b for a, b in itertools.pairwise(flat)]), 2)}
     if any("leg" in c for bar in routine for c in bar):
         out.update(check_legs(routine))

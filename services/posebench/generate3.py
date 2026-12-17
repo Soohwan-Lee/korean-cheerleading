@@ -28,7 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from clips import work_root
-from generate import regularise_counts, render_mesh
+from generate import regularise_counts, render_mesh, start_bar_index
 from generate2 import UnitMesh, build_units, realise_root_preserving
 from pilot_eval import load_audio
 
@@ -134,7 +134,7 @@ def main() -> None:
     ap.add_argument("--mode", choices=["C", "E"], default="E")
     ap.add_argument("--members", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--start-bar", type=int, default=2)
+    ap.add_argument("--start-bar", type=int, default=2, help="song bar number to start from")
     ap.add_argument("--bars", type=int, default=8)
     ap.add_argument("--video")
     ap.add_argument("--out")
@@ -150,8 +150,7 @@ def main() -> None:
 
     audio = load_audio(a.audio)
     counts = regularise_counts(audio["counts"])
-    bars_idx = [i for i, c in enumerate(counts) if c["count"] == 1]
-    start = bars_idx[min(a.start_bar, len(bars_idx) - 1)] - 1
+    start = max(start_bar_index(counts, a.start_bar) - 1, 0)
     n = min(a.bars * 8 + 1, len(counts) - start)
     sel = counts[start:start + n]
     beat_times = np.array([c["t"] for c in sel])

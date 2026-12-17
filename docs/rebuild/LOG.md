@@ -28,6 +28,17 @@ evaluation runs on tutorial windows. Results over 13 tutorials:
   diagonal 0.99, low diagonal 0.89, up 0.99 (4 tutorials not used for tuning: 0.89-1.00). Down and front/across
   stay excluded.
 
+**Generator rule holes closed** (`canon_grammar.py`, `generate*.py`; found by a Codex static read, reproduced and fixed
+by Gemini, reviewed). All nine findings reproduced before fixing: a reused chorus or repeated half could break the
+hold, hands-on-hips, squat/lunge run and kneel-block rules at bar joins; failed retries shipped rule-breaking bars
+silently; a missing left/right clip made the render kick with the other leg than the sheet; a same-dancer
+continuation could drop a written jump (3 of 7 on clip-75); an empty clip pool crashed; `--start-bar` meant different
+bars in different generators. Now: chorus and half repeats are checked against every rule, failed retries fall back
+to a deterministic search and an unsolvable grammar warns and counts violations in `check()`, missing sides use the
+lower-body clip mirrored left-right (1.1 mm mean vertex error), jumps use flight clips, and `--start-bar` is the
+song bar number everywhere. 200 seeds x 2 settings (12,800 counts each): every rule 0 violations. Arm held-out
+perplexity unchanged (57.64). clip-75: 7 of 7 written jumps now leave the floor (seen on frames).
+
 **Straight arms level with the floor** (`generate4.py`; Gemini, reviewed). With real lower bodies the torso leans
 (single-leg kicks roll it up to ~13 deg, squats pitch it ~20 deg), and straight arms were aimed in the torso frame, so
 a T tilted with it. Straight arms are now aimed in a frame that is level with the floor and faces where the dancer

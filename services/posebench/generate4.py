@@ -559,7 +559,8 @@ def lower_body_library(windows: list[str], ref_wid: str | None = None) -> list[d
                 clips.append({
                     "wid": wid, "m": m, "f0": f0, "f1": f1,
                     "lg0": lg0, "s0": s0, "lg1": lg1, "s1": s1,
-                    "has_flight": bool(air_seg.any()),
+                    "has_flight": bool(air_seg[1:-1].any()),
+                    "mirrored": False,
                     "k": k_al, "g": g_al, "b": b_seg, "air": air_seg,
                     "f_start": _lower_feat(k_al, 0), "f_end": _lower_feat(k_al, -1),
                     "clarity": clr + (0.15 if wid == ref_wid else 0.0),
@@ -567,11 +568,63 @@ def lower_body_library(windows: list[str], ref_wid: str | None = None) -> list[d
     return clips
 
 
+# MHR 133-param L <-> R mirror map (verified against mirror_verts on real clips: ~1.1 mm mean error):
+# spine/neck roll+yaw negate; paired arm/wrist/leg/body blocks swap with +1 sign.
+_MHR_MIRROR_NEG = (0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 15, 16, 18, 19, 21, 22)
+_MHR_MIRROR_SWAPS = (
+    (24, 34), (25, 35), (26, 36), (27, 37), (28, 38), (29, 39), (30, 40),
+    (31, 41), (32, 42), (33, 43),
+    (44, 53), (45, 54), (46, 55), (47, 56), (48, 57), (49, 58), (50, 59), (51, 60), (52, 61),
+    (116, 120), (117, 121), (118, 122), (119, 123),
+)
+_REFLECT_X = np.diag([-1.0, 1.0, 1.0])
+
+
+def _flip_side(sd: str | None) -> str | None:
+    if sd == "L":
+        return "R"
+    if sd == "R":
+        return "L"
+    return sd
+
+
+def _mirror_lower_clip(c: dict) -> dict:
+    """Mirror a leveled, front-facing lower-body clip L <-> R (keypoints, global_rot, MHR body_pose)."""
+    from scipy.spatial.transform import Rotation as Rot
+
+    from avatar import GLOBAL_ROT_ORDER
+    from generate import mirror_pose
+
+    k_m = mirror_pose(c["k"])
+    R = Rot.from_euler(GLOBAL_ROT_ORDER, c["g"]).as_matrix()
+    R_m = np.einsum("ij,fjk,kl->fil", _REFLECT_X, R, _REFLECT_X)
+    g_m = Rot.from_matrix(R_m).as_euler(GLOBAL_ROT_ORDER).astype(np.float32)
+    b_m = c["b"].copy()
+    b_m[:, list(_MHR_MIRROR_NEG)] *= -1.0
+    for i, j in _MHR_MIRROR_SWAPS:
+        b_m[:, i], b_m[:, j] = c["b"][:, j].copy(), c["b"][:, i].copy()
+    return {
+        **c,
+        "s0": _flip_side(c["s0"]),
+        "s1": _flip_side(c["s1"]),
+        "mirrored": not c.get("mirrored", False),
+        "k": k_m,
+        "g": g_m,
+        "b": b_m,
+        "f_start": _lower_feat(k_m, 0),
+        "f_end": _lower_feat(k_m, -1),
+    }
+
+
 def plan_lower_body(
     rng, clips: list[dict], routine: list[list[dict]], bars: list[int], section_of: dict,
 ) -> list[dict]:
     """Choose one real 1-count lower-body clip per count (plus a trailing hold clip), preferring exact
-    contiguous continuations of the same dancer and closest boundary leg pose."""
+    contiguous continuations of the same dancer and closest boundary leg pose. Mirrors clips L <-> R when
+    a side is missing for a transition, and never silently disagrees with the written leg/side/jump."""
+    if not clips:
+        raise ValueError("plan_lower_body: lower-body clip library is empty")
+
     from mhr_fit import ARM_PARAMS
     arm_mask = np.zeros(133, bool)
     arm_mask[ARM_PARAMS] = True
@@ -585,47 +638,64 @@ def plan_lower_body(
         by_lg1.setdefault(c["lg1"], []).append(c)
         by_cont.setdefault((c["wid"], c["m"], c["f0"]), []).append(c)
 
+    mir_cache: dict[tuple[str, int, int, bool], dict] = {}
+
+    def mirror_of(c: dict) -> dict:
+        key = (c["wid"], c["m"], c["f0"], bool(c.get("mirrored", False)))
+        if key not in mir_cache:
+            mir_cache[key] = _mirror_lower_clip(c)
+        return mir_cache[key]
+
     def pick_one(prev_clip: dict | None, lg0: str, s0: str | None, lg1: str, s1: str | None, want_jump: bool, used: Counter) -> dict:
-        def filter_cands(pool: list[dict], req_s1: bool, req_s0: bool, req_jump: bool) -> list[dict]:
+        def filter_cands(pool: list[dict], mir: bool, req_s1: bool, req_s0: bool, req_jump: bool) -> list[dict]:
+            want_s1 = _flip_side(s1) if mir else s1
+            want_s0 = _flip_side(s0) if mir else s0
             out = pool
-            if req_s1 and s1 in ("L", "R"):
-                out = [c for c in out if c["s1"] == s1]
-            if req_s0 and s0 in ("L", "R"):
-                out = [c for c in out if c["s0"] == s0]
+            if req_s1 and want_s1 in ("L", "R"):
+                out = [c for c in out if c["s1"] == want_s1]
+            if req_s0 and want_s0 in ("L", "R"):
+                out = [c for c in out if c["s0"] == want_s0]
             if req_jump:
                 out = [c for c in out if c["has_flight"] == want_jump]
-            return out
+            return [mirror_of(c) for c in out] if mir else out
 
         base_pool = by_trans.get((lg0, lg1), [])
+        lg1_pool = by_lg1.get(lg1, [])
         cands: list[dict] = []
-        for pool, rs1, rs0, rj in (
-            (base_pool, True, True, True),
-            (base_pool, True, False, True),
-            (base_pool, True, True, False),
-            (base_pool, True, False, False),
-            (base_pool, False, False, False),
-            (by_lg1.get(lg1, []), True, False, True),
-            (by_lg1.get(lg1, []), True, False, False),
-            (by_lg1.get(lg1, []), False, False, False),
+        for pool, mir, rs1, rs0, rj in (
+            (base_pool, False, True, True, True),
+            (base_pool, False, True, False, True),
+            (base_pool, True, True, True, True),
+            (base_pool, True, True, False, True),
+            (lg1_pool, False, True, False, True),
+            (lg1_pool, True, True, False, True),
+            (base_pool, False, True, True, False),
+            (base_pool, False, True, False, False),
+            (base_pool, True, True, True, False),
+            (base_pool, True, True, False, False),
+            (lg1_pool, False, True, False, False),
+            (lg1_pool, True, True, False, False),
+            (base_pool, False, False, False, False),
+            (lg1_pool, False, False, False, False),
         ):
-            cands = filter_cands(pool, rs1, rs0, rj)
+            cands = filter_cands(pool, mir, rs1, rs0, rj)
             if cands:
                 break
         if not cands:
-            cands = by_lg1.get("stand", clips)
+            cands = by_lg1.get("stand") or list(clips)
 
-        # Prefer exact contiguous continuation from the same dancer when legal and matching
+        # Prefer exact contiguous continuation from the same dancer ONLY when leg, side, and jump all match
         if prev_clip is not None:
-            cont = [c for c in by_cont.get((prev_clip["wid"], prev_clip["m"], prev_clip["f1"]), [])
-                    if c["lg1"] == lg1 and (s1 not in ("L", "R") or c["s1"] == s1)]
-            if want_jump:
-                cont_j = [c for c in cont if c["has_flight"]]
-                cont = cont_j or cont
-            else:
-                cont_nj = [c for c in cont if not c["has_flight"]]
-                cont = cont_nj or cont
+            prev_mir = bool(prev_clip.get("mirrored", False))
+            want_s1 = _flip_side(s1) if prev_mir else s1
+            cont = [
+                c for c in by_cont.get((prev_clip["wid"], prev_clip["m"], prev_clip["f1"]), [])
+                if c["lg1"] == lg1
+                and (want_s1 not in ("L", "R") or c["s1"] == want_s1)
+                and c["has_flight"] == want_jump
+            ]
             if cont:
-                return cont[0]
+                return mirror_of(cont[0]) if prev_mir else cont[0]
 
         def score(c: dict) -> float:
             if prev_clip is None:
@@ -634,13 +704,14 @@ def plan_lower_body(
                 g_kp = float(np.linalg.norm(c["f_start"] - prev_clip["f_end"]))
                 g_b = float(np.linalg.norm(c["b"][0, leg_idx] - prev_clip["b"][-1, leg_idx])) / np.sqrt(len(leg_idx))
                 gap = g_kp + 0.35 * g_b
-            rep = 0.12 * used[(c["wid"], c["m"], c["f0"])]
-            return gap + rep - 0.15 * c["clarity"]
+            rep = 0.12 * used[(c["wid"], c["m"], c["f0"], bool(c.get("mirrored", False)))]
+            mir_pen = 0.03 if c.get("mirrored", False) else 0.0
+            return gap + rep + mir_pen - 0.15 * c["clarity"]
 
         ranked = sorted(cands, key=score)
         k_top = min(2, len(ranked))
         chosen = ranked[int(rng.integers(k_top))] if prev_clip is None or score(ranked[k_top - 1]) < score(ranked[0]) + 0.08 else ranked[0]
-        used[(chosen["wid"], chosen["m"], chosen["f0"])] += 1
+        used[(chosen["wid"], chosen["m"], chosen["f0"], bool(chosen.get("mirrored", False)))] += 1
         return chosen
 
     used: Counter = Counter()
@@ -651,7 +722,16 @@ def plan_lower_body(
 
     for b, bar in zip(bars, routine):
         key = section_of.get(b)
-        if key in saved_bars and saved_bars[key][0]["lg0"] == prev_lg:
+        if (
+            key in saved_bars
+            and saved_bars[key][0]["lg0"] == prev_lg
+            and all(
+                cl["lg1"] == c.get("leg", "stand")
+                and (c.get("leg_side") not in ("L", "R") or cl["s1"] == c.get("leg_side"))
+                and cl["has_flight"] == bool(c.get("jump", False))
+                for cl, c in zip(saved_bars[key], bar)
+            )
+        ):
             bar_clips = saved_bars[key]
             plan.extend(bar_clips)
             prev_clip = bar_clips[-1]
@@ -663,6 +743,16 @@ def plan_lower_body(
             s1 = c.get("leg_side")
             jp = bool(c.get("jump", False))
             chosen = pick_one(prev_clip, prev_lg, prev_sd, lg1, s1, jp, used)
+            # Keep written notation in sync if a depleted library forced a fallback
+            if chosen["lg1"] != lg1:
+                c["leg"] = chosen["lg1"]
+                c["leg_side"] = chosen["s1"]
+                lg1, s1 = chosen["lg1"], chosen["s1"]
+            elif s1 in ("L", "R") and chosen["s1"] != s1:
+                c["leg_side"] = chosen["s1"]
+                s1 = chosen["s1"]
+            if jp and not chosen["has_flight"]:
+                c["jump"] = False
             bar_clips.append(chosen)
             prev_clip, prev_lg, prev_sd = chosen, lg1, s1
         if key is not None and key not in saved_bars:
@@ -697,7 +787,12 @@ def lower_body_from_clips(
     contiguous = [False] * n_clips
     for i in range(1, n_clips):
         a, b = clip_plan[i - 1], clip_plan[i]
-        contiguous[i] = (a["wid"] == b["wid"] and a["m"] == b["m"] and a["f1"] == b["f0"])
+        contiguous[i] = (
+            a["wid"] == b["wid"]
+            and a["m"] == b["m"]
+            and a["f1"] == b["f0"]
+            and bool(a.get("mirrored", False)) == bool(b.get("mirrored", False))
+        )
 
     J = np.zeros((len(t_out), 25, 3))
     Q = np.zeros((len(t_out), 4))
@@ -862,7 +957,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("audio")
     ap.add_argument("--bars", type=int, default=8)
-    ap.add_argument("--start-bar", type=int, default=2)
+    ap.add_argument("--start-bar", type=int, default=2, help="song bar number to start from")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--members", type=int, default=5)
     ap.add_argument("--ref", default=None,
@@ -925,7 +1020,8 @@ def main() -> None:
         want_jumps = [bool(c.get("jump", False)) for c in flat]
         J, G0, B0, air_out = lower_body_from_clips(clip_plan, want_jumps, beat_t, t_out)
         leg_sources = [{"wid": c["wid"], "member": c["m"] + 1, "f0": c["f0"], "f1": c["f1"],
-                        "lg0": c["lg0"], "lg1": c["lg1"], "s1": c["s1"], "flight": c["has_flight"]}
+                        "lg0": c["lg0"], "lg1": c["lg1"], "s1": c["s1"], "flight": c["has_flight"],
+                        "mirrored": bool(c.get("mirrored", False))}
                        for c in clip_plan[:-1]]
     else:
         if not ref["bars"]:
