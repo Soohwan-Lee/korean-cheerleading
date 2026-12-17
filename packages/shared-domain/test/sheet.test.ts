@@ -219,6 +219,19 @@ test('accepts optional summary.unsure count and keeps old sheets without it comp
   assert.equal(parsed.summary['3'].unsure, 4);
 });
 
+test('accepts optional canonVersion and omits 0-judged summary entries (M4/M5)', () => {
+  const input = validSheet();
+  input.canonVersion = 3;
+  const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(input)));
+  assert.equal(parsed.canonVersion, 3);
+
+  const zeroJudged = JSON.parse(JSON.stringify(validSheet())) as Record<string, unknown>;
+  (zeroJudged.summary as Record<string, unknown>)['3'] = { judged: 0, match: 0, matchOrNear: 0, unsure: 5 };
+  const parsedZero = parseKcSheetV1(zeroJudged);
+  assert.equal('3' in parsedZero.summary, false);
+  assert.throws(() => parseKcSheetV1({ ...validSheet(), canonVersion: 0 }), { message: /^canonVersion:/ });
+});
+
 test('drops stray relL/relR and legGrade on entrance/exit phase counts and preserves trim metadata', () => {
   const input = validSheet();
   input.counts[0].phase = 'entrance';

@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { parseKcSheetV1, type KcSheetV1 } from '@kc/shared-domain';
+import type { KcSheetV1 } from '@kc/shared-domain';
 import { PlayerClient } from '@/components/player/PlayerClient';
 import { SheetView } from '@/components/sheet/SheetView';
 import { clipDir, isValidClipId } from '@/lib/server/media';
+import { loadClipSheet } from '@/lib/server/sheet-roles';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,10 +21,9 @@ export default async function AnalyzePage({ params, searchParams }: { params: Pr
   const clipId = decodeURIComponent((await params).clipId);
   const { view } = await searchParams;
   if (view !== 'classic' && isValidClipId(clipId)) {
-    const raw = await readJson(path.join(clipDir(clipId), 'sheet.json'));
     let sheet: KcSheetV1 | null = null;
     try {
-      sheet = raw ? parseKcSheetV1(raw) : null;
+      sheet = (await loadClipSheet(clipId))?.sheet ?? null;
     } catch {
       sheet = null;
     }

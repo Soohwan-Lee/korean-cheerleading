@@ -65,7 +65,7 @@ export function MemberReport({
         </h2>
         <p className={s.reportScore}>
           <span className={s.reportPct} data-grade={r.grade}>
-            {Math.round(r.score * 100)}%
+            {r.scoreLabel}
           </span>
           자기 파트 대표 동작과 맞음 · {label}
         </p>

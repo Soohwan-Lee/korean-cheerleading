@@ -338,3 +338,47 @@ test('memberDoneWell picks best 8-count (>= 6 judged arms) and most consistent s
   assert.match(well.text, /3번째 8카운트/);
   assert.match(well.text, /손허리/);
 });
+
+test('pickComparisonMember cleanBoth requires both arms match (not other arm null/unsure)', () => {
+  const members = ['1', '2', '3'];
+  // '2' and '3' are equidistant from '1' (cx=0.5 vs 0.2 and 0.8), neither is refMember.
+  // '2' appears earlier in sheet order, has R=match, but L=null (unsure).
+  // '3' has BOTH L=match and R=match -> cleanBoth must pick '3' over '2'.
+  const boxes = { '1': BOX_AT(0.5), '2': BOX_AT(0.2), '3': BOX_AT(0.8) };
+  const bar1 = makeBarCounts(1, 1.0, members, boxes, (count, m) => {
+    if (count === 3 && m === '1') return { R: 'down', refR: 'T side', relR: 'off' };
+    if (count === 3 && m === '2') return { L: 'down', refL: 'hand on hip', relL: null, R: 'T side', refR: 'T side', relR: 'match' };
+    if (count === 3 && m === '3') return { L: 'hand on hip', refL: 'hand on hip', relL: 'match', R: 'T side', refR: 'T side', relR: 'match' };
+    return undefined;
+  });
+  const sheet = makeSheet(members, bar1);
+  const res = memberHabits(sheet, '1', 3);
+  assert.equal(res.arms.length, 1);
+  assert.equal(res.arms[0].refMember, '3');
+});
+
+test('memberDoneWell does not praise a bar where many arms are unsure (< 75% judged)', () => {
+  const members = ['1', '2'];
+  const boxes = { '1': BOX_AT(0.3), '2': BOX_AT(0.7) };
+
+  // Bar 1: 6 judged arms out of 16 (37.5% < 75%) all match, 10 arms unsure -> must NOT qualify as bestBar
+  const bar1 = makeBarCounts(1, 1.0, members, boxes, (count, m) => {
+    if (m === '1' && count > 3) return { L: 'down', R: 'down', relL: null, relR: null };
+    return undefined;
+  });
+  const sheetSparse = makeSheet(members, bar1);
+  const wellSparse = memberDoneWell(sheetSparse, '1');
+  assert.equal(wellSparse?.bestBar ?? null, null);
+
+  // Bar 2: 12 judged arms out of 16 (75% >= 75%) all match, 4 arms unsure -> qualifies, without "끝까지 정확하게"
+  const bar2 = makeBarCounts(2, 5.0, members, boxes, (count, m) => {
+    if (m === '1' && count > 6) return { L: 'down', R: 'down', relL: null, relR: null };
+    return undefined;
+  });
+  const sheetPartial = makeSheet(members, [...bar1, ...bar2]);
+  const wellPartial = memberDoneWell(sheetPartial, '1');
+  assert.ok(wellPartial);
+  assert.equal(wellPartial.bestBar?.bar, 2);
+  assert.equal(wellPartial.bestBar?.judged, 12);
+  assert.doesNotMatch(wellPartial.text, /끝까지 정확하게/);
+});

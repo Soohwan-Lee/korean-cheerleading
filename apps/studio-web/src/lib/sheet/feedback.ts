@@ -216,7 +216,7 @@ function pickComparisonMember(
         : hasBox
           ? 0
           : Number.POSITIVE_INFINITY;
-    const cleanBoth = cell.relL !== 'off' && cell.relR !== 'off';
+    const cleanBoth = cell.relL === 'match' && cell.relR === 'match';
     const samePart = preferredPart ? preferredPart.has(m) : true;
     candidates.push({
       member: m,
@@ -234,7 +234,7 @@ function pickComparisonMember(
     (a, b) =>
       Number(b.hasBox) - Number(a.hasBox) ||
       Number(b.samePart) - Number(a.samePart) ||
-      a.dist - b.dist ||
+      (Math.abs(a.dist - b.dist) > 1e-9 ? a.dist - b.dist : 0) ||
       Number(b.isRef) - Number(a.isRef) ||
       Number(b.cleanBoth) - Number(a.cleanBoth) ||
       a.order - b.order,
@@ -730,14 +730,16 @@ export function memberHabits(sheet: KcSheetV1, member: string, max = 3): MemberH
 }
 
 /**
- * One positive line for a member: best 8-count (highest share of `match` among judged, >= 6 judged arm-cells)
- * and/or most consistent arm shape. Returns `null` when role-exempt or no positive evidence exists.
+ * One positive line for a member: best 8-count (highest share of `match` among judged, >= 6 judged arm-cells
+ * and >= 75% of the bar's arm-cells judged so bars with many unsure arms are not praised) and/or most
+ * consistent arm shape. Returns `null` when role-exempt or no positive evidence exists.
  */
 export function memberDoneWell(sheet: KcSheetV1, member: string): MemberDoneWell | null {
   if (!sheet.members.includes(member) || isRoleExemptMember(sheet, member)) return null;
 
   let bestBar: MemberDoneWell['bestBar'] = null;
   let bestBarOff = Number.POSITIVE_INFINITY;
+  let bestBarFull = false;
   const shapeStats = new Map<SheetShape, { judged: number; match: number; off: number }>();
 
   for (const bar of barsOf(sheet)) {
@@ -745,9 +747,11 @@ export function memberDoneWell(sheet: KcSheetV1, member: string): MemberDoneWell
     let judged = 0;
     let match = 0;
     let off = 0;
+    let totalArms = 0;
     for (const i of bar.idx) {
       const cnt = sheet.counts[i];
       if (!cnt || cnt.phase) continue;
+      totalArms += 2;
       const cell = cnt.cells[member];
       if (!cell) continue;
       for (const side of ['L', 'R'] as const) {
@@ -767,7 +771,7 @@ export function memberDoneWell(sheet: KcSheetV1, member: string): MemberDoneWell
         }
       }
     }
-    if (judged >= 6 && match > 0) {
+    if (judged >= 6 && totalArms > 0 && judged / totalArms >= 0.75 - 1e-9 && match > 0) {
       const share = match / judged;
       const better =
         !bestBar ||
@@ -777,6 +781,7 @@ export function memberDoneWell(sheet: KcSheetV1, member: string): MemberDoneWell
       if (better) {
         bestBar = { bar: bar.bar, match, judged, share };
         bestBarOff = off;
+        bestBarFull = judged === totalArms;
       }
     }
   }
@@ -805,13 +810,17 @@ export function memberDoneWell(sheet: KcSheetV1, member: string): MemberDoneWell
     const pct = Math.round(bestBar.share * 100);
     text =
       bestBar.share >= 0.999
-        ? `${bestBar.bar}번째 8카운트를 깔끔하게 맞췄고, '${shapeKo(bestShape.shape)}' 동작이 특히 안정적이에요.`
+        ? bestBarFull
+          ? `${bestBar.bar}번째 8카운트를 깔끔하게 맞췄고, '${shapeKo(bestShape.shape)}' 동작이 특히 안정적이에요.`
+          : `${bestBar.bar}번째 8카운트에서 판정된 동작을 모두 맞췄고, '${shapeKo(bestShape.shape)}' 동작이 특히 안정적이에요.`
         : `${bestBar.bar}번째 8카운트가 가장 잘 맞았고(${pct}%), '${shapeKo(bestShape.shape)}' 동작이 안정적이에요.`;
   } else if (bestBar) {
     const pct = Math.round(bestBar.share * 100);
     text =
       bestBar.share >= 0.999
-        ? `${bestBar.bar}번째 8카운트를 끝까지 정확하게 맞췄어요.`
+        ? bestBarFull
+          ? `${bestBar.bar}번째 8카운트를 끝까지 정확하게 맞췄어요.`
+          : `${bestBar.bar}번째 8카운트에서 판정된 동작을 모두 맞췄어요.`
         : `${bestBar.bar}번째 8카운트가 가장 잘 맞았어요 (${pct}%).`;
   } else {
     text = `'${shapeKo(bestShape!.shape)}' 동작이 가장 안정적이에요 (${bestShape!.match}/${bestShape!.judged}).`;

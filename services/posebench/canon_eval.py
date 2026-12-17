@@ -96,7 +96,7 @@ def is_unsure_arm(rec: dict, side: str, ref_shape: str, raw_rel: str, tau: float
     mine = rec.get(side)
     if mine not in scores or ref_shape not in scores:
         return False
-    return float(scores[ref_shape]) >= float(scores[mine]) - tau
+    return float(scores[ref_shape]) >= float(scores[mine]) - tau - 1e-9
 
 
 def relation(mine: str, ref: str) -> str:
@@ -412,8 +412,21 @@ def canon_cache_matches_trim(doc: dict, S: dict) -> bool:
 
 
 def canon_cache_matches_version(doc: dict) -> bool:
-    """True when a cached `_canon.json` matches the current `CANON_VERSION` (arm evidence scores)."""
-    return isinstance(doc, dict) and doc.get("canon_v") == CANON_VERSION
+    """True when a cached `_canon.json` matches `CANON_VERSION` and carries `scores` on non-empty member records."""
+    if not isinstance(doc, dict) or doc.get("canon_v") != CANON_VERSION:
+        return False
+    members = doc.get("members")
+    if not isinstance(members, dict) or not members:
+        return False
+    has_records = False
+    for cs in members.values():
+        if not isinstance(cs, list):
+            return False
+        for rec in cs:
+            has_records = True
+            if not isinstance(rec, dict) or not isinstance(rec.get("scores"), dict):
+                return False
+    return has_records
 
 
 def canon_cache_matches_roles(doc: dict, role_exempt: set[str] | list[str]) -> bool:
@@ -500,6 +513,7 @@ def evaluate(
     *,
     role_exempt: set[str] | None = None,
     roles_file: Path | None = None,
+    bar_slots: dict[int, tuple[set[str], list[tuple[str, str]]]] | None = None,
 ) -> dict:
     members = doc["members"]
     exempt = (
@@ -614,15 +628,25 @@ def evaluate(
                     timing.append({"bar": bar, "mirrored": True, "matches": [s0, score(0, swap=True)]})
         judged = sum(rel.values())
         entry: dict = {"judged_arm_counts": judged, "unsure_arm_counts": unsure,
-                       "match": round(rel["match"] / max(judged, 1), 3),
-                       "match_or_near": round((rel["match"] + sum(rel[r] for r in NEAR_RELATIONS)) / max(judged, 1), 3),
+                       "match": round(rel["match"] / judged, 3) if judged > 0 else None,
+                       "match_or_near": round((rel["match"] + sum(rel[r] for r in NEAR_RELATIONS)) / judged, 3) if judged > 0 else None,
                        "relations": dict(rel.most_common()), "timing": timing, "per_count": per_count}
         if is_exempt:
             entry["role_exempt"] = True
         out[m] = entry
     if has_legs and members:
+        first_counts = next(iter(members.values()))
+        n_c = min(len(v) for v in members.values())
+        count_bars = [int(first_counts[i]["bar"]) for i in range(n_c)]
         adj_grades = apply_level_parts(
-            list(members.keys()), raw_leg_grades, raw_legs, raw_ref_legs, raw_arm_ok, role_exempt=exempt
+            list(members.keys()),
+            raw_leg_grades,
+            raw_legs,
+            raw_ref_legs,
+            raw_arm_ok,
+            role_exempt=exempt,
+            bar_slots=bar_slots,
+            count_bars=count_bars,
         )
         for m in members:
             leg_rel = Counter()
@@ -646,6 +670,7 @@ def evaluate(
 
 
 def main() -> None:
+    from formation_check import load_bar_symmetry_slots
     from pilot_eval import load_session
 
     ap = argparse.ArgumentParser()
@@ -656,7 +681,16 @@ def main() -> None:
     S["model"] = row["model"]
     doc, _ = load_canon_doc(a.wid, S)
     ref = row["ref"]
-    res = evaluate(doc, ref)
+    exempt = load_role_exempt(a.wid)
+    _, excl_bars = excluded_count_mask(doc["members"])
+    tr_path = S["d"] / "tracks.json"
+    bar_slots = None
+    if tr_path.exists():
+        tr = json.loads(tr_path.read_text(encoding="utf-8"))
+        bar_slots = load_bar_symmetry_slots(
+            a.wid, S, float(tr["size"][0]), float(tr["size"][1]), exclude_bars=excl_bars, role_exempt=exempt
+        )
+    res = evaluate(doc, ref, role_exempt=exempt, bar_slots=bar_slots)
     p = work_root() / "notation" / f"{a.wid}_canon_eval.json"
     p.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
     for b, part in res.get("_parts", {}).items():

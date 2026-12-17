@@ -319,9 +319,20 @@ export function stagePositions(sheet: KcSheetV1): Record<string, [number, number
   const out: Record<string, [number, number]> = {};
   for (const m of sheet.members)
     out[m] = [(raw[m][0] - Math.min(...xs)) / span(xs), ys.length > 1 && span(ys) > 0.04 ? (raw[m][1] - Math.min(...ys)) / span(ys) : 0.5];
-  // squads stand mirror-wise; noisy boxes are snapped to the symmetric formation they are close to
-  const sym = symmetrize(out, [...sheet.members].sort((a, b) => out[a][0] - out[b][0]));
-  for (const m of sheet.members) out[m] = sym[m];
+  // squads stand mirror-wise; snap graded members only so a role-exempt member at a line edge never breaks symmetry
+  const graded = gradedMembers(sheet);
+  if (graded.length >= 3) {
+    const gxs = graded.map((m) => out[m][0]);
+    const gMin = Math.min(...gxs);
+    const gSpan = span(gxs);
+    const gPos: Record<string, [number, number]> = {};
+    for (const m of graded) gPos[m] = [(out[m][0] - gMin) / gSpan, out[m][1]];
+    const sym = symmetrize(
+      gPos,
+      [...graded].sort((a, b) => gPos[a][0] - gPos[b][0]),
+    );
+    for (const m of graded) out[m] = [gMin + sym[m][0] * gSpan, sym[m][1]];
+  }
   // keep neighbours far enough apart that their discs never overlap, then fit back into 0..1 (order is kept)
   const gap = Math.min(0.09, 1 / Math.max(1, sheet.members.length - 1));
   const byX = [...sheet.members].sort((a, b) => out[a][0] - out[b][0]);

@@ -80,7 +80,7 @@ const unseen = cell({ L: null, R: null, relL: null, relR: null, box: null });
 const unsure = cell({ L: 'moving', R: 'moving', relL: null, relR: null });
 const near = cell({ R: 'high diagonal out', relR: 'near' });
 
-test('finding 2: partitionBarMembers separates clean, unseen-all, slips, and unjudged members', () => {
+test('finding 2: partitionBarMembers separates clean, unseen-all, slips, and unsure/unjudged members without vanishing', () => {
   const sh = sheetOf([
     { '1': cell(), '2': off, '3': unseen, '4': unsure, '5': near, '6': unseen },
     { '1': unseen, '2': cell(), '3': unseen, '4': unseen, '5': cell(), '6': cell() },
@@ -89,9 +89,32 @@ test('finding 2: partitionBarMembers separates clean, unseen-all, slips, and unj
   const part = partitionBarMembers(sh, bar, ['1', '2', '3', '4', '5', '6']);
   assert.deepEqual(part.rows, ['2', '5']);
   assert.deepEqual(part.clean, ['1', '6']);
+  assert.deepEqual(part.unsure, ['4']);
   assert.deepEqual(part.unseen, ['3']);
-  // member 4 had only unsure + unseen (no judged match): neither clean nor unseen-all
-  assert.ok(!part.clean.includes('4') && !part.unseen.includes('4') && !part.rows.includes('4'));
+});
+
+test('held-shape unsure cells (off -> unsure): cellNote returns 판정 보류 and partitionBarMembers never folds into clean or vanishes', () => {
+  const heldUnsure = cell({ L: 'down', refL: 'T side', relL: null, R: 'T side', refR: 'T side', relR: 'match' });
+  const bothHeldUnsure = cell({ L: 'down', R: 'up', refL: 'T side', refR: 'T side', relL: null, relR: null });
+  const movingUnsure = cell({ L: 'moving', R: 'moving', relL: null, relR: null });
+
+  assert.deepEqual(cellNote(heldUnsure), { mark: 'unsure', text: '판정 보류' });
+  assert.deepEqual(cellNote(bothHeldUnsure), { mark: 'unsure', text: '판정 보류' });
+  assert.deepEqual(cellNote(movingUnsure), { mark: 'unsure', text: '움직이는 중' });
+
+  // Member 'a': every count is one arm match + other arm off->unsure -> must land in `unsure`, never vanish or enter `clean`.
+  // Member 'b': 1 count both match + 1 count held-unsure -> must land in `unsure`, never folded into `clean` ("모두 맞게 했어요").
+  // Member 'c': all match -> `clean`.
+  const sh = sheetOf([
+    { a: heldUnsure, b: cell(), c: cell() },
+    { a: heldUnsure, b: heldUnsure, c: cell() },
+  ]);
+  const bar = { bar: 1, idx: [0, 1] };
+  const part = partitionBarMembers(sh, bar, ['a', 'b', 'c']);
+  assert.deepEqual(part.rows, []);
+  assert.deepEqual(part.clean, ['c']);
+  assert.deepEqual(part.unsure, ['a', 'b']);
+  assert.deepEqual(part.unseen, []);
 });
 
 test('finding 3: exemplarAt returns null when nobody matches, while modelRowOfBar keeps the part move name', () => {

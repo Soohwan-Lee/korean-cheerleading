@@ -28,9 +28,9 @@ from canon_eval import (
     part_references,
     relation,
 )
-from cheer_canon import count_phases
+from cheer_canon import CANON_VERSION, count_phases
 from clips import load_role_exempt, media_root
-from formation_check import analyze_session, video_id_from_window
+from formation_check import analyze_session, bar_symmetry_slots, video_id_from_window
 from leg_eval import apply_level_parts, grade_leg, leg_references, resolve_count_fi
 from notation import source_row
 from pilot_eval import load_session
@@ -94,12 +94,12 @@ def build_sheet_formation(
     member_ids: list[str],
     exclude_bars: set[int] | None = None,
     role_exempt: set[str] | None = None,
-) -> dict[str, dict] | None:
+) -> tuple[dict[str, dict] | None, dict[int, tuple[set[str], list[tuple[str, str]]]] | None]:
     """Compute optional per-bar floor formation symmetry & positions when floor homography exists."""
     vid = video_id_from_window(wid)
     analysis_path = media_root() / "library" / vid / "analysis.json"
     if not analysis_path.exists():
-        return None
+        return None, None
     try:
         report = analyze_session(
             wid,
@@ -111,7 +111,7 @@ def build_sheet_formation(
             role_exempt=role_exempt,
         )
     except ValueError:
-        return None
+        return None, None
 
     allowed = set(member_ids)
     out: dict[str, dict] = {}
@@ -167,7 +167,7 @@ def build_sheet_formation(
                 "ambiguous": bool(wo["blame_ambiguous"]),
             }
         out[str(b["bar"])] = entry
-    return out or None
+    return (out or None), (bar_symmetry_slots(report) or None)
 
 
 def export_sheet(
@@ -311,9 +311,20 @@ def export_sheet(
             cnt_entry["phase"] = phase
         counts_out.append(cnt_entry)
 
+    formation_out, formation_slots = build_sheet_formation(
+        wid, S, width, height, member_ids, exclude_bars=full_excluded_bars, role_exempt=role_exempt
+    )
     # Reclassify intentional centre/mirror-pair level differences from "off" -> "level"; exempt stays "none".
+    count_bars = [int(c["bar"]) for c in base_counts]
     adj_leg_grades = apply_level_parts(
-        member_ids, raw_leg_grades, raw_legs, raw_ref_legs, raw_arm_ok, role_exempt=role_exempt
+        member_ids,
+        raw_leg_grades,
+        raw_legs,
+        raw_ref_legs,
+        raw_arm_ok,
+        role_exempt=role_exempt,
+        bar_slots=formation_slots,
+        count_bars=count_bars,
     )
     for i, cnt_entry in enumerate(counts_out):
         if cnt_entry.get("phase") in ("entrance", "exit"):
@@ -328,10 +339,12 @@ def export_sheet(
             continue
         c = rel_counts[m_id]
         judged = sum(c.values())
+        if judged == 0:
+            continue  # 0 judged arms: omit from summary so studio shows "—" / no score, never "0%"
         summary_out[m_id] = {
             "judged": judged,
-            "match": round(c["match"] / max(judged, 1), 3),
-            "matchOrNear": round((c["match"] + c["near"]) / max(judged, 1), 3),
+            "match": round(c["match"] / judged, 3),
+            "matchOrNear": round((c["match"] + c["near"]) / judged, 3),
             "unsure": unsure_counts[m_id],
         }
 
@@ -339,12 +352,10 @@ def export_sheet(
         {"id": m_id, "roleExempt": True} if m_id in role_exempt else m_id
         for m_id in member_ids
     ]
-    formation_out = build_sheet_formation(
-        wid, S, width, height, member_ids, exclude_bars=full_excluded_bars, role_exempt=role_exempt
-    )
     sheet = {
         "schema": SCHEMA,
         "window": wid,
+        "canonVersion": CANON_VERSION,
         "fps": fps,
         "refMember": ref_key,
         "video": {"width": width, "height": height},
@@ -389,8 +400,11 @@ def main() -> None:
         if isinstance(entry, dict) and entry.get("roleExempt") is True:
             print(f"  member {m_id}: role-exempt (not graded)")
         else:
-            s = sheet["summary"][m_id]
-            print(f"  member {m_id}: judged={s['judged']}, unsure={s.get('unsure', 0)}, match={s['match']}, matchOrNear={s['matchOrNear']}")
+            s = sheet["summary"].get(m_id)
+            if s is None:
+                print(f"  member {m_id}: judged=0 (no score)")
+            else:
+                print(f"  member {m_id}: judged={s['judged']}, unsure={s.get('unsure', 0)}, match={s['match']}, matchOrNear={s['matchOrNear']}")
     print("->", out_path)
 
 

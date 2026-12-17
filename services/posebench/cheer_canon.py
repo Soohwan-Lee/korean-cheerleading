@@ -88,9 +88,9 @@ OCC_MODE = "cap"  # "bridge" tested: tutorials 0.748 -> 0.741, clip-54 equal (hi
 BRIDGE_MAX_S = 2.0  # longer hidden stretches are not bridged (the dancer may really have done something)
 MAX_GAP_COUNTS = 2  # an unobserved gap of at most this many counts keeps a held shape when both sides agree
 HOLD_FREE, SIGMA_SPEED = 200.0, 140.0  # deg/s: wobble of a held arm costs nothing up to HOLD_FREE
-CANON_VERSION = 2  # v2: per-count arm competing-shape emission scores (mean over landing frame +- SCORE_WIN)
-SCORE_WIN = 2  # frames on each side of the landing frame when averaging held-shape emission log-likelihoods
-SCORE_TOP_K = 5  # keep top-K held states (+ decoded shape if absent) per count and arm
+MISSING_SPOT_LL = TRANSIT_LL - 2.0  # penalty when a state's body spot (nose/ear/...) is NaN on an ok frame
+CANON_VERSION = 3  # v3: NaN-safe emissions, all observed held-shape scores, time-based score window
+SCORE_WIN_S = 0.14  # seconds on each side of the landing frame when averaging held-shape emissions (±2 @ 15 fps, ±4 @ 30 fps)
 # Defaults chosen by grid search against AI (Gemini) labels of clip-54's centre dancer (118 counts): exact-label
 # agreement 0.724 on 192 arms (0.578 before tuning). That is one dancer and an AI viewer, not ground truth.
 
@@ -247,8 +247,14 @@ def arm_evidence(S: dict, m: int) -> dict:
     return out
 
 
-def emissions(ev: dict) -> np.ndarray:
-    """(F, len(VOCAB)) log scores of one arm."""
+def emissions(ev: dict, *, keep_nan: bool = False) -> np.ndarray:
+    """(F, len(VOCAB)) log scores of one arm.
+
+    On `ev["ok"]` frames where a fold's body spot (e.g. nose or ear) is NaN, that state is unobserved:
+    with `keep_nan=False` (default, for Viterbi) it gets `MISSING_SPOT_LL` (below `TRANSIT_LL`) so it
+    can never win; with `keep_nan=True` (for per-count score averaging) NaN is kept so only observed
+    frames contribute.
+    """
     F = len(ev["dir"])
     ll = np.zeros((F, len(VOCAB)))
     for i, (_, (el, az)) in enumerate(STRAIGHT.items()):
@@ -273,7 +279,9 @@ def emissions(ev: dict) -> np.ndarray:
     ll[:, :-1] -= 0.5 * (np.maximum(sp - HOLD_FREE, 0) / SIGMA_SPEED)[:, None] ** 2
     ll[:, -1] = TRANSIT_LL
     ll[~ev["ok"]] = 0.0  # no evidence: every state equally likely, the decoder carries the shape through
-    return np.nan_to_num(ll, nan=0.0)
+    if keep_nan:
+        return ll
+    return np.nan_to_num(ll, nan=MISSING_SPOT_LL)
 
 
 def viterbi(ll: np.ndarray) -> np.ndarray:
@@ -372,7 +380,8 @@ def decode_member(S: dict, m: int) -> dict:
     ev = arm_evidence(S, m)
     # evidence per second, not per frame: at a higher frame rate each frame counts for less, so the switching
     # costs (set at 15 fps) mean the same thing
-    em_ll = {side: emissions(ev[side]) for side in "LR"}
+    raw_ll = {side: emissions(ev[side], keep_nan=True) for side in "LR"}
+    em_ll = {side: np.nan_to_num(raw_ll[side], nan=MISSING_SPOT_LL) for side in "LR"}
     em_best = {side: np.argmax(em_ll[side], axis=1) for side in "LR"}
     paths = {side: viterbi(em_ll[side] * (15.0 / S["fps"])) for side in "LR"}
     if USE_OCC and OCC_MODE == "bridge":
@@ -456,8 +465,8 @@ def decode_member(S: dict, m: int) -> dict:
             i = j
     phases = count_phases(S, counts)
     held_vocab = VOCAB[:-1]  # held shapes only (exclude TRANSIT)
-    held_idx = {lab: idx for idx, lab in enumerate(held_vocab)}
     n_frames = len(S["t"])
+    score_win = max(1, round(SCORE_WIN_S * S["fps"]))
     for k, rec in enumerate(counts):
         if phases[k] is not None:
             rec["phase"] = phases[k]
@@ -470,7 +479,7 @@ def decode_member(S: dict, m: int) -> dict:
             rec["pair"] = PAIRS.get((rec["L"], rec["R"]))
             rec["src"] = {"L": src["L"][k], "R": src["R"][k]}
             fi = rec["fi"]
-            lo_e, hi_e = max(0, fi - SCORE_WIN), min(n_frames, fi + SCORE_WIN + 1)
+            lo_e, hi_e = max(0, fi - score_win), min(n_frames, fi + score_win + 1)
             sc_rec: dict[str, dict[str, float]] = {}
             for side in "LR":
                 lab = rec[side]
@@ -481,16 +490,19 @@ def decode_member(S: dict, m: int) -> dict:
                 if not m_ok.any():
                     sc_rec[side] = {}
                     continue
-                mean_ll = em_ll[side][lo_e:hi_e, :-1][m_ok].mean(axis=0)
-                top = np.argsort(-mean_ll, kind="stable")[:SCORE_TOP_K]
-                d_sc = {
+                sub = raw_ll[side][lo_e:hi_e, :-1][m_ok]
+                has_obs = np.isfinite(sub).any(axis=0)
+                if not has_obs.any():
+                    sc_rec[side] = {}
+                    continue
+                mean_ll = np.full(len(held_vocab), np.nan, dtype=float)
+                mean_ll[has_obs] = np.nanmean(sub[:, has_obs], axis=0)
+                obs_idx = np.where(has_obs)[0]
+                order = obs_idx[np.argsort(-mean_ll[obs_idx], kind="stable")]
+                sc_rec[side] = {
                     held_vocab[int(idx)]: round(float(mean_ll[int(idx)]), 2)
-                    for idx in top
-                    if np.isfinite(mean_ll[int(idx)])
+                    for idx in order
                 }
-                if lab in held_idx and lab not in d_sc and np.isfinite(mean_ll[held_idx[lab]]):
-                    d_sc[lab] = round(float(mean_ll[held_idx[lab]]), 2)
-                sc_rec[side] = d_sc
             rec["scores"] = sc_rec
     from leg_eval import decode_member_legs
 

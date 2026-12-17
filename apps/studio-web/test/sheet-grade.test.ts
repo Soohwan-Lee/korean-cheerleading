@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { KcSheetV1 } from '@kc/shared-domain';
-import { barScore, gradeOf, memberReport, symmetrize } from '../src/lib/sheet/grade.ts';
-import { barsOf, fixesInBar, offInBar } from '../src/lib/sheet/shapes.ts';
+import { barScore, formatScore, gradeOf, memberReport, memberScore, symmetrize } from '../src/lib/sheet/grade.ts';
+import { barsOf, fixesInBar, offInBar, stagePositions } from '../src/lib/sheet/shapes.ts';
 
 test('grade steps: 90 / 80 / 70 percent boundaries, nothing judged is none', () => {
   assert.equal(gradeOf(0.95), 'good');
@@ -125,4 +125,55 @@ test('role-exempt members are excluded from barScore, offInBar, fixesInBar, and 
   assert.deepEqual(r.habits, []);
   assert.deepEqual(r.legHabits, []);
   assert.deepEqual(r.worst, []);
+});
+
+test('M4: member with 0 judged arms has no score (grade none, scoreLabel "—"), never red "0%"', () => {
+  const sheet = tiny();
+  sheet.summary['2'] = { judged: 0, match: 0, matchOrNear: 0 };
+  assert.equal(memberScore(sheet, '2'), null);
+  assert.equal(formatScore(memberScore(sheet, '2')), '—');
+  assert.equal(formatScore(memberScore(sheet, '1')), '100%');
+  const r = memberReport(sheet, '2');
+  assert.equal(r.grade, 'none');
+  assert.equal(r.scoreLabel, '—');
+  assert.equal(r.judged, 0);
+
+  delete sheet.summary['2'];
+  const rMissing = memberReport(sheet, '2');
+  assert.equal(rMissing.grade, 'none');
+  assert.equal(rMissing.scoreLabel, '—');
+});
+
+test('H1: stagePositions excludes an edge role-exempt member from symmetrize so graded members stay symmetric', () => {
+  const box = (cx: number): [number, number, number, number] => [cx - 0.03, 0.4, cx + 0.03, 0.8];
+  const sheet = {
+    schema: 'kc-sheet-v1',
+    window: 'w',
+    fps: 15,
+    refMember: null,
+    video: { width: 1280, height: 720 },
+    members: ['1', '2', '3', '4', '5'],
+    roleExempt: ['1'],
+    counts: [
+      {
+        t: 0.5,
+        bar: 1,
+        count: 1,
+        cells: {
+          '1': { L: 'T side', R: 'T side', refL: null, refR: null, relL: null, relR: null, box: box(0.08) },
+          '2': { L: 'T side', R: 'T side', refL: 'T side', refR: 'T side', relL: 'match', relR: 'match', box: box(0.32) },
+          '3': { L: 'T side', R: 'T side', refL: 'T side', refR: 'T side', relL: 'match', relR: 'match', box: box(0.50) },
+          '4': { L: 'T side', R: 'T side', refL: 'T side', refR: 'T side', relL: 'match', relR: 'match', box: box(0.68) },
+          '5': { L: 'T side', R: 'T side', refL: 'T side', refR: 'T side', relL: 'match', relR: 'match', box: box(0.90) },
+        },
+      },
+    ],
+    parts: {},
+    summary: {},
+  } as unknown as KcSheetV1;
+  const pos = stagePositions(sheet);
+  // Graded members 2,3,4,5 should remain mirror-symmetric about their own centre (midpoint of 2&5 == midpoint of 3&4)
+  const mid25 = (pos['2'][0] + pos['5'][0]) / 2;
+  const mid34 = (pos['3'][0] + pos['4'][0]) / 2;
+  assert.ok(Math.abs(mid25 - mid34) < 1e-6, `graded pairs shifted by edge exempt: mid25=${mid25}, mid34=${mid34}`);
 });

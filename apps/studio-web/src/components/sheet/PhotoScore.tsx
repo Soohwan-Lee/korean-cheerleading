@@ -54,8 +54,8 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
 
       {shown.map((g) => {
         const model = modelRowOfBar(sheet, bar, g.members);
-        const part = who && !all ? { rows: [who], clean: [], unseen: [], exempt: [] } : partitionBarMembers(sheet, bar, g.members);
-        const { rows, clean, unseen } = part;
+        const part = who && !all ? { rows: [who], clean: [], unsure: [], unseen: [], exempt: [] } : partitionBarMembers(sheet, bar, g.members);
+        const { rows, clean, unsure, unseen } = part;
         return (
           <div key={g.label ?? 'all'} className={s.score} style={{ '--cols': counts.length } as React.CSSProperties}>
             {g.label && groups.length > 1 && (
@@ -110,7 +110,7 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
                   const note = cellNote(c.cells[m]);
                   const legText = cellLegNote(c.cells[m], c.phase);
                   const st = note.mark === 'unseen' ? null : spriteStyle(crops, clipId, bar.bar, m, c.count);
-                  const aria = [note.text, legText].filter(Boolean).join(', ') || '맞음';
+                  const aria = [note.text, legText].filter(Boolean).join(', ') || (note.mark === 'unsure' ? '판정 보류' : '맞음');
                   return (
                     <button key={k} type="button" className={s.cell} data-now={i === ci} data-mark={note.mark} data-leg={legText ? 'off' : undefined} onClick={() => onPick(i)} aria-label={`${m}번 ${c.count}카운트 ${aria}`}>
                       <span className={s.photo} style={st ?? undefined} data-empty={!st} />
@@ -132,12 +132,17 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
                 {clean.join('·')}번은 이 8카운트를 {g.label && groups.length > 1 ? '파트와' : '대표 동작과'} 모두 맞게 했어요.
               </p>
             )}
+            {unsure.length > 0 && (
+              <p className={s.scoreClean}>
+                {unsure.join('·')}번은 이 8카운트에 어긋난 동작은 없지만 판정 보류·이동 중 카운트가 있어요.
+              </p>
+            )}
             {unseen.length > 0 && (
               <p className={s.scoreClean}>
                 {unseen.join('·')}번은 이 8카운트에 영상에서 안 보였어요.
               </p>
             )}
-            {rows.length === 0 && clean.length === 0 && unseen.length === 0 && <p className={s.scoreClean}>이 8카운트는 판정할 수 있는 카운트가 없어요.</p>}
+            {rows.length === 0 && clean.length === 0 && unsure.length === 0 && unseen.length === 0 && <p className={s.scoreClean}>이 8카운트는 판정할 수 있는 카운트가 없어요.</p>}
           </div>
         );
       })}
@@ -151,6 +156,7 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
       <p className={s.scoreKey}>
         <span data-mark="off" /> 파트와 다른 팔
         <span data-mark="near" /> 거의 같음
+        <span data-mark="unsure" /> 판정 보류
         <span data-mark="unseen" /> 영상에서 안 보임
       </p>
     </section>

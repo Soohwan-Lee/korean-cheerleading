@@ -1,4 +1,4 @@
-import { isRoleExemptMember, type KcSheetV1, type SheetCell, type SheetCountPhase } from '@kc/shared-domain';
+import { isRoleExemptMember, type KcSheetV1, type SheetCell, type SheetCountPhase, type SheetShape } from '@kc/shared-domain';
 import type { CropsManifest } from './overlay.ts';
 import { instruction } from './grade.ts';
 import { cellMark, legKo, legSlipText, shapeKo, type Bar, type CellMark } from './shapes.ts';
@@ -115,18 +115,21 @@ export function cellLegNote(c: SheetCell | undefined, phase?: SheetCountPhase): 
 export interface BarMemberPartition {
   /** Members with at least one arm off/near or leg off count in this 8-count (shown as photo rows). */
   rows: string[];
-  /** Members with no arm off/near or leg off counts and at least one judged matching count. */
+  /** Members with no arm off/near/unsure or leg off counts and at least one judged matching count. */
   clean: string[];
+  /** Members with no slips but with unsure/moving/unjudged counts (never folded into "모두 맞게 했어요" and never vanished). */
+  unsure: string[];
   /** Members unseen on every count of this 8-count. */
   unseen: string[];
   /** Role-exempt members folded into one line instead of slip rows. */
   exempt: string[];
 }
 
-/** Partition a part's members in one 8-count into rows (slips), clean (judged matches), unseen-all, and role-exempt. */
+/** Partition a part's members in one 8-count into rows (slips), clean (all judged matches, no unsure), unsure/unjudged, unseen-all, and role-exempt. */
 export function partitionBarMembers(sheet: KcSheetV1, bar: Bar, members: string[]): BarMemberPartition {
   const rows: string[] = [];
   const clean: string[] = [];
+  const unsure: string[] = [];
   const unseen: string[] = [];
   const exempt: string[] = [];
   for (const m of members) {
@@ -144,11 +147,13 @@ export function partitionBarMembers(sheet: KcSheetV1, bar: Bar, members: string[
       rows.push(m);
     } else if (bar.idx.length > 0 && marks.every((mk) => mk === 'unseen')) {
       unseen.push(m);
-    } else if (cells.some((c) => isJudgedMatch(c))) {
+    } else if (marks.every((mk) => mk === 'ok' || mk === 'unseen') && cells.some((c) => isJudgedMatch(c))) {
       clean.push(m);
+    } else if (bar.idx.length > 0) {
+      unsure.push(m);
     }
   }
-  return { rows, clean, unseen, exempt };
+  return { rows, clean, unsure, unseen, exempt };
 }
 
 export interface ModelCell {
@@ -195,7 +200,11 @@ export interface CellNote {
   text: string;
 }
 
-/** The line under a member's photo. Only a slip gets words; a match stays quiet. */
+function isHeldShape(x: SheetShape | null | undefined): boolean {
+  return x !== null && x !== undefined && x !== 'moving';
+}
+
+/** The line under a member's photo. Slips get an instruction; held unsure cells say "판정 보류"; matches stay quiet. */
 export function cellNote(c: SheetCell | undefined): CellNote {
   const mark = cellMark(c);
   if (mark === 'unseen') return { mark, text: '안 보임' };
@@ -208,7 +217,10 @@ export function cellNote(c: SheetCell | undefined): CellNote {
       .map((side) => `${side === 'L' ? '왼팔' : '오른팔'} ${instruction(side === 'L' ? c?.refL : c?.refR)}`);
     return { mark, text: parts.join(', ') };
   }
-  if (mark === 'unsure') return { mark, text: c?.L === 'moving' || c?.R === 'moving' ? '움직이는 중' : '' };
+  if (mark === 'unsure') {
+    const heldUnsure = (isHeldShape(c?.L) && !c?.relL) || (isHeldShape(c?.R) && !c?.relR);
+    return { mark, text: heldUnsure ? '판정 보류' : '움직이는 중' };
+  }
   return { mark, text: '' };
 }
 

@@ -28,7 +28,7 @@ from collections import Counter
 
 import numpy as np
 
-from clips import load_role_exempt  # noqa: F401
+from clips import line_symmetry_slots, load_role_exempt  # noqa: F401
 from geom3d import L_ANK, L_HIP, L_KNE, R_ANK, R_HIP, R_KNE, angle
 from motion_units import foot_tracks
 from moves import _elev
@@ -736,17 +736,22 @@ def apply_level_parts(
     ref_legs: dict[str, list[str | None]],
     arm_matches: dict[str, list[bool]],
     role_exempt: set[str] | None = None,
+    bar_slots: dict[int, tuple[set[str], list[tuple[str, str]]]] | None = None,
+    count_bars: list[int] | None = None,
 ) -> dict[str, list[str]]:
     """Reclassify intentional structural level differences from `'off'` to `'level'` (shown as no slip).
 
     Rules:
       1. Members listed in `role_exempt` (from posebench `roles.json`) are never graded: every count
-         becomes `'none'`, and their centre / mirror-pair slot is skipped.
+         becomes `'none'`, and they are excluded BEFORE computing centre / mirror-pair slots so an
+         exempt member at the line edge never shifts the other dancers' pairs.
       2. Structural level part: the same vertical leg-level difference (`(ref_bucket, mine_bucket)`
          where `stand`/`heel kick` share `'upright'`, so opposite-foot heel kicks never qualify)
          held for 2+ consecutive counts while arms match their part (`arm_matches[m][i]` is True),
-         either by the centre member (odd squad size `N`, member index `N // 2`) or simultaneously
-         by both members of a mirror pair (`(k, N - 1 - k)` -> `1/N, 2/N-1, ...`), -> `'level'`.
+         either by a centre member or simultaneously by both members of a mirror pair, -> `'level'`.
+         When `bar_slots` (from `formation_check.bar_symmetry_slots`) and `count_bars` are supplied,
+         per-bar formation centres and pairs are used; bars without formation data fall back to the
+         shared `clips.line_symmetry_slots` over graded members only.
     """
     ordered = sorted(member_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
     out: dict[str, list[str]] = {m: list(grades[m]) for m in ordered}
@@ -776,36 +781,55 @@ def apply_level_parts(
                 s_row.append(None)
         sigs[m] = s_row
 
-    # 2a. Centre member (when squad size N is odd)
-    num_m = len(ordered)
-    if num_m % 2 == 1:
-        cm = ordered[num_m // 2]
-        if cm not in exempt:
-            i = 0
-            while i < n:
-                sd = sigs[cm][i]
-                if sd is not None:
-                    j = i + 1
-                    while j < n and sigs[cm][j] == sd:
-                        j += 1
-                    if j - i >= 2:
-                        for k in range(i, j):
-                            out[cm][k] = "level"
-                    i = j
-                else:
-                    i += 1
+    # Resolve per-count centre members and mirror pairs (shared with formation_check when available,
+    # else canonical non-exempt line symmetry via `clips.line_symmetry_slots`).
+    default_centre, default_pairs = line_symmetry_slots(ordered, role_exempt=exempt)
+    default_centers_set = {default_centre} if default_centre is not None else set()
+    default_pairs_set = {tuple(sorted((a, b))) for a, b in default_pairs}
+    valid_graded = set(ordered) - exempt
 
-    # 2b. Mirror pairs (1/N, 2/N-1, ...); skip any pair containing an exempt member
-    for p_idx in range(num_m // 2):
-        ma, mb = ordered[p_idx], ordered[num_m - 1 - p_idx]
-        if ma in exempt or mb in exempt:
-            continue
+    centers_at: list[set[str]] = []
+    pairs_at: list[set[tuple[str, str]]] = []
+    all_centers: set[str] = set()
+    all_pairs: set[tuple[str, str]] = set()
+    for i in range(n):
+        if bar_slots is not None and count_bars is not None and i < len(count_bars) and count_bars[i] in bar_slots:
+            raw_c, raw_p = bar_slots[count_bars[i]]
+            c_i = {m for m in raw_c if m in valid_graded}
+            p_i = {tuple(sorted((a, b))) for a, b in raw_p if a in valid_graded and b in valid_graded and a != b}
+        else:
+            c_i = default_centers_set
+            p_i = default_pairs_set
+        centers_at.append(c_i)
+        pairs_at.append(p_i)
+        all_centers.update(c_i)
+        all_pairs.update(p_i)
+
+    # 2a. Centre member runs (2+ consecutive counts holding the same level-difference signature)
+    for cm in sorted(all_centers):
         i = 0
         while i < n:
-            sd = sigs[ma][i]
+            sd = sigs[cm][i] if cm in centers_at[i] else None
+            if sd is not None:
+                j = i + 1
+                while j < n and cm in centers_at[j] and sigs[cm][j] == sd:
+                    j += 1
+                if j - i >= 2:
+                    for k in range(i, j):
+                        out[cm][k] = "level"
+                i = j
+            else:
+                i += 1
+
+    # 2b. Mirror pair runs (both partners simultaneously holding the same level-difference signature for 2+ counts)
+    for pair in sorted(all_pairs):
+        ma, mb = pair
+        i = 0
+        while i < n:
+            sd = sigs[ma][i] if pair in pairs_at[i] else None
             if sd is not None and sigs[mb][i] == sd:
                 j = i + 1
-                while j < n and sigs[ma][j] == sd and sigs[mb][j] == sd:
+                while j < n and pair in pairs_at[j] and sigs[ma][j] == sd and sigs[mb][j] == sd:
                     j += 1
                 if j - i >= 2:
                     for k in range(i, j):

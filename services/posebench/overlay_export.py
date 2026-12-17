@@ -21,6 +21,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from cheer_canon import CANON_VERSION
 from clips import load_role_exempt, media_root
 from notation import source_row
 from pilot_eval import load_session
@@ -352,13 +353,19 @@ def sheet_role_exempt(sheet: dict) -> set[str]:
 
 
 def load_or_build_sheet(wid: str, out_dir: Path, ref_override: int | None) -> dict:
-    """Load existing `sheet.json` if it matches `wid` and current `roles.json`, else build via `sheet_export.export_sheet`."""
+    """Load existing `sheet.json` if it matches `wid`, `CANON_VERSION`, and `roles.json`, else rebuild and rewrite it."""
     sheet_path = out_dir / "sheet.json"
     if sheet_path.exists() and ref_override is None:
         doc = json.loads(sheet_path.read_text(encoding="utf-8"))
-        if doc.get("window") == wid and sheet_role_exempt(doc) == load_role_exempt(wid):
+        if (
+            doc.get("window") == wid
+            and doc.get("canonVersion") == CANON_VERSION
+            and sheet_role_exempt(doc) == load_role_exempt(wid)
+        ):
             return doc
     sheet, _, _, _ = export_sheet(wid, ref_override)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sheet_path.write_text(json.dumps(sheet, ensure_ascii=False), encoding="utf-8")
     return sheet
 
 

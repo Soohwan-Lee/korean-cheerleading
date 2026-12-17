@@ -160,6 +160,8 @@ export type SheetMemberInput = string | SheetMemberEntry;
 export interface KcSheetV1 {
   schema: typeof SHEET_SCHEMA;
   window: string;
+  /** Optional posebench `cheer_canon.CANON_VERSION` used to generate this sheet (cache freshness check). */
+  canonVersion?: number;
   fps: number;
   refMember: string | null;
   video: SheetVideo;
@@ -451,7 +453,7 @@ function parseSummary(
     if (s.unsure !== undefined) {
       parsed.unsure = nonNegInt(s.unsure, `${p}.unsure`);
     }
-    if (!exemptIds.has(id)) out[id] = parsed;
+    if (!exemptIds.has(id) && parsed.judged > 0) out[id] = parsed;
   }
   return out;
 }
@@ -520,6 +522,11 @@ export function parseKcSheetV1(input: unknown): KcSheetV1 {
     parts: parseParts(o.parts, memberIds),
     summary: parseSummary(o.summary, memberIds, exemptIds),
   };
+  if (o.canonVersion !== undefined && o.canonVersion !== null) {
+    const cv = nonNegInt(o.canonVersion, 'canonVersion');
+    if (cv < 1) fail('canonVersion', 'must be a positive integer');
+    sheet.canonVersion = cv;
+  }
   if (exemptIds.size > 0) {
     sheet.roleExempt = members.filter((id) => exemptIds.has(id));
   }

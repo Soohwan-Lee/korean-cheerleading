@@ -41,8 +41,9 @@ from canon_eval import (
     relation,
 )
 from canon_eval import evaluate as evaluate_canon
-from cheer_canon import CANON_VERSION, TRANSIT, VOCAB
-from clips import load_role_exempt, media_root
+from cheer_canon import CANON_VERSION, MISSING_SPOT_LL, TRANSIT, TRANSIT_LL, VOCAB, arm_evidence, decode_member, emissions
+from clips import line_symmetry_slots, load_role_exempt, media_root
+from formation_check import bar_symmetry_slots
 from formation_check import evaluate_bar as evaluate_formation_bar
 from leg_eval import (
     LEG_UNKNOWN,
@@ -308,6 +309,30 @@ def test_standard_synthetic() -> None:
     assert adj["1"][0] == "off", adj["1"]
     adj_ex = apply_level_parts(mids_5, lvl_grades, lvl_legs, lvl_refs, lvl_arm, role_exempt={"1"})
     assert adj_ex["1"] == ["none"] * 5, adj_ex["1"]
+    # H1: exempt member "1" at the line edge leaves graded ["2","3","4","5"] -> no centre, pairs (2,5) and (3,4).
+    # Member "3" must NOT be treated as centre when "1" is exempt!
+    assert adj_ex["3"][:2] == ["off", "off"], adj_ex["3"]
+    assert line_symmetry_slots(mids_5, role_exempt={"1"}) == (None, [("2", "5"), ("3", "4")])
+    assert line_symmetry_slots(["1", "2", "3", "4", "5", "6"], role_exempt={"1"}) == ("4", [("2", "6"), ("3", "5")])
+    # Edge-exempt graded mirror pair (2, 5) holding kneel together for 2 counts -> promoted to "level"
+    edge_grades = {m: ["match", "match"] for m in mids_5}
+    edge_grades["2"] = ["off", "off"]
+    edge_grades["5"] = ["off", "off"]
+    edge_legs = {m: ["stand", "stand"] for m in mids_5}
+    edge_legs["2"] = ["kneel", "kneel"]
+    edge_legs["5"] = ["kneel", "kneel"]
+    edge_refs = {m: ["stand", "stand"] for m in mids_5}
+    edge_arm = {m: [True, True] for m in mids_5}
+    adj_edge_pair = apply_level_parts(mids_5, edge_grades, edge_legs, edge_refs, edge_arm, role_exempt={"1"})
+    assert adj_edge_pair["2"] == ["level", "level"] and adj_edge_pair["5"] == ["level", "level"], adj_edge_pair
+    # M1: bar_slots from formation_check shared with apply_level_parts
+    form_slots = bar_symmetry_slots({
+        "bars": [{"bar": 1, "verdict": "symmetric", "centers": [], "pairs": [{"left": 2, "right": 5}, {"left": 3, "right": 4}]}]
+    })
+    adj_shared = apply_level_parts(
+        mids_5, edge_grades, edge_legs, edge_refs, edge_arm, role_exempt={"1"}, bar_slots=form_slots, count_bars=[1, 1]
+    )
+    assert adj_shared["2"] == ["level", "level"] and adj_shared["5"] == ["level", "level"], adj_shared
     adj_ctr = apply_level_parts(mids_5, lvl_grades, lvl_legs, lvl_refs, lvl_arm, role_exempt={"3"})
     assert adj_ctr["3"] == ["none"] * 5 and adj_ctr["2"][3:] == ["level", "level"] and adj_ctr["4"][3:] == ["level", "level"]
 
@@ -391,8 +416,32 @@ def test_standard_synthetic() -> None:
     assert canon_cache_matches_roles({**stale_doc, "role_exempt": ["3"]}, {"3"})
     assert not canon_cache_matches_roles({**stale_doc, "role_exempt": ["3"]}, {"3", "5"})
 
-    # (e) Role-exempt (roles.json): excluded from parts, arm/leg majority, ref choice, formation pairs, and grades
+    # (e) Role-exempt (roles.json): excluded from parts, arm/leg majority, ref choice, formation pairs, and grades;
+    # malformed/empty roles.json warns and returns empty set; legacy IDs ("m3"/"03") normalise cleanly.
+    import warnings
+
     with tempfile.TemporaryDirectory() as td:
+        rf_empty = Path(td) / "empty_roles.json"
+        rf_empty.write_text("   \n", encoding="utf-8")
+        with warnings.catch_warnings(record=True) as w_empty:
+            warnings.simplefilter("always")
+            assert load_role_exempt("syn_w", roles_file=rf_empty) == set()
+            assert any("empty" in str(x.message) for x in w_empty)
+
+        rf_bad = Path(td) / "bad_roles.json"
+        rf_bad.write_text("{not valid json", encoding="utf-8")
+        with warnings.catch_warnings(record=True) as w_bad:
+            warnings.simplefilter("always")
+            assert load_role_exempt("syn_w", roles_file=rf_bad) == set()
+            assert any("malformed" in str(x.message) for x in w_bad)
+
+        rf_legacy = Path(td) / "legacy_roles.json"
+        rf_legacy.write_text(json.dumps({"syn_w": {"roleExempt": ["m3", "04", "M05", "bad", 0, True]}}), encoding="utf-8")
+        with warnings.catch_warnings(record=True) as w_leg:
+            warnings.simplefilter("always")
+            assert load_role_exempt("syn_w", roles_file=rf_legacy) == {"3", "4", "5"}
+            assert len(w_leg) >= 4
+
         rf = Path(td) / "roles.json"
         rf.write_text(json.dumps({"syn_w": {"roleExempt": ["3"], "why": "different role"}}), encoding="utf-8")
         assert load_role_exempt("syn_w", roles_file=rf) == {"3"}
@@ -652,14 +701,62 @@ def test_real_clip_invariance() -> None:
         sh_old, sh_src, _, _ = export_sheet(wid, canon_path=old_path)
         assert sh_src.startswith("cached ("), sh_src
         assert len(sh_old["counts"]) == len(fresh_doc["members"]["1"])
-        # Pre-v2 cache without `canon_v` must invalidate and re-decode with arm evidence scores
+        # Pre-v3 cache without `canon_v` OR with `canon_v` but missing `scores` must invalidate and re-decode
         stale_v_path = Path(td) / f"{wid}_canon_v1.json"
         stale_v_cache = {k: v for k, v in old_cache.items() if k != "canon_v"}
         stale_v_path.write_text(json.dumps(stale_v_cache, ensure_ascii=False), encoding="utf-8")
         assert not canon_cache_matches_version(stale_v_cache)
+        no_scores_cache = {
+            **old_cache,
+            "members": {
+                m_id: [{k: v for k, v in rec.items() if k != "scores"} for rec in cs]
+                for m_id, cs in old_cache["members"].items()
+            },
+        }
+        assert not canon_cache_matches_version(no_scores_cache)
         v_doc, v_src = load_canon_doc(wid, S_clip, canon_path=stale_v_path, k2=k2_clip, height=h_clip)
         assert v_src == "decoded" and v_doc.get("canon_v") == CANON_VERSION, (v_src, v_doc.get("canon_v"))
         assert any(r.get("scores", {}).get("L") or r.get("scores", {}).get("R") for r in v_doc["members"]["1"])
+
+        # A8(b): sheet_export.export_sheet writes relL/relR=None + summary[id].unsure for the exact same cells canon_eval marks unsure
+        from notation import source_row as _src_row
+
+        sh_parity, _, _, _ = export_sheet(wid)
+        row_clip = _src_row(wid)
+        ev_parity = evaluate_canon(v_doc, row_clip["ref"])
+        assert sh_parity.get("canonVersion") == CANON_VERSION
+        for m_id in v_doc["members"]:
+            if ev_parity[m_id].get("role_exempt"):
+                continue
+            ev_unsure_cells = set()
+            sh_unsure_cells = set()
+            for ci_idx, (ev_row, sh_cnt) in enumerate(zip(ev_parity[m_id]["per_count"], sh_parity["counts"], strict=True)):
+                if sh_cnt.get("phase") in ("entrance", "exit"):
+                    continue
+                sh_cell = sh_cnt["cells"][m_id]
+                for side in "LR":
+                    mine = sh_cell[side]
+                    ref_s = sh_cell[f"ref{side}"]
+                    if ref_s is None or mine in (None, TRANSIT):
+                        continue
+                    if ev_row[side] is None:
+                        ev_unsure_cells.add((ci_idx, side))
+                    if sh_cell[f"rel{side}"] is None:
+                        sh_unsure_cells.add((ci_idx, side))
+            assert ev_unsure_cells == sh_unsure_cells, (m_id, ev_unsure_cells ^ sh_unsure_cells)
+            assert sh_parity["summary"][m_id]["unsure"] == ev_parity[m_id]["unsure_arm_counts"] == len(sh_unsure_cells)
+
+        # M5: overlay_export.load_or_build_sheet rewrites stale sheet.json on disk when canonVersion or roles mismatch
+        from overlay_export import load_or_build_sheet
+
+        stale_sheet_dir = Path(td) / "sheet_stale"
+        stale_sheet_dir.mkdir()
+        stale_sheet = {**sh_parity, "canonVersion": CANON_VERSION - 1}
+        (stale_sheet_dir / "sheet.json").write_text(json.dumps(stale_sheet, ensure_ascii=False), encoding="utf-8")
+        rebuilt_sheet = load_or_build_sheet(wid, stale_sheet_dir, None)
+        assert rebuilt_sheet.get("canonVersion") == CANON_VERSION
+        disk_sheet = json.loads((stale_sheet_dir / "sheet.json").read_text(encoding="utf-8"))
+        assert disk_sheet.get("canonVersion") == CANON_VERSION
         # Changing roles.json must invalidate the cached _canon.json and exclude that member from sheet summary/grades
         rf_clip = Path(td) / "roles.json"
         rf_clip.write_text(json.dumps({wid: {"roleExempt": ["2"], "why": "test"}}), encoding="utf-8")
@@ -818,6 +915,9 @@ def test_unsure_arm_rule() -> None:
     rec_clear = {"L": "down", "R": "T side", "scores": {"L": {"down": -2.0, "T side": -2.0 - UNSURE_TAU - 0.5}}}
     rec_missing = {"L": "down", "R": "T side", "scores": {"L": {"down": -2.0}}}
     assert is_unsure_arm(rec_close, "L", "T side", "wrong direction")
+    # Float-edge tolerance (A3)
+    rec_edge = {"L": "down", "R": "T side", "scores": {"L": {"down": -2.0, "T side": -2.0 - UNSURE_TAU - 5e-10}}}
+    assert is_unsure_arm(rec_edge, "L", "T side", "wrong direction")
     assert not is_unsure_arm(rec_clear, "L", "T side", "wrong direction")
     assert not is_unsure_arm(rec_missing, "L", "T side", "wrong direction")
     assert not is_unsure_arm({"L": "down", "R": "T side"}, "L", "T side", "wrong direction")
@@ -873,7 +973,58 @@ def test_unsure_arm_rule() -> None:
     assert ev_c["per_count"][0]["L"] == "wrong direction", ev_c["per_count"][0]
     assert ev_c["unsure_arm_counts"] == 0 and ev_c["judged_arm_counts"] == 16
     assert [r["leg_grade"] for r in ev_c["per_count"][:2]] == ["off", "off"], ev_c["per_count"][:2]
-    print("  [PASS] unsure arm rule (threshold, match/near preserved, unsure arm is not level-ok)")
+
+    # A8(a): NaN nose/ear on an `ok` frame must NOT give 0.0 log-likelihood or win Viterbi, and must be
+    # dropped from `scores` when unobserved across the window (or nanmean over observed frames only).
+    from pilot_eval import L_EAR, NOSE, R_EAR
+
+    fps_n = 15.0
+    n_f = 30
+    k3_t = np.repeat(make_synthetic_skeleton([1, 0, 0], [1, 0, 0], [-1, 0, 0], [-1, 0, 0]), n_f, axis=0)
+    k3_t[:, L_EAR] = [0.08, 1.65, 0.0]
+    k3_t[:, R_EAR] = [-0.08, 1.65, 0.0]
+    # All frames missing L_EAR & NOSE (over face + own ear on L / opposite ear on R have no observed frames)
+    k3_t[:, L_EAR] = np.nan
+    k3_t[:, NOSE] = np.nan
+    # R_EAR missing on frames 13..15 (half of the landing window 13..17 around fi=15), observed on 16..17
+    k3_t[13:16, R_EAR] = np.nan
+    S_nan = {
+        "k3": k3_t[:, None, :, :],
+        "t": np.arange(n_f, dtype=float) / fps_n,
+        "fps": fps_n,
+        "M": 1,
+        "occluded": np.zeros((n_f, 1), dtype=bool),
+        "hidden": np.zeros((n_f, 1, 25), dtype=bool),
+        "dirs": [segment_dirs(k3_t)],
+        "beats_in": np.array([True]),
+        "beat_idx": np.array([15]),
+        "counts": [{"bar": 1, "count": 1}],
+        "active_range": (0, n_f),
+        "d": Path("."),
+    }
+    ev_nan = arm_evidence(S_nan, 0)
+    assert ev_nan["L"]["ok"].all() and ev_nan["R"]["ok"].all()
+    em_l = emissions(ev_nan["L"])
+    idx_face = VOCAB.index("over face")
+    idx_own_ear = VOCAB.index("hand beside own ear / back of head")
+    idx_opp_ear = VOCAB.index("hand beside opposite ear / back of head")
+    assert np.allclose(em_l[:, idx_face], MISSING_SPOT_LL) and MISSING_SPOT_LL < TRANSIT_LL
+    assert np.allclose(em_l[:, idx_own_ear], MISSING_SPOT_LL)
+    # R_EAR is observed on frames 16..17, missing on 13..15 -> penalized on 13..15, finite negative on 16..17
+    assert np.allclose(em_l[13:16, idx_opp_ear], MISSING_SPOT_LL)
+    assert (em_l[16:18, idx_opp_ear] < 0.0).all()
+
+    dec = decode_member(S_nan, 0)
+    c0 = dec["counts"][0]
+    assert c0["L"] == "T side" and c0["R"] == "T side", c0
+    assert "over face" not in c0["scores"]["L"]
+    assert "hand beside own ear / back of head" not in c0["scores"]["L"]
+    # Partially observed opposite ear (2 observed frames out of 5) stays in scores with a real negative nanmean (never 0.0)
+    assert "hand beside opposite ear / back of head" in c0["scores"]["L"]
+    assert c0["scores"]["L"]["hand beside opposite ear / back of head"] < -1.0
+    # All observed straight + fold shapes (18 - 2 unobserved = 16) are stored without top-5 truncation
+    assert len(c0["scores"]["L"]) == len(VOCAB) - 1 - 2, len(c0["scores"]["L"])
+    print("  [PASS] unsure arm rule (threshold, float tol, NaN-spot penalty/nanmean, no top-K truncation, not level-ok)")
 
 
 if __name__ == "__main__":

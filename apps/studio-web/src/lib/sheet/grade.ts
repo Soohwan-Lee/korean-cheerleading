@@ -92,9 +92,25 @@ export interface LegHabit {
   at: number[];
 }
 
+/** Member's overall arm score (`matchOrNear`), or `null` when role-exempt or 0 arms were judged. */
+export function memberScore(sheet: KcSheetV1, member: string): number | null {
+  if (isRoleExemptMember(sheet, member)) return null;
+  const sum = sheet.summary[member];
+  return sum && sum.judged > 0 ? sum.matchOrNear : null;
+}
+
+/** Display string for a 0..1 arm score (`"88%"`), or `"—"` when unjudged / no score. */
+export function formatScore(score: number | null): string {
+  if (score === null || Number.isNaN(score)) return '—';
+  return `${Math.round(score * 100)}%`;
+}
+
 export interface MemberReport {
   member: string;
+  /** Numeric score (0 when unjudged for backwards compatibility); check `judged > 0` or use `scoreLabel`. */
   score: number;
+  /** Formatted score (`"88%"`) or `"—"` when 0 arms were judged / role-exempt. */
+  scoreLabel: string;
   grade: Grade;
   judged: number;
   /** recurring arm slips, most frequent first (only clear differences, not "near") */
@@ -115,6 +131,7 @@ export function memberReport(sheet: KcSheetV1, member: string): MemberReport {
     return {
       member,
       score: 0,
+      scoreLabel: '—',
       grade: 'none',
       judged: 0,
       habits: [],
@@ -174,10 +191,12 @@ export function memberReport(sheet: KcSheetV1, member: string): MemberReport {
   const habits = [...byKey.values()].sort((a, b) => b.times - a.times || b.counts - a.counts);
   const legHabits = [...legByKey.values()].sort((a, b) => b.times - a.times || b.counts - a.counts);
   worst.sort((a, b) => a.score - b.score || b.off - a.off);
+  const effScore = sum && sum.judged > 0 ? sum.matchOrNear : null;
   return {
     member,
-    score: sum?.matchOrNear ?? 0,
-    grade: gradeOf(sum ? sum.matchOrNear : null),
+    score: effScore ?? 0,
+    scoreLabel: formatScore(effScore),
+    grade: gradeOf(effScore),
     judged: sum?.judged ?? 0,
     habits,
     legHabits,

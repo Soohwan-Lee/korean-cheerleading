@@ -905,6 +905,51 @@ def analyze_session(
     }
 
 
+def bar_symmetry_slots(report: dict) -> dict[int, tuple[set[str], list[tuple[str, str]]]]:
+    """Extract per-bar `(centers, pairs)` as canonical string member IDs from an `analyze_session` report.
+
+    Used so leg level-part detection (`leg_eval.apply_level_parts`) shares the exact same per-bar
+    non-exempt mirror pairs and centres as floor formation symmetry.
+    """
+    out: dict[int, tuple[set[str], list[tuple[str, str]]]] = {}
+    for b in report.get("bars", []):
+        if b.get("verdict") == "insufficient_data":
+            continue
+        centers = {str(c["member"]) for c in b.get("centers", [])}
+        pairs = [(str(p["left"]), str(p["right"])) for p in b.get("pairs", [])]
+        out[int(b["bar"])] = (centers, pairs)
+    return out
+
+
+def load_bar_symmetry_slots(
+    wid: str,
+    S: dict,
+    width: float,
+    height: float,
+    *,
+    exclude_bars: set[int] | None = None,
+    role_exempt: set[str] | None = None,
+) -> dict[int, tuple[set[str], list[tuple[str, str]]]] | None:
+    """Compute per-bar formation `(centers, pairs)` when `analysis.json` with a floor homography exists."""
+    vid = video_id_from_window(wid)
+    analysis_path = media_root() / "library" / vid / "analysis.json"
+    if not analysis_path.exists():
+        return None
+    try:
+        report = analyze_session(
+            wid,
+            S,
+            width,
+            height,
+            analysis_path,
+            exclude_bars=exclude_bars,
+            role_exempt=role_exempt,
+        )
+    except ValueError:
+        return None
+    return bar_symmetry_slots(report) or None
+
+
 def analyze_window(wid: str, analysis_path: Path | None = None, gap_m: float = ROW_GAP_M) -> dict:
     """Run row-aware floor symmetry analysis across every 8-count bar of a posebench window."""
     row = source_row(wid)
