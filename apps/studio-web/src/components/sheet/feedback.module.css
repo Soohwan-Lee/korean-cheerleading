@@ -1,0 +1,402 @@
+/*
+ * Feedback first: who it is for (photos), then a short ranked list, each item an instruction, a clear photo
+ * comparison and one button to practise it. Quiet surfaces, ink for the instruction, tape yellow for "do this".
+ */
+
+/* ---------- who: pick by photo ---------- */
+.picker {
+  margin-top: 28px;
+}
+.pickerLabel {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.pickerLabel span {
+  font-weight: 400;
+  color: var(--color-muted);
+}
+.pickerRow {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+  scrollbar-width: thin;
+}
+.chip {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 84px;
+  padding: 6px 6px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-surface);
+  cursor: pointer;
+  transition: border-color 0.12s, box-shadow 0.12s, transform 0.12s;
+}
+.chip:hover {
+  border-color: var(--color-line2);
+  transform: translateY(-1px);
+}
+.chip[aria-checked='true'] {
+  border-color: var(--color-fg);
+  box-shadow: 0 0 0 2px var(--color-fg);
+}
+.chip[data-exempt] {
+  opacity: 0.6;
+}
+.chipPhoto,
+.chipTeam {
+  width: 72px;
+  height: 92px;
+  border-radius: 6px;
+  object-fit: cover;
+  object-position: top;
+  background: var(--color-subtle);
+}
+.chipTeam {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: 1fr;
+  gap: 2px;
+  overflow: hidden;
+}
+.chipTeam img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: cover;
+  object-position: top;
+}
+.chip[data-team] {
+  width: 96px;
+}
+.chipName {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.chipNote {
+  margin-top: -4px;
+  font-size: 11px;
+  color: var(--color-faint);
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #dfe2e8;
+}
+.dot[data-grade='good'] {
+  background: #2e9e5b;
+}
+.dot[data-grade='fair'] {
+  background: #e5b400;
+}
+.dot[data-grade='weak'] {
+  background: #e8761e;
+}
+.dot[data-grade='bad'] {
+  background: #d2463a;
+}
+
+/* ---------- the feedback panel ---------- */
+.panel {
+  padding: 22px 22px 24px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+.kicker {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-muted);
+}
+.headline {
+  margin: 4px 0 0;
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+.sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--color-faint);
+}
+.good {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #eaf6ef;
+  color: #1f6b42;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.good b {
+  margin-right: 6px;
+}
+.empty {
+  margin: 18px 0 0;
+  font-size: 14.5px;
+  color: var(--color-muted);
+}
+.listTitle {
+  margin: 20px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-muted);
+}
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.card {
+  padding: 14px 14px 16px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  background: var(--color-bg);
+}
+.where {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.num {
+  font-weight: 800;
+  color: var(--color-fg);
+}
+.todo {
+  margin: 6px 0 0;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.why {
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  color: var(--color-muted);
+}
+.whyMore {
+  color: var(--color-faint);
+}
+
+/* photos: equal size for the pair, the example larger than the people who slipped */
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 12px;
+}
+.photos {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 10px;
+  margin-top: 12px;
+  align-items: start;
+}
+.photoStack {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.photoBtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+.more {
+  margin: 0;
+  align-self: center;
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+.still {
+  margin: 0;
+}
+.stillBox {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 3 / 4;
+  border-radius: 8px;
+  background: #1c2230;
+  box-shadow: inset 0 0 0 1px rgba(17, 17, 19, 0.08);
+}
+.still[data-tone='ref'] .stillBox {
+  box-shadow: 0 0 0 3px #2e9e5b;
+}
+.still[data-tone='me'] .stillBox,
+.still[data-tone='off'] .stillBox {
+  box-shadow: 0 0 0 3px var(--color-tape);
+}
+.stillBox img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.stillBox[data-state='loading']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.08) 50%, transparent 70%);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s linear infinite;
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+.stillFail {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  font-size: 12px;
+  color: #c3c8d1;
+  text-align: center;
+}
+.still figcaption {
+  margin-top: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-muted);
+}
+.still[data-size='sm'] figcaption {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.practise,
+.next {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.practise {
+  margin-top: 12px;
+  border: 0;
+  background: var(--color-fg);
+  color: #fff;
+}
+.actions .practise {
+  margin-top: 0;
+}
+.practise:hover {
+  background: var(--color-accent-hover);
+}
+.next {
+  border: 1px solid var(--color-line2);
+  background: var(--color-surface);
+  color: var(--color-fg);
+}
+.next:hover {
+  background: var(--color-hover);
+}
+
+.notes {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line);
+}
+.notesTitle {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-muted);
+}
+.notes ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+/* ---------- the page: video (stays in view) | feedback ---------- */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 440px;
+  gap: 28px;
+  align-items: start;
+  margin-top: 22px;
+}
+.stage {
+  position: sticky;
+  top: 12px;
+  min-width: 0;
+}
+.side {
+  min-width: 0;
+}
+.nowLine {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+.nowLine b {
+  color: var(--color-fg);
+}
+@media (max-width: 1100px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stage {
+    position: static;
+  }
+}
+
+/* ---------- "자세히 보기": everything else, folded ---------- */
+.details {
+  margin-top: 48px;
+  border-top: 1px solid var(--color-line);
+}
+.details > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 18px 0;
+  font-size: 17px;
+  font-weight: 800;
+  cursor: pointer;
+  list-style: none;
+}
+.details > summary::-webkit-details-marker {
+  display: none;
+}
+.details > summary::before {
+  content: '▸';
+  font-size: 14px;
+  transition: transform 0.15s;
+}
+.details[open] > summary::before {
+  transform: rotate(90deg);
+}
+.details > summary span {
+  font-size: 13.5px;
+  font-weight: 400;
+  color: var(--color-muted);
+}

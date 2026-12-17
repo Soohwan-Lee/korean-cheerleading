@@ -11,10 +11,14 @@ import { BarStrip } from './BarStrip';
 import { FixList } from './FixList';
 import { FormationCard } from './FormationCard';
 import type { FloorView } from '@/lib/sheet/formation';
+import { MemberFeedback } from './MemberFeedback';
+import { MemberPicker } from './MemberPicker';
 import { MemberReport } from './MemberReport';
 import { PhotoScore } from './PhotoScore';
 import { PoseOverlay } from './PoseOverlay';
 import { StageMap } from './StageMap';
+import { TeamFeedback } from './TeamFeedback';
+import f from './feedback.module.css';
 import s from './sheet.module.css';
 
 /** "[date] club event - song" (or "...-song") -> the song as the title, the rest (without the date tag) as the subtitle. */
@@ -28,12 +32,13 @@ export function splitTitle(title: string): { main: string; sub: string | null } 
 const duration = (sec: number) => (sec >= 60 ? `${Math.floor(sec / 60)}분 ${Math.round(sec % 60)}초` : `${Math.round(sec)}초`);
 
 /**
- * The analysis screen built around the count sheet (docs/rebuild/PLAN-redesign.md D1). Top to bottom:
- *   1. the squad on the floor (StageMap): pick yourself, everything below follows that member;
- *   2. the video with practice tools and the song as a strip of graded 8-counts (BarStrip), next to what to check
- *      in the current 8-count (FixList);
- *   3. the picked member's report (MemberReport): repeated slips and the 8-counts to practise first;
- *   4. the count sheet of the current 8-count as photos cut from the video (PhotoScore).
+ * The analysis screen, feedback first (docs/rebuild/PLAN-feedback.md). Top to bottom:
+ *   1. who is this for: the team or one member, picked by photo (MemberPicker);
+ *   2. the video with practice tools and the song as a strip of graded 8-counts (BarStrip), next to the feedback:
+ *      for the team at most three moments to re-drill (TeamFeedback), for a member their habits with a photo
+ *      comparison (MemberFeedback); every item has one button that loops that moment slowly;
+ *   3. folded under "자세히 보기": the per-8-count checks (FixList, FormationCard), the floor map, the member report
+ *      and the photo count sheet, for whoever wants to dig.
  * The squad's joints are drawn on the video (PoseOverlay), arms coloured by whether they match the part.
  * This file only holds the shared state: the video time, who is picked, loop / speed / mirror.
  */
@@ -76,6 +81,8 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
   const [rate, setRate] = useState(1);
   const [mirror, setMirror] = useState(false);
   const loopRange = useRef<[number, number] | null>(null);
+  // a practice span from the feedback ("2카운트 전부터 천천히 반복"); wins over the 8-count loop
+  const [spanLoop, setSpanLoop] = useState<[number, number] | null>(null);
 
   const bars = useMemo(() => barsOf(sheet), [sheet]);
   const order = useMemo(() => stageOrder(sheet), [sheet]);
@@ -88,9 +95,9 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
   const offs = useMemo(() => bars.map((b) => barScore(sheet, b, who).off), [bars, sheet, who]);
   const teamAvg = useMemo(() => {
     const v = Object.entries(sheet.summary)
-      .filter(([m]) => !isRoleExemptMember(sheet, m))
+      .filter(([m, x]) => !isRoleExemptMember(sheet, m) && x.judged > 0)
       .map(([, x]) => x);
-    return v.length ? v.reduce((a, x) => a + x.matchOrNear, 0) / v.length : 0;
+    return v.length ? v.reduce((a, x) => a + x.matchOrNear, 0) / v.length : null;
   }, [sheet]);
   const nextOff = useMemo(() => {
     for (let k = 1; k < bars.length; k++) {
@@ -133,15 +140,38 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
     if (v.paused) void v.play();
     else v.pause();
   }, []);
+  const toVideo = useCallback(() => {
+    const top = video.current?.getBoundingClientRect().top ?? 0;
+    if (top < 0 || top > window.innerHeight * 0.5) window.scrollTo({ top: top + window.scrollY - 80, behavior: 'smooth' });
+  }, []);
   /** jump to an 8-count and loop it at 0.75x: "practise this one" */
   const practise = useCallback(
     (b: Bar) => {
       goBar(b);
+      setSpanLoop(null);
       setLoopNo(b.bar);
       setRate(0.75);
-      window.scrollTo({ top: (video.current?.getBoundingClientRect().top ?? 0) + window.scrollY - 80, behavior: 'smooth' });
+      toVideo();
     },
-    [goBar],
+    [goBar, toVideo],
+  );
+  /** loop a stretch of the song at half speed and play it: the feedback's "천천히 반복" */
+  const practiseSpan = useCallback(
+    (span: [number, number]) => {
+      setLoopNo(null);
+      setSpanLoop(span);
+      loopRange.current = span;
+      setRate(0.5);
+      const v = video.current;
+      if (v) {
+        v.currentTime = span[0];
+        v.playbackRate = 0.5;
+        void v.play();
+      }
+      setT(span[0]);
+      toVideo();
+    },
+    [toVideo],
   );
 
   // space plays/pauses, arrow keys step by count, shift+arrow by 8-count
@@ -176,6 +206,10 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
 
   // loop the 8-count that was current when looping was switched on (it does not drift to the next one)
   useEffect(() => {
+    if (spanLoop) {
+      loopRange.current = spanLoop;
+      return;
+    }
     const k = bars.findIndex((b) => b.bar === loopNo);
     const lb = bars[k];
     if (!lb) {
@@ -187,7 +221,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
     const next = bars[k + 1];
     const end = next ? sheet.counts[next.idx[0]].t : lastT + (lastT - start) / Math.max(1, lb.idx.length - 1);
     loopRange.current = [start, end];
-  }, [bars, loopNo, sheet]);
+  }, [bars, loopNo, sheet, spanLoop]);
 
   if (!cur || !bar) return null;
   const { main, sub } = splitTitle(title ?? clipId);
@@ -204,10 +238,10 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
         </p>
       </header>
 
-      <StageMap sheet={sheet} order={order} spots={spots} who={who} onWho={setWho} teamAvg={teamAvg} />
+      <MemberPicker clipId={clipId} sheet={sheet} order={order} who={who} onWho={setWho} />
 
-      <div className={s.main}>
-        <div>
+      <div className={f.layout}>
+        <div className={f.stage}>
           <div className={s.videoBox}>
           <video
             ref={video}
@@ -237,9 +271,15 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
             <button type="button" className={`${s.tool} ${s.play}`} onClick={togglePlay} aria-label={playing ? '멈춤 (스페이스)' : '재생 (스페이스)'}>
               {playing ? '멈춤' : '재생'}
             </button>
-            <button type="button" className={s.tool} aria-pressed={loopNo !== null} onClick={() => setLoopNo((x) => (x === null ? bar.bar : null))}>
-              {loopNo !== null ? `${loopNo}번째 8카운트 반복 중` : '이 8카운트 반복'}
-            </button>
+            {spanLoop ? (
+              <button type="button" className={s.tool} aria-pressed onClick={() => setSpanLoop(null)}>
+                고른 장면 반복 중 · 끄기
+              </button>
+            ) : (
+              <button type="button" className={s.tool} aria-pressed={loopNo !== null} onClick={() => setLoopNo((x) => (x === null ? bar.bar : null))}>
+                {loopNo !== null ? `${loopNo}번째 8카운트 반복 중` : '이 8카운트 반복'}
+              </button>
+            )}
             <span className={s.toolGroup} role="radiogroup" aria-label="재생 속도">
               {[0.5, 0.75, 1].map((r) => (
                 <button key={r} type="button" role="radio" aria-checked={rate === r} className={s.tool} onClick={() => setRate(r)}>
@@ -254,39 +294,60 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
               관절 선
             </button>
           </div>
+          <p className={f.nowLine} aria-live="polite">
+            지금 <b>{bar.bar}번째 8카운트</b>의 <b>{cur.count}카운트</b>
+          </p>
           <BarStrip sheet={sheet} bars={bars} bi={bi} playX={playX} who={who} onBar={goBar} />
         </div>
 
-        <aside aria-live="polite">
-          <div className={s.counter}>
-            <p className={s.counterLine}>
-              <span className={s.counterNum}>{bar.bar}</span>번째 8카운트
-              <span className={s.counterNum}>{cur.count}</span>카운트
-            </p>
-            <div className={s.counterNav}>
-              <button type="button" className={s.navBtn} onClick={() => goBar(bars[bi - 1])} disabled={bi === 0} aria-label="이전 8카운트">
-                ‹
-              </button>
-              <button type="button" className={s.navBtn} onClick={() => goBar(bars[bi + 1])} disabled={bi === bars.length - 1} aria-label="다음 8카운트">
-                ›
-              </button>
-            </div>
-          </div>
-          <p className={s.lead}>{barLead(sheet, bar.bar)}</p>
-          <p className={s.label}>{who ? `${who}번이 확인할 동작` : '확인할 동작'}</p>
-          <FixList clipId={clipId} crops={crops} sheet={sheet} fixes={fixes} who={who} shown={who ? 4 : 3} phase={barPhase(sheet, bar.bar)} onSeek={seekCount} />
-          {nextOff && (
-            <button type="button" className={s.jump} onClick={() => goBar(nextOff)}>
-              {who ? `${who}번이 ` : ''}다음에 어긋난 곳으로 ({nextOff.bar}번째 8카운트)
-            </button>
+        <aside className={f.side}>
+          {who ? (
+            <MemberFeedback key={who} clipId={clipId} sheet={sheet} member={who} onPractise={practiseSpan} />
+          ) : (
+            <TeamFeedback clipId={clipId} sheet={sheet} teamAvg={teamAvg} onPractise={practiseSpan} onWho={setWho} />
           )}
-          <FormationCard sheet={sheet} bar={bar.bar} who={who} view={view} onView={setView} />
         </aside>
       </div>
 
-      {who && <MemberReport clipId={clipId} crops={crops} sheet={sheet} member={who} onSeek={seekCount} onPractise={practise} view={view} />}
+      <details className={f.details}>
+        <summary>
+          자세히 보기<span>8카운트마다 확인할 동작, 대형, 사진 악보</span>
+        </summary>
+        <div className={s.main}>
+          <div>
+            <StageMap sheet={sheet} order={order} spots={spots} who={who} onWho={setWho} teamAvg={teamAvg ?? 0} />
+          </div>
+          <aside aria-live="polite">
+            <div className={s.counter}>
+              <p className={s.counterLine}>
+                <span className={s.counterNum}>{bar.bar}</span>번째 8카운트
+                <span className={s.counterNum}>{cur.count}</span>카운트
+              </p>
+              <div className={s.counterNav}>
+                <button type="button" className={s.navBtn} onClick={() => goBar(bars[bi - 1])} disabled={bi === 0} aria-label="이전 8카운트">
+                  ‹
+                </button>
+                <button type="button" className={s.navBtn} onClick={() => goBar(bars[bi + 1])} disabled={bi === bars.length - 1} aria-label="다음 8카운트">
+                  ›
+                </button>
+              </div>
+            </div>
+            <p className={s.lead}>{barLead(sheet, bar.bar)}</p>
+            <p className={s.label}>{who ? `${who}번이 확인할 동작` : '확인할 동작'}</p>
+            <FixList clipId={clipId} crops={crops} sheet={sheet} fixes={fixes} who={who} shown={who ? 4 : 3} phase={barPhase(sheet, bar.bar)} onSeek={seekCount} />
+            {nextOff && (
+              <button type="button" className={s.jump} onClick={() => goBar(nextOff)}>
+                {who ? `${who}번이 ` : ''}다음에 어긋난 곳으로 ({nextOff.bar}번째 8카운트)
+              </button>
+            )}
+            <FormationCard sheet={sheet} bar={bar.bar} who={who} view={view} onView={setView} />
+          </aside>
+        </div>
 
-      <PhotoScore clipId={clipId} sheet={sheet} crops={crops} bar={bar} ci={ci} who={who} onPick={seekCount} />
+        {who && <MemberReport clipId={clipId} crops={crops} sheet={sheet} member={who} onSeek={seekCount} onPractise={practise} view={view} />}
+
+        <PhotoScore clipId={clipId} sheet={sheet} crops={crops} bar={bar} ci={ci} who={who} onPick={seekCount} />
+      </details>
 
       <footer className={s.foot}>
         <p>
