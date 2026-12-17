@@ -8,6 +8,13 @@
   - Research docs (private Obsidian vault): `<HOME>/Desktop/soohwan/10 Project/13 RESEARCH-PRIVATE/13.0 Future Preparing Research/2027 Korean-Cheerleading` (`2027` is an initial folder prefix and does not fix target venue or year).
 - Use OS-appropriate shell syntax (PowerShell 5.1 on Windows, zsh/bash on macOS) and never hardcode OS-specific absolute paths in scripts or instructions.
 
+## Start Here (handoff)
+
+- Read [`docs/rebuild/HANDOFF.md`](docs/rebuild/HANDOFF.md) first: user preferences, hard rules, how to run, current state and the next tasks. Then the newest entries at the bottom of `docs/rebuild/LOG.md`.
+- Before every commit run the private privacy check from the repo root and commit only if it passes: `uv run --no-project python ../KC-local/tools/privacy_check.py` (the ID/name lists live only in the private `KC-local/tools/`).
+- Public repo text uses `clip-NN` aliases only: no club, school, song, video-ID or people names.
+- Only one GPU generation (`services/posebench/generate4.py`) at a time; never touch GPU processes you did not start.
+
 ## Iterative Development & Git Workflow
 
 - Plan code improvements step by step into bounded, verifiable stages before editing.
