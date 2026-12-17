@@ -179,14 +179,162 @@ def signed_front_sweep(v: np.ndarray, min_proj: float = 0.45) -> float:
     return float(np.degrees(acc))
 
 
+# Canonical shoulder-local outward body geometry (+x out from shoulder, +y up, +z forward) used to keep
+# interpolated arm paths from slicing through the dancer's chest or face.
+_BP_SHO = np.array([0.145, 0.50, 0.0])  # shoulder position relative to torso midline at hip height
+_BP_LU, _BP_LF = 0.25, 0.225
+_BP_TORSO_RX, _BP_TORSO_RZ = 0.132, 0.105
+_BP_HEAD_C, _BP_HEAD_R = np.array([0.0, 0.695, 0.015]), 0.115
+_BP_PROBE_S = np.linspace(0.10, 0.90, 17)
+_BP_BENT_COS = float(np.cos(np.radians(STRAIGHT_DEG)))
+
+
+def _slerp_batch(p: np.ndarray, q: np.ndarray, s: np.ndarray) -> np.ndarray:
+    """Spherical linear interpolation between unit vector(s) `p` and `q` at parameters `s` in [0, 1]."""
+    p = np.asarray(p, float)
+    q = np.asarray(q, float)
+    s = np.asarray(s, float)
+    if p.ndim == 1:
+        p = np.broadcast_to(p[None, :], (len(s), 3))
+    if q.ndim == 1:
+        q = np.broadcast_to(q[None, :], (len(s), 3))
+    dots = np.clip((p * q).sum(axis=-1), -1.0, 1.0)
+    om = np.arccos(dots)
+    sin_om = np.sin(om)
+    out = np.empty_like(p)
+    small = om < 1e-3
+    anti = om > (np.pi - 1e-3)
+    mid = (~small) & (~anti)
+    if small.any():
+        w = s[small, None]
+        out[small] = (1.0 - w) * p[small] + w * q[small]
+    if mid.any():
+        sm = s[mid, None]
+        omm = om[mid, None]
+        out[mid] = (np.sin((1.0 - sm) * omm) * p[mid] + np.sin(sm * omm) * q[mid]) / sin_om[mid, None]
+    if anti.any():
+        # Antipodal vectors: rotate strictly through the outward (+x) or forward (+z) half-space, never inward
+        # through the chest. When |pa_x| <= 0.9, e_x - pa_x * pa has ortho_x = sqrt(1 - pa_x^2) >= 0.436;
+        # otherwise |pa_z| < 0.436, so e_z - pa_z * pa has ortho_z = sqrt(1 - pa_z^2) >= 0.90.
+        pa = p[anti]
+        sa = s[anti, None]
+        ref = np.tile(np.array([1.0, 0.0, 0.0]), (len(pa), 1))
+        alt = np.tile(np.array([0.0, 0.0, 1.0]), (len(pa), 1))
+        ref = np.where(np.abs(pa[:, :1]) > 0.9, alt, ref)
+        ortho = unit(ref - (ref * pa).sum(-1, keepdims=True) * pa)
+        out[anti] = np.cos(sa * np.pi) * pa + np.sin(sa * np.pi) * ortho
+    return unit(out)
+
+
+def _arm_body_clearance(u: np.ndarray, f: np.ndarray) -> tuple[float, float]:
+    """Minimum normalised distance (>=1.0 means clear) of forearm/hand samples from torso cylinder and head sphere."""
+    u = np.asarray(u, float)
+    f = np.asarray(f, float)
+    if u.ndim == 1:
+        u, f = u[None, :], f[None, :]
+    elb = _BP_SHO[None, :] + _BP_LU * u  # (N, 3)
+    tr_min, hd_min = 999.0, 999.0
+    for alpha in (0.5, 0.75, 1.0, 1.2):
+        pt = elb + (alpha * _BP_LF) * f
+        in_y = (pt[:, 1] >= -0.05) & (pt[:, 1] <= 0.52)
+        if in_y.any():
+            tr = np.hypot(pt[in_y, 0] / _BP_TORSO_RX, pt[in_y, 2] / _BP_TORSO_RZ)
+            tr_min = min(tr_min, float(np.min(tr)))
+        hd = np.linalg.norm(pt - _BP_HEAD_C[None, :], axis=-1) / _BP_HEAD_R
+        hd_min = min(hd_min, float(np.min(hd)))
+    return tr_min, hd_min
+
+
+def _bend_waypoint(ua: np.ndarray, fa: np.ndarray, ub: np.ndarray, fb: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """Return a torso/face-clearing midpoint `(um, fm)` if direct slerp passes through the body or sweeps
+    vertically with an inward-folded forearm (e.g. hip <-> ear/head); otherwise None."""
+    pu = _slerp_batch(ua, ub, _BP_PROBE_S)
+    pf = _slerp_batch(fa, fb, _BP_PROBE_S)
+    tr_a, hd_a = _arm_body_clearance(ua, fa)
+    tr_b, hd_b = _arm_body_clearance(ub, fb)
+    tr_mid, hd_mid = _arm_body_clearance(pu, pf)
+    bad_torso = tr_mid < 1.02 and tr_mid < min(tr_a, tr_b) - 0.03
+    bad_head = hd_mid < 1.02 and hd_mid < min(hd_a, hd_b) - 0.03
+    both_bent_out = (
+        float(np.dot(ua, fa)) < _BP_BENT_COS
+        and float(np.dot(ub, fb)) < _BP_BENT_COS
+        and float(ua[0]) > 0.25
+        and float(ub[0]) > 0.25
+    )
+    hip_ear_like = both_bent_out and fa[0] < -0.35 and fb[0] < -0.35 and abs(float(ub[1] - ua[1])) > 0.45
+    if not (bad_torso or bad_head or hip_ear_like):
+        return None
+
+    u_avg = 0.5 * (ua + ub)
+    f_avg = 0.5 * (fa + fb)
+    y_u = float(np.clip(u_avg[1], -0.75, 0.45))
+    y_f = float(np.clip(f_avg[1], -0.75, 0.45))
+    # Candidate outward/forward midpoints ordered from least detour to widest clearance
+    if hip_ear_like:
+        cands = [
+            (unit(np.array([max(0.80, float(u_avg[0]) + 0.35), float(np.clip(u_avg[1], -0.4, 0.45)), max(0.35, float(u_avg[2]) + 0.35)])),
+             unit(np.array([0.35, float(np.clip(f_avg[1], -0.4, 0.45)), 0.90]))),
+            (unit(np.array([0.85, float(np.clip(u_avg[1], -0.4, 0.45)), 0.52])),
+             unit(np.array([0.55, float(np.clip(f_avg[1], -0.4, 0.45)), 0.83]))),
+            (unit(np.array([0.92, float(np.clip(u_avg[1], -0.4, 0.45)), 0.38])),
+             unit(np.array([0.85, float(np.clip(f_avg[1], -0.4, 0.45)), 0.52]))),
+        ]
+    else:
+        cands = [
+            # Gentle forward push keeping current height/lateral angle (minimal path detour)
+            (unit(np.array([float(u_avg[0]), y_u, max(0.60, float(u_avg[2]) + 0.60)])),
+             unit(np.array([float(f_avg[0]), y_f, max(0.60, float(f_avg[2]) + 0.60)]))),
+            # Forward-first arc (keeps z high immediately when leaving/entering across-body poses)
+            (unit(np.array([-0.40, y_u, 0.91])), unit(np.array([-0.40, y_f, 0.91]))),
+            (unit(np.array([0.0, y_u, 1.0])), unit(np.array([0.0, y_f, 1.0]))),
+            (unit(np.array([0.25, y_u, 0.96])), unit(np.array([0.20, y_f, 0.97]))),
+            (unit(np.array([0.45, y_u, 0.88])), unit(np.array([0.35, y_f, 0.93]))),
+            (unit(np.array([0.65, y_u, 0.75])), unit(np.array([0.55, y_f, 0.83]))),
+            # Outward-forward arc (clears head sphere on low <-> ear/head moves)
+            (unit(np.array([0.85, max(0.0, y_u), 0.52])), unit(np.array([0.60, max(0.0, y_f), 0.80]))),
+            (unit(np.array([0.92, 0.20, 0.34])), unit(np.array([0.85, 0.30, 0.43]))),
+            (unit(np.array([0.85, 0.35, 0.39])), unit(np.array([0.35, 0.55, 0.76]))),
+            (unit(np.array([0.92, 0.40, 0.05])), unit(np.array([0.45, 0.75, 0.48]))),
+        ]
+    base_clr = min(tr_mid, hd_mid)
+    end_clr = min(tr_a, tr_b, hd_a, hd_b)
+    # Require >= 1.05 when both endpoints are clear; when an endpoint itself sits on the body (e.g. hip or
+    # across-low), stop at the first low-detour candidate that clears the interior without dipping below the endpoints.
+    tgt_clr = min(1.05, max(end_clr, 0.90))
+    best_wp: tuple[np.ndarray, np.ndarray] | None = None
+    best_clr = -1.0
+    for um, fm in cands:
+        qu = _slerp_batch(_slerp_batch(ua, um, _BP_PROBE_S), _slerp_batch(um, ub, _BP_PROBE_S), _BP_PROBE_S)
+        qf = _slerp_batch(_slerp_batch(fa, fm, _BP_PROBE_S), _slerp_batch(fm, fb, _BP_PROBE_S), _BP_PROBE_S)
+        tr_c, hd_c = _arm_body_clearance(qu, qf)
+        clr = min(tr_c, hd_c)
+        if clr >= tgt_clr and clr > base_clr + 0.02:
+            return um, fm
+        if clr > best_clr:
+            best_clr, best_wp = clr, (um, fm)
+    if best_wp is None or best_clr <= base_clr + 0.02:
+        return None
+    return best_wp
+
+
 def bend_path(ua, fa, ub, fb, n: int, prof: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-    s = minjerk(np.linspace(0, 1, n)) if prof is None else prof
-    def sl(p, q):
-        om = np.radians(float(angle(p, q)))
-        if om < 1e-3:
-            return np.repeat(p[None], n, 0)
-        return (np.sin((1 - s)[:, None] * om) * p + np.sin(s[:, None] * om) * q) / np.sin(om)
-    return unit(sl(ua, ub)), unit(sl(fa, fb))
+    """Interpolate outward-frame upper-arm and forearm directions from `(ua, fa)` to `(ub, fb)`.
+
+    Uses direct slerp when clear of the body, or a smooth quadratic spherical Bezier through an
+    outward/forward waypoint when direct slerp would drive the hand through the torso/face (e.g.
+    across-body or hip <-> ear/head moves). Deterministic from endpoints alone so frame-by-frame
+    queries (`n=2, prof=[0, mj]`) match full-path queries identically.
+    """
+    s = minjerk(np.linspace(0, 1, n)) if prof is None else np.asarray(prof, float)
+    ua_u, fa_u = unit(np.asarray(ua, float)), unit(np.asarray(fa, float))
+    ub_u, fb_u = unit(np.asarray(ub, float)), unit(np.asarray(fb, float))
+    wp = _bend_waypoint(ua_u, fa_u, ub_u, fb_u)
+    if wp is None:
+        return _slerp_batch(ua_u, ub_u, s), _slerp_batch(fa_u, fb_u, s)
+    um, fm = wp
+    pu = _slerp_batch(_slerp_batch(ua_u, um, s), _slerp_batch(um, ub_u, s), s)
+    pf = _slerp_batch(_slerp_batch(fa_u, fm, s), _slerp_batch(fm, fb_u, s), s)
+    return pu, pf
 
 
 def bent_library(arms: list[tuple[np.ndarray, np.ndarray, list]]) -> dict:

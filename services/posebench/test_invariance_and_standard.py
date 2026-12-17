@@ -22,6 +22,7 @@ usage:
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import tempfile
 from pathlib import Path
@@ -1027,9 +1028,235 @@ def test_unsure_arm_rule() -> None:
     print("  [PASS] unsure arm rule (threshold, float tol, NaN-spot penalty/nanmean, no top-K truncation, not level-ok)")
 
 
+def test_gen_phrase_guards() -> None:
+    """Unit tests for gen-phrase-fix findings 1 (cache/Gram cost), 3 (R5 fallback + stand guard),
+    4 (bend_path guards & antipodal slerp), 6 (chorus reuse s0/prev_run/rungs), and 7 (sheet swing)."""
+    import canon_grammar as cg
+    import generate4 as gen4
+    import notation as nt
+
+    def _mk_clip(
+        wid: str, m: int, f0: int, f1: int, lg0: str, s0: str | None, lg1: str, s1: str | None,
+        stand_ok: bool = True, has_flight: bool = False, clarity: float = 0.8, seed_val: int = 0,
+    ) -> dict:
+        rng_c = np.random.default_rng(seed_val)
+        n_fr = max(4, f1 - f0 + 1)
+        k = np.zeros((n_fr, 25, 3), dtype=np.float32)
+        k[:, L_SHO] = [0.16, -0.50, 0.0]
+        k[:, R_SHO] = [-0.16, -0.50, 0.0]
+        k[:, L_HIP] = [0.10, 0.0, 0.0]
+        k[:, R_HIP] = [-0.10, 0.0, 0.0]
+        k[:, 13] = [0.11, 0.42, 0.0]
+        k[:, 14] = [-0.11, 0.42, 0.0]
+        k[:, 15] = [0.11, 0.84, 0.0]
+        k[:, 16] = [-0.11, 0.84, 0.0]
+        k += rng_c.normal(0.0, 0.005, size=k.shape).astype(np.float32)
+        g = np.zeros((n_fr, 3), dtype=np.float32)
+        b = rng_c.normal(0.0, 0.05, size=(n_fr, 133)).astype(np.float32)
+        air = np.zeros(n_fr, dtype=bool)
+        if has_flight and n_fr >= 3:
+            air[1:-1] = True
+        bkin = gen4._clip_boundary_kinematics(k, g, air, 15.0)
+        return {
+            "wid": wid, "m": m, "f0": f0, "f1": f1, "fps": 15.0, "source": "base",
+            "lg0": lg0, "s0": s0, "lg1": lg1, "s1": s1,
+            "has_flight": has_flight, "mirrored": False, "stand_ok": stand_ok,
+            "step": "still", "foot_lift": 0.01, "disp_xz": (0.0, 0.0), "kin_xz": (0.0, 0.0),
+            "travel_dir": None, "k": k, "g": g, "b": b, "air": air, "th_med": 0.0,
+            "f_start": gen4._lower_feat(k, 0), "f_end": gen4._lower_feat(k, -1),
+            **bkin, "clarity": clarity,
+        }
+
+    def _mk_bar(legs: list[tuple[str, str | None]]) -> list[dict]:
+        return [{"pair": ("T side", "T side"), "move": "snap", "leg": lg, "leg_side": sd, "jump": False} for lg, sd in legs]
+
+    # --- Finding 1: catalog cache reuse/invalidation & Gram-matrix distance equivalence ---
+    pool_f1 = [
+        _mk_clip("w1", 0, 10 * i, 10 * (i + 1), "stand", None, "stand", None, seed_val=100 + i)
+        for i in range(6)
+    ]
+    cat1 = gen4._get_lower_catalog(pool_f1)
+    cat2 = gen4._get_lower_catalog(pool_f1)
+    assert cat1 is cat2, "Expected identical catalog object on repeated call for unchanged library"
+    # Verify squared-norm + matmul distance matches direct Euclidean norm
+    fa, fb = cat1["f_end_arr"], cat1["f_start_arr"]
+    sq_gram = cat1["f_end_sq"][:, None] + cat1["f_start_sq"][None, :] - 2.0 * (fa @ fb.T)
+    d_gram = np.sqrt(np.maximum(sq_gram, 0.0))
+    d_ref = np.linalg.norm(fb[None, :, :] - fa[:, None, :], axis=-1)
+    assert np.allclose(d_gram, d_ref, atol=1e-4), float(np.max(np.abs(d_gram - d_ref)))
+    # Mutating list invalidates cache
+    pool_f1.append(_mk_clip("w1", 0, 60, 70, "stand", None, "stand", None, seed_val=200))
+    cat3 = gen4._get_lower_catalog(pool_f1)
+    assert cat3 is not cat1, "Mutating library list must rebuild cached catalog"
+    # In-place edit of a clip field the catalogue depends on also invalidates it
+    pool_f1[0]["stand_ok"] = False
+    cat4 = gen4._get_lower_catalog(pool_f1)
+    assert cat4 is not cat3, "In-place stand_ok edit must rebuild cached catalog"
+    pool_f1[0]["stand_ok"] = True
+
+    # --- Finding 3a: clean-stand fallback triggers when no clean clip ends in 'stand' ---
+    pool_no_clean_stand = [
+        _mk_clip("w1", 0, 0, 5, "stand", None, "heel kick", "L", stand_ok=True, seed_val=1),
+        _mk_clip("w1", 0, 5, 10, "heel kick", "L", "stand", None, stand_ok=False, seed_val=2),
+        _mk_clip("w1", 0, 10, 15, "stand", None, "stand", None, stand_ok=False, seed_val=3),
+    ]
+    r_3a = [_mk_bar([("stand", None)] * 8)]
+    plan_3a = gen4.plan_lower_body(np.random.default_rng(0), pool_no_clean_stand, r_3a, [1], {})
+    assert len(plan_3a) == 9 and all(c["lg1"] == "stand" for c in plan_3a)
+
+    # --- Finding 3b: R5 fallback on kneel half (no stand->kneel) demotes whole 4-count half to stand ---
+    pool_no_s2k = [
+        _mk_clip("w1", 0, 0, 5, "stand", None, "stand", None, seed_val=10),
+        _mk_clip("w1", 0, 10, 15, "kneel", "L", "kneel", "L", seed_val=11),
+    ]
+    r_3b = [_mk_bar([("kneel", "L")] * 4 + [("stand", None)] * 4)]
+    plan_3b = gen4.plan_lower_body(np.random.default_rng(1), pool_no_s2k, r_3b, [1], {})
+    assert [c["leg"] for c in r_3b[0]] == ["stand"] * 8, [c["leg"] for c in r_3b[0]]
+    for a, b in itertools.pairwise(plan_3b):
+        assert a["lg1"] == b["lg0"], (a["lg1"], b["lg0"])
+
+    # --- Finding 3c: R5 fallback mid-kneel-half (has stand->kneel & kneel->stand, no kneel->kneel) ---
+    pool_no_k2k = [
+        _mk_clip("w1", 0, 0, 5, "stand", None, "stand", None, seed_val=20),
+        _mk_clip("w1", 0, 5, 10, "stand", None, "kneel", "L", seed_val=21),
+        _mk_clip("w1", 0, 10, 15, "kneel", "L", "stand", None, seed_val=22),
+    ]
+    r_3c = [_mk_bar([("kneel", "L")] * 4 + [("stand", None)] * 4)]
+    plan_3c = gen4.plan_lower_body(np.random.default_rng(2), pool_no_k2k, r_3c, [1], {})
+    assert [c["leg"] for c in r_3c[0]] == ["stand"] * 8, [c["leg"] for c in r_3c[0]]
+    for a, b in itertools.pairwise(plan_3c):
+        assert a["lg1"] == b["lg0"], (a["lg1"], b["lg0"])
+
+    # --- Finding 3d: non-kneel R5 fallback mid-bar re-plans remaining steps from stand ---
+    pool_no_l2sq = [
+        _mk_clip("w1", 0, 0, 5, "stand", None, "stand", None, seed_val=30),
+        _mk_clip("w1", 0, 5, 10, "stand", None, "lunge", "L", seed_val=31),
+        _mk_clip("w1", 0, 10, 15, "lunge", "L", "stand", None, seed_val=32),
+        _mk_clip("w1", 0, 15, 20, "squat", "both", "stand", None, seed_val=33),
+    ]
+    r_3d = [_mk_bar([("stand", None), ("lunge", "L"), ("squat", "both")] + [("stand", None)] * 5)]
+    plan_3d = gen4.plan_lower_body(np.random.default_rng(3), pool_no_l2sq, r_3d, [1], {})
+    assert [c["leg"] for c in r_3d[0][:4]] == ["stand", "lunge", "stand", "stand"], [c["leg"] for c in r_3d[0]]
+    for a, b in itertools.pairwise(plan_3d):
+        assert a["lg1"] == b["lg0"], (a["lg1"], b["lg0"])
+    # Check MIN_KNEEL_BLOCK holds on all 3b/3c/3d plans
+    for r_chk in (r_3b, r_3c, r_3d):
+        lgs = [c["leg"] for c in r_chk[0]]
+        run_n = 0
+        for lg in lgs + ["__end__"]:
+            if lg == "kneel":
+                run_n += 1
+            else:
+                assert run_n == 0 or run_n >= cg.MIN_KNEEL_BLOCK, lgs
+                run_n = 0
+
+    # --- Finding 4: bend_path guards & antipodal slerp ---
+    # 4a: straight crossed arms (clear of torso) must NOT trigger hip_ear_like
+    u_sc1 = nt.unit(np.array([-0.5, 0.7, 0.51]))
+    u_sc2 = nt.unit(np.array([-0.5, -0.7, 0.51]))
+    assert nt._bend_waypoint(u_sc1, u_sc1, u_sc2, u_sc2) is None
+    # Bent hip <-> ear must clear torso/head
+    u_hip, f_hip = (nt.unit(np.array(v, float)) for v in gen4.BENT_CANON["hand on hip"])
+    u_ear, f_ear = (nt.unit(np.array(v, float)) for v in gen4.BENT_CANON["hand to head"])
+    assert nt._bend_waypoint(u_hip, f_hip, u_ear, f_ear) is not None
+    # 4b: no shape pair in grid + BENT_CANON may get worse clearance than direct slerp
+    test_shapes: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for el in (-45, 0, 45):
+        for head, az in (("side", 0), ("front", 90), ("across", 180), ("back", -90)):
+            g = nt.from_el_az(el, az)
+            test_shapes[f"{head} {el:+d}"] = (g, g)
+    test_shapes["up"] = (nt.from_el_az(90, 0), nt.from_el_az(90, 0))
+    test_shapes["down"] = (nt.from_el_az(-90, 0), nt.from_el_az(-90, 0))
+    for k, (u, f) in gen4.BENT_CANON.items():
+        test_shapes[k] = (nt.unit(np.array(u, float)), nt.unit(np.array(f, float)))
+    s_lin = np.linspace(0, 1, 31)
+    for na, (ua, fa) in test_shapes.items():
+        for nb, (ub, fb) in test_shapes.items():
+            if na == nb:
+                continue
+            wp = nt._bend_waypoint(ua, fa, ub, fb)
+            if wp is None:
+                continue
+            ou, of = nt._slerp_batch(ua, ub, s_lin), nt._slerp_batch(fa, fb, s_lin)
+            nu, nf = nt.bend_path(ua, fa, ub, fb, 31, prof=s_lin)
+            o_clr = min(*nt._arm_body_clearance(ou[3:28], of[3:28]))
+            n_clr = min(*nt._arm_body_clearance(nu[3:28], nf[3:28]))
+            assert n_clr >= o_clr - 1e-6, f"Worse clearance on {na}->{nb}: {o_clr:.3f}->{n_clr:.3f}"
+    # 4c: antipodal slerp rotates strictly outward (+x) or forward (+z), never inward through chest
+    rng_a = np.random.default_rng(7)
+    dirs = rng_a.normal(size=(200, 3))
+    dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
+    mids = nt._slerp_batch(dirs, -dirs, np.full(len(dirs), 0.5))
+    assert not ((mids[:, 0] < 0.0) & (mids[:, 2] < 0.5)).any()
+    m_diag = nt._slerp_batch(np.array([0.6, 0.0, 0.8]), np.array([-0.6, 0.0, -0.8]), np.array([0.5]))[0]
+    assert m_diag[0] > 0.4, m_diag
+
+    # --- Finding 6: chorus reuse checks entry s0, restores prev_run & rung counts ---
+    pool_f6 = [
+        _mk_clip("w1", 0, 0, 5, "stand", None, "lunge", "L", seed_val=40),
+        _mk_clip("w1", 0, 5, 10, "lunge", "L", "stand", None, seed_val=41),
+        _mk_clip("w1", 0, 10, 15, "stand", None, "stand", None, seed_val=42),
+        _mk_clip("w1", 0, 15, 20, "stand", None, "stand", None, seed_val=43),
+        _mk_clip("w1", 0, 20, 25, "stand", None, "stand", None, seed_val=44),
+        _mk_clip("w1", 0, 25, 30, "stand", None, "stand", None, seed_val=45),
+        _mk_clip("w1", 0, 30, 35, "stand", None, "stand", None, seed_val=46),
+        _mk_clip("w1", 0, 35, 40, "stand", None, "stand", None, seed_val=47),
+        _mk_clip("w1", 0, 40, 45, "stand", None, "stand", None, seed_val=48),
+    ]
+    # Bar 1 ends on lunge(L), Bar 2 (C,0) starts from lunge(L)->stand, Bar 3 ends on lunge(R), Bar 4 (C,0) starts from lunge(R)->stand
+    bar_l = _mk_bar([("stand", None)] * 7 + [("lunge", "L")])
+    bar_r = _mk_bar([("stand", None)] * 7 + [("lunge", "R")])
+    bar_c1 = _mk_bar([("stand", None)] * 8)
+    bar_c2 = _mk_bar([("stand", None)] * 8)
+    bar_c3 = _mk_bar([("stand", None)] * 8)
+    bar_l2 = _mk_bar([("stand", None)] * 7 + [("lunge", "L")])
+    st_f6: dict = {}
+    plan_f6 = gen4.plan_lower_body(
+        np.random.default_rng(5), pool_f6, [bar_l, bar_c1, bar_r, bar_c2, bar_l2, bar_c3],
+        [1, 2, 3, 4, 5, 6], {2: ("C", 0), 4: ("C", 0), 6: ("C", 0)}, stats=st_f6,
+    )
+    # Bar 4 enters from lunge(R) -> MUST NOT reuse Bar 2's s0=='L' entry clip!
+    assert plan_f6[8]["s0"] == "L" and plan_f6[24]["s0"] == "R", (plan_f6[8]["s0"], plan_f6[24]["s0"])
+    # Bar 6 enters from lunge(L) -> reuses Bar 2's saved clips identically
+    assert [c["f0"] for c in plan_f6[40:48]] == [c["f0"] for c in plan_f6[8:16]]
+    assert [c["mirrored"] for c in plan_f6[40:48]] == [c["mirrored"] for c in plan_f6[8:16]]
+    # Rung counts must include reused chorus bars (6 * 8 + 1 trailing = 49)
+    assert sum(st_f6["rungs"].values()) == len(plan_f6) == 49, st_f6["rungs"]
+
+    # --- Finding 7: sheet() handles 'swing' without KeyError ---
+    bar_sw = [{"pair": ("T side", "T side"), "move": "swing", "leg": "stand", "leg_side": None, "jump": False}] * 8
+    txt = gen4.sheet([bar_sw], [1])
+    assert "arm swing" in txt, txt
+    # --- Re-review: a pool that can never leave kneel demotes kneel counts up front (second half kneel too) ---
+    pool_no_k2s = [
+        _mk_clip("w1", 0, 0, 5, "stand", None, "stand", None, seed_val=40),
+        _mk_clip("w1", 0, 5, 10, "stand", None, "kneel", "L", seed_val=41),
+        _mk_clip("w1", 0, 10, 15, "kneel", "L", "kneel", "L", seed_val=42),
+    ]
+    r_k2s = [_mk_bar([("stand", None)] * 4 + [("kneel", "L")] * 4), _mk_bar([("stand", None)] * 8)]
+    plan_k2s = gen4.plan_lower_body(np.random.default_rng(3), pool_no_k2s, r_k2s, [1, 2], {})
+    assert all(c["leg"] == "stand" for bar in r_k2s for c in bar)
+    for a, b in itertools.pairwise(plan_k2s):
+        assert a["lg1"] == b["lg0"], (a["lg1"], b["lg0"])
+
+    # --- Re-review: travel_mask length mismatch is an error, not silently ignored ---
+    try:
+        gen4.lower_body_from_clips(
+            plan_3a, [False] * len(plan_3a), np.arange(len(plan_3a), dtype=float) * 0.5,
+            np.linspace(0.0, 0.5 * len(plan_3a), 40), travel_mask=[False],
+        )
+    except ValueError as e:
+        assert "travel_mask" in str(e), e
+    else:
+        raise AssertionError("travel_mask length mismatch must raise")
+
+    print("  [PASS] gen-phrase guards (F1 cache/Gram, F3 R5/stand-guard, F4 bend_path/antipodal, F6 chorus s0/rungs, F7 swing)")
+
+
 if __name__ == "__main__":
     test_look_alike_is_near()
     test_unsure_arm_rule()
+    test_gen_phrase_guards()
     test_standard_synthetic()
     test_real_clip_invariance()
     test_kneel_jump_fix_across_corpus()
