@@ -20,13 +20,10 @@ import {
 } from '@/lib/create/routine-view';
 import { FloorMap } from './FloorMap';
 import { GenSheet } from './GenSheet';
+import { SongPicker, type SongChoice } from './SongPicker';
 import s from './create.module.css';
 
-interface Song {
-  songId: string;
-  title: string;
-  hasBeats: boolean;
-}
+type Song = SongChoice;
 interface Beats {
   counts: { t: number; bar: number; count: number }[];
   sections?: { start: number; end: number; label: string }[];
@@ -60,14 +57,19 @@ export function CreateStudio() {
   const [pollError, setPollError] = useState<string | null>(null);
   const [recent, setRecent] = useState<CreateGenJobView[]>([]);
 
-  const loadLists = useCallback(async () => {
-    const [sr, jr] = await Promise.all([fetch('/api/songs', { cache: 'no-store' }), fetch('/api/create/jobs', { cache: 'no-store' })]);
-    if (sr.ok) {
-      const list = ((await sr.json()) as { songs: Song[] }).songs;
+  const loadLists = useCallback(async (): Promise<Song[] | null> => {
+    const [sr, jr] = await Promise.all([
+      fetch('/api/songs', { cache: 'no-store' }).catch(() => null),
+      fetch('/api/create/jobs', { cache: 'no-store' }).catch(() => null),
+    ]);
+    let list: Song[] | null = null;
+    if (sr?.ok) {
+      list = ((await sr.json()) as { songs: Song[] }).songs;
       setSongs(list);
-      setSongId((cur) => cur || list.find((x) => x.hasBeats)?.songId || '');
+      setSongId((cur) => cur || list?.find((x) => x.hasBeats)?.songId || '');
     }
-    if (jr.ok) setRecent(((await jr.json()) as { jobs: CreateGenJobView[] }).jobs.filter((j) => j.state === 'done'));
+    if (jr?.ok) setRecent(((await jr.json()) as { jobs: CreateGenJobView[] }).jobs.filter((j) => j.state === 'done'));
+    return list;
   }, []);
 
   useEffect(() => {
@@ -78,9 +80,9 @@ export function CreateStudio() {
 
   // the chosen song's 8-counts
   useEffect(() => {
+    setBeats(null);
     if (!songId) return;
     let off = false;
-    setBeats(null);
     fetch(`/api/songs/${encodeURIComponent(songId)}/beats`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { audio?: Beats } | null) => {
@@ -209,30 +211,7 @@ export function CreateStudio() {
               곡
             </h2>
             <div className={s.stepBody}>
-              {songs === null ? (
-                <p className={s.hint}>곡 목록을 불러오는 중…</p>
-              ) : songs.length === 0 ? (
-                <p className={s.hint}>
-                  아직 곡이 없어요. <Link href="/create/classic">예전 만들기 화면</Link>에서 음악 파일을 올리고 박자를 분석해
-                  주세요.
-                </p>
-              ) : (
-                <div className={s.songs}>
-                  {songs.map((x) => (
-                    <button
-                      key={x.songId}
-                      type="button"
-                      className={s.song}
-                      aria-pressed={songId === x.songId}
-                      disabled={!x.hasBeats}
-                      onClick={() => setSongId(x.songId)}
-                    >
-                      {x.title}
-                      {!x.hasBeats && <small>박자 분석이 아직 안 됐어요</small>}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <SongPicker songs={songs} songId={songId} onPick={setSongId} reload={loadLists} />
             </div>
           </section>
 
