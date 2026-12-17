@@ -1,7 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { KcSheetV1, SheetCell } from '../../../packages/shared-domain/src/sheet.ts';
-import { cellNote, exemplarAt, exemplarOfBar, firstFullBar, moveName, spriteStyle } from '../src/lib/sheet/photos.ts';
+import {
+  cellNote,
+  exemplarAt,
+  exemplarOfBar,
+  firstFullBar,
+  modelRowOfBar,
+  moveName,
+  partitionBarMembers,
+  refMoveName,
+  spriteStyle,
+} from '../src/lib/sheet/photos.ts';
 import type { CropsManifest } from '../src/lib/sheet/overlay.ts';
 
 const cell = (over: Partial<SheetCell> = {}): SheetCell => ({
@@ -62,4 +72,69 @@ test('sprite style picks the right cell and nothing for empty cells', () => {
 
 test('the first full 8-count, not a half one at the start', () => {
   assert.equal(firstFullBar([{ bar: 0, idx: [0] }, { bar: 1, idx: [1, 2, 3, 4, 5, 6, 7, 8] }])?.bar, 1);
+});
+
+const unseen = cell({ L: null, R: null, relL: null, relR: null, box: null });
+const unsure = cell({ L: 'moving', R: 'moving', relL: null, relR: null });
+const near = cell({ R: 'high diagonal out', relR: 'near' });
+
+test('finding 2: partitionBarMembers separates clean, unseen-all, slips, and unjudged members', () => {
+  const sh = sheetOf([
+    { '1': cell(), '2': off, '3': unseen, '4': unsure, '5': near, '6': unseen },
+    { '1': unseen, '2': cell(), '3': unseen, '4': unseen, '5': cell(), '6': cell() },
+  ]);
+  const bar = { bar: 1, idx: [0, 1] };
+  const part = partitionBarMembers(sh, bar, ['1', '2', '3', '4', '5', '6']);
+  assert.deepEqual(part.rows, ['2', '5']);
+  assert.deepEqual(part.clean, ['1', '6']);
+  assert.deepEqual(part.unseen, ['3']);
+  // member 4 had only unsure + unseen (no judged match): neither clean nor unseen-all
+  assert.ok(!part.clean.includes('4') && !part.unseen.includes('4') && !part.rows.includes('4'));
+});
+
+test('finding 3: exemplarAt returns null when nobody matches, while modelRowOfBar keeps the part move name', () => {
+  const allWrong = cell({ L: 'down', R: 'up', refL: 'T side', refR: 'hand on hip', relL: 'off', relR: 'off' });
+  const sh = sheetOf([
+    { '1': cell(), '2': cell() },
+    { '1': allWrong, '2': unseen },
+  ]);
+  const bar = { bar: 1, idx: [0, 1] };
+  assert.equal(exemplarAt(sh, 1, ['1', '2'], '1'), null);
+  assert.equal(refMoveName(sh.counts[1].cells, ['1', '2']), 'T / 손허리');
+
+  const row = modelRowOfBar(sh, bar, ['1', '2']);
+  assert.equal(row.exemplar, '1');
+  assert.equal(row.label, '1번 사진');
+  assert.equal(row.cells[0].member, '1');
+  assert.equal(row.cells[1].member, null);
+  assert.equal(row.cells[1].badge, null);
+  assert.equal(row.cells[1].name, 'T / 손허리');
+
+  // bar with zero matches anywhere: no exemplar label, empty photos, move names kept
+  const emptyBarSheet = sheetOf([{ '1': allWrong, '2': near }]);
+  const emptyRow = modelRowOfBar(emptyBarSheet, { bar: 1, idx: [0] }, ['1', '2']);
+  assert.equal(emptyRow.exemplar, null);
+  assert.equal(emptyRow.label, null);
+  assert.equal(emptyRow.cells[0].member, null);
+  assert.equal(emptyRow.cells[0].name, 'T / 손허리');
+});
+
+test('finding 5: modelRowOfBar labels substitute photo cells and marks the row as "주로 N번"', () => {
+  const sh = sheetOf([
+    { '1': cell(), '2': cell() },
+    { '1': cell(), '2': off },
+    { '1': off, '2': cell() },
+  ]);
+  const bar = { bar: 1, idx: [0, 1, 2] };
+  const row = modelRowOfBar(sh, bar, ['1', '2']);
+  assert.equal(row.exemplar, '1');
+  assert.equal(row.label, '주로 1번');
+  assert.deepEqual(
+    row.cells.map((c) => [c.member, c.badge]),
+    [
+      ['1', null],
+      ['1', null],
+      ['2', '2번'],
+    ],
+  );
 });

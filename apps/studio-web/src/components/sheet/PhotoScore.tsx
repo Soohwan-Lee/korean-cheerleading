@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { KcSheetV1 } from '@kc/shared-domain';
 import type { CropsManifest } from '@/lib/sheet/overlay';
-import { cellNote, exemplarAt, exemplarOfBar, moveName, spriteStyle } from '@/lib/sheet/photos';
+import { cellNote, modelRowOfBar, partitionBarMembers, spriteStyle } from '@/lib/sheet/photos';
 import { rowsOfBar, type Bar } from '@/lib/sheet/shapes';
 import s from './sheet.module.css';
 
@@ -45,9 +45,9 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
       </div>
 
       {shown.map((g) => {
-        const ex = exemplarOfBar(sheet, bar, g.members);
-        const rows = who && !all ? [who] : g.members.filter((m) => bar.idx.some((i) => ['off', 'near'].includes(cellNote(sheet.counts[i].cells[m]).mark)));
-        const clean = who && !all ? [] : g.members.filter((m) => !rows.includes(m));
+        const model = modelRowOfBar(sheet, bar, g.members);
+        const part = who && !all ? { rows: [who], clean: [], unseen: [] } : partitionBarMembers(sheet, bar, g.members);
+        const { rows, clean, unseen } = part;
         return (
           <div key={g.label ?? 'all'} className={s.score} style={{ '--cols': counts.length } as React.CSSProperties}>
             {g.label && groups.length > 1 && (
@@ -67,17 +67,25 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
             <div className={s.scoreRow} data-kind="model">
               <span className={s.scoreWho}>
                 이렇게
-                {ex && <small>{ex}번 사진</small>}
+                {model.label && <small>{model.label}</small>}
               </span>
               {counts.map((c, k) => {
-                const i = bar.idx[k];
-                const m = exemplarAt(sheet, i, g.members, ex);
-                const st = m ? spriteStyle(crops, clipId, bar.bar, m, c.count) : null;
-                const name = moveName(m ? c.cells[m] : undefined);
+                const mc = model.cells[k];
+                const i = mc.countIdx;
+                const st = mc.member ? spriteStyle(crops, clipId, bar.bar, mc.member, c.count) : null;
                 return (
-                  <button key={k} type="button" className={s.cell} data-now={i === ci} onClick={() => onPick(i)} aria-label={`${c.count}카운트 ${name}`}>
-                    <span className={s.photo} style={st ?? undefined} data-empty={!st} />
-                    <span className={s.move}>{name || ' '}</span>
+                  <button
+                    key={k}
+                    type="button"
+                    className={s.cell}
+                    data-now={i === ci}
+                    onClick={() => onPick(i)}
+                    aria-label={`${c.count}카운트 ${mc.name}${mc.badge && st ? ` (${mc.badge})` : ''}`}
+                  >
+                    <span className={s.photo} style={st ?? undefined} data-empty={!st}>
+                      {mc.badge && st && <span className={s.photoTag}>{mc.badge}</span>}
+                    </span>
+                    <span className={s.move}>{mc.name || ' '}</span>
                   </button>
                 );
               })}
@@ -107,7 +115,12 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
                 {clean.join('·')}번은 이 8카운트를 {g.label && groups.length > 1 ? '파트와' : '대표 동작과'} 모두 맞게 했어요.
               </p>
             )}
-            {rows.length === 0 && clean.length === 0 && <p className={s.scoreClean}>이 8카운트는 판정할 수 있는 카운트가 없어요.</p>}
+            {unseen.length > 0 && (
+              <p className={s.scoreClean}>
+                {unseen.join('·')}번은 이 8카운트에 영상에서 안 보였어요.
+              </p>
+            )}
+            {rows.length === 0 && clean.length === 0 && unseen.length === 0 && <p className={s.scoreClean}>이 8카운트는 판정할 수 있는 카운트가 없어요.</p>}
           </div>
         );
       })}

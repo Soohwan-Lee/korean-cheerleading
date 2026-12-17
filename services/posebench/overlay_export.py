@@ -21,10 +21,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from clips import media_root, work_root
+from clips import media_root
 from notation import source_row
 from pilot_eval import load_session
-from sheet_export import export_sheet, sort_member_ids
+from sheet_export import export_sheet
 from track_split import stitch_member_array
 
 OVERLAY_SCHEMA = "kc-overlay-v1"
@@ -349,30 +349,15 @@ def load_or_build_sheet(wid: str, out_dir: Path, ref_override: int | None) -> di
     return sheet
 
 
-def resolve_count_frames(wid: str, sheet: dict, S: dict) -> list[int]:
-    """Return 0-based overlay frame index `fi` for each entry in `sheet['counts']`."""
-    n_frames = len(S["t"])
-    canon_path = work_root() / "notation" / f"{wid}_canon.json"
-    if canon_path.exists():
-        cdoc = json.loads(canon_path.read_text(encoding="utf-8"))
-        mids = sort_member_ids(list(cdoc["members"].keys()))
-        if mids and len(cdoc["members"][mids[0]]) >= len(sheet["counts"]):
-            fis: list[int] = []
-            ok = True
-            for i, c in enumerate(sheet["counts"]):
-                fi = cdoc["members"][mids[0]][i].get("fi")
-                if fi is None or not (0 <= int(fi) < n_frames):
-                    ok = False
-                    break
-                if abs(float(S["t"][int(fi)]) - float(c["t"])) > 0.02:
-                    ok = False
-                    break
-                fis.append(int(fi))
-            if ok:
-                return fis
-    t0 = float(S["t0"])
-    fps = float(S["fps"])
-    return [int(np.clip(round((float(c["t"]) - t0) * fps), 0, n_frames - 1)) for c in sheet["counts"]]
+def resolve_count_frames(sheet: dict, n_frames: int, fps: float, t0: float) -> list[int]:
+    """Return 0-based overlay frame index `fi` for each entry in `sheet['counts']`.
+
+    Uses the exact same calibrated `(fps, t0)` frame-time mapping as `overlay.json`
+    (`kc-overlay-v1`) so photo crops align with the video frame and pose overlay at `c['t']`.
+    """
+    if n_frames <= 0:
+        return []
+    return [int(np.clip(np.floor((float(c["t"]) - t0) * fps + 0.5), 0, n_frames - 1)) for c in sheet["counts"]]
 
 
 def export_crops(
@@ -383,11 +368,13 @@ def export_crops(
     xy_clean: np.ndarray,
     width: int,
     height: int,
+    fps: float,
+    t0: float,
     out_dir: Path,
 ) -> dict:
     """Render one JPEG sprite per 8-count (`crops/bar-<n>.jpg`) and write `crops.json`."""
     rows: list[str] = list(sheet["members"])
-    count_fis = resolve_count_frames(wid, sheet, S)
+    count_fis = resolve_count_frames(sheet, len(S["t"]), fps, t0)
 
     # Group counts by bar number
     bar_counts: dict[int, dict[int, tuple[int, float]]] = defaultdict(dict)
@@ -600,7 +587,7 @@ def export_overlay_and_crops(wid: str, ref_override: int | None = None) -> dict:
     overlay_json_path.write_text(json.dumps(header, ensure_ascii=False), encoding="utf-8")
     overlay_bin_path.write_bytes(encoded.tobytes())
 
-    manifest = export_crops(wid, sheet, S, xy_raw, xy_clean, width, height, out_dir)
+    manifest = export_crops(wid, sheet, S, xy_raw, xy_clean, width, height, float(fps), float(t0), out_dir)
 
     valid_joints = int((encoded[..., 0] >= 0).sum())
     total_joints = int(encoded.shape[0] * encoded.shape[1] * encoded.shape[2])

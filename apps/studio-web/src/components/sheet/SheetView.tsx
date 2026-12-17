@@ -48,12 +48,15 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
   const [pose, setPose] = useState(true);
   useEffect(() => {
     let cancelled = false;
+    setCrops(null);
     fetch(`/api/library/${encodeURIComponent(clipId)}/crops`)
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
-        if (!cancelled && j) setCrops(parseCropsManifest(j));
+        if (!cancelled) setCrops(j ? parseCropsManifest(j) : null);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setCrops(null);
+      });
     return () => {
       cancelled = true;
     };

@@ -83,16 +83,21 @@ export function PoseOverlay({
 
   useEffect(() => {
     let cancelled = false;
+    setData(null);
     const base = `/api/library/${encodeURIComponent(clipId)}`;
     (async () => {
       try {
         const [h, b] = await Promise.all([fetch(`${base}/overlay`), fetch(`${base}/overlay.bin`)]);
-        if (!h.ok || !b.ok) return;
+        if (!h.ok || !b.ok) {
+          if (!cancelled) setData(null);
+          return;
+        }
         const header = parseOverlayHeader(await h.json());
         const decoded = decodeOverlay(await b.arrayBuffer(), header);
         if (!cancelled) setData(decoded);
       } catch {
         /* no overlay for this clip: draw nothing */
+        if (!cancelled) setData(null);
       }
     })();
     return () => {
@@ -121,7 +126,7 @@ export function PoseOverlay({
       const dpr = window.devicePixelRatio || 1;
       const W = v.clientWidth;
       const H = v.clientHeight;
-      const key = `${fi}|${ci}|${pick}|${flip}|${W}|${H}`;
+      const key = `${fi}|${ci}|${pick}|${flip}|${W}|${H}|${dpr}`;
       if (key === lastKey) return;
       lastKey = key;
       if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
