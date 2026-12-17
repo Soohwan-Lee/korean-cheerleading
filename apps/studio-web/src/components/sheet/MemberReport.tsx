@@ -3,8 +3,9 @@
 import type { KcSheetV1 } from '@kc/shared-domain';
 import { GRADE_STEPS, instruction, memberReport } from '@/lib/sheet/grade';
 import { memberSlips, type FloorView } from '@/lib/sheet/formation';
-import { shapeKo, type Bar } from '@/lib/sheet/shapes';
-import { ArmFigure } from './ArmFigure';
+import type { CropsManifest } from '@/lib/sheet/overlay';
+import { exemplarAt, spriteStyle } from '@/lib/sheet/photos';
+import { rowsOfBar, shapeKo, type Bar } from '@/lib/sheet/shapes';
 import s from './sheet.module.css';
 
 const sideKo = (x: 'L' | 'R') => (x === 'L' ? '왼팔' : '오른팔');
@@ -14,12 +15,16 @@ const sideKo = (x: 'L' | 'R') => (x === 'L' ? '왼팔' : '오른팔');
  * 8-counts where each happened) and the three 8-counts to practise first, each one press away from a looped replay.
  */
 export function MemberReport({
+  clipId,
+  crops,
   sheet,
   member,
   onSeek,
   onPractise,
   view,
 }: {
+  clipId: string;
+  crops: CropsManifest | null;
   sheet: KcSheetV1;
   member: string;
   onSeek: (countIndex: number) => void;
@@ -54,22 +59,7 @@ export function MemberReport({
             <ol className={s.habits}>
               {habits.map((h) => (
                 <li key={`${h.side}${h.ref}${h.mine}`} className={s.habit}>
-                  <div className={s.pair} aria-hidden>
-                    <figure>
-                      <ArmFigure L={h.side === 'L' ? h.ref : null} R={h.side === 'R' ? h.ref : null} className={s.figMd} />
-                      <figcaption>대표 동작</figcaption>
-                    </figure>
-                    <figure>
-                      <ArmFigure
-                        L={h.side === 'L' ? h.mine : null}
-                        R={h.side === 'R' ? h.mine : null}
-                        tone={{ L: h.side === 'L' ? 'off' : 'plain', R: h.side === 'R' ? 'off' : 'plain' }}
-                        should={h.side === 'L' ? { L: h.ref } : { R: h.ref }}
-                        className={s.figMd}
-                      />
-                      <figcaption>{member}번</figcaption>
-                    </figure>
-                  </div>
+                  <HabitPhotos clipId={clipId} crops={crops} sheet={sheet} member={member} at={h.at[0]} />
                   <div>
                     <p className={s.fixDo}>
                       {sideKo(h.side)}을 <b>{instruction(h.ref)}</b>
@@ -129,5 +119,27 @@ export function MemberReport({
         </div>
       </div>
     </section>
+  );
+}
+
+/** The first time a habit happened: someone in the part doing it right, and the member, at that count. */
+function HabitPhotos({ clipId, crops, sheet, member, at }: { clipId: string; crops: CropsManifest | null; sheet: KcSheetV1; member: string; at: number }) {
+  const c = sheet.counts[at];
+  if (!c) return null;
+  const part = rowsOfBar(sheet, c.bar).find((g) => g.members.includes(member))?.members ?? sheet.members;
+  const model = exemplarAt(sheet, at, part.filter((m) => m !== member), null);
+  const modelPhoto = model ? spriteStyle(crops, clipId, c.bar, model, c.count) : null;
+  const minePhoto = spriteStyle(crops, clipId, c.bar, member, c.count);
+  return (
+    <div className={s.pair} aria-hidden>
+      <figure>
+        <span className={s.photo} style={modelPhoto ?? undefined} data-empty={!modelPhoto} />
+        <figcaption>{model ? `${model}번` : '대표 동작'}</figcaption>
+      </figure>
+      <figure data-mark="off">
+        <span className={s.photo} style={minePhoto ?? undefined} data-empty={!minePhoto} />
+        <figcaption>{member}번</figcaption>
+      </figure>
+    </div>
   );
 }

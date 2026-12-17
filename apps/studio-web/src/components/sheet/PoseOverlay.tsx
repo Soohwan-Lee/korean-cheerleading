@@ -1,0 +1,207 @@
+'use client';
+
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import type { KcSheetV1, SheetCell } from '@kc/shared-domain';
+import { decodeOverlay, parseOverlayHeader, type DecodedOverlay, type OverlayPoint } from '@/lib/sheet/overlay';
+import { cellMark } from '@/lib/sheet/shapes';
+import s from './sheet.module.css';
+
+/** Ink for a body on video: light so it reads on any background, with a dark edge underneath. */
+const BODY = 'rgba(255,255,255,0.92)';
+const EDGE = 'rgba(10,14,22,0.55)';
+const ARM: Record<string, string> = { off: '#ff5a4d', near: '#ffc21a', ok: '#3fd17f' };
+const TAG: Record<string, string> = { off: '#d2463a', near: '#c98a1b', ok: '#2e9e5b', unsure: '#4a5263', unseen: '#4a5263' };
+
+/** Bones as joint-name pairs; arms are listed per side so each arm can carry its own colour. */
+const TRUNK: [string, string][] = [
+  ['l_shoulder', 'r_shoulder'],
+  ['l_shoulder', 'l_hip'],
+  ['r_shoulder', 'r_hip'],
+  ['l_hip', 'r_hip'],
+  ['l_hip', 'l_knee'],
+  ['l_knee', 'l_ankle'],
+  ['l_ankle', 'l_heel'],
+  ['l_ankle', 'l_big_toe'],
+  ['l_heel', 'l_big_toe'],
+  ['r_hip', 'r_knee'],
+  ['r_knee', 'r_ankle'],
+  ['r_ankle', 'r_heel'],
+  ['r_ankle', 'r_big_toe'],
+  ['r_heel', 'r_big_toe'],
+];
+const ARMS: Record<'L' | 'R', [string, string][]> = {
+  L: [
+    ['l_shoulder', 'l_elbow'],
+    ['l_elbow', 'l_wrist'],
+    ['l_wrist', 'l_middle_tip'],
+  ],
+  R: [
+    ['r_shoulder', 'r_elbow'],
+    ['r_elbow', 'r_wrist'],
+    ['r_wrist', 'r_middle_tip'],
+  ],
+};
+
+function armTone(c: SheetCell | undefined, side: 'L' | 'R'): string | null {
+  const r = side === 'L' ? c?.relL : c?.relR;
+  return r === 'off' || r === 'near' ? ARM[r] : r === 'match' ? ARM.ok : null;
+}
+
+/** Where the picture sits inside the element (the video keeps its aspect; bars fill the rest). */
+function contentRect(v: HTMLVideoElement): { x: number; y: number; w: number; h: number } {
+  const W = v.clientWidth;
+  const H = v.clientHeight;
+  const a = v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : W / H;
+  if (W / H > a) return { x: (W - H * a) / 2, y: 0, w: H * a, h: H };
+  return { x: 0, y: (H - W / a) / 2, w: W, h: W / a };
+}
+
+/**
+ * The squad's joints drawn on the video itself, read from the same 3D pose the count sheet uses. Bodies are white;
+ * an arm turns red where it differs from the member's part at this count, yellow where it is one step off, green
+ * where it matches. Each member carries their number above the head. With a member picked, the others fade.
+ */
+export function PoseOverlay({
+  video,
+  clipId,
+  sheet,
+  countIndex,
+  who,
+  mirror,
+}: {
+  video: RefObject<HTMLVideoElement | null>;
+  clipId: string;
+  sheet: KcSheetV1;
+  countIndex: number;
+  who: string | null;
+  mirror: boolean;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [data, setData] = useState<DecodedOverlay | null>(null);
+  const live = useRef({ countIndex, who, mirror });
+  live.current = { countIndex, who, mirror };
+
+  useEffect(() => {
+    let cancelled = false;
+    const base = `/api/library/${encodeURIComponent(clipId)}`;
+    (async () => {
+      try {
+        const [h, b] = await Promise.all([fetch(`${base}/overlay`), fetch(`${base}/overlay.bin`)]);
+        if (!h.ok || !b.ok) return;
+        const header = parseOverlayHeader(await h.json());
+        const decoded = decodeOverlay(await b.arrayBuffer(), header);
+        if (!cancelled) setData(decoded);
+      } catch {
+        /* no overlay for this clip: draw nothing */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [clipId]);
+
+  useEffect(() => {
+    if (!data) return;
+    const J = (name: string) => data.jointIndex(name);
+    const trunk = TRUNK.map(([a, b]) => [J(a), J(b)] as const).filter(([a, b]) => a >= 0 && b >= 0);
+    const arms = { L: ARMS.L.map(([a, b]) => [J(a), J(b)] as const), R: ARMS.R.map(([a, b]) => [J(a), J(b)] as const) };
+    const nose = J('nose');
+    const lSh = J('l_shoulder');
+    const rSh = J('r_shoulder');
+    let raf = 0;
+    let lastKey = '';
+
+    const draw = () => {
+      raf = requestAnimationFrame(draw);
+      const v = video.current;
+      const cv = canvas.current;
+      if (!v || !cv) return;
+      const fi = data.frameIndexAt(v.currentTime);
+      const { countIndex: ci, who: pick, mirror: flip } = live.current;
+      const dpr = window.devicePixelRatio || 1;
+      const W = v.clientWidth;
+      const H = v.clientHeight;
+      const key = `${fi}|${ci}|${pick}|${flip}|${W}|${H}`;
+      if (key === lastKey) return;
+      lastKey = key;
+      if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+        cv.width = Math.round(W * dpr);
+        cv.height = Math.round(H * dpr);
+      }
+      const ctx = cv.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      if (fi < 0) return;
+      const r = contentRect(v);
+      const P = (p: OverlayPoint): [number, number] | null =>
+        p ? [r.x + (flip ? 1 - p[0] : p[0]) * r.w, r.y + p[1] * r.h] : null;
+      const cells = sheet.counts[ci]?.cells ?? {};
+      const unit = Math.max(1.6, r.h / 300);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      const order = data.members.map((m, mi) => ({ m, mi })).sort((a, b) => Number(a.m === pick) - Number(b.m === pick));
+      for (const { m, mi } of order) {
+        const pts = data.memberFrame(fi, mi);
+        if (!pts) continue;
+        const faded = pick !== null && m !== pick;
+        const width = (m === pick ? 1.6 : 1) * unit;
+        ctx.globalAlpha = faded ? 0.35 : 1;
+        const seg = (a: number, b: number, color: string, w: number) => {
+          const pa = P(pts[a]);
+          const pb = P(pts[b]);
+          if (!pa || !pb) return;
+          ctx.beginPath();
+          ctx.moveTo(pa[0], pa[1]);
+          ctx.lineTo(pb[0], pb[1]);
+          ctx.strokeStyle = EDGE;
+          ctx.lineWidth = w + 2;
+          ctx.stroke();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = w;
+          ctx.stroke();
+        };
+        for (const [a, b] of trunk) seg(a, b, BODY, width);
+        const c = cells[m];
+        for (const side of ['L', 'R'] as const) {
+          const tone = faded ? null : armTone(c, side);
+          for (const [a, b] of arms[side]) if (a >= 0 && b >= 0) seg(a, b, tone ?? BODY, tone ? width * 1.5 : width);
+        }
+
+        // the member's number above the head
+        const head = P(nose >= 0 ? pts[nose] : null);
+        const sh = [P(lSh >= 0 ? pts[lSh] : null), P(rSh >= 0 ? pts[rSh] : null)].filter(Boolean) as [number, number][];
+        const anchor = head ?? (sh.length ? [sh.reduce((x, p) => x + p[0], 0) / sh.length, Math.min(...sh.map((p) => p[1]))] : null);
+        if (!anchor) continue;
+        const fs = Math.max(11, Math.round(unit * 6.5));
+        const label = m;
+        ctx.font = `800 ${fs}px 'Wanted Sans Variable', system-ui, sans-serif`;
+        const tw = ctx.measureText(label).width;
+        const bw = Math.max(fs * 1.5, tw + fs * 0.9);
+        const bh = fs * 1.45;
+        const bx = anchor[0] - bw / 2;
+        const by = anchor[1] - fs * 3.2;
+        ctx.fillStyle = faded ? 'rgba(26,33,48,0.75)' : TAG[cellMark(c)];
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, bh / 2);
+        ctx.fill();
+        if (m === pick) {
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, anchor[0], by + bh / 2 + 0.5);
+      }
+      ctx.globalAlpha = 1;
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [data, sheet, video]);
+
+  if (!data) return null;
+  return <canvas ref={canvas} className={s.pose} aria-hidden />;
+}

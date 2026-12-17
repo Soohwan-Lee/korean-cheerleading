@@ -1,0 +1,122 @@
+'use client';
+
+import { useState } from 'react';
+import type { KcSheetV1 } from '@kc/shared-domain';
+import type { CropsManifest } from '@/lib/sheet/overlay';
+import { cellNote, exemplarAt, exemplarOfBar, moveName, spriteStyle } from '@/lib/sheet/photos';
+import { rowsOfBar, type Bar } from '@/lib/sheet/shapes';
+import s from './sheet.module.css';
+
+interface Props {
+  clipId: string;
+  sheet: KcSheetV1;
+  crops: CropsManifest | null;
+  bar: Bar;
+  ci: number;
+  who: string | null;
+  onPick: (i: number) => void;
+}
+
+/**
+ * The count sheet as photos. For each part, the top row is one member who did the part's move, cut out of the video
+ * at every count, with the move's name: that row is the choreography. Under it, members' own photos; a photo gets a
+ * red or yellow frame and one line of what to change only where the arm differs. Members who matched on every count
+ * are folded into one line so the slips stand out.
+ */
+export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props) {
+  const [all, setAll] = useState(false);
+  const groups = rowsOfBar(sheet, bar.bar);
+  const shown = who && !all ? groups.filter((g) => g.members.includes(who)) : groups;
+  const counts = bar.idx.map((i) => sheet.counts[i]);
+
+  return (
+    <section className={s.section} aria-labelledby="score-title">
+      <div className={s.sectionHead}>
+        <h2 className={s.h2} id="score-title">
+          <span className={s.num}>{bar.bar}</span>번째 8카운트 악보
+        </h2>
+        {who ? (
+          <button type="button" className={s.textLink} onClick={() => setAll((x) => !x)}>
+            {all ? `${who}번만 보기` : '팀 전체 보기'}
+          </button>
+        ) : (
+          <span className={s.aside}>사진을 누르면 그 카운트로 가요.</span>
+        )}
+      </div>
+
+      {shown.map((g) => {
+        const ex = exemplarOfBar(sheet, bar, g.members);
+        const rows = who && !all ? [who] : g.members.filter((m) => bar.idx.some((i) => ['off', 'near'].includes(cellNote(sheet.counts[i].cells[m]).mark)));
+        const clean = who && !all ? [] : g.members.filter((m) => !rows.includes(m));
+        return (
+          <div key={g.label ?? 'all'} className={s.score} style={{ '--cols': counts.length } as React.CSSProperties}>
+            {g.label && groups.length > 1 && (
+              <p className={s.scorePart}>
+                {g.label} <span>{g.members.join('·')}번</span>
+              </p>
+            )}
+            <div className={s.scoreRow} data-kind="head">
+              <span className={s.scoreWho} />
+              {counts.map((c, k) => (
+                <button key={k} type="button" className={s.scoreCount} data-now={bar.idx[k] === ci} onClick={() => onPick(bar.idx[k])}>
+                  {c.count}
+                </button>
+              ))}
+            </div>
+
+            <div className={s.scoreRow} data-kind="model">
+              <span className={s.scoreWho}>
+                이렇게
+                {ex && <small>{ex}번 사진</small>}
+              </span>
+              {counts.map((c, k) => {
+                const i = bar.idx[k];
+                const m = exemplarAt(sheet, i, g.members, ex);
+                const st = m ? spriteStyle(crops, clipId, bar.bar, m, c.count) : null;
+                const name = moveName(m ? c.cells[m] : undefined);
+                return (
+                  <button key={k} type="button" className={s.cell} data-now={i === ci} onClick={() => onPick(i)} aria-label={`${c.count}카운트 ${name}`}>
+                    <span className={s.photo} style={st ?? undefined} data-empty={!st} />
+                    <span className={s.move}>{name || ' '}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {rows.map((m) => (
+              <div key={m} className={s.scoreRow} data-kind="member" data-mine={m === who}>
+                <span className={s.scoreWho}>
+                  <b>{m}</b>번
+                </span>
+                {counts.map((c, k) => {
+                  const i = bar.idx[k];
+                  const note = cellNote(c.cells[m]);
+                  const st = note.mark === 'unseen' ? null : spriteStyle(crops, clipId, bar.bar, m, c.count);
+                  return (
+                    <button key={k} type="button" className={s.cell} data-now={i === ci} data-mark={note.mark} onClick={() => onPick(i)} aria-label={`${m}번 ${c.count}카운트 ${note.text || '맞음'}`}>
+                      <span className={s.photo} style={st ?? undefined} data-empty={!st} />
+                      <span className={s.note}>{note.text || ' '}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+
+            {clean.length > 0 && (
+              <p className={s.scoreClean}>
+                {clean.join('·')}번은 이 8카운트를 {g.label && groups.length > 1 ? '파트와' : '대표 동작과'} 모두 맞게 했어요.
+              </p>
+            )}
+            {rows.length === 0 && clean.length === 0 && <p className={s.scoreClean}>이 8카운트는 판정할 수 있는 카운트가 없어요.</p>}
+          </div>
+        );
+      })}
+
+      <p className={s.scoreKey}>
+        <span data-mark="off" /> 파트와 다른 팔
+        <span data-mark="near" /> 한 칸 차이
+        <span data-mark="unseen" /> 영상에서 안 보임
+      </p>
+    </section>
+  );
+}

@@ -1,16 +1,13 @@
 'use client';
 
-import type { KcSheetV1, SheetCell } from '@kc/shared-domain';
+import type { KcSheetV1 } from '@kc/shared-domain';
 import { instruction } from '@/lib/sheet/grade';
-import { shapeKo, type Fix } from '@/lib/sheet/shapes';
-import { ArmFigure, type ArmTone } from './ArmFigure';
+import type { CropsManifest } from '@/lib/sheet/overlay';
+import { exemplarAt, spriteStyle } from '@/lib/sheet/photos';
+import { rowsOfBar, shapeKo, type Fix } from '@/lib/sheet/shapes';
 import s from './sheet.module.css';
 
 const sideKo = (x: 'L' | 'R') => (x === 'L' ? '왼팔' : '오른팔');
-const toneOf = (c: SheetCell | undefined, side: 'L' | 'R'): ArmTone => {
-  const r = side === 'L' ? c?.relL : c?.relR;
-  return r === 'off' ? 'off' : r === 'near' ? 'near' : 'plain';
-};
 
 /** Fixes that are the same slip at the same counts, done by several members, become one item ("1·2번"). */
 function merge(fixes: Fix[]): (Fix & { members: string[] })[] {
@@ -25,18 +22,37 @@ function merge(fixes: Fix[]): (Fix & { members: string[] })[] {
 }
 
 /**
- * What to check in this 8-count, as instructions a member can follow at once ("오른팔: 손허리로"), each with the
- * part's move and the member's move side by side. Pressing the count jumps the video there.
+ * What to check in this 8-count, as instructions a member can follow at once ("오른팔: 손허리로"), each with two
+ * photos from the video at that count: someone doing the part's move, and the member. Pressing the count jumps there.
  */
-export function FixList({ sheet, fixes, who, shown, onSeek }: { sheet: KcSheetV1; fixes: Fix[]; who: string | null; shown: number; onSeek: (i: number) => void }) {
+export function FixList({
+  clipId,
+  sheet,
+  crops,
+  fixes,
+  who,
+  shown,
+  onSeek,
+}: {
+  clipId: string;
+  sheet: KcSheetV1;
+  crops: CropsManifest | null;
+  fixes: Fix[];
+  who: string | null;
+  shown: number;
+  onSeek: (i: number) => void;
+}) {
   const items = merge(fixes);
   if (!items.length) return <p className={s.allClear}>이 8카운트는 {who ? `${who}번이` : '모두'} 자기 파트 대표 동작과 맞았어요.</p>;
   return (
     <>
       <ol className={s.fixes}>
         {items.slice(0, shown).map((f) => {
-          const c = sheet.counts[f.from].cells[f.member];
-          const tone = { L: f.side === 'L' ? toneOf(c, 'L') : 'plain', R: f.side === 'R' ? toneOf(c, 'R') : 'plain' } as const;
+          const at = sheet.counts[f.from];
+          const part = rowsOfBar(sheet, at.bar).find((g) => g.members.includes(f.member))?.members ?? sheet.members;
+          const model = exemplarAt(sheet, f.from, part.filter((m) => !f.members.includes(m)), null);
+          const modelPhoto = model ? spriteStyle(crops, clipId, at.bar, model, at.count) : null;
+          const minePhoto = spriteStyle(crops, clipId, at.bar, f.member, at.count);
           const counts = `${sheet.counts[f.from].count}${f.to > f.from ? `–${sheet.counts[f.to].count}` : ''}카운트`;
           return (
             <li key={`${f.members.join()}${f.side}${f.from}`} className={s.fix}>
@@ -54,19 +70,19 @@ export function FixList({ sheet, fixes, who, shown, onSeek }: { sheet: KcSheetV1
               </div>
               <div className={s.pair} aria-hidden>
                 <figure>
-                  <ArmFigure L={c?.refL ?? null} R={c?.refR ?? null} className={s.figMd} />
-                  <figcaption>대표 동작</figcaption>
+                  <span className={s.photo} style={modelPhoto ?? undefined} data-empty={!modelPhoto} />
+                  <figcaption>{model ? `${model}번 (맞게 한 사람)` : '대표 동작'}</figcaption>
                 </figure>
-                <figure>
-                  <ArmFigure L={c?.L ?? null} R={c?.R ?? null} tone={tone} should={{ L: c?.refL, R: c?.refR }} className={s.figMd} />
-                  <figcaption>{f.members.length > 1 ? '지금' : `${f.member}번 지금`}</figcaption>
+                <figure data-mark={f.near ? 'near' : 'off'}>
+                  <span className={s.photo} style={minePhoto ?? undefined} data-empty={!minePhoto} />
+                  <figcaption>{f.member}번</figcaption>
                 </figure>
               </div>
             </li>
           );
         })}
       </ol>
-      {items.length > shown && <p className={s.more}>나머지 {items.length - shown}곳은 아래 카운트 악보에 빨갛게 표시했어요.</p>}
+      {items.length > shown && <p className={s.more}>나머지 {items.length - shown}곳은 아래 사진 악보에 테두리로 표시했어요.</p>}
     </>
   );
 }

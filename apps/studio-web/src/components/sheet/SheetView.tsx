@@ -5,21 +5,24 @@ import Link from 'next/link';
 import type { KcSheetV1 } from '@kc/shared-domain';
 import { barScore } from '@/lib/sheet/grade';
 import { barLead, barsOf, countAt, fixesInBar, stageOrder, stagePositions, type Bar } from '@/lib/sheet/shapes';
+import { parseCropsManifest, type CropsManifest } from '@/lib/sheet/overlay';
+import { firstFullBar } from '@/lib/sheet/photos';
 import { BarStrip } from './BarStrip';
-import { CountSheet } from './CountSheet';
 import { FixList } from './FixList';
 import { FormationCard } from './FormationCard';
 import type { FloorView } from '@/lib/sheet/formation';
-import { FreezeLineup } from './FreezeLineup';
 import { MemberReport } from './MemberReport';
+import { PhotoScore } from './PhotoScore';
+import { PoseOverlay } from './PoseOverlay';
 import { StageMap } from './StageMap';
 import s from './sheet.module.css';
 
-/** "[club] event - song" -> song as the title, the rest as the subtitle. */
-function splitTitle(title: string): { main: string; sub: string | null } {
-  const dash = title.lastIndexOf(' - ');
-  if (dash > 0 && dash < title.length - 3) return { main: title.slice(dash + 3).trim(), sub: title.slice(0, dash).trim() };
-  return { main: title, sub: null };
+/** "[date] club event - song" (or "...-song") -> the song as the title, the rest (without the date tag) as the subtitle. */
+export function splitTitle(title: string): { main: string; sub: string | null } {
+  const t = title.replace(/^\s*\[[^\]]*\]\s*/, '').trim();
+  const m = t.match(/^(.*\S)\s*[-–|]\s*([^-–|]+)$/);
+  if (m && m[2].trim().length >= 1 && m[1].length >= 2) return { main: m[2].trim(), sub: m[1].trim() };
+  return { main: t || title, sub: null };
 }
 
 const duration = (sec: number) => (sec >= 60 ? `${Math.floor(sec / 60)}분 ${Math.round(sec % 60)}초` : `${Math.round(sec)}초`);
@@ -30,13 +33,31 @@ const duration = (sec: number) => (sec >= 60 ? `${Math.floor(sec / 60)}분 ${Mat
  *   2. the video with practice tools and the song as a strip of graded 8-counts (BarStrip), next to what to check
  *      in the current 8-count (FixList);
  *   3. the picked member's report (MemberReport): repeated slips and the 8-counts to practise first;
- *   4. the count sheet of the current 8-count (CountSheet) and, folded, everyone frozen at the current count.
+ *   4. the count sheet of the current 8-count as photos cut from the video (PhotoScore).
+ * The squad's joints are drawn on the video (PoseOverlay), arms coloured by whether they match the part.
  * This file only holds the shared state: the video time, who is picked, loop / speed / mirror.
  */
 export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcSheetV1; title: string | null }) {
   const src = `/api/library/${encodeURIComponent(clipId)}/video`;
   const video = useRef<HTMLVideoElement>(null);
-  const [t, setT] = useState(sheet.counts[0]?.t ?? 0);
+  const [t, setT] = useState(() => {
+    const b = firstFullBar(barsOf(sheet));
+    return b ? sheet.counts[b.idx[0]].t + 0.01 : (sheet.counts[0]?.t ?? 0);
+  });
+  const [crops, setCrops] = useState<CropsManifest | null>(null);
+  const [pose, setPose] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`/api/library/${encodeURIComponent(clipId)}/crops`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!cancelled && j) setCrops(parseCropsManifest(j));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [clipId]);
   const [playing, setPlaying] = useState(false);
   const [who, setWho] = useState<string | null>(null);
   // whose left and right the formation is told in; remembered on this computer
@@ -141,6 +162,13 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
     if (video.current) video.current.playbackRate = rate;
   }, [rate]);
 
+  // the video can finish loading before this component hydrates and miss onLoadedMetadata: seek once on mount
+  useEffect(() => {
+    const v = video.current;
+    if (v && v.readyState >= 1 && Math.abs(v.currentTime - t) > 0.05) v.currentTime = t;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // loop the 8-count that was current when looping was switched on (it does not drift to the next one)
   useEffect(() => {
     const k = bars.findIndex((b) => b.bar === loopNo);
@@ -175,6 +203,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
 
       <div className={s.main}>
         <div>
+          <div className={s.videoBox}>
           <video
             ref={video}
             src={src}
@@ -197,6 +226,8 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
               }
             }}
           />
+          {pose && <PoseOverlay video={video} clipId={clipId} sheet={sheet} countIndex={ci} who={who} mirror={mirror} />}
+          </div>
           <div className={s.tools} role="group" aria-label="연습 도구">
             <button type="button" className={`${s.tool} ${s.play}`} onClick={togglePlay} aria-label={playing ? '멈춤 (스페이스)' : '재생 (스페이스)'}>
               {playing ? '멈춤' : '재생'}
@@ -213,6 +244,9 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
             </span>
             <button type="button" className={s.tool} aria-pressed={mirror} onClick={() => setMirror((x) => !x)} title="거울 보듯 좌우를 뒤집어요">
               거울 모드
+            </button>
+            <button type="button" className={s.tool} aria-pressed={pose} onClick={() => setPose((x) => !x)} title="영상 위에 관절 선과 번호를 그려요">
+              관절 선
             </button>
           </div>
           <BarStrip sheet={sheet} bars={bars} bi={bi} playX={playX} who={who} onBar={goBar} />
@@ -235,7 +269,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
           </div>
           <p className={s.lead}>{barLead(sheet, bar.bar)}</p>
           <p className={s.label}>{who ? `${who}번이 확인할 동작` : '확인할 동작'}</p>
-          <FixList sheet={sheet} fixes={fixes} who={who} shown={who ? 4 : 3} onSeek={seekCount} />
+          <FixList clipId={clipId} crops={crops} sheet={sheet} fixes={fixes} who={who} shown={who ? 4 : 3} onSeek={seekCount} />
           {nextOff && (
             <button type="button" className={s.jump} onClick={() => goBar(nextOff)}>
               {who ? `${who}번이 ` : ''}다음에 어긋난 곳으로 ({nextOff.bar}번째 8카운트)
@@ -245,15 +279,9 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
         </aside>
       </div>
 
-      {who && <MemberReport sheet={sheet} member={who} onSeek={seekCount} onPractise={practise} view={view} />}
+      {who && <MemberReport clipId={clipId} crops={crops} sheet={sheet} member={who} onSeek={seekCount} onPractise={practise} view={view} />}
 
-      <CountSheet sheet={sheet} bar={bar} ci={ci} who={who} onPick={seekCount} />
-
-      <details className={s.fold}>
-        <summary>{cur.count}카운트 정지 화면으로 전원 보기</summary>
-        <p className={s.aside}>무대 왼쪽부터. 빨간 테두리는 자기 파트 대표 동작과 다른 사람이에요.</p>
-        <FreezeLineup sheet={sheet} src={src} countIndex={ci} order={order} mine={who} />
-      </details>
+      <PhotoScore clipId={clipId} sheet={sheet} crops={crops} bar={bar} ci={ci} who={who} onPick={seekCount} />
 
       <footer className={s.foot}>
         <p>

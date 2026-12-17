@@ -1085,3 +1085,230 @@
   top: 7px;
   bottom: auto;
 }
+
+/* ---------- joints drawn on the video ---------- */
+.videoBox {
+  position: relative;
+}
+.pose {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* ---------- photos cut from the video (count sheet, fixes, report) ---------- */
+.photo {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 5;
+  border-radius: 6px;
+  background-color: #1d2330;
+  background-repeat: no-repeat;
+}
+.photo[data-empty='true'] {
+  background: repeating-linear-gradient(135deg, #e9ecf1 0 7px, #f3f4f7 7px 8.5px);
+}
+.pair {
+  gap: 8px;
+  align-items: flex-start;
+}
+.pair figure {
+  width: 58px;
+}
+.pair figure .photo {
+  margin-bottom: 4px;
+}
+.pair figure[data-mark='off'] .photo {
+  box-shadow: 0 0 0 2px var(--g-bad);
+}
+.pair figure[data-mark='near'] .photo {
+  box-shadow: 0 0 0 2px var(--g-fair);
+}
+.habit .pair figure {
+  width: 64px;
+}
+
+/* the count sheet: a row of the part's move on top, members' photos under it */
+.score {
+  margin-top: 8px;
+}
+.score + .score {
+  margin-top: 40px;
+}
+.scorePart {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 800;
+}
+.scorePart span {
+  margin-left: 6px;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+.scoreRow {
+  display: grid;
+  grid-template-columns: 64px repeat(var(--cols), minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.scoreRow + .scoreRow {
+  margin-top: 14px;
+}
+.scoreRow[data-kind='head'] {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 0 6px;
+  background: var(--color-bg);
+}
+.scoreRow[data-kind='model'] {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-line2);
+}
+.scoreWho {
+  padding-top: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--color-muted);
+  line-height: 1.3;
+}
+.scoreWho b {
+  font-family: var(--font-num);
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--color-fg);
+}
+.scoreWho small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--color-faint);
+}
+.scoreRow[data-mine='true'] .scoreWho b {
+  box-shadow: inset 0 -6px 0 var(--color-tape);
+}
+.scoreCount {
+  height: 30px;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  font-family: var(--font-num);
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.scoreCount[data-now='true'] {
+  background: var(--color-fg);
+  color: #fff;
+}
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.cell .photo {
+  transition: transform 120ms ease;
+}
+.cell:hover .photo {
+  transform: translateY(-2px);
+}
+.cell[data-now='true'] .photo {
+  outline: 2px solid var(--color-fg);
+  outline-offset: 3px;
+}
+.cell[data-mark='off'] .photo {
+  box-shadow: 0 0 0 3px var(--g-bad);
+}
+.cell[data-mark='near'] .photo {
+  box-shadow: 0 0 0 3px var(--g-fair);
+}
+.cell:focus-visible {
+  outline: none;
+}
+.cell:focus-visible .photo {
+  outline: 2px solid var(--color-fg);
+  outline-offset: 3px;
+}
+.move {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--color-fg);
+  word-break: keep-all;
+}
+.note {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--g-bad);
+  word-break: keep-all;
+}
+.cell[data-mark='near'] .note {
+  color: #946b00;
+}
+.cell[data-mark='unseen'] .note,
+.cell[data-mark='unsure'] .note {
+  font-weight: 500;
+  color: var(--color-faint);
+}
+.scoreClean {
+  margin: 16px 0 0;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+.scoreKey {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 28px 0 0;
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+.scoreKey span {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-left: 8px;
+  border-radius: 3px;
+  background: #fff;
+}
+.scoreKey span:first-child {
+  margin-left: 0;
+}
+.scoreKey span[data-mark='off'] {
+  box-shadow: inset 0 0 0 3px var(--g-bad);
+}
+.scoreKey span[data-mark='near'] {
+  box-shadow: inset 0 0 0 3px var(--g-fair);
+}
+.scoreKey span[data-mark='unseen'] {
+  background: repeating-linear-gradient(135deg, #e9ecf1 0 4px, #f3f4f7 4px 5px);
+}
+@media (max-width: 720px) {
+  .scoreRow {
+    grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    gap: 4px;
+  }
+  .scoreWho {
+    grid-column: 1 / -1;
+    padding-top: 0;
+  }
+  .scoreRow[data-kind='head'] .scoreWho {
+    display: none;
+  }
+  .move,
+  .note {
+    font-size: 10.5px;
+  }
+}
