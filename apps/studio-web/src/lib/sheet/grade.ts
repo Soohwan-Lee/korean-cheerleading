@@ -1,5 +1,5 @@
 import type { KcSheetV1, SheetShape } from '@kc/shared-domain';
-import { barsOf, fixesInBar, shapeKo, type Bar, type Fix } from './shapes.ts';
+import { barPhase, barsOf, fixesInBar, shapeKo, type Bar, type Fix } from './shapes.ts';
 
 /**
  * How well something matched, on the four-step scale a coach would use: green = in sync, yellow = a few slips,
@@ -95,6 +95,7 @@ export function memberReport(sheet: KcSheetV1, member: string): MemberReport {
   const worst: MemberReport['worst'] = [];
   let unseenBars = 0;
   for (const bar of bars) {
+    if (barPhase(sheet, bar.bar) !== null) continue;
     const fixes: Fix[] = fixesInBar(sheet, bar).filter((f) => f.member === member && !f.near);
     for (const f of fixes) {
       const key = `${f.side}|${f.ref}|${f.mine}`;

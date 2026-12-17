@@ -314,6 +314,49 @@ def bridge_hidden(path: np.ndarray, hidden: np.ndarray, max_len: int) -> np.ndar
     return path
 
 
+def count_phases(S: dict, counts: list[dict]) -> list[str | None]:
+    """Label each count as `'entrance'`, `'exit'`, or `None` from `S['active_range']`.
+
+    Leading/trailing 8-count bars where >=50% of counts fall outside `active_range` are marked
+    as `'entrance'` / `'exit'` in full so partial walk-in/walk-out bars are not graded as errors.
+    """
+    n = len(counts)
+    n_frames = len(S["t"])
+    a0, a1 = S.get("active_range", (0, n_frames))
+    if a0 <= 0 and a1 >= n_frames:
+        return [None] * n
+    phases: list[str | None] = []
+    for rec in counts:
+        fi = int(rec["fi"])
+        if fi < a0:
+            phases.append("entrance")
+        elif fi >= a1:
+            phases.append("exit")
+        else:
+            phases.append(None)
+    # Group indices by bar in chronological order
+    bar_runs: list[tuple[int, list[int]]] = []
+    for k, rec in enumerate(counts):
+        b = int(rec["bar"])
+        if bar_runs and bar_runs[-1][0] == b:
+            bar_runs[-1][1].append(k)
+        else:
+            bar_runs.append((b, [k]))
+    for _, idx in bar_runs:
+        if sum(phases[k] == "entrance" for k in idx) * 2 >= len(idx):
+            for k in idx:
+                phases[k] = "entrance"
+        else:
+            break
+    for _, idx in reversed(bar_runs):
+        if sum(phases[k] == "exit" for k in idx) * 2 >= len(idx):
+            for k in idx:
+                phases[k] = "exit"
+        else:
+            break
+    return phases
+
+
 def decode_member(S: dict, m: int) -> dict:
     ev = arm_evidence(S, m)
     # evidence per second, not per frame: at a higher frame rate each frame counts for less, so the switching
@@ -400,9 +443,17 @@ def decode_member(S: dict, m: int) -> dict:
                             counts[k][side] = lab2
                             src[side][k] = "2d"
             i = j
+    phases = count_phases(S, counts)
     for k, rec in enumerate(counts):
-        rec["pair"] = PAIRS.get((rec["L"], rec["R"]))
-        rec["src"] = {"L": src["L"][k], "R": src["R"][k]}
+        if phases[k] is not None:
+            rec["phase"] = phases[k]
+            rec["L"] = TRANSIT
+            rec["R"] = TRANSIT
+            rec["pair"] = None
+            rec["src"] = {"L": None, "R": None}
+        else:
+            rec["pair"] = PAIRS.get((rec["L"], rec["R"]))
+            rec["src"] = {"L": src["L"][k], "R": src["R"][k]}
     return {"paths": {s: [VOCAB[i] for i in paths[s]] for s in "LR"}, "counts": counts}
 
 
@@ -593,14 +644,23 @@ def main() -> None:
     row = source_row(a.wid)
     S = load_session(a.wid, row["model"], str(media_root() / row["audio"].replace("\\", "/")), row["members"])
     if a.all:
-        doc = {"window": a.wid, "members": {}}
+        doc = {
+            "window": a.wid,
+            "trim": {
+                "start_s": S.get("trim_start_s", 0.0),
+                "end_s": S.get("trim_end_s", 0.0),
+                "active_range": list(S.get("active_range", (0, len(S["t"])))),
+            },
+            "members": {},
+        }
         for mm in range(S["M"]):
             doc["members"][str(mm + 1)] = decode_member(S, mm)["counts"]
         p = work_root() / "notation" / f"{a.wid}_canon.json"
         p.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         dups = S["dup_frames"]
         cuts = len(S.get("track_cuts", []))
-        print(f"{a.wid}: {S['M']} members (cuts: {cuts}, dup frames/member: {dups}, total {sum(dups)}) ->", p)
+        ts, te = S.get("trim_start_s", 0.0), S.get("trim_end_s", 0.0)
+        print(f"{a.wid}: {S['M']} members (cuts: {cuts}, dup frames/member: {dups}, total {sum(dups)}, trim: start={ts:.2f}s end={te:.2f}s) ->", p)
         return
     m = (a.member or row["ref"] or 1) - 1
     res = decode_member(S, m)

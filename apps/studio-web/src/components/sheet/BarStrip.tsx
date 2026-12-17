@@ -3,7 +3,7 @@
 import type { KcSheetV1 } from '@kc/shared-domain';
 import { GRADE_STEPS, barScore, gradeOf } from '@/lib/sheet/grade';
 import { formationOf, isSlip } from '@/lib/sheet/formation';
-import type { Bar } from '@/lib/sheet/shapes';
+import { barPhase, type Bar } from '@/lib/sheet/shapes';
 import s from './sheet.module.css';
 
 /**
@@ -36,7 +36,11 @@ export function BarStrip({
     return !who || o.member === who || o.partner === who;
   });
   const hasSlips = slips.some(Boolean);
+  const phases = bars.map((b) => barPhase(sheet, b.bar));
+  const hasPhase = phases.some((p) => p !== null);
   const label = (k: number) => {
+    if (phases[k] === 'entrance') return `${bars[k].bar}번째 8카운트: 들어오는 중, 채점 안 함`;
+    if (phases[k] === 'exit') return `${bars[k].bar}번째 8카운트: 나가는 중, 채점 안 함`;
     const sc = scores[k];
     if (sc.score === null) return `${bars[k].bar}번째 8카운트: 판단할 칸 없음`;
     return `${bars[k].bar}번째 8카운트: ${Math.round(sc.score * 100)}% 맞음, 어긋난 팔 ${sc.off}개${slips[k] ? ', 대형 자리 어긋남' : ''}`;
@@ -72,7 +76,7 @@ export function BarStrip({
           </span>
         ))}
         <span>
-          <i data-grade="none" />안 보이거나 판단 불가
+          <i data-grade="none" />{hasPhase ? '입장·퇴장이거나 판단 불가' : '안 보이거나 판단 불가'}
         </span>
         <span>
           <i className={s.keySplit} />

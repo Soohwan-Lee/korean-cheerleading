@@ -9,6 +9,7 @@ Why this exists:
 
 from __future__ import annotations
 
+import math
 import os
 import warnings
 from itertools import combinations
@@ -39,8 +40,23 @@ BG_DEPTH_MARGIN_M = 0.35
 BG_SMALL_H_RATIO = 0.62
 BG_FAR_DEPTH_M = 1.20
 BG_SIDE_MARGIN_M = 0.90
+SQUAD_EXTENT_HALF_WIN_S = 2.0  # local rolling-median window (+-2 s) for time-varying squad x-extent
+
+# Rule-based entrance / exit detection on multi-member clips (before first / after last stable formation).
+ENTRANCE_MIN_CLIP_S = 8.0
+ENTRANCE_BIN_S = 1.5
+ENTRANCE_STEP_S = 0.5
+ENTRANCE_STABLE_BINS = 2  # 2 consecutive 1.5 s bins (step 0.5 s) = 2.0 s sustained stable formation
+ENTRANCE_MIN_PRES_FRAC = 0.80  # median in-squad count >= 80% of squad size
+ENTRANCE_MIN_FLOOR_FRAC = 0.70  # min in-squad count within bin >= 70% of squad size
+ENTRANCE_MAX_MED_DISP_M = 0.75  # median 1.5 s ground-contact net displacement (m)
+ENTRANCE_MAX_P75_DISP_M = 1.05  # p75 1.5 s ground-contact net displacement (m)
+ENTRANCE_MAX_TRIM_FRAC = 0.25  # guardrail: never trim more than 25% from either end
+ENTRANCE_MIN_TRIM_S = 0.5  # ignore tiny <= 0.5 s edge warmups
 
 # Floor-aware link gates & fps-normalised costs (in seconds of video * fps, comparable to -len(frames)).
+FLOOR_ANCHOR_WIN_S = 0.83  # time-based anchor span (~25 f at 30 fps, ~12 f at 15 fps)
+FLOOR_WIDE_ANCHOR_S = 1.5  # wider local anchor window resisting brief end-of-tracklet drift
 FLOOR_MAX_GAP_S = 20.0
 FLOOR_SLOT_RETURN_GAP_S = 45.0  # allow reconnecting to the exact same floor slot after a long occlusion
 FLOOR_SLOT_RETURN_DIST_M = 0.75
@@ -93,20 +109,23 @@ def compute_squad_context(
     n_frames: int,
     floor_H: np.ndarray | None = None,
     img_size: tuple[float, float] | None = None,
+    fps: float = 15.0,
 ) -> dict | None:
-    """Estimate per-frame contemporaneous squad height and (when homography exists) squad floor bounds."""
+    """Estimate per-frame contemporaneous squad height and (when homography exists) time-varying squad floor bounds."""
     if n_members < 2 or img_size is None:
         return None
     W, Himg = float(img_size[0]), float(img_size[1])
-    sample_fis = list(range(0, n_frames, 3))
+    stride = max(1, round(0.10 * fps))
+    sample_fis = list(range(0, n_frames, stride))
     h_samples_f: list[int] = []
     h_samples_v: list[float] = []
     core_x: list[float] = []
     core_y: list[float] = []
+    frame_pts: list[tuple[int, np.ndarray, np.ndarray]] = []
     by_frame: dict[int, list[list[float]]] = {}
     for tid in tids:
         for fi, bx in boxes[tid].items():
-            if fi % 3 == 0:
+            if fi % stride == 0:
                 by_frame.setdefault(fi, []).append(bx)
     for fi in sample_fis:
         bxs = by_frame.get(fi)
@@ -114,25 +133,60 @@ def compute_squad_context(
             continue
         bxs.sort(key=lambda b: -(float(b[3]) - float(b[1])))
         top = bxs[:n_members]
-        hs = [(float(b[3]) - float(b[1])) / Himg for b in top]
+        hs = np.array([(float(b[3]) - float(b[1])) / Himg for b in top], dtype=float)
+        h_med = float(np.median(hs))
         h_samples_f.append(fi)
-        h_samples_v.append(float(np.median(hs)))
+        h_samples_v.append(h_med)
         if floor_H is not None:
             pts = _proj_floor(np.array([b[:4] for b in top], dtype=float), floor_H, (W, Himg))
             core_x.extend(pts[:, 0].tolist())
             core_y.extend(pts[:, 1].tolist())
+            frame_pts.append((fi, pts, hs / max(h_med, 1e-4)))
     if not h_samples_f:
         return None
     h_squad = np.interp(np.arange(n_frames, dtype=float), h_samples_f, h_samples_v)
+    y_back = float(np.percentile(core_y, 90)) if core_y else None
+    x_lo = float(np.percentile(core_x, 2)) if core_x else None
+    x_hi = float(np.percentile(core_x, 98)) if core_x else None
+
+    x_lo_t: np.ndarray | None = None
+    x_hi_t: np.ndarray | None = None
+    if frame_pts and y_back is not None and x_lo is not None and x_hi is not None:
+        loc_f: list[int] = []
+        loc_lo: list[float] = []
+        loc_hi: list[float] = []
+        for fi, pts, rel_h in frame_pts:
+            ok = (rel_h >= BG_SMALL_H_RATIO) & (rel_h <= 1.50) & (pts[:, 1] <= y_back + BG_DEPTH_MARGIN_M)
+            sub_x = pts[ok, 0] if ok.any() else pts[:, 0]
+            loc_f.append(fi)
+            loc_lo.append(float(np.min(sub_x)))
+            loc_hi.append(float(np.max(sub_x)))
+        loc_f_arr = np.array(loc_f, dtype=float)
+        loc_lo_arr = np.array(loc_lo, dtype=float)
+        loc_hi_arr = np.array(loc_hi, dtype=float)
+        half_w = max(stride, round(SQUAD_EXTENT_HALF_WIN_S * fps))
+        smooth_lo = np.empty_like(loc_lo_arr)
+        smooth_hi = np.empty_like(loc_hi_arr)
+        for k, fk in enumerate(loc_f_arr):
+            i0 = int(np.searchsorted(loc_f_arr, fk - half_w, side="left"))
+            i1 = int(np.searchsorted(loc_f_arr, fk + half_w, side="right"))
+            smooth_lo[k] = float(np.median(loc_lo_arr[i0:i1]))
+            smooth_hi[k] = float(np.median(loc_hi_arr[i0:i1]))
+        all_f = np.arange(n_frames, dtype=float)
+        x_lo_t = np.minimum(np.interp(all_f, loc_f_arr, smooth_lo), x_lo)
+        x_hi_t = np.maximum(np.interp(all_f, loc_f_arr, smooth_hi), x_hi)
+
     ctx: dict = {
         "boxes": boxes,
         "tids": tids,
         "floor_H": floor_H,
         "img_size": (W, Himg),
         "h_squad": h_squad,
-        "y_back": float(np.percentile(core_y, 90)) if core_y else None,
-        "x_lo": float(np.percentile(core_x, 2)) if core_x else None,
-        "x_hi": float(np.percentile(core_x, 98)) if core_x else None,
+        "y_back": y_back,
+        "x_lo": x_lo,
+        "x_hi": x_hi,
+        "x_lo_t": x_lo_t,
+        "x_hi_t": x_hi_t,
     }
     return ctx
 
@@ -140,13 +194,15 @@ def compute_squad_context(
 def outside_squad_tids(boxes: dict[int, dict[int, list]], tids: list[int], ctx: dict | None) -> set[int]:
     """Identify raw tracklets that remain strictly outside the squad across their entire lifetime.
 
-    Conservative (uses p10 depth and p90 local height) so mixed tracklets that swap between a
-    background person and a squad dancer are never skipped before `detect_tracklet_swaps`.
+    Conservative (uses p10 depth, p90 local height, and time-varying squad x-extent) so mixed
+    tracklets or members widening out of an earlier formation are never skipped before
+    `detect_tracklet_swaps`.
     """
     if ctx is None or ctx["floor_H"] is None or ctx["y_back"] is None:
         return set()
     H, (W, Himg), h_squad = ctx["floor_H"], ctx["img_size"], ctx["h_squad"]
     y_back, x_lo, x_hi = ctx["y_back"], ctx["x_lo"], ctx["x_hi"]
+    x_lo_t, x_hi_t = ctx.get("x_lo_t"), ctx.get("x_hi_t")
     out: set[int] = set()
     for tid in tids:
         bmap = boxes[tid]
@@ -156,18 +212,155 @@ def outside_squad_tids(boxes: dict[int, dict[int, list]], tids: list[int], ctx: 
         b_arr = np.array([bmap[f][:4] for f in fis], dtype=float)
         pts = _proj_floor(b_arr, H, (W, Himg))
         hs = (b_arr[:, 3] - b_arr[:, 1]) / Himg
-        h_loc = hs / np.maximum(h_squad[np.clip(fis, 0, len(h_squad) - 1)], 1e-4)
+        f_clip = np.clip(fis, 0, len(h_squad) - 1)
+        h_loc = hs / np.maximum(h_squad[f_clip], 1e-4)
         y_p10 = float(np.percentile(pts[:, 1], 10))
         h_p90 = float(np.percentile(h_loc, 90))
-        x_min, x_max = float(np.min(pts[:, 0])), float(np.max(pts[:, 0]))
+        xl = x_lo_t[f_clip] if x_lo_t is not None else x_lo
+        xh = x_hi_t[f_clip] if x_hi_t is not None else x_hi
         if (
             (y_p10 > y_back + BG_DEPTH_MARGIN_M and h_p90 < BG_SMALL_H_RATIO)
             or y_p10 > y_back + BG_FAR_DEPTH_M
-            or x_max < x_lo - BG_SIDE_MARGIN_M
-            or x_min > x_hi + BG_SIDE_MARGIN_M
+            or float(np.max(pts[:, 0] - xl)) < -BG_SIDE_MARGIN_M
+            or float(np.min(pts[:, 0] - xh)) > BG_SIDE_MARGIN_M
         ):
             out.add(tid)
     return out
+
+
+def detect_entrance_exit(
+    boxes: dict[int, dict[int, list]],
+    tids: list[int],
+    n_members: int,
+    n_frames: int,
+    fps: float,
+    ctx: dict | None,
+    skip_tids: set[int] | None = None,
+) -> tuple[int, int]:
+    """Detect entrance (start) and exit (end) segments before the first / after the last stable formation.
+
+    Returns `(active_start, active_end)` frame indices (active frames are `[active_start, active_end)`).
+    Solo and short clips are never trimmed.
+    """
+    if n_members < 2 or n_frames < round(ENTRANCE_MIN_CLIP_S * fps):
+        return 0, n_frames
+    skip = skip_tids or set()
+    floor_H = ctx["floor_H"] if ctx is not None else None
+    img_size = ctx["img_size"] if ctx is not None else None
+    h_squad = ctx["h_squad"] if ctx is not None else None
+    y_back = ctx["y_back"] if ctx is not None else None
+    x_lo_t = ctx.get("x_lo_t") if ctx is not None else None
+    x_hi_t = ctx.get("x_hi_t") if ctx is not None else None
+
+    has_floor = floor_H is not None and img_size is not None and y_back is not None
+    _, Himg = img_size if img_size is not None else (1.0, 1.0)
+    in_squad_cnt = np.zeros(n_frames, dtype=int)
+    tid_pts: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+
+    for tid in tids:
+        if tid in skip:
+            continue
+        bm = boxes.get(tid)
+        if not bm:
+            continue
+        fis = sorted(bm)
+        b_arr = np.array([bm[f][:4] for f in fis], dtype=float)
+        if has_floor:
+            pts = _proj_floor(b_arr, floor_H, img_size)
+            hs = (b_arr[:, 3] - b_arr[:, 1]) / Himg
+            f_clip = np.clip(fis, 0, n_frames - 1)
+            h_loc = hs / np.maximum(h_squad[f_clip], 1e-4)
+            xl = x_lo_t[f_clip] if x_lo_t is not None else ctx["x_lo"]
+            xh = x_hi_t[f_clip] if x_hi_t is not None else ctx["x_hi"]
+            ok = ~(
+                ((pts[:, 1] > y_back + BG_DEPTH_MARGIN_M) & (h_loc < BG_SMALL_H_RATIO))
+                | (pts[:, 1] > y_back + BG_FAR_DEPTH_M)
+                | (pts[:, 0] < xl - BG_SIDE_MARGIN_M)
+                | (pts[:, 0] > xh + BG_SIDE_MARGIN_M)
+            )
+            ok_fis = np.array([fis[k] for k in range(len(fis)) if ok[k]], dtype=int)
+            if len(ok_fis) > 0:
+                in_squad_cnt[ok_fis] += 1
+                tid_pts[tid] = (ok_fis, pts[ok])
+        else:
+            fis_arr = np.array(fis, dtype=int)
+            in_squad_cnt[fis_arr] += 1
+            hs = np.maximum(b_arr[:, 3] - b_arr[:, 1], 1.0)
+            h_med = float(np.median(hs))
+            cx = 0.5 * (b_arr[:, 0] + b_arr[:, 2]) / h_med
+            cy = b_arr[:, 3] / h_med
+            tid_pts[tid] = (fis_arr, np.stack([cx, cy], axis=1))
+
+    step = max(1, round(ENTRANCE_STEP_S * fps))
+    win = max(6, round(ENTRANCE_BIN_S * fps))
+    sub_n = max(3, round(0.45 * fps))
+    min_track_obs = max(6, round(0.9 * fps))
+    min_pres = max(2, math.ceil(ENTRANCE_MIN_PRES_FRAC * n_members))
+    min_floor_cnt = max(2, math.ceil(ENTRANCE_MIN_FLOOR_FRAC * n_members))
+    max_med_disp = ENTRANCE_MAX_MED_DISP_M if has_floor else 0.55
+    max_p75_disp = ENTRANCE_MAX_P75_DISP_M if has_floor else 0.85
+
+    bin_info: list[tuple[int, int, bool]] = []
+    for f0 in range(0, n_frames, step):
+        f1 = min(n_frames, f0 + win)
+        if f1 - f0 < max(4, round(0.8 * fps)):
+            continue
+        cs = in_squad_cnt[f0:f1]
+        cnt_ok = float(np.median(cs)) >= min_pres and int(np.min(cs)) >= min_floor_cnt
+        if not cnt_ok:
+            bin_info.append((f0, f1, False))
+            continue
+        disps: list[float] = []
+        for fis_arr, pts_arr in tid_pts.values():
+            i0 = int(np.searchsorted(fis_arr, f0, side="left"))
+            i1 = int(np.searchsorted(fis_arr, f1, side="left"))
+            if i1 - i0 < min_track_obs:
+                continue
+            sp = pts_arr[i0:i1]
+            q = min(sub_n, max(2, len(sp) // 3))
+            xa, ya = float(np.median(sp[:q, 0])), float(np.percentile(sp[:q, 1], 20))
+            xb, yb = float(np.median(sp[-q:, 0])), float(np.percentile(sp[-q:, 1], 20))
+            disps.append(float(np.hypot(xb - xa, yb - ya)))
+        travel_ok = (len(disps) == 0) or (
+            float(np.median(disps)) <= max_med_disp and float(np.percentile(disps, 75)) <= max_p75_disp
+        )
+        bin_info.append((f0, f1, travel_ok))
+
+    need = ENTRANCE_STABLE_BINS
+    if len(bin_info) < need + 2:
+        return 0, n_frames
+
+    first_idx = next((i for i in range(len(bin_info) - need + 1) if all(bin_info[i + k][2] for k in range(need))), None)
+    last_idx = next((i for i in range(len(bin_info) - 1, need - 2, -1) if all(bin_info[i - k][2] for k in range(need))), None)
+    if first_idx is None or last_idx is None or first_idx >= last_idx:
+        return 0, n_frames
+
+    active_start = 0 if first_idx == 0 else bin_info[first_idx][0]
+    active_end = n_frames if last_idx == len(bin_info) - 1 else bin_info[last_idx][1]
+
+    max_trim = int(ENTRANCE_MAX_TRIM_FRAC * n_frames)
+    if active_start > max_trim:
+        active_start = 0
+    if n_frames - active_end > max_trim:
+        active_end = n_frames
+    min_trim_f = round(ENTRANCE_MIN_TRIM_S * fps)
+    if active_start <= min_trim_f:
+        active_start = 0
+    if n_frames - active_end <= min_trim_f:
+        active_end = n_frames
+    return active_start, active_end
+
+
+def filter_boxes_to_range(
+    boxes: dict[int, dict[int, list]],
+    active_start: int,
+    active_end: int,
+) -> dict[int, dict[int, list]]:
+    """Return a view of `boxes` keeping only frames in `[active_start, active_end)`."""
+    return {
+        tid: {fi: bx for fi, bx in bm.items() if active_start <= fi < active_end}
+        for tid, bm in boxes.items()
+    }
 
 
 def _is_outside_squad_span(span: dict, ctx: dict | None) -> bool:
@@ -187,7 +380,8 @@ def _is_outside_squad_span(span: dict, ctx: dict | None) -> bool:
     confs = np.array([float(bmap[f][4]) if len(bmap[f]) > 4 else 1.0 for f in fis], dtype=float)
     hs = (b_arr[:, 3] - b_arr[:, 1]) / Himg
     ws = (b_arr[:, 2] - b_arr[:, 0]) / W
-    h_loc = hs / np.maximum(h_squad[np.clip(fis, 0, len(h_squad) - 1)], 1e-4)
+    f_clip = np.clip(fis, 0, len(h_squad) - 1)
+    h_loc = hs / np.maximum(h_squad[f_clip], 1e-4)
     h_rel_med = float(np.median(h_loc))
     edge_frac = float(np.mean((b_arr[:, 0] <= 6.0) | (b_arr[:, 2] >= W - 6.0)))
     # Clipped narrow sliver pinned to the left/right frame edge on >=90% of frames (partial off-screen person)
@@ -198,20 +392,47 @@ def _is_outside_squad_span(span: dict, ctx: dict | None) -> bool:
     if ctx["floor_H"] is not None and ctx["y_back"] is not None:
         pts = _proj_floor(b_arr, ctx["floor_H"], (W, Himg))
         y_gc = float(np.percentile(pts[:, 1], 15))
-        x_med = float(np.median(pts[:, 0]))
         if y_gc > ctx["y_back"] + BG_DEPTH_MARGIN_M and h_rel_med < BG_SMALL_H_RATIO:
             return True
         if y_gc > ctx["y_back"] + BG_FAR_DEPTH_M:
             return True
-        if x_med < ctx["x_lo"] - BG_SIDE_MARGIN_M or x_med > ctx["x_hi"] + BG_SIDE_MARGIN_M:
+        x_lo_t, x_hi_t = ctx.get("x_lo_t"), ctx.get("x_hi_t")
+        xl = x_lo_t[f_clip] if x_lo_t is not None else ctx["x_lo"]
+        xh = x_hi_t[f_clip] if x_hi_t is not None else ctx["x_hi"]
+        dx_lo = pts[:, 0] - xl
+        dx_hi = pts[:, 0] - xh
+        starts_or_ends_inside = (
+            (dx_lo[0] >= -BG_SIDE_MARGIN_M and dx_hi[0] <= BG_SIDE_MARGIN_M)
+            or (dx_lo[-1] >= -BG_SIDE_MARGIN_M and dx_hi[-1] <= BG_SIDE_MARGIN_M)
+        )
+        if not starts_or_ends_inside and (
+            float(np.median(dx_lo)) < -BG_SIDE_MARGIN_M or float(np.median(dx_hi)) > BG_SIDE_MARGIN_M
+        ):
             return True
     return False
 
 
-def _robust_span_anchor(bmap: dict[int, list], fis: list[int], is_start: bool, floor_H: np.ndarray, img_size: tuple[float, float]) -> tuple[np.ndarray, float]:
+def _time_window_frames(fis: list[int], is_start: bool, win_s: float, fps: float) -> list[int]:
+    """Slice frames within `win_s` seconds of a span's start or end (at least 3 frames when available)."""
+    win_f = max(2, round(win_s * fps))
+    if is_start:
+        sub = [f for f in fis if f - fis[0] <= win_f]
+        return sub if len(sub) >= 3 else fis[:3]
+    sub = [f for f in fis if fis[-1] - f <= win_f]
+    return sub if len(sub) >= 3 else fis[-3:]
+
+
+def _robust_span_anchor(
+    bmap: dict[int, list],
+    fis: list[int],
+    is_start: bool,
+    floor_H: np.ndarray,
+    img_size: tuple[float, float],
+    fps: float = 30.0,
+) -> tuple[np.ndarray, float]:
     """Robust ground-contact `(x, y)` in meters and relative height `h/H` at a span's start or end."""
     _, Himg = img_size
-    sub = fis[:25] if is_start else fis[-25:]
+    sub = _time_window_frames(fis, is_start, FLOOR_ANCHOR_WIN_S, fps)
     b_arr = np.array([bmap[f][:4] for f in sub], dtype=float)
     hs = (b_arr[:, 3] - b_arr[:, 1]) / Himg
     h_med = float(np.median(hs))
@@ -324,6 +545,7 @@ def link_tracklets(
     fps: float,
     app: dict | None = None,
     floor_ctx: dict | None = None,
+    valid_pose: np.ndarray | None = None,
 ) -> list[dict]:
     """Choose n member paths through the track fragments together, not one join at a time.
 
@@ -339,6 +561,8 @@ def link_tracklets(
     from reid import distance as app_distance
 
     spans = sorted(spans, key=lambda s: s["first"])
+    if not spans:
+        return []
     span_tol = round(HANDOVER_SPAN_S * fps)
     use_floor = bool(floor_ctx is not None and floor_ctx.get("floor_H") is not None and n_members >= 2)
     if n_members == 1:
@@ -359,22 +583,25 @@ def link_tracklets(
         boxes_f, tids_f = floor_ctx["boxes"], floor_ctx["tids"]
         floor_H, img_size, h_squad = floor_ctx["floor_H"], floor_ctx["img_size"], floor_ctx["h_squad"]
         _, Himg = img_size
-        w_wide = max(25, round(1.5 * fps))
+        pz_bucket = max(1, round(fps / 3.0))
+        pz_tol = max(1, round(0.17 * fps))
         for sp in spans:
             tid = tids_f[sp["cols"][0]]
             fis = sorted(sp["frames"])
-            start_anchors.append(_robust_span_anchor(boxes_f[tid], fis, True, floor_H, img_size))
-            end_anchors.append(_robust_span_anchor(boxes_f[tid], fis, False, floor_H, img_size))
+            start_anchors.append(_robust_span_anchor(boxes_f[tid], fis, True, floor_H, img_size, fps=fps))
+            end_anchors.append(_robust_span_anchor(boxes_f[tid], fis, False, floor_H, img_size, fps=fps))
             # 1.5 s local start/end anchors resist brief end-of-tracklet drift without breaking
             # genuine formation changes over long (>30 s) tracklets.
-            b_sw = np.array([boxes_f[tid][f][:4] for f in fis[:w_wide]], dtype=float)
+            sw_fis = _time_window_frames(fis, True, FLOOR_WIDE_ANCHOR_S, fps)
+            b_sw = np.array([boxes_f[tid][f][:4] for f in sw_fis], dtype=float)
             p_sw = _proj_floor(b_sw, floor_H, img_size)
             h_sw = (b_sw[:, 3] - b_sw[:, 1]) / Himg
             start_wide.append((
                 np.array([float(np.median(p_sw[:, 0])), float(np.percentile(p_sw[:, 1], 25))], dtype=float),
                 float(np.median(h_sw)),
             ))
-            b_ew = np.array([boxes_f[tid][f][:4] for f in fis[-w_wide:]], dtype=float)
+            ew_fis = _time_window_frames(fis, False, FLOOR_WIDE_ANCHOR_S, fps)
+            b_ew = np.array([boxes_f[tid][f][:4] for f in ew_fis], dtype=float)
             p_ew = _proj_floor(b_ew, floor_H, img_size)
             h_ew = (b_ew[:, 3] - b_ew[:, 1]) / Himg
             end_wide.append((
@@ -390,7 +617,7 @@ def link_tracklets(
             ))
 
         def get_pan_zoom(f1: int, f2: int) -> tuple[np.ndarray, float]:
-            key = (f1 // 10, f2 // 10)
+            key = (f1 // pz_bucket, f2 // pz_bucket)
             if key in shift_cache:
                 return shift_cache[key]
             dxs: list[float] = []
@@ -398,10 +625,10 @@ def link_tracklets(
             srs: list[float] = []
             for tid in tids_f:
                 bm = boxes_f[tid]
-                k1 = min((f for f in range(f1 - 5, f1 + 6) if f in bm), key=lambda f: abs(f - f1), default=None)
+                k1 = min((f for f in range(f1 - pz_tol, f1 + pz_tol + 1) if f in bm), key=lambda f: abs(f - f1), default=None)
                 if k1 is None:
                     continue
-                k2 = min((f for f in range(f2 - 5, f2 + 6) if f in bm), key=lambda f: abs(f - f2), default=None)
+                k2 = min((f for f in range(f2 - pz_tol, f2 + pz_tol + 1) if f in bm), key=lambda f: abs(f - f2), default=None)
                 if k2 is None:
                     continue
                 b1, b2 = bm[k1], bm[k2]
@@ -425,7 +652,9 @@ def link_tracklets(
     G.add_node("S", demand=-n_members)
     G.add_node("T", demand=n_members)
     G.add_edge("S", "T", weight=0, capacity=n_members)  # fewer members than slots is allowed
-    init_w = round(FLOOR_TRACK_INIT_S * fps) if use_floor else 0
+    # Cap path-init cost relative to clip span so short videos never lose every member
+    clip_span_f = max(s["last"] for s in spans) - min(s["first"] for s in spans) + 1
+    init_w = min(round(FLOOR_TRACK_INIT_S * fps), round(0.4 * clip_span_f)) if use_floor else 0
     same_span_tol = round(HANDOVER_SAME_MAX_S * fps) if use_floor else span_tol
     for i, a in enumerate(spans):
         G.add_edge(("in", i), ("out", i), weight=-len(a["frames"]), capacity=1)
@@ -527,6 +756,11 @@ def link_tracklets(
                         w += REID_W * (da - REID_MID)
             G.add_edge(("out", i), ("in", j), weight=round(w), capacity=1)
     flow = nx.min_cost_flow(G)
+    # Never return zero members when spans exist (e.g. a clip where every fragment is shorter than init_w)
+    if init_w > 0 and not any(flow["S"].get(("in", i), 0) == 1 for i in range(len(spans))):
+        for i in range(len(spans)):
+            G["S"][("in", i)]["weight"] = 0
+        flow = nx.min_cost_flow(G)
     members = []
     for i, a in enumerate(spans):
         if flow["S"].get(("in", i), 0) != 1:
@@ -540,24 +774,41 @@ def link_tracklets(
             path.append(spans[k])
         if sum(len(x["frames"]) for x in path) == 0:
             continue
-        # Trim any handover overlap against all later pieces so a member has at most one box per frame,
-        # and record which outgoing track columns were trimmed at each frame so occlusion masking never
-        # lets a member's own outgoing handover box self-occlude its incoming box.
-        clean_pieces: list[tuple[int, set[int]]] = []
+        # Trim any handover overlap so a member has at most one box per frame: prefer the later piece,
+        # except when the later piece's pose is NaN at that frame and an earlier overlapping piece has
+        # a valid pose. Record losing handover columns so occlusion masking never self-occludes.
+        flat_pieces: list[tuple[int, set[int]]] = [
+            (col_p, set(fr_p))
+            for x in path
+            for col_p, fr_p in x.get("pieces", [(x["cols"][0], x["frames"])])
+            if fr_p
+        ]
+        by_frame_idx: dict[int, list[int]] = {}
+        for p_idx, (_, fr_p) in enumerate(flat_pieces):
+            for fi in fr_p:
+                by_frame_idx.setdefault(fi, []).append(p_idx)
+        kept_sets: list[set[int]] = [set() for _ in flat_pieces]
         trimmed_cols: dict[int, set[int]] = {}
-        later_frames: set[int] = set()
-        for x in reversed(path):
-            for col_p, fr_p in reversed(x.get("pieces", [(x["cols"][0], x["frames"])])):
-                if later_frames:
-                    for fi in fr_p & later_frames:
-                        trimmed_cols.setdefault(fi, set()).add(col_p)
-                    kept_fr = fr_p - later_frames
-                else:
-                    kept_fr = set(fr_p)
-                if kept_fr:
-                    clean_pieces.append((col_p, kept_fr))
-                    later_frames |= kept_fr
-        clean_pieces.reverse()
+        for fi, p_list in by_frame_idx.items():
+            if len(p_list) == 1:
+                kept_sets[p_list[0]].add(fi)
+                continue
+            winner = p_list[-1]
+            if valid_pose is not None:
+                for p_idx in reversed(p_list):
+                    c_p = flat_pieces[p_idx][0]
+                    if 0 <= fi < valid_pose.shape[0] and 0 <= c_p < valid_pose.shape[1] and valid_pose[fi, c_p]:
+                        winner = p_idx
+                        break
+            kept_sets[winner].add(fi)
+            for p_idx in p_list:
+                if p_idx != winner:
+                    trimmed_cols.setdefault(fi, set()).add(flat_pieces[p_idx][0])
+        clean_pieces: list[tuple[int, set[int]]] = [
+            (flat_pieces[p_idx][0], kept_sets[p_idx])
+            for p_idx in range(len(flat_pieces))
+            if kept_sets[p_idx]
+        ]
         all_fr = set().union(*(fr for _, fr in clean_pieces)) if clean_pieces else set()
         if not all_fr:
             continue
@@ -627,13 +878,20 @@ def _stitch_tracks(
         img_size = getattr(boxes, "img_size", None)
     skip_tids = getattr(boxes, "skip_tids", None)
 
+    if not any(bool(boxes.get(tid)) for tid in tids):
+        raise ValueError("No person detections found in tracks; cannot stitch members.")
+
     spans = split_spans(boxes, tids, cuts, skip_tids=skip_tids, trim_ends=(n_members != 1))
+    if not spans:
+        spans = split_spans(boxes, tids, cuts, min_frames=1, skip_tids=skip_tids, trim_ends=False)
+    if not spans:
+        spans = split_spans(boxes, tids, cuts, min_frames=1, skip_tids=None, trim_ends=False)
     spans.sort(key=lambda s: -len(s["frames"]))
     if n_members is None:
         counts = np.bincount([f for s in spans for f in s["frames"]], minlength=F)
         n_members = int(np.median(counts[counts > 0])) if (counts > 0).any() else 1
 
-    floor_ctx = compute_squad_context(boxes, tids, n_members, F, floor_H=floor_H, img_size=img_size)
+    floor_ctx = compute_squad_context(boxes, tids, n_members, F, floor_H=floor_H, img_size=img_size, fps=fps)
     if floor_ctx is not None and n_members >= 2:
         kept_spans = [s for s in spans if not _is_outside_squad_span(s, floor_ctx)]
         if kept_spans:
@@ -642,8 +900,9 @@ def _stitch_tracks(
     # off by default: on clip-101 an AI review counted 17 vs 18 identity switches without / with it, at the
     # same moments: the swaps happen inside the tracker's own fragments at crossings, before stitching
     use_app = app if os.environ.get("KC_REID", "0") == "1" else None
+    valid_pose = ~np.isnan(kp3[:, :, 0, 0]) if kp3.ndim >= 3 else None
     spans = (
-        link_tracklets(spans, n_members, fps, use_app, floor_ctx=floor_ctx)
+        link_tracklets(spans, n_members, fps, use_app, floor_ctx=floor_ctx, valid_pose=valid_pose)
         if STITCH == "flow"
         else greedy_stitch(spans, n_members, fps)
     )

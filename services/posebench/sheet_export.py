@@ -16,8 +16,8 @@ from collections import Counter
 
 import numpy as np
 
-from canon_eval import kind, part_references, relation
-from cheer_canon import decode_member
+from canon_eval import is_excluded_count, kind, part_references, relation
+from cheer_canon import count_phases, decode_member
 from clips import media_root, work_root
 from formation_check import analyze_session, video_id_from_window
 from notation import source_row
@@ -174,14 +174,21 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
     k2 = stitch_2d_keypoints(S, row["model"])
 
     n_counts = min(len(v) for v in members_counts.values()) if members_counts else 0
+    base_counts = members_counts[member_ids[0]][:n_counts] if member_ids else []
+    fallback_phases = count_phases(S, base_counts) if base_counts and all("fi" in c for c in base_counts) else [None] * n_counts
     rel_counts: dict[str, Counter] = {m_id: Counter() for m_id in member_ids}
     counts_out: list[dict] = []
+    excluded_bars: set[int] = set()
 
     for i in range(n_counts):
         base = members_counts[member_ids[0]][i]
         base_fi = base.get("fi")
         # S["t"] starts at tracks.json frames[0]["t"], which prep.sample_frames writes in source-video seconds.
         t_sec = round(float(S["t"][base_fi]), 3) if base_fi is not None and 0 <= base_fi < len(S["t"]) else round(float(base["t"]), 3)
+        phase = base.get("phase") if is_excluded_count(base) else fallback_phases[i]
+        is_edge = phase in ("entrance", "exit")
+        if is_edge:
+            excluded_bars.add(int(base["bar"]))
         cells: dict[str, dict] = {}
         for m_id in member_ids:
             rec = members_counts[m_id][i]
@@ -190,7 +197,7 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
             for side in "LR":
                 mine = rec[side]
                 r_shape = ref[side]
-                if r_shape is None or kind(mine) == "none":
+                if is_edge or r_shape is None or kind(mine) == "none":
                     rels[side] = None
                 else:
                     mapped = map_relation(relation(mine, r_shape))
@@ -205,21 +212,30 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
             cell: dict = {
                 "L": rec["L"],
                 "R": rec["R"],
-                "refL": ref["L"],
-                "refR": ref["R"],
+                "refL": None if is_edge else ref["L"],
+                "refR": None if is_edge else ref["R"],
                 "relL": rels["L"],
                 "relR": rels["R"],
                 "box": box,
             }
             src = rec.get("src") or {}
-            if src.get("L") == "2d":
-                cell["inferL"] = True
-            if src.get("R") == "2d":
-                cell["inferR"] = True
+            if not is_edge:
+                if src.get("L") == "2d":
+                    cell["inferL"] = True
+                if src.get("R") == "2d":
+                    cell["inferR"] = True
             cells[m_id] = cell
-        counts_out.append({"t": t_sec, "bar": int(base["bar"]), "count": int(base["count"]), "cells": cells})
+        cnt_entry: dict = {"t": t_sec, "bar": int(base["bar"]), "count": int(base["count"]), "cells": cells}
+        if is_edge:
+            cnt_entry["phase"] = phase
+        counts_out.append(cnt_entry)
 
-    parts_out = {str(bar): found_parts[bar] for bar in sorted(found_parts)}
+    # Mark a bar as excluded from parts/formation only if at least half its counts are entrance/exit
+    bar_totals: Counter = Counter(c["bar"] for c in counts_out)
+    bar_excl: Counter = Counter(c["bar"] for c in counts_out if c.get("phase") in ("entrance", "exit"))
+    full_excluded_bars = {b for b, tot in bar_totals.items() if bar_excl[b] * 2 >= tot}
+
+    parts_out = {str(bar): found_parts[bar] for bar in sorted(found_parts) if bar not in full_excluded_bars}
     summary_out: dict[str, dict] = {}
     for m_id in member_ids:
         c = rel_counts[m_id]
@@ -231,6 +247,8 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
         }
 
     formation_out = build_sheet_formation(wid, S, width, height, member_ids)
+    if formation_out is not None and full_excluded_bars:
+        formation_out = {k: v for k, v in formation_out.items() if int(k) not in full_excluded_bars} or None
     sheet = {
         "schema": SCHEMA,
         "window": wid,
@@ -242,6 +260,10 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
         "parts": parts_out,
         "summary": summary_out,
     }
+    trim_s = round(float(S.get("trim_start_s", 0.0)), 2)
+    trim_e = round(float(S.get("trim_end_s", 0.0)), 2)
+    if trim_s > 0.0 or trim_e > 0.0:
+        sheet["trim"] = {"startSec": trim_s, "endSec": trim_e}
     if formation_out is not None:
         sheet["formation"] = formation_out
     return sheet, source_kind, S["dup_frames"], len(S.get("track_cuts", []))

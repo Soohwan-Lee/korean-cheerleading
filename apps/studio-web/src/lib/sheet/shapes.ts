@@ -1,4 +1,4 @@
-import type { KcSheetV1, SheetCell, SheetCount, SheetShape } from '@kc/shared-domain';
+import type { KcSheetV1, SheetCell, SheetCount, SheetCountPhase, SheetShape } from '@kc/shared-domain';
 import { symmetrize } from './grade.ts';
 
 /** Korean names of the arm shapes, as a coach would say them. */
@@ -187,8 +187,21 @@ export function partGist(sheet: KcSheetV1, bar: Bar, members: string[]): string 
   return share > 0.6 ? `주로 ${top[0][0]}` : '여러 동작을 오가요';
 }
 
+export function barPhase(sheet: KcSheetV1, barNum: number): SheetCountPhase | null {
+  const counts = sheet.counts.filter((c) => c.bar === barNum);
+  if (!counts.length) return null;
+  const ent = counts.filter((c) => c.phase === 'entrance').length;
+  if (ent * 2 >= counts.length) return 'entrance';
+  const ext = counts.filter((c) => c.phase === 'exit').length;
+  if (ext * 2 >= counts.length) return 'exit';
+  return null;
+}
+
 /** One sentence about how the squad is organised in this bar. */
 export function barLead(sheet: KcSheetV1, bar: number): string {
+  const ph = barPhase(sheet, bar);
+  if (ph === 'entrance') return '단원들이 들어오는 구간이에요. 채점하지 않아요.';
+  if (ph === 'exit') return '단원들이 나가는 구간이에요. 채점하지 않아요.';
   const p = sheet.parts[String(bar)];
   if (!p) return '모두 같은 동작을 하는 8카운트예요.';
   const names = (ms: string[]) => `${ms.join('·')}번`;

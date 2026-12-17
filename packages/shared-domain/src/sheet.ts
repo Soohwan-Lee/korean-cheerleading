@@ -35,6 +35,9 @@ export type SheetShape = (typeof SHEET_SHAPES)[number] | (string & {});
 export const SHEET_RELATIONS = ['match', 'near', 'off'] as const;
 export type SheetRelation = (typeof SHEET_RELATIONS)[number];
 
+export const SHEET_COUNT_PHASES = ['entrance', 'exit'] as const;
+export type SheetCountPhase = (typeof SHEET_COUNT_PHASES)[number];
+
 export const PART_RELATION_KINDS = ['different', 'canon', 'mirror'] as const;
 export type PartRelationKind = (typeof PART_RELATION_KINDS)[number];
 
@@ -73,7 +76,14 @@ export interface SheetCount {
   bar: number;
   /** 1..8 */
   count: number;
+  /** Present when this count falls in an auto-detected entrance or exit segment (excluded from grading). */
+  phase?: SheetCountPhase;
   cells: Record<string, SheetCell>;
+}
+
+export interface SheetTrim {
+  startSec: number;
+  endSec: number;
 }
 
 export interface SheetPartRelation {
@@ -127,6 +137,8 @@ export interface KcSheetV1 {
   parts: Record<string, SheetBarParts>;
   /** Optional per-bar floor formation symmetry & member floor positions, keyed by bar number. */
   formation?: Record<string, SheetBarFormation>;
+  /** Optional seconds trimmed at start/end for entrance/exit segments. */
+  trim?: SheetTrim;
   summary: Record<string, SheetMemberSummary>;
 }
 
@@ -255,7 +267,11 @@ function parseCounts(value: unknown, memberIds: Set<string>): SheetCount[] {
       if (!memberIds.has(id)) fail(`${p}.cells.${id}`, 'unknown member id');
       cells[id] = parseCell(rawCell, `${p}.cells.${id}`);
     }
-    return { t, bar, count, cells };
+    const entry: SheetCount = { t, bar, count, cells };
+    if (c.phase !== undefined && c.phase !== null) {
+      entry.phase = oneOf(c.phase, SHEET_COUNT_PHASES, `${p}.phase`);
+    }
+    return entry;
   });
 }
 
@@ -410,6 +426,14 @@ export function parseKcSheetV1(input: unknown): KcSheetV1 {
   };
   if (o.formation !== undefined) {
     sheet.formation = parseFormation(o.formation, memberIds);
+  }
+  if (o.trim !== undefined && o.trim !== null) {
+    const tr = obj(o.trim, 'trim');
+    const startSec = num(tr.startSec, 'trim.startSec');
+    const endSec = num(tr.endSec, 'trim.endSec');
+    if (startSec < 0) fail('trim.startSec', 'must be >= 0');
+    if (endSec < 0) fail('trim.endSec', 'must be >= 0');
+    sheet.trim = { startSec, endSec };
   }
   return sheet;
 }

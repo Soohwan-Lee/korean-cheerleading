@@ -52,6 +52,8 @@ ROW_DRIFT_DY_M = 1.35
 ROW_DRIFT_DH = 0.22
 ROW_DRIFT_FEET_H = 0.20
 ROW_DRIFT_BODY_H = 0.14
+ROW_DRIFT_PARTNER_SLOT_M = 0.90  # require a second person near old/new slot or overlapping in 2D
+ROW_DRIFT_PARTNER_IOU = 0.25
 # When the tracker lost a dancer for a few frames inside one tracklet, they may have moved meanwhile: each missing
 # frame allows this much extra motion (box heights per second, as pilot_eval.LINK_SPEED) before a jump counts.
 GAP_SPEED = 0.5
@@ -95,6 +97,70 @@ def _project_feet(b_arr: np.ndarray, floor_H: np.ndarray, img_size: tuple[float,
     W, Himg = img_size
     pts = np.stack([0.5 * (b_arr[:, 0] + b_arr[:, 2]) / W, b_arr[:, 3] / Himg], axis=1).reshape(-1, 1, 2)
     return cv2.perspectiveTransform(pts.astype(np.float64), floor_H).reshape(-1, 2)
+
+
+def _box_iou_2d(a: list[float], b: list[float]) -> float:
+    x0, y0 = max(float(a[0]), float(b[0])), max(float(a[1]), float(b[1]))
+    x1, y1 = min(float(a[2]), float(b[2])), min(float(a[3]), float(b[3]))
+    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    if inter <= 0.0:
+        return 0.0
+    ua = max(0.0, float(a[2]) - float(a[0])) * max(0.0, float(a[3]) - float(a[1]))
+    ub = max(0.0, float(b[2]) - float(b[0])) * max(0.0, float(b[3]) - float(b[1]))
+    return inter / max(ua + ub - inter, 1e-6)
+
+
+def _has_row_drift_partner(
+    tid: int,
+    fi: int,
+    xa: float,
+    ya: float,
+    xb: float,
+    yb: float,
+    boxes: dict[int, dict[int, list]],
+    tids: list[int],
+    tid_ranges: dict[int, tuple[int, int]],
+    skip_tids: set[int] | None,
+    floor_H: np.ndarray,
+    img_size: tuple[float, float],
+    half_trans: int,
+    w_long: int,
+    fps: float,
+) -> bool:
+    """True when another non-skipped tracklet is involved in a crossing/swap at `fi`.
+
+    Requires either 2D box overlap during the transition window or another tracklet occupying
+    the old slot `(xa, ya)` after the transition / the new slot `(xb, yb)` before it, so a
+    single dancer walking forward alone is never falsely cut.
+    """
+    pad = max(2, round(0.10 * fps))
+    a0, a1 = fi - half_trans - w_long, fi - half_trans
+    b0, b1 = fi + half_trans, fi + half_trans + w_long
+    m0, m1 = fi - half_trans - pad, fi + half_trans + pad
+    self_bm = boxes[tid]
+    for otid in tids:
+        if otid == tid or (skip_tids and otid in skip_tids):
+            continue
+        rng = tid_ranges.get(otid)
+        if rng is None or rng[1] < a0 or rng[0] > b1:
+            continue
+        obm = boxes[otid]
+        for mf in range(m0, m1 + 1):
+            if mf in obm and mf in self_bm and _box_iou_2d(self_bm[mf], obm[mf]) >= ROW_DRIFT_PARTNER_IOU:
+                return True
+        ob_fr = [f for f in range(b0, b1 + 1) if f in obm]
+        if len(ob_fr) >= 2:
+            opb = _project_feet(np.array([obm[f][:4] for f in ob_fr], dtype=float), floor_H, img_size)
+            oxb, oyb = float(np.median(opb[:, 0])), float(np.percentile(opb[:, 1], 25))
+            if float(np.hypot(oxb - xa, oyb - ya)) <= ROW_DRIFT_PARTNER_SLOT_M:
+                return True
+        oa_fr = [f for f in range(a0, a1 + 1) if f in obm]
+        if len(oa_fr) >= 2:
+            opa = _project_feet(np.array([obm[f][:4] for f in oa_fr], dtype=float), floor_H, img_size)
+            oxa, oya = float(np.median(opa[:, 0])), float(np.percentile(opa[:, 1], 25))
+            if float(np.hypot(oxa - xb, oya - yb)) <= ROW_DRIFT_PARTNER_SLOT_M:
+                return True
+    return False
 
 
 def _torso_anchors(kp_track: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -200,6 +266,13 @@ def detect_tracklet_swaps(
     min_track_len = MIN_PIECE_FRAMES if solo else max(2 * MIN_PIECE_FRAMES, round(0.6 * fps))
     w_long = max(7, round(0.55 * fps))
     half_trans = max(2, round(0.15 * fps))
+    win_sanity = max(5, round(0.67 * fps))
+    tid_ranges: dict[int, tuple[int, int]] = {}
+    if has_floor:
+        for tid in tids:
+            bm = boxes.get(tid)
+            if bm:
+                tid_ranges[tid] = (min(bm), max(bm))
     clean_fr_by_col: dict[int, list[int]] = {}
     fxy_by_col: dict[int, np.ndarray] = {}
 
@@ -309,9 +382,9 @@ def detect_tracklet_swaps(
 
             if reason is not None:
                 # When floor homography is available, reject sharp-cue false cuts where the dancer stays on
-                # the exact same floor spot and height over +-10 samples (e.g. fast arm turn / brief blip).
+                # the exact same floor spot and height over +-0.33 s (e.g. fast arm turn / brief blip).
                 if fxy is not None:
-                    lo_s, hi_s = max(0, i - 10), min(len(fr), i + 10)
+                    lo_s, hi_s = max(0, i - win_sanity), min(len(fr), i + win_sanity)
                     p_a = np.array([float(np.median(fxy[lo_s:i, 0])), float(np.percentile(fxy[lo_s:i, 1], 25))])
                     p_b = np.array([float(np.median(fxy[i:hi_s, 0])), float(np.percentile(fxy[i:hi_s, 1], 25))])
                     ha_s, hb_s = float(np.median(h[lo_s:i])), float(np.median(h[i:hi_s]))
@@ -414,6 +487,14 @@ def detect_tracklet_swaps(
                         kept_long[-1] = hit
                 else:
                     kept_long.append(hit)
+            # Require second-person crossing/occupancy evidence so a solo dancer walking forward is not cut
+            kept_long = [
+                h_item for h_item in kept_long
+                if _has_row_drift_partner(
+                    tid, fr[h_item[0]], h_item[3][0], h_item[3][1], h_item[4][0], h_item[4][1],
+                    boxes, tids, tid_ranges, skip_tids, floor_H, img_size, half_trans, w_long, fps,
+                )
+            ]
             # Drop bounce-back pairs (temporary leg occlusion that drops box bottom and returns within ~3.5 s)
             bounce_gap = round(3.5 * fps)
             filtered_long: list[tuple[int, float, dict]] = []

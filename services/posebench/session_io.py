@@ -38,7 +38,9 @@ from track_stitch import (
     _BoxesWithCuts,
     _stitch_tracks,
     compute_squad_context,
+    detect_entrance_exit,
     duplicate_frames,
+    filter_boxes_to_range,
     load_appearance,
     outside_squad_tids,
 )
@@ -91,8 +93,25 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     if est_n is None:
         counts_f = np.bincount([fi for bm in raw_boxes.values() for fi in bm], minlength=len(tr["frames"]))
         est_n = int(np.median(counts_f[counts_f > 0])) if (counts_f > 0).any() else 1
-    squad_ctx = compute_squad_context(raw_boxes, tids, est_n, len(tr["frames"]), floor_H=floor_H, img_size=img_size)
+    squad_ctx = compute_squad_context(
+        raw_boxes, tids, est_n, len(tr["frames"]), floor_H=floor_H, img_size=img_size, fps=fps
+    )
     skip_tids = outside_squad_tids(raw_boxes, tids, squad_ctx)
+
+    n_frames_tot = len(tr["frames"])
+    if os.environ.get("KC_TRIM_EDGES", "1") != "0":
+        active_start, active_end = detect_entrance_exit(
+            raw_boxes, tids, est_n, n_frames_tot, fps, squad_ctx, skip_tids
+        )
+    else:
+        active_start, active_end = 0, n_frames_tot
+    work_boxes = raw_boxes
+    if active_start > 0 or active_end < n_frames_tot:
+        trimmed = filter_boxes_to_range(raw_boxes, active_start, active_end)
+        if any(bool(bm) for bm in trimmed.values()):
+            work_boxes = trimmed
+        else:
+            active_start, active_end = 0, n_frames_tot
 
     rt = d / "pose_rtmw-x.npz"
     rtmw_kp = None
@@ -103,7 +122,7 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     if os.environ.get("KC_SPLIT_SWAPS", "1") != "0":
         from track_split import detect_tracklet_swaps
         cuts, cut_events = detect_tracklet_swaps(
-            raw_boxes,
+            work_boxes,
             tids,
             rtmw_kp,
             frames_dir=d / "frames",
@@ -116,7 +135,7 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     else:
         cuts, cut_events = {}, []
     boxes = _BoxesWithCuts(
-        raw_boxes,
+        work_boxes,
         cuts=cuts,
         cut_events=cut_events,
         floor_H=floor_H,
@@ -204,7 +223,10 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
          "member_pieces": member_pieces, "track_cuts": cut_events, "_rtmw_kp": rtmw_kp,
          "dup_frames": duplicate_frames(member_cols, tids, boxes, member_pieces), "tids": tids,
          "boxes": boxes, "occluded": occluded, "hidden": hidden, "straightened": straightened,
-         "elbow2d": elbow2d, "reach2d": reach2d, "fused2d": fused, "audio": load_audio(audio_path)}
+         "elbow2d": elbow2d, "reach2d": reach2d, "fused2d": fused, "audio": load_audio(audio_path),
+         "active_range": (active_start, active_end),
+         "trim_start_s": round(active_start / fps, 3),
+         "trim_end_s": round((n_frames_tot - active_end) / fps, 3)}
     return derive(S)
 
 
@@ -212,6 +234,8 @@ def derive(S: dict) -> dict:
     """Everything measured from the members' 3D poses S["k3"] on the beat grid. Call again after changing
     k3 (the self-test plants known errors this way)."""
     t, t0, fps, k3, M, audio = S["t"], S["t0"], S["fps"], S["k3"], S["M"], S["audio"]
+    if M <= 0:
+        raise ValueError("Cannot derive session features with M=0 members (no people detected).")
     beats = np.array(audio["beats"], float)
     counts = audio["counts"]
     beat_s = float(np.median(np.diff(beats)))

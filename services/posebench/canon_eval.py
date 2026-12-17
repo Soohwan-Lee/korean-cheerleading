@@ -71,10 +71,18 @@ def is_structural_diff(mine: str, ref: str) -> bool:
     return relation(mine, ref) not in ("match", "near (one grid step)", "other fold")
 
 
+def is_excluded_count(rec: dict) -> bool:
+    """True for entrance/exit counts that must not be judged or treated as errors."""
+    return rec.get("phase") in ("entrance", "exit")
+
+
 def references(members: dict, ref_member: str | None, min_voters: int = MIN_VOTERS, tie_none: bool = False) -> list[dict]:
     n = min(len(v) for v in members.values())
     refs = []
     for i in range(n):
+        if any(is_excluded_count(v[i]) for v in members.values()):
+            refs.append({"L": None, "R": None})
+            continue
         r = {}
         for side in "LR":
             votes = Counter(v[i][side] for v in members.values() if kind(v[i][side]) != "none")
@@ -185,6 +193,8 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
     for i in range(len(team)):
         bars.setdefault(first[i]["bar"], []).append(i)
     for bar, idx in bars.items():
+        if all(is_excluded_count(first[i]) for i in idx):
+            continue
         parts = [p for p in parts_of_bar(members, idx) if len(p) >= PART_MIN]
         if len(parts) < 2:
             continue
@@ -237,6 +247,13 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
         per_count = []
         for i, ref in enumerate(refs):
             row = {"t": counts[i]["t"], "bar": counts[i]["bar"], "count": counts[i]["count"]}
+            phase = counts[i].get("phase")
+            if phase in ("entrance", "exit"):
+                row["phase"] = phase
+                row["L"] = None
+                row["R"] = None
+                per_count.append(row)
+                continue
             for side in "LR":
                 mine = counts[i][side]
                 if ref[side] is None or kind(mine) == "none":
