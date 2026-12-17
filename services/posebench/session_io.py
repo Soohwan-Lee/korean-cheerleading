@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import warnings
 
+import cv2
 import numpy as np
 
-from clips import work_root
+from clips import media_root, work_root
 from geom3d import (
     L_ELB,
     L_HIP,
@@ -32,7 +34,34 @@ from geom3d import (
     segment_dirs,
 )
 from hit_timing import fill_short_glitches, hit_offsets, plausibility, wrist_speed
-from track_stitch import _BoxesWithCuts, _stitch_tracks, duplicate_frames, load_appearance
+from track_stitch import (
+    _BoxesWithCuts,
+    _stitch_tracks,
+    compute_squad_context,
+    duplicate_frames,
+    load_appearance,
+    outside_squad_tids,
+)
+
+
+def _load_window_floor_homography(wid: str) -> np.ndarray | None:
+    """Load optional 3x3 image->stage floor homography from `<KC_MEDIA_ROOT>/library/<vid>/analysis.json`."""
+    vid = re.sub(r"_\d+-\d+(?:_f\d+(?:\.\d+)?)?$", "", wid)
+    ap = media_root() / "library" / vid / "analysis.json"
+    if not ap.exists():
+        return None
+    try:
+        doc = json.loads(ap.read_text(encoding="utf-8"))
+        floor = doc.get("floor")
+        if not floor or "imagePoints" not in floor or "stagePoints" not in floor:
+            return None
+        H, _ = cv2.findHomography(
+            np.asarray(floor["imagePoints"], dtype=np.float64),
+            np.asarray(floor["stagePoints"], dtype=np.float64),
+        )
+        return H
+    except (OSError, ValueError, KeyError, cv2.error):
+        return None
 
 
 def load_audio(path: str) -> dict:
@@ -56,6 +85,15 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     for fi, f in enumerate(tr["frames"]):
         for r in f["boxes"]:
             raw_boxes[int(r[5])][fi] = r
+    img_size: tuple[float, float] | None = (float(tr["size"][0]), float(tr["size"][1])) if "size" in tr else None
+    floor_H = _load_window_floor_homography(wid) if (n_members is None or n_members >= 2) else None
+    est_n = n_members
+    if est_n is None:
+        counts_f = np.bincount([fi for bm in raw_boxes.values() for fi in bm], minlength=len(tr["frames"]))
+        est_n = int(np.median(counts_f[counts_f > 0])) if (counts_f > 0).any() else 1
+    squad_ctx = compute_squad_context(raw_boxes, tids, est_n, len(tr["frames"]), floor_H=floor_H, img_size=img_size)
+    skip_tids = outside_squad_tids(raw_boxes, tids, squad_ctx)
+
     rt = d / "pose_rtmw-x.npz"
     rtmw_kp = None
     if rt.exists():
@@ -64,12 +102,39 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
             rtmw_kp = zr["kp"]
     if os.environ.get("KC_SPLIT_SWAPS", "1") != "0":
         from track_split import detect_tracklet_swaps
-        cuts, cut_events = detect_tracklet_swaps(raw_boxes, tids, rtmw_kp, frames_dir=d / "frames", fps=fps)
+        cuts, cut_events = detect_tracklet_swaps(
+            raw_boxes,
+            tids,
+            rtmw_kp,
+            frames_dir=d / "frames",
+            fps=fps,
+            floor_H=floor_H,
+            img_size=img_size,
+            skip_tids=skip_tids,
+            n_members=est_n,
+        )
     else:
         cuts, cut_events = {}, []
-    boxes = _BoxesWithCuts(raw_boxes, cuts=cuts, cut_events=cut_events)
+    boxes = _BoxesWithCuts(
+        raw_boxes,
+        cuts=cuts,
+        cut_events=cut_events,
+        floor_H=floor_H,
+        img_size=img_size,
+        skip_tids=skip_tids,
+    )
     app = load_appearance(d)
-    k3, M, member_cols, member_pieces = _stitch_tracks(z["kp3d"], boxes, tids, n_members, fps=fps, app=app, cuts=cuts)
+    k3, M, member_cols, member_pieces = _stitch_tracks(
+        z["kp3d"],
+        boxes,
+        tids,
+        n_members,
+        fps=fps,
+        app=app,
+        cuts=cuts,
+        floor_H=floor_H,
+        img_size=img_size,
+    )
     # Visibility, per joint: a joint covered by the body of a dancer in front (feet lower = closer to the
     # camera) is hidden; the 3D model still returns it, but as a guess, so it is not graded. The front
     # dancer's body is their skeleton drawn thick (torso, limbs, head), not their box: a box also covers
@@ -79,6 +144,7 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
     kp2_all = z["kp"]  # loaded once (indexing the npz itself decompresses the array again every time)
     k2m = stitch_member_array(kp2_all, member_pieces)
     col_of = {tid: i for i, tid in enumerate(tids)}
+    trimmed_handover = getattr(boxes, "trimmed_handover", None) or [{} for _ in member_pieces]
     hidden = np.zeros(k3.shape[:3], bool)
     for fi in range(k3.shape[0]):
         present = [tid for tid in tids if fi in boxes[tid]]
@@ -90,10 +156,15 @@ def load_session(wid: str, model: str, audio_path: str, n_members: int | None = 
             continue
         cov = covered_by_bodies(k2m[fi, :, :17, :2], kp2_all[fi, [col_of[t_] for t_ in present], :17, :2])
         feet = np.array([boxes[t_][fi][3] for t_ in present])
+        present_arr = np.array(present)
         for m, tid in enumerate(own):
             if tid is None:
                 continue
-            front = (feet >= boxes[tid][fi][3]) & (np.array(present) != tid)
+            not_self = present_arr != tid
+            self_trimmed = trimmed_handover[m].get(fi)
+            if self_trimmed:
+                not_self = not_self & ~np.isin(present_arr, list(self_trimmed))
+            front = (feet >= boxes[tid][fi][3]) & not_self
             hidden[fi, m, :17] = cov[m][:, front].any(-1)
     # Phantom elbow bend: where an independent 2D model (pose_crosscheck.py) sees the arm straight at the
     # member's full reach, the arm cannot be bent, so a 3D bend there is an estimation error: the elbow is

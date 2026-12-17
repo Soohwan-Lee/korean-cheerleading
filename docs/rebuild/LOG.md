@@ -28,6 +28,18 @@ evaluation runs on tutorial windows. Results over 13 tutorials:
   diagonal 0.99, low diagonal 0.89, up 0.99 (4 tutorials not used for tuning: 0.89-1.00). Down and front/across
   stay excluded.
 
+**Members stay themselves in a three-row handheld video** (`track_split.py`, `track_stitch.py`, `session_io.py`; Gemini,
+reviewed). On clip-75 (11 members, 3 rows, handheld, outdoor) member boxes jumped to a staff member behind the back
+row (bars 25-28), to half-visible people at the frame edge, and between rows when the tracker drifted over 5-12
+frames. Now: people outside the squad's floor area or much smaller than the squad at that moment are not members;
+links are scored in metres on the floor with the camera's pan and zoom taken out, and a member's slot stays empty
+rather than taking a stranger; a slow drift between rows is cut, and when two tracks trade places both are cut.
+A member's own handover box no longer hides them (it made one frame look occluded and broke the camera-scale test,
+which passes unchanged). clip-75, 42,174 member-frames (home slots from AI frame checks): outside-squad frames 590 ->
+66, member swaps 36% -> 12%, empty 18% -> 28% (slots left empty instead of filled wrongly), team match 0.782 ->
+0.802. clip-76 0.800 -> 0.812, clip-37 0.836 -> 0.839, clip-54 0.859 -> 0.856, clip-36 0.829 -> 0.828, tutorials
+unchanged. Left: clip-76 bar 7 still splits two back-row members whose arms are half hidden (AI frame check).
+
 **Generator rule holes closed** (`canon_grammar.py`, `generate*.py`; found by a Codex static read, reproduced and fixed
 by Gemini, reviewed). All nine findings reproduced before fixing: a reused chorus or repeated half could break the
 hold, hands-on-hips, squat/lunge run and kneel-block rules at bar joins; failed retries shipped rule-breaking bars
