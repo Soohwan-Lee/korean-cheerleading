@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { memberDoneWell, memberHabits, scoreWords, type MemberArmHabit } from '@/lib/sheet/feedback';
 import { shapeKo } from '@/lib/sheet/shapes';
-import { countIndex, practiceSpan, stillUrl } from './feedback-ui';
+import { clock, countIndex, practiceSpan, stillUrl } from './feedback-ui';
 import { Still } from './Still';
 import f from './feedback.module.css';
 
@@ -28,7 +28,9 @@ export function MemberFeedback({
 }) {
   const habits = useMemo(() => memberHabits(sheet, member, 3), [sheet, member]);
   const good = useMemo(() => memberDoneWell(sheet, member), [sheet, member]);
-  const score = sheet.summary[member]?.matchOrNear ?? null;
+  const sum = sheet.summary[member];
+  const score = sum && sum.judged > 0 ? sum.matchOrNear : null;
+  const otherNotes = Boolean(habits.legs?.length || habits.formation);
 
   if (isRoleExemptMember(sheet, member)) {
     return (
@@ -53,7 +55,9 @@ export function MemberFeedback({
       )}
 
       {habits.arms.length === 0 ? (
-        <p className={f.empty}>반복해서 틀린 동작이 없어요. 이대로 유지해요.</p>
+        score !== null && (
+          <p className={f.empty}>{otherNotes ? '반복해서 틀린 팔 동작은 없어요.' : '반복해서 틀린 동작이 없어요. 이대로 유지해요.'}</p>
+        )
       ) : (
         <>
           <p className={f.listTitle}>고칠 점 {habits.arms.length}가지</p>
@@ -65,12 +69,12 @@ export function MemberFeedback({
         </>
       )}
 
-      {(habits.legs?.length || habits.formation) && (
+      {otherNotes && (
         <div className={f.notes}>
           <p className={f.notesTitle}>그 밖에</p>
           <ul>
-            {habits.legs?.map((l) => <li key={`${l.from}|${l.to}`}>다리: {l.text}</li>)}
-            {habits.formation && <li>자리: {habits.formation.text}</li>}
+            {habits.legs?.map((l) => <li key={`${l.from}|${l.to}`}>{l.text}</li>)}
+            {habits.formation && <li>{habits.formation.text}</li>}
           </ul>
         </div>
       )}
@@ -93,8 +97,13 @@ function HabitCard({
   member: string;
   onPractise: (span: [number, number]) => void;
 }) {
-  const spots = h.spots.length ? h.spots : [{ t: h.example.t, bar: h.example.bar, count: h.example.count }];
-  const [at, setAt] = useState(Math.max(0, spots.findIndex((s) => s.t === h.example.t)));
+  // the example is the best-photographed spot: make sure it is one of the spots and start there
+  const spots = useMemo(() => {
+    const ex = { t: h.example.t, bar: h.example.bar, count: h.example.count };
+    const rest = h.spots.filter((s) => !(s.bar === ex.bar && Math.abs(s.count - ex.count) <= 1));
+    return [ex, ...rest];
+  }, [h]);
+  const [at, setAt] = useState(0);
   const spot = spots[at] ?? spots[0];
   const i = countIndex(sheet, spot.bar, spot.count);
   const span = i >= 0 ? practiceSpan(sheet, i, i) : null;
@@ -102,23 +111,39 @@ function HabitCard({
   // otherwise the first graded teammate who does
   const ref = useMemo(() => {
     const cells = i >= 0 ? sheet.counts[i].cells : {};
-    const holds = (m: string) =>
-      m !== member && !isRoleExemptMember(sheet, m) && cells[m]?.[h.side] === h.to && cells[m]?.[h.side === 'L' ? 'relL' : 'relR'] === 'match';
-    if (h.refMember && holds(h.refMember)) return h.refMember;
-    return sheet.members.find(holds) ?? null;
+    // same part as me (when the squad splits), the right shape on this arm, both arms matching, visible
+    const part = i >= 0 ? sheet.parts?.[String(sheet.counts[i].bar)]?.parts.find((p) => p.includes(member)) : undefined;
+    // 2: both arms match; 1: this arm matches and the other one is at least not wrong; 0: this arm matches
+    const other = h.side === 'L' ? 'relR' : 'relL';
+    const holds = (m: string, strict: number) => {
+      const c = cells[m];
+      if (m === member || isRoleExemptMember(sheet, m) || (part && !part.includes(m)) || !c?.box) return false;
+      if (c[h.side] !== h.to || c[h.side === 'L' ? 'relL' : 'relR'] !== 'match') return false;
+      return strict === 2 ? c[other] === 'match' : strict === 1 ? c[other] !== 'off' : true;
+    };
+    const pick = (strict: number) => (h.refMember && holds(h.refMember, strict) ? h.refMember : sheet.members.find((m) => holds(m, strict)));
+    return pick(2) ?? pick(1) ?? pick(0) ?? null;
   }, [i, sheet, member, h]);
 
   return (
     <li className={f.card}>
       <p className={f.where}>
-        <span className={f.num}>{NUM[k]}</span> {h.recurring ? `${h.bars.length}개 8카운트에서 ${h.times}번` : '한 번 보였어요 · 영상으로 확인해 보세요'}
+        <span className={f.num}>{NUM[k]}</span> {h.recurring
+          ? `${h.bars.length}개 8카운트에서 ${h.times}번`
+          : h.times > 1
+            ? `한 8카운트에서 ${h.times}번 보였어요 · 영상으로 확인해 보세요`
+            : '한 번 보였어요 · 영상으로 확인해 보세요'}
       </p>
       <p className={f.todo}>{h.instruction}</p>
       <p className={f.why}>
-        지금은 &lsquo;{shapeKo(h.from)}&rsquo;(으)로 하고 있어요 · {spot.bar}번째 8카운트 {spot.count}카운트
+        지금은 &lsquo;{shapeKo(h.from)}&rsquo;(으)로 보여요 · {spot.bar}번째 8카운트 {spot.count}카운트 · 영상 {clock(spot.t)}
       </p>
       <div className={f.pair}>
-        {ref && <Still src={stillUrl(clipId, spot.t, ref)} caption={`비교 기준 · ${ref}번`} tone="ref" />}
+        {ref ? (
+          <Still src={stillUrl(clipId, spot.t, ref)} caption={`비교 기준 · ${ref}번`} tone="ref" />
+        ) : (
+          <p className={f.noRef}>이 순간 제대로 한 사람이 화면에 없어요. 영상으로 확인해 보세요.</p>
+        )}
         <Still src={stillUrl(clipId, spot.t, member)} caption={`나 · ${member}번`} tone="me" />
       </div>
       <div className={f.actions}>

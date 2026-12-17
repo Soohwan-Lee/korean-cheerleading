@@ -24,14 +24,34 @@ export function countLength(sheet: KcSheetV1): number {
   return d.length ? d[Math.floor(d.length / 2)] : 0.5;
 }
 
+/** Length of one count near count index `i`: the median gap of the few counts around it (tempo can change). */
+export function localCountLength(sheet: KcSheetV1, i: number, reach = 4): number {
+  const d: number[] = [];
+  for (let k = Math.max(1, i - reach); k <= Math.min(sheet.counts.length - 1, i + reach); k++) {
+    const x = sheet.counts[k].t - sheet.counts[k - 1].t;
+    if (x > 0) d.push(x);
+  }
+  if (!d.length) return countLength(sheet);
+  d.sort((a, b) => a - b);
+  return d[Math.floor(d.length / 2)];
+}
+
 /**
- * A practice span around counts [from, to] (sheet count indices): `lead` counts before, one count after.
- * Returns [start, end] in video seconds.
+ * A practice span around counts [from, to] (sheet count indices): `lead` counts before, one count after, in video
+ * seconds. The lead-in is measured in time, so it also works at the very first count of the sheet.
  */
 export function practiceSpan(sheet: KcSheetV1, from: number, to: number, lead = 2): [number, number] {
   const n = sheet.counts.length;
-  const len = countLength(sheet);
-  const a = Math.max(0, Math.min(n - 1, from - lead));
-  const b = Math.max(0, Math.min(n - 1, to + 1));
-  return [sheet.counts[a].t, sheet.counts[b].t + (b === to ? len : 0) + len * 0.5];
+  if (!n) return [0, 0];
+  const a = Math.max(0, Math.min(n - 1, from));
+  const b = Math.max(a, Math.min(n - 1, to));
+  const lenA = localCountLength(sheet, a);
+  const lenB = localCountLength(sheet, b);
+  return [Math.max(0, sheet.counts[a].t - lead * lenA), sheet.counts[b].t + 1.5 * lenB];
+}
+
+/** Video time as m:ss, so a moment can also be found in any player. */
+export function clock(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }

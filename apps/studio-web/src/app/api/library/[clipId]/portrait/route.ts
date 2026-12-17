@@ -21,7 +21,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ clipId: 
     headers: {
       'Content-Type': 'image/jpeg',
       'Content-Length': String(bytes.byteLength),
-      'Cache-Control': 'private, max-age=2592000',
+      'Cache-Control': 'private, max-age=60',
     },
   });
 }

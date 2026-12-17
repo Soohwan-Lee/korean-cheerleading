@@ -67,7 +67,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
     };
   }, [clipId]);
   const [playing, setPlaying] = useState(false);
-  const [who, setWho] = useState<string | null>(null);
+  const [who, setWhoState] = useState<string | null>(null);
   // whose left and right the formation is told in; remembered on this computer
   const [view, setViewState] = useState<FloorView>('audience');
   useEffect(() => {
@@ -83,6 +83,17 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
   const loopRange = useRef<[number, number] | null>(null);
   // a practice span from the feedback ("2카운트 전부터 천천히 반복"); wins over the 8-count loop
   const [spanLoop, setSpanLoop] = useState<[number, number] | null>(null);
+  // another person's feedback: the previous person's practice loop no longer applies
+  const setWho = useCallback((m: string | null) => {
+    setWhoState(m);
+    setSpanLoop((x) => {
+      if (x) {
+        loopRange.current = null;
+        setRate(1);
+      }
+      return null;
+    });
+  }, []);
 
   const bars = useMemo(() => barsOf(sheet), [sheet]);
   const order = useMemo(() => stageOrder(sheet), [sheet]);
@@ -115,7 +126,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
       const v = video.current;
       if (v) {
         const r = loopRange.current;
-        if (r && v.currentTime >= r[1]) v.currentTime = r[0];
+        if (r && v.currentTime >= Math.min(r[1], (v.duration || Infinity) - 0.05)) v.currentTime = r[0] + 0.01;
         setT(v.currentTime);
       }
       raf = requestAnimationFrame(tick);
@@ -125,6 +136,13 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
   }, [playing]);
 
   const seek = useCallback((sec: number) => {
+    // jumping somewhere else ends a practice loop that does not cover it
+    const r = loopRange.current;
+    if (r && (sec < r[0] - 0.05 || sec > r[1])) {
+      setSpanLoop(null);
+      setLoopNo(null);
+      loopRange.current = null;
+    }
     const v = video.current;
     if (v) {
       v.pause();
@@ -164,7 +182,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
       setRate(0.5);
       const v = video.current;
       if (v) {
-        v.currentTime = span[0];
+        v.currentTime = span[0] + 0.01;
         v.playbackRate = 0.5;
         void v.play();
       }
@@ -178,6 +196,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.target instanceof HTMLElement && (e.target.getAttribute('role') === 'radio' || e.target instanceof HTMLVideoElement)) return;
       if (e.key === ' ' && !(e.target instanceof HTMLButtonElement) && !(e.target instanceof HTMLVideoElement)) {
         e.preventDefault();
         togglePlay();
@@ -257,7 +276,25 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
               setPlaying(false);
               if (video.current) setT(video.current.currentTime);
             }}
-            onSeeked={() => video.current && setT(video.current.currentTime)}
+            onSeeked={() => {
+              const v = video.current;
+              if (!v) return;
+              setT(v.currentTime);
+              const r = loopRange.current;
+              if (spanLoop && r && (v.currentTime < r[0] - 0.05 || v.currentTime > r[1] + 0.05)) {
+                setSpanLoop(null);
+                loopRange.current = null;
+              }
+            }}
+            onEnded={() => {
+              const v = video.current;
+              const r = loopRange.current;
+              if (v && r) {
+                v.currentTime = r[0] + 0.01;
+                void v.play();
+              }
+            }}
+            onRateChange={() => video.current && setRate(video.current.playbackRate)}
             onLoadedMetadata={() => {
               if (video.current) {
                 video.current.currentTime = t;
@@ -294,7 +331,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
               관절 선
             </button>
           </div>
-          <p className={f.nowLine} aria-live="polite">
+          <p className={f.nowLine} aria-live={playing ? 'off' : 'polite'}>
             지금 <b>{bar.bar}번째 8카운트</b>의 <b>{cur.count}카운트</b>
           </p>
           <BarStrip sheet={sheet} bars={bars} bi={bi} playX={playX} who={who} onBar={goBar} />
@@ -315,9 +352,9 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
         </summary>
         <div className={s.main}>
           <div>
-            <StageMap sheet={sheet} order={order} spots={spots} who={who} onWho={setWho} teamAvg={teamAvg ?? 0} />
+            <StageMap sheet={sheet} order={order} spots={spots} who={who} onWho={setWho} teamAvg={teamAvg} />
           </div>
-          <aside aria-live="polite">
+          <aside aria-live={playing ? 'off' : 'polite'}>
             <div className={s.counter}>
               <p className={s.counterLine}>
                 <span className={s.counterNum}>{bar.bar}</span>번째 8카운트

@@ -24,7 +24,7 @@ export function StageMap({
   spots: Record<string, [number, number]>;
   who: string | null;
   onWho: (m: string | null) => void;
-  teamAvg: number;
+  teamAvg: number | null;
 }) {
   const whoExempt = who ? isRoleExemptMember(sheet, who) : false;
   return (
@@ -43,7 +43,7 @@ export function StageMap({
           </button>
         ) : (
           <span>
-            팀 평균 <b>{pct(teamAvg)}</b>
+            팀 평균 <b>{teamAvg === null ? '—' : pct(teamAvg)}</b>
           </span>
         )}
       </div>
