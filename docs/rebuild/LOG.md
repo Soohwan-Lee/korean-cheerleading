@@ -28,6 +28,18 @@ evaluation runs on tutorial windows. Results over 13 tutorials:
   diagonal 0.99, low diagonal 0.89, up 0.99 (4 tutorials not used for tuning: 0.89-1.00). Down and front/across
   stay excluded.
 
+**Generated legs** (`canon_grammar.py`, `generate4.py`; Gemini, reviewed). Measured on the 11 decoded squad windows
+(304 full 8-counts): 89% of 8-counts have a non-standing leg move; stand 0.55, kneel 0.19, heel kick 0.17, squat
+0.05, lunge 0.03, leg lift 0.01, jumps 0.11. Heel kicks lock to odd or even counts per song and never come twice in a
+row; kneeling comes in blocks with low or level arms; squats last 1-2 counts; when the legs change, the arms change
+too 81% of the time. The writer now adds a leg track learned from this, with hard rules (a supporting leg on every
+kick or lunge, no kick twice in a row, no kneel to kick or jump within one count, kneel only in 4+ count low-arm
+blocks). Legs are realised from 2,020 clean front-facing one-count lower-body clips of real dancers (7 base windows,
+camera tilt levelled), planted feet held in place. Leg lift is left out: only 11 usable clips. 50 seeds: 0
+disallowed arm or leg steps; stand 0.63, heel kick 0.20, kneel 0.08, lunge 0.05, squat 0.05. Arm held-out perplexity
+unchanged (57.64). On clip-75's song: 0 backward knees, planted-foot slip median 0.31 -> 0.17 m/s. Not fixed: a
+level T can look raised when the borrowed lower body leans the torso (seen on frames).
+
 **Generated routines as busy as real squads** (`canon_grammar.py`, `generate.py`; Gemini, reviewed). Next to a real
 squad on the same song (clip-75), the learned writer looked static: 27 of 64 counts had both hands on hips and one
 8-count never changed. Measured first on the 11 decoded squad windows (261 full 8-counts): both-hands-on-hips share

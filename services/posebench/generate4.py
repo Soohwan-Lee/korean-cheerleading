@@ -54,6 +54,7 @@ OUT_FPS = 30
 HOLD_FRAC = 0.35  # share of a count the arm stays on its shape before it moves on to the next one
 CIRCLE_START = 0.05  # a circle uses (almost) the whole count
 JOIN_S = 0.16  # crossfade of the legs / torso at a bar join (each side of the downbeat)
+LEG_JOIN_S = 0.06  # crossfade between non-contiguous real lower-body 1-count clips (each side of the beat)
 GRAMMAR = {
     # 4-count templates: hit = any new shape, open = straight-arm shape, close = bent shape,
     # hold = keep the previous count's shape, circle = both arms circle into a new open shape
@@ -401,6 +402,374 @@ def lower_body(ref: dict, plan_bars: list[dict], bar_beats: list[np.ndarray], t_
     return J, G, B / W[:, None]
 
 
+# ---------------------------------------------------------------- real lower-body motion library
+
+
+def _leg_state_sided(d: dict[str, np.ndarray], f: int) -> tuple[str, str | None, float, float]:
+    """Same geometry as moves.leg_state, also returning active leg ('L'/'R'/'both'/None) and (max_knee, min_knee)."""
+    from geom3d import angle
+    from moves import _elev
+    th = {s: d[f"{s} thigh"][f] for s in "LR"}
+    sh = {s: d[f"{s} shin"][f] for s in "LR"}
+    if any(np.isnan(v).any() for v in list(th.values()) + list(sh.values())):
+        return "unknown", None, 0.0, 0.0
+    knee = {s: float(angle(th[s], sh[s])) for s in "LR"}
+    kmax, kmin = max(knee.values()), min(knee.values())
+    other = {"L": "R", "R": "L"}
+    for s in "LR":
+        if abs(_elev(sh[s])) < 35 and sh[s][2] < -0.3 and knee[s] > 60:
+            if knee[other[s]] > 50:
+                return "kneel", s, kmax, kmin
+            return "heel kick", s, kmax, kmin
+    if kmin > 45:
+        return "squat", "both", kmax, kmin
+    for s in "LR":
+        if _elev(th[s]) > -35 and knee[other[s]] < 30:
+            return "leg lift", s, kmax, kmin
+    if kmax > 40 and kmin < 25:
+        return "lunge", ("L" if knee["L"] > knee["R"] else "R"), kmax, kmin
+    return "stand", None, kmax, kmin
+
+
+def _align_vec_rotvec(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+    """Minimal rotation vector mapping unit vector src onto unit vector dst."""
+    a, b = unit(src), unit(dst)
+    v = np.cross(a, b)
+    s = float(np.linalg.norm(v))
+    c = float(np.clip(np.dot(a, b), -1.0, 1.0))
+    if s < 1e-8:
+        return np.zeros(3) if c > 0 else np.array([np.pi, 0.0, 0.0])
+    return (v / s) * float(np.arctan2(s, c))
+
+
+def _lower_feat(k_al: np.ndarray, fi: int) -> np.ndarray:
+    """Pelvis-relative lower-body joint positions (hips, knees, ankles) in leveled front-facing coords."""
+    hip = 0.5 * (k_al[fi, L_HIP] + k_al[fi, R_HIP])
+    return (k_al[fi, 11:17] - hip[None]).reshape(-1)
+
+
+def _clip_clarity(lg: str, kmax: float, kmin: float) -> tuple[bool, float]:
+    """Keep only unmistakable, anatomically clean leg moves and score their clarity."""
+    if lg == "heel kick":
+        return (kmax >= 80.0 and kmin <= 35.0), min((kmax - 80.0) / 40.0, 1.0)
+    if lg == "lunge":
+        return (kmax >= 42.0 and kmin <= 25.0), min((kmax - 42.0) / 25.0, 1.0)
+    if lg == "squat":
+        return (kmin >= 45.0), min((kmin - 45.0) / 35.0, 1.0)
+    if lg == "kneel":
+        return (kmax >= 75.0 and kmin >= 55.0), min((kmin - 55.0) / 45.0, 1.0)
+    if lg == "stand":
+        return (kmax <= 40.0), max(0.0, 1.0 - kmax / 40.0)
+    return False, 0.0
+
+
+def lower_body_library(windows: list[str], ref_wid: str | None = None) -> list[dict]:
+    """Collect clean, plausible, unoccluded 1-count lower-body MHR motion clips from the base squad windows.
+
+    Every clip is leveled by its window's standing vertical (`up -> [0, -1, 0]` in camera frame and
+    `[0, +1, 0]` in MHR model frame) and turned to face the audience, so clips from different windows
+    splice without camera-pitch jumps or facing flips.
+    """
+    from scipy.spatial.transform import Rotation as Rot
+
+    from avatar import GLOBAL_ROT_ORDER
+    from generate2 import flight_frames
+    from mhr_fit import CAM_TO_MODEL, member_params
+    from motion_units import foot_tracks
+    from notation import smooth_track, source_row
+    from pilot_eval import load_session
+    from track_stitch import members_from_tracks
+
+    cam_up = np.array([0.0, -1.0, 0.0])
+    clips: list[dict] = []
+
+    for wid in windows:
+        row = source_row(wid)
+        S = load_session(wid, row["model"], str(media_root() / row["audio"].replace("\\", os.sep)), row["members"])
+        torso = []
+        for m in range(S["M"]):
+            k = S["k3"][:, m]
+            v = (k[:, L_SHO] + k[:, R_SHO]) / 2 - (k[:, L_HIP] + k[:, R_HIP]) / 2
+            torso.append(v[~np.isnan(v).any(1)])
+        up_w = unit(np.median(np.concatenate(torso), axis=0))
+        rv_lvl = _align_vec_rotvec(up_w, cam_up)
+        lvl_cam = Rot.from_rotvec(rv_lvl)
+        lvl_mod = Rot.from_rotvec(rv_lvl * CAM_TO_MODEL)
+
+        z2 = np.load(S["d"] / f"pose_{row['model']}.npz")
+        k2, _, _ = members_from_tracks(z2["kp"], S["boxes"], S["tids"], S["M"], fps=S["fps"], app=S.get("app"))
+        feet = [foot_tracks(k2[:, m], S["k3"][:, m], S["fps"]) for m in range(S["M"])]
+        air_all = [flight_frames(f, S["fps"]) for f in feet]
+        inside = np.where(S["beats_in"])[0]
+        bi = S["beat_idx"][inside]
+
+        for m in range(S["M"]):
+            g, b, valid = member_params(S, m, row["model"])
+            plaus = np.asarray(S["plausible"][m], bool)
+            k_raw = S["k3"][:, m]
+            k_sm = smooth_track(S["k3_fill"][:, m])
+            for i in range(1, len(bi)):
+                f0, f1 = int(bi[i - 1]), int(bi[i])
+                if f1 - f0 < 2:
+                    continue
+                seg = slice(f0, f1 + 1)
+                if not (valid[seg].all() and plaus[seg].all()):
+                    continue
+                if np.isnan(k_raw[seg, 5:17]).any() or np.isnan(g[seg]).any() or np.isnan(b[seg]).any():
+                    continue
+                lg0, s0, _, _ = _leg_state_sided(S["dirs"][m], f0)
+                lg1, s1, kmax1, kmin1 = _leg_state_sided(S["dirs"][m], f1)
+                if "unknown" in (lg0, lg1) or lg1 == "leg lift" or lg0 == "leg lift":
+                    continue
+                ok_clr, clr = _clip_clarity(lg1, kmax1, kmin1)
+                if not ok_clr:
+                    continue
+                th0 = facing_turn(k_sm[f0], up_w)
+                th1 = facing_turn(k_sm[f1], up_w)
+                max_face = 68.0 if "lunge" in (lg0, lg1) else 55.0
+                if max(abs(np.degrees(th0)), abs(np.degrees(th1))) > max_face:
+                    continue
+                # Level first, then turn the clip by its median horizontal facing so it faces the audience
+                k_seg = lvl_cam.apply(k_sm[seg].reshape(-1, 3)).reshape(-1, 25, 3)
+                g_rot = lvl_mod * Rot.from_euler(GLOBAL_ROT_ORDER, g[seg])
+                ths = np.unwrap([facing_turn(k_seg[j], cam_up) for j in range(len(k_seg))])
+                th_med = float(np.median(ths))
+                turn_c = Rot.from_rotvec(cam_up * th_med)
+                turn_m = Rot.from_rotvec((cam_up * CAM_TO_MODEL) * th_med)
+                k_al = turn_c.apply(k_seg.reshape(-1, 3)).reshape(k_seg.shape)
+                k_al = k_al - 0.5 * (k_al[:, L_HIP:L_HIP + 1] + k_al[:, R_HIP:R_HIP + 1])
+                g_al = (turn_m * g_rot).as_euler(GLOBAL_ROT_ORDER).astype(np.float32)
+                b_seg = b[seg].astype(np.float32).copy()
+                air_seg = air_all[m][seg].astype(bool).copy()
+                clips.append({
+                    "wid": wid, "m": m, "f0": f0, "f1": f1,
+                    "lg0": lg0, "s0": s0, "lg1": lg1, "s1": s1,
+                    "has_flight": bool(air_seg.any()),
+                    "k": k_al, "g": g_al, "b": b_seg, "air": air_seg,
+                    "f_start": _lower_feat(k_al, 0), "f_end": _lower_feat(k_al, -1),
+                    "clarity": clr + (0.15 if wid == ref_wid else 0.0),
+                })
+    return clips
+
+
+def plan_lower_body(
+    rng, clips: list[dict], routine: list[list[dict]], bars: list[int], section_of: dict,
+) -> list[dict]:
+    """Choose one real 1-count lower-body clip per count (plus a trailing hold clip), preferring exact
+    contiguous continuations of the same dancer and closest boundary leg pose."""
+    from mhr_fit import ARM_PARAMS
+    arm_mask = np.zeros(133, bool)
+    arm_mask[ARM_PARAMS] = True
+    leg_idx = np.where(~arm_mask)[0]
+
+    by_trans: dict[tuple[str, str], list[dict]] = {}
+    by_lg1: dict[str, list[dict]] = {}
+    by_cont: dict[tuple[str, int, int], list[dict]] = {}
+    for c in clips:
+        by_trans.setdefault((c["lg0"], c["lg1"]), []).append(c)
+        by_lg1.setdefault(c["lg1"], []).append(c)
+        by_cont.setdefault((c["wid"], c["m"], c["f0"]), []).append(c)
+
+    def pick_one(prev_clip: dict | None, lg0: str, s0: str | None, lg1: str, s1: str | None, want_jump: bool, used: Counter) -> dict:
+        def filter_cands(pool: list[dict], req_s1: bool, req_s0: bool, req_jump: bool) -> list[dict]:
+            out = pool
+            if req_s1 and s1 in ("L", "R"):
+                out = [c for c in out if c["s1"] == s1]
+            if req_s0 and s0 in ("L", "R"):
+                out = [c for c in out if c["s0"] == s0]
+            if req_jump:
+                out = [c for c in out if c["has_flight"] == want_jump]
+            return out
+
+        base_pool = by_trans.get((lg0, lg1), [])
+        cands: list[dict] = []
+        for pool, rs1, rs0, rj in (
+            (base_pool, True, True, True),
+            (base_pool, True, False, True),
+            (base_pool, True, True, False),
+            (base_pool, True, False, False),
+            (base_pool, False, False, False),
+            (by_lg1.get(lg1, []), True, False, True),
+            (by_lg1.get(lg1, []), True, False, False),
+            (by_lg1.get(lg1, []), False, False, False),
+        ):
+            cands = filter_cands(pool, rs1, rs0, rj)
+            if cands:
+                break
+        if not cands:
+            cands = by_lg1.get("stand", clips)
+
+        # Prefer exact contiguous continuation from the same dancer when legal and matching
+        if prev_clip is not None:
+            cont = [c for c in by_cont.get((prev_clip["wid"], prev_clip["m"], prev_clip["f1"]), [])
+                    if c["lg1"] == lg1 and (s1 not in ("L", "R") or c["s1"] == s1)]
+            if want_jump:
+                cont_j = [c for c in cont if c["has_flight"]]
+                cont = cont_j or cont
+            else:
+                cont_nj = [c for c in cont if not c["has_flight"]]
+                cont = cont_nj or cont
+            if cont:
+                return cont[0]
+
+        def score(c: dict) -> float:
+            if prev_clip is None:
+                gap = 0.0
+            else:
+                g_kp = float(np.linalg.norm(c["f_start"] - prev_clip["f_end"]))
+                g_b = float(np.linalg.norm(c["b"][0, leg_idx] - prev_clip["b"][-1, leg_idx])) / np.sqrt(len(leg_idx))
+                gap = g_kp + 0.35 * g_b
+            rep = 0.12 * used[(c["wid"], c["m"], c["f0"])]
+            return gap + rep - 0.15 * c["clarity"]
+
+        ranked = sorted(cands, key=score)
+        k_top = min(2, len(ranked))
+        chosen = ranked[int(rng.integers(k_top))] if prev_clip is None or score(ranked[k_top - 1]) < score(ranked[0]) + 0.08 else ranked[0]
+        used[(chosen["wid"], chosen["m"], chosen["f0"])] += 1
+        return chosen
+
+    used: Counter = Counter()
+    saved_bars: dict = {}
+    plan: list[dict] = []
+    prev_clip: dict | None = None
+    prev_lg, prev_sd = "stand", None
+
+    for b, bar in zip(bars, routine):
+        key = section_of.get(b)
+        if key in saved_bars and saved_bars[key][0]["lg0"] == prev_lg:
+            bar_clips = saved_bars[key]
+            plan.extend(bar_clips)
+            prev_clip = bar_clips[-1]
+            prev_lg, prev_sd = bar[-1].get("leg", "stand"), bar[-1].get("leg_side")
+            continue
+        bar_clips = []
+        for c in bar:
+            lg1 = c.get("leg", "stand")
+            s1 = c.get("leg_side")
+            jp = bool(c.get("jump", False))
+            chosen = pick_one(prev_clip, prev_lg, prev_sd, lg1, s1, jp, used)
+            bar_clips.append(chosen)
+            prev_clip, prev_lg, prev_sd = chosen, lg1, s1
+        if key is not None and key not in saved_bars:
+            saved_bars[key] = bar_clips
+        plan.extend(bar_clips)
+
+    # Trailing count (beat_t[-2] -> beat_t[-1]) holds/returns cleanly after the final written count
+    end_lg = prev_lg if prev_lg == "kneel" else "stand"
+    plan.append(pick_one(prev_clip, prev_lg, prev_sd, end_lg, prev_sd if end_lg == "kneel" else None, False, used))
+    return plan
+
+
+def lower_body_from_clips(
+    clip_plan: list[dict], want_jumps: list[bool], beat_t: np.ndarray, t_out: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Assemble (J, G0, B0, air_out) over t_out from the chosen real 1-count lower-body clips.
+
+    clip_plan[i] lands on beat_t[i] (transitions over [beat_t[i-1], beat_t[i]]; clip_plan[0] leads into
+    beat_t[0] over [beat_t[0] - dt0, beat_t[0]]). Contiguous clips from the same dancer join seamlessly;
+    spliced clips crossfade over LEG_JOIN_S around the beat (quaternions for root rotation).
+    """
+    from scipy.spatial.transform import Rotation as Rot
+
+    from avatar import GLOBAL_ROT_ORDER, interp_global_rot
+
+    n_clips = len(clip_plan)
+    assert n_clips == len(beat_t), f"clip_plan ({n_clips}) must match beat_t ({len(beat_t)})"
+    dt0 = float(beat_t[1] - beat_t[0])
+    starts = np.concatenate([[beat_t[0] - dt0], beat_t[:-1]])
+    ends = beat_t
+
+    contiguous = [False] * n_clips
+    for i in range(1, n_clips):
+        a, b = clip_plan[i - 1], clip_plan[i]
+        contiguous[i] = (a["wid"] == b["wid"] and a["m"] == b["m"] and a["f1"] == b["f0"])
+
+    J = np.zeros((len(t_out), 25, 3))
+    Q = np.zeros((len(t_out), 4))
+    B = np.zeros((len(t_out), 133))
+    W = np.zeros(len(t_out))
+    air_out = np.zeros(len(t_out), bool)
+
+    for i, c in enumerate(clip_plan):
+        ta, tb = float(starts[i]), float(ends[i])
+        n_fr = len(c["k"])
+        x = (t_out - ta) / max(tb - ta, 1e-6) * (n_fr - 1)
+        # Weight inside [ta, tb]; crossfade over LEG_JOIN_S only at non-contiguous boundaries
+        if i == 0:
+            w_lo = np.ones(len(t_out))
+        elif contiguous[i]:
+            w_lo = (t_out >= ta).astype(float)
+        else:
+            u = np.clip(0.5 - (ta - t_out) / (2 * LEG_JOIN_S), 0.0, 1.0)
+            w_lo = u * u * (3 - 2 * u)
+        if i == n_clips - 1:
+            w_hi = np.ones(len(t_out))
+        elif contiguous[i + 1]:
+            w_hi = (t_out < tb).astype(float)
+        else:
+            u = np.clip(0.5 - (t_out - tb) / (2 * LEG_JOIN_S), 0.0, 1.0)
+            w_hi = u * u * (3 - 2 * u)
+        w = np.minimum(w_lo, w_hi)
+        sel = w > 0
+        if not sel.any():
+            continue
+        xs = x[sel]
+        J[sel] += w[sel, None, None] * sample(c["k"], xs)
+        q = Rot.from_euler(GLOBAL_ROT_ORDER, interp_global_rot(c["g"], xs)).as_quat()
+        prev = Q[sel]
+        has = np.linalg.norm(prev, axis=1) > 0
+        ref_q = np.where(has[:, None], prev, q)
+        q *= np.where((q * ref_q).sum(1) < 0, -1.0, 1.0)[:, None]
+        Q[sel] += w[sel, None] * q
+        B[sel] += w[sel, None] * sample(c["b"], xs)
+        W[sel] += w[sel]
+        if want_jumps[i] and c["has_flight"]:
+            in_seg = (t_out >= ta) & (t_out < tb)
+            if in_seg.any():
+                xi = np.clip(np.round(x[in_seg]).astype(int), 0, n_fr - 1)
+                air_out[in_seg] |= c["air"][xi]
+
+    W = np.maximum(W, 1e-6)
+    J = J / W[:, None, None]
+    G = Rot.from_quat(Q / np.linalg.norm(Q, axis=1, keepdims=True)).as_euler(GLOBAL_ROT_ORDER)
+    return J, G, B / W[:, None], air_out
+
+
+def _anchor_feet(verts: np.ndarray, kp: np.ndarray, air: np.ndarray, decay: float = 0.92, max_xz: float = 0.25) -> np.ndarray:
+    """Shift the body horizontally so the planted stance foot stays put instead of sliding under a fixed pelvis,
+    with a gentle spring back to the lane centre so dancers stay aligned in formation."""
+    from scipy.ndimage import uniform_filter1d
+
+    from run_pose import G_MAP
+    hip = (kp[:, 9] + kp[:, 10]) / 2
+    slow = uniform_filter1d(hip, size=31, axis=0, mode="nearest")
+    la = kp[:, G_MAP[15]] - slow
+    ra = kp[:, G_MAP[16]] - slow
+    low_is_l = la[:, 1] <= ra[:, 1]
+    off = np.zeros((len(verts), 2), np.float32)
+    for f in range(1, len(verts)):
+        if air[f] or air[f - 1]:
+            off[f] = off[f - 1] * decay
+            continue
+        # Only anchor when the same supporting foot stays down (or both feet are flat)
+        both_down = abs(float(la[f, 1] - ra[f, 1])) < 0.04 and abs(float(la[f - 1, 1] - ra[f - 1, 1])) < 0.04
+        if both_down:
+            d = 0.5 * ((la[f] + ra[f]) - (la[f - 1] + ra[f - 1]))
+        elif low_is_l[f] == low_is_l[f - 1]:
+            p0, p1 = (la[f - 1], la[f]) if low_is_l[f] else (ra[f - 1], ra[f])
+            d = p1 - p0
+        else:
+            off[f] = off[f - 1] * decay
+            continue
+        # Cap per-frame foot delta to ignore non-contiguous splice snaps
+        dxz = np.clip(np.array([d[0], d[2]], np.float32), -0.06, 0.06)
+        off[f] = np.clip((off[f - 1] - dxz) * decay, -max_xz, max_xz)
+    out = verts.copy()
+    out[..., 0] += off[:, None, 0]
+    out[..., 2] += off[:, None, 1]
+    return out
+
+
 def compose(J: np.ndarray, arms: dict, ref: dict) -> np.ndarray:
     """Replace the arms of the leg/torso joints with the written arm motion (reference bone lengths)."""
     from notation import ARM
@@ -429,7 +798,13 @@ def sheet(routine: list[list[dict]], bars: list[int]) -> str:
         for i, c in enumerate(bar):
             L, R = c["pair"]
             how = {"hold": "hold", "snap": "snap", "circle": "arm circle"}[c["move"]]
-            lines.append(f"  {i + 1}  L {L:<18} R {R:<18} {how}")
+            leg_txt = ""
+            if "leg" in c:
+                lg = c["leg"]
+                sd = f" ({c['leg_side']})" if c.get("leg_side") in ("L", "R") else ""
+                jp = " + jump" if c.get("jump") else ""
+                leg_txt = f"   | legs: {lg}{sd}{jp}"
+            lines.append(f"  {i + 1}  L {L:<18} R {R:<18} {how}{leg_txt}")
     return "\n".join(lines)
 
 
@@ -490,29 +865,41 @@ def main() -> None:
             return {"name": name, "kind": "straight" if name in STRAIGHT else "bent", "u": u, "f": f}
     else:
         routine = write_routine(rng, vocab, grammar, bars, section_of)
-    if not ref["bars"]:
-        raise SystemExit("no usable 8-counts of the reference dancer")
-    # legs: the reference dancer's 8-counts, a chorus that comes back gets the same ones
-    pick: dict = {}
-    plan_bars, last = [], None
-    for b in bars:
-        key = section_of.get(b)
-        if key in pick:
-            pb = pick[key]
-        else:
-            cands = [x for x in ref["bars"] if x is not last] or ref["bars"]
-            pb = cands[rng.integers(len(cands))]
-            if key is not None:
-                pick[key] = pb
-        plan_bars.append(pb)
-        last = pb
     bar_beats = [np.array(by_bar[b] + [by_bar[b + 1][0]]) for b in bars]
     t0, t1 = bar_beats[0][0] - 0.3, bar_beats[-1][-1]
     t_out = np.arange(t0, t1, 1 / OUT_FPS)
-    J, G0, B0 = lower_body(ref, plan_bars, bar_beats, t_out)
     flat = [c for bar in routine for c in bar]
     beat_t = np.concatenate([bt[:8] for bt in bar_beats] + [bar_beats[-1][8:]])
-    flat = flat + [dict(flat[-1], move="hold")]
+    flat = flat + [dict(flat[-1], move="hold", jump=False)]
+    air_out = np.zeros(len(t_out), bool)
+    leg_sources = None
+    if a.writer == "learned":
+        leg_clips = lower_body_library(base_windows(), ref_wid=ref["wid"])
+        print(f"lower-body library: {len(leg_clips)} clean frontal clips across {len(base_windows())} base windows")
+        clip_plan = plan_lower_body(rng, leg_clips, routine, bars, section_of)
+        want_jumps = [bool(c.get("jump", False)) for c in flat]
+        J, G0, B0, air_out = lower_body_from_clips(clip_plan, want_jumps, beat_t, t_out)
+        leg_sources = [{"wid": c["wid"], "member": c["m"] + 1, "f0": c["f0"], "f1": c["f1"],
+                        "lg0": c["lg0"], "lg1": c["lg1"], "s1": c["s1"], "flight": c["has_flight"]}
+                       for c in clip_plan[:-1]]
+    else:
+        if not ref["bars"]:
+            raise SystemExit("no usable 8-counts of the reference dancer")
+        # legs: the reference dancer's 8-counts, a chorus that comes back gets the same ones
+        pick: dict = {}
+        plan_bars, last = [], None
+        for b in bars:
+            key = section_of.get(b)
+            if key in pick:
+                pb = pick[key]
+            else:
+                cands = [x for x in ref["bars"] if x is not last] or ref["bars"]
+                pb = cands[rng.integers(len(cands))]
+                if key is not None:
+                    pick[key] = pb
+            plan_bars.append(pb)
+            last = pb
+        J, G0, B0 = lower_body(ref, plan_bars, bar_beats, t_out)
     signs = list(rng.choice([-1, 1], size=len(flat)))
     arms = {s: arm_track(flat, beat_t, t_out, vocab, s, signs, shape_fn) for s in "LR"}
     K = compose(J, arms, ref)
@@ -520,21 +907,34 @@ def main() -> None:
     free = None
     if a.writer == "learned":
         from mhr_fit import ARM_PARAMS
-        free = ARM_PARAMS  # legs, spine and root stay the reference dancer's: only the arms are written
+        free = ARM_PARAMS  # legs, spine and root stay the real library dancers': only the arms are fitted
+        B0 = B0.copy()
+        B0[:, ARM_PARAMS] = 0.0  # start arms neutral: never inherit 2*pi-wrapped arm params from lower-body clips
     g1, b1 = fit_sequence(body, K[:, :17] * CAM_TO_MODEL, G0.astype(np.float32), B0.astype(np.float32), free=free)
     verts, kp = body.posed(g1, b1)
-    up = np.median((kp[:, 5] + kp[:, 6]) / 2 - (kp[:, 9] + kp[:, 10]) / 2, axis=0)
     from mhr_fit import place
-    verts = place(verts, kp, up)
-    # every frame stands on the floor (the reference legs are root-relative: no flight in these loops)
-    from scipy.ndimage import uniform_filter1d
-    low = uniform_filter1d(verts[..., 1].min(axis=1), size=3, mode="nearest")
-    verts[..., 1] -= low[:, None]
+    if a.writer == "learned":
+        from avatar import floor_contact
+        # Clips were already leveled to canonical y-up; place() centres hips gently, floor_contact() plants
+        # grounded frames on y=0 and gives jump frames a ballistic arc, _anchor_feet() reduces stance-foot slide
+        verts = place(verts, kp, np.array([0.0, 1.0, 0.0]))
+        verts = floor_contact(verts, air_out, t_out)
+        verts = _anchor_feet(verts, kp, air_out)
+    else:
+        up = np.median((kp[:, 5] + kp[:, 6]) / 2 - (kp[:, 9] + kp[:, 10]) / 2, axis=0)
+        verts = place(verts, kp, up)
+        # every frame stands on the floor (the reference legs are root-relative: no flight in these loops)
+        from scipy.ndimage import uniform_filter1d
+        low = uniform_filter1d(verts[..., 1].min(axis=1), size=3, mode="nearest")
+        verts[..., 1] -= low[:, None]
     name = a.out or f"gen4-s{a.seed}"
     out = work_root() / "gen" / name
     out.mkdir(parents=True, exist_ok=True)
+    ref_doc = ({"window": ref["wid"], "member": ref["m"] + 1, "leg_library_clips": len(leg_clips), "leg_sources": leg_sources}
+               if a.writer == "learned"
+               else {"window": ref["wid"], "member": ref["m"] + 1, "bars": [pb["bar"] for pb in plan_bars]})
     doc = {"audio": os.path.basename(a.audio), "bars": bars, "seed": a.seed, "grammar": {k: v for k, v in grammar.items()},
-           "reference": {"window": ref["wid"], "member": ref["m"] + 1, "bars": [pb["bar"] for pb in plan_bars]},
+           "reference": ref_doc,
            "notation": [[{k: (list(v) if isinstance(v, tuple) else v) for k, v in c.items()} for c in bar] for bar in routine]}
     (out / "routine.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "sheet.txt").write_text(sheet(routine, bars), encoding="utf-8")
@@ -552,8 +952,13 @@ def main() -> None:
             c = flat[i]
             bi = min(i // 8, len(bars) - 1)
             cv2.putText(img, f"{bars[bi]} - {i % 8 + 1}", (28, 46), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (50, 50, 50), 2, cv2.LINE_AA)
-            cv2.putText(img, f"L {c['pair'][0]}  /  R {c['pair'][1]}   ({c['move']})", (28, r.H - 32),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.7, (80, 80, 80), 1, cv2.LINE_AA)
+            leg_lbl = ""
+            if "leg" in c:
+                sd = f" ({c['leg_side']})" if c.get("leg_side") in ("L", "R") else ""
+                jp = "+jump" if c.get("jump") else ""
+                leg_lbl = f"  |  {c['leg']}{sd}{jp}"
+            cv2.putText(img, f"L {c['pair'][0]}  /  R {c['pair'][1]} ({c['move']}){leg_lbl}", (28, r.H - 32),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (80, 80, 80), 1, cv2.LINE_AA)
         vw.write(img)
     vw.release()
     final = out / "preview.mp4"
