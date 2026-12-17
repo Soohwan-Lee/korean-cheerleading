@@ -102,6 +102,10 @@ export interface GenRoutineV1 {
   reference: GenRoutineReference;
   notation: GenRoutineCount[][];
   formation?: GenRoutineFormation;
+  /** Optional per-count start times (seconds in preview.mp4), length = bars.length * 8. */
+  count_times?: number[];
+  /** Optional end time (seconds in preview.mp4) of the final count (next bar's downbeat - preview start). */
+  count_end_time?: number;
 }
 
 export class GenRoutineParseError extends TypeError {
@@ -364,5 +368,24 @@ export function parseGenRoutineV1(input: unknown): GenRoutineV1 {
     notation,
   };
   if (formation) out.formation = formation;
+  if (o.count_times !== undefined && o.count_times !== null) {
+    const rawTimes = arr(o.count_times, 'count_times');
+    const expected = bars.length * BAR_COUNTS;
+    if (rawTimes.length !== expected) {
+      fail('count_times', `must have ${expected} entries to match notation (got ${rawTimes.length})`);
+    }
+    const times = rawTimes.map((t, i) => nonNegNum(t, `count_times[${i}]`));
+    for (let i = 1; i < times.length; i++) {
+      if (times[i] < times[i - 1]) fail(`count_times[${i}]`, 'must be non-decreasing');
+    }
+    out.count_times = times;
+  }
+  if (o.count_end_time !== undefined && o.count_end_time !== null) {
+    const endTime = nonNegNum(o.count_end_time, 'count_end_time');
+    if (out.count_times && out.count_times.length > 0 && endTime < out.count_times[out.count_times.length - 1]) {
+      fail('count_end_time', 'must be >= last count_times entry');
+    }
+    out.count_end_time = endTime;
+  }
   return out;
 }

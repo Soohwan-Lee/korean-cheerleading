@@ -53,8 +53,24 @@ export interface CreateGenQueueDeps {
   verify(jobId: string, since: number): Promise<void>;
   now?: () => number;
   maxFinished?: number;
-  save?(jobs: PersistedCreateGenJob[]): void;
+  /** Called with a fresh snapshot on state changes; may return a Promise (awaited before spawn when present). */
+  save?(jobs: PersistedCreateGenJob[]): void | Promise<void | boolean>;
   onDrop?(job: PersistedCreateGenJob): void;
+  /** Checks whether any `generate4.py` process belonging to this queue is still running on the machine. */
+  hasActiveQueueProcess?(knownJobIds: string[]): Promise<boolean>;
+  /** Poll interval (ms) while waiting for an external/lingering queue process to exit. Default 1000. */
+  busyPollMs?: number;
+  /** Retry delay (ms) when `save()` throws synchronously or rejects. Default 500. */
+  saveRetryMs?: number;
+}
+
+export class DuplicateCreateGenJobError extends Error {
+  readonly jobId: string;
+  constructor(jobId: string) {
+    super('같은 설정으로 안무를 이미 만들고 있거나 대기 중이에요.');
+    this.name = 'DuplicateCreateGenJobError';
+    this.jobId = jobId;
+  }
 }
 
 interface Job {
@@ -70,13 +86,27 @@ interface Job {
   handle: RunHandle | null;
   pid: number | null;
   logFile: string | null;
+  exited?: boolean;
 }
 
 const TAIL_LINES = 24;
 const SAVE_EVERY_MS = 1000;
+const DEFAULT_BUSY_POLL_MS = 1000;
+const DEFAULT_SAVE_RETRY_MS = 500;
 export const CREATE_GEN_INTERRUPTED = '중단됨 (서버가 재시작됐어요)';
 
 const isOver = (s: CreateGenJobState) => s !== 'running' && s !== 'queued';
+
+function sameGenRequest(a: CreateGenInput, b: CreateGenInput): boolean {
+  return (
+    a.songId === b.songId &&
+    a.startBar === b.startBar &&
+    a.bars === b.bars &&
+    a.members === b.members &&
+    a.seed === b.seed &&
+    a.ref === b.ref
+  );
+}
 
 export function genResultsUrls(jobId: string) {
   const id = encodeURIComponent(jobId);
@@ -96,6 +126,12 @@ export class CreateGenQueue {
   private seq = 0;
   private lastSave = 0;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryPumpTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopping = 0;
+  private lingering = new Set<string>();
+  private checkingActive = false;
+  private starting = false;
   private readonly deps: CreateGenQueueDeps;
   private readonly now: () => number;
 
@@ -112,19 +148,22 @@ export class CreateGenQueue {
         progress: { ...p.progress, stages: { ...p.progress.stages } },
         tail: [...p.tail],
         handle: null,
+        exited: isOver(p.state),
       };
       this.jobs.push(job);
       const tailSeq = Number.parseInt(p.id.split('-').pop() ?? '0', 36);
       if (Number.isFinite(tailSeq)) this.seq = Math.max(this.seq, tailSeq);
     }
     const running = this.jobs.filter((j) => j.state === 'running');
-    for (const extra of running.slice(1)) this.settle(extra, 'interrupted', CREATE_GEN_INTERRUPTED);
     if (running[0]) this.attach(running[0]);
+    for (const extra of running.slice(1)) this.settle(extra, 'interrupted', CREATE_GEN_INTERRUPTED);
     this.persist(true);
     this.pump();
   }
 
   enqueue(input: CreateGenInput): CreateGenJobView {
+    const dup = this.jobs.find((j) => !isOver(j.state) && sameGenRequest(j.input, input));
+    if (dup) throw new DuplicateCreateGenJobError(dup.id);
     const id = `gen-${this.now().toString(36)}-${(++this.seq).toString(36)}`;
     const job: Job = {
       id,
@@ -139,6 +178,7 @@ export class CreateGenQueue {
       handle: null,
       pid: null,
       logFile: null,
+      exited: false,
     };
     this.jobs.push(job);
     this.persist(true);
@@ -163,17 +203,57 @@ export class CreateGenQueue {
     const job = this.jobs.find((j) => j.id === id);
     if (!job || isOver(job.state)) return false;
     const wasRunning = job.state === 'running';
+    const handle = job.handle;
     job.state = 'cancelled';
     job.finishedAt = this.now();
     job.error = null;
-    if (wasRunning) {
-      job.handle?.kill();
-      job.handle = null;
-    }
+    job.handle = null;
     this.trim();
     this.persist(true);
+    if (wasRunning && handle) {
+      let killRes: void | Promise<void | boolean>;
+      try {
+        killRes = handle.kill();
+      } catch {
+        killRes = Promise.resolve(false);
+      }
+      if (killRes && typeof (killRes as PromiseLike<void | boolean>).then === 'function') {
+        this.stopping++;
+        if (!job.exited) this.lingering.add(job.id);
+        void Promise.resolve(killRes).then(
+          (gone) => {
+            this.stopping = Math.max(0, this.stopping - 1);
+            if (gone !== false || job.exited) {
+              this.lingering.delete(job.id);
+              this.pump();
+            } else {
+              this.scheduleLingeringCheck();
+            }
+          },
+          () => {
+            this.stopping = Math.max(0, this.stopping - 1);
+            if (job.exited) {
+              this.lingering.delete(job.id);
+              this.pump();
+            } else {
+              this.scheduleLingeringCheck();
+            }
+          },
+        );
+        return true;
+      }
+    }
     this.pump();
     return true;
+  }
+
+  dispose(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    if (this.saveRetryTimer) clearTimeout(this.saveRetryTimer);
+    if (this.retryPumpTimer) clearTimeout(this.retryPumpTimer);
+    this.saveTimer = null;
+    this.saveRetryTimer = null;
+    this.retryPumpTimer = null;
   }
 
   private callbacks(job: Job): RunCallbacks {
@@ -191,8 +271,13 @@ export class CreateGenQueue {
       onExit: (result) => {
         if (exited) return;
         exited = true;
+        job.exited = true;
         job.handle = null;
-        if (job.state !== 'running') return;
+        const wasLingering = this.lingering.delete(job.id);
+        if (job.state !== 'running') {
+          if (wasLingering) this.pump();
+          return;
+        }
         if (result.error || (!result.unknown && result.code !== 0)) {
           const cause = lastMeaningfulLine(job.tail);
           this.settle(
@@ -220,12 +305,102 @@ export class CreateGenQueue {
     job.logFile = handle.logFile;
   }
 
+  private schedulePumpRetry() {
+    if (this.retryPumpTimer) return;
+    this.retryPumpTimer = setTimeout(() => {
+      this.retryPumpTimer = null;
+      this.pump();
+    }, this.deps.busyPollMs ?? DEFAULT_BUSY_POLL_MS);
+    this.retryPumpTimer.unref?.();
+  }
+
+  private scheduleLingeringCheck() {
+    if (!this.deps.hasActiveQueueProcess || this.retryPumpTimer) return;
+    this.retryPumpTimer = setTimeout(() => {
+      this.retryPumpTimer = null;
+      if (this.lingering.size === 0) {
+        this.pump();
+        return;
+      }
+      if (this.checkingActive) return;
+      this.checkingActive = true;
+      const knownIds = this.jobs.map((j) => j.id);
+      void this.deps.hasActiveQueueProcess!(knownIds).then(
+        (active) => {
+          this.checkingActive = false;
+          if (active) {
+            this.scheduleLingeringCheck();
+            return;
+          }
+          this.lingering.clear();
+          this.pump();
+        },
+        () => {
+          this.checkingActive = false;
+          this.scheduleLingeringCheck();
+        },
+      );
+    }, this.deps.busyPollMs ?? DEFAULT_BUSY_POLL_MS);
+    this.retryPumpTimer.unref?.();
+  }
+
   private pump() {
+    if (this.stopping > 0 || this.lingering.size > 0 || this.checkingActive || this.starting) return;
     if (this.jobs.some((j) => j.state === 'running')) return;
     const next = this.jobs.find((j) => j.state === 'queued');
     if (!next) return;
+
+    if (this.deps.hasActiveQueueProcess) {
+      this.checkingActive = true;
+      const knownIds = this.jobs.map((j) => j.id);
+      void this.deps.hasActiveQueueProcess(knownIds).then(
+        (active) => {
+          this.checkingActive = false;
+          if (active) {
+            this.schedulePumpRetry();
+            return;
+          }
+          this.startNext();
+        },
+        () => {
+          this.checkingActive = false;
+          this.schedulePumpRetry();
+        },
+      );
+      return;
+    }
+
+    this.startNext();
+  }
+
+  private startNext() {
+    if (this.stopping > 0 || this.lingering.size > 0 || this.checkingActive || this.starting) return;
+    if (this.jobs.some((j) => j.state === 'running')) return;
+    const next = this.jobs.find((j) => j.state === 'queued');
+    if (!next) return;
+
     next.state = 'running';
     next.startedAt = this.now();
+    next.exited = false;
+
+    const preSave = this.persist(true);
+    if (preSave) {
+      this.starting = true;
+      void preSave.finally(() => {
+        this.starting = false;
+        if (next.state !== 'running') {
+          this.pump();
+          return;
+        }
+        this.spawnJob(next);
+      });
+      return;
+    }
+
+    this.spawnJob(next);
+  }
+
+  private spawnJob(next: Job) {
     try {
       this.remember(next, this.deps.runner.run(next.input, next.id, this.callbacks(next)));
       this.persist(true);
@@ -237,6 +412,7 @@ export class CreateGenQueue {
   private attach(job: Job) {
     job.progress = initialGenProgress();
     job.tail = [];
+    job.exited = false;
     try {
       this.remember(
         job,
@@ -291,20 +467,46 @@ export class CreateGenQueue {
     };
   }
 
-  private persist(force: boolean) {
-    if (!this.deps.save) return;
+  private scheduleSaveRetry() {
+    if (this.saveRetryTimer) return;
+    this.saveRetryTimer = setTimeout(() => {
+      this.saveRetryTimer = null;
+      this.persist(true);
+    }, this.deps.saveRetryMs ?? DEFAULT_SAVE_RETRY_MS);
+    this.saveRetryTimer.unref?.();
+  }
+
+  private persist(force: boolean): Promise<void> | null {
+    if (!this.deps.save) return null;
     const save = this.deps.save;
-    const run = () => {
+    const run = (): Promise<void> | null => {
       this.lastSave = this.now();
       if (this.saveTimer) clearTimeout(this.saveTimer);
       this.saveTimer = null;
-      save(this.jobs.map((j) => this.snapshot(j)));
+      if (this.saveRetryTimer) clearTimeout(this.saveRetryTimer);
+      this.saveRetryTimer = null;
+      const snap = this.jobs.map((j) => this.snapshot(j));
+      try {
+        const res = save(snap);
+        if (res && typeof (res as PromiseLike<void | boolean>).then === 'function') {
+          return Promise.resolve(res).then(
+            () => undefined,
+            () => {
+              this.scheduleSaveRetry();
+            },
+          );
+        }
+      } catch {
+        this.scheduleSaveRetry();
+      }
+      return null;
     };
     if (force || this.now() - this.lastSave >= SAVE_EVERY_MS) return run();
     if (!this.saveTimer) {
-      this.saveTimer = setTimeout(run, SAVE_EVERY_MS);
+      this.saveTimer = setTimeout(() => void run(), SAVE_EVERY_MS);
       this.saveTimer.unref?.();
     }
+    return null;
   }
 
   private view(job: Job): CreateGenJobView {

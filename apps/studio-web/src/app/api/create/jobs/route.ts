@@ -4,6 +4,7 @@ import {
   checkBeatsBarRange,
   parseCreateJobParams,
 } from '@/lib/create/gen-params';
+import { DuplicateCreateGenJobError } from '@/lib/server/create-gen-queue';
 import { createGenQueue, readRefConfig } from '@/lib/server/create-gen-runtime';
 import { beatsPath, findSong, readBeats, songFilePath } from '@/lib/server/songs';
 
@@ -45,7 +46,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { firstBeatSec } = checkBeatsBarRange(beats.counts, params.startBar, params.bars);
+    const { matchedBars, firstBeatSec } = checkBeatsBarRange(beats.counts, params.startBar, params.bars);
 
     const refConfig = await readRefConfig();
     const resolvedRef = params.ref ?? refConfig.defaultRef;
@@ -66,8 +67,8 @@ export async function POST(req: Request) {
       audioJsonPath: beatsPath(song.songId),
       // generate4.py runs `ffmpeg -ss (firstBeat - 0.3) -i <video>`; omit audio mux only if t0 would be negative.
       audioFilePath: firstBeatSec >= 0.3 ? songFilePath(song) : null,
-      startBar: params.startBar,
-      bars: params.bars,
+      startBar: matchedBars[0],
+      bars: matchedBars.length,
       members: params.members,
       seed: params.seed,
       ref: resolvedRef,
@@ -80,6 +81,9 @@ export async function POST(req: Request) {
   } catch (error) {
     if (error instanceof GenParamError) {
       return NextResponse.json({ error: error.message, field: error.field }, { status: error.status });
+    }
+    if (error instanceof DuplicateCreateGenJobError) {
+      return NextResponse.json({ error: error.message, jobId: error.jobId }, { status: 409 });
     }
     return NextResponse.json(
       { error: error instanceof Error ? error.message : '생성 작업을 시작하지 못했어요.' },

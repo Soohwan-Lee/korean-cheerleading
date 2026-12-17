@@ -4,7 +4,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { parseGenRoutineV1, type GenRoutineV1 } from '@kc/shared-domain';
 import { GEN_WORK_STAGES, type CreateGenJobView, type GenWorkStageId } from '@/lib/create/gen-params';
-import { armsKo, clock, countAtTime, flatCounts, formationAt, formationKo, fullBars, legsKo, timeOfCount } from '@/lib/create/routine-view';
+import {
+  armsKo,
+  clock,
+  contiguousBarSpan,
+  countAtTime,
+  flatCounts,
+  formationAt,
+  formationKo,
+  fractionalCountAtTime,
+  fullBars,
+  legsKo,
+  nextPollDelayMs,
+  timeOfCount,
+} from '@/lib/create/routine-view';
 import { FloorMap } from './FloorMap';
 import { GenSheet } from './GenSheet';
 import s from './create.module.css';
@@ -39,8 +52,12 @@ export function CreateStudio() {
   const [seed, setSeed] = useState(1);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const posting = useRef(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [job, setJob] = useState<CreateGenJobView | null>(null);
+  const [pollKey, setPollKey] = useState(0);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [pollError, setPollError] = useState<string | null>(null);
   const [recent, setRecent] = useState<CreateGenJobView[]>([]);
 
   const loadLists = useCallback(async () => {
@@ -82,36 +99,72 @@ export function CreateStudio() {
 
   // follow a job
   useEffect(() => {
-    if (!jobId) return;
+    if (!jobId) {
+      setReconnecting(false);
+      setPollError(null);
+      return;
+    }
     let off = false;
     let timer = 0;
+    let failures = 0;
+    setReconnecting(false);
+    setPollError(null);
     const tick = async () => {
       const r = await fetch(`/api/create/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store' }).catch(() => null);
       if (off) return;
       if (r?.ok) {
-        const j = (await r.json()) as CreateGenJobView;
-        setJob(j);
-        if (j.state === 'queued' || j.state === 'running') timer = window.setTimeout(tick, 1500);
-        else void loadLists();
+        let j: CreateGenJobView | null = null;
+        try {
+          j = (await r.json()) as CreateGenJobView;
+        } catch {
+          j = null;
+        }
+        if (off) return;
+        if (j) {
+          failures = 0;
+          setReconnecting(false);
+          setPollError(null);
+          setJob(j);
+          if (j.state === 'queued' || j.state === 'running') timer = window.setTimeout(tick, nextPollDelayMs(0));
+          else void loadLists();
+          return;
+        }
       }
+      if (r && (r.status === 400 || r.status === 404)) {
+        setReconnecting(false);
+        setPollError('작업을 찾지 못했어요.');
+        return;
+      }
+      failures++;
+      if (failures >= 3) setReconnecting(true);
+      timer = window.setTimeout(tick, nextPollDelayMs(failures));
     };
     void tick();
     return () => {
       off = true;
       window.clearTimeout(timer);
     };
-  }, [jobId, loadLists]);
+  }, [jobId, pollKey, loadLists]);
 
-  const showJob = useCallback((id: string | null) => {
-    setJobId(id);
-    setJob(null);
-    const url = new URL(window.location.href);
-    if (id) url.searchParams.set('job', id);
-    else url.searchParams.delete('job');
-    window.history.replaceState(null, '', url);
-  }, []);
+  const showJob = useCallback(
+    (id: string | null) => {
+      if (id !== null && id === jobId) {
+        if (!job) setPollKey((k) => k + 1);
+        return;
+      }
+      setJobId(id);
+      setJob(null);
+      const url = new URL(window.location.href);
+      if (id) url.searchParams.set('job', id);
+      else url.searchParams.delete('job');
+      window.history.replaceState(null, '', url);
+    },
+    [jobId, job],
+  );
 
   async function post(p: { songId: string; startBar: number; bars: number; members: number; seed: number }) {
+    if (posting.current) return;
+    posting.current = true;
     setBusy(true);
     setSubmitError(null);
     try {
@@ -124,18 +177,18 @@ export function CreateStudio() {
       setSubmitError(e instanceof Error ? e.message : '요청을 보내지 못했어요.');
       showJob(null);
     } finally {
+      posting.current = false;
       setBusy(false);
     }
   }
 
   const span = useMemo(() => {
     if (start === null || !beats) return null;
-    const i = bars.findIndex((b) => b.bar === start);
-    const sel = bars.slice(i, i + length);
-    if (!sel.length) return null;
-    const last = sel[sel.length - 1].bar;
-    const end = beats.counts.find((c) => c.bar === last + 1)?.t ?? sel[sel.length - 1].t;
-    return { first: sel[0].bar, last, n: sel.length, t0: sel[0].t, t1: end };
+    const run = contiguousBarSpan(bars, start, length);
+    if (!run) return null;
+    const sel = run.bars;
+    const end = beats.counts.find((c) => c.bar === run.last + 1)?.t ?? sel[sel.length - 1].t;
+    return { first: run.first, last: run.last, n: run.n, stoppedAtGap: run.stoppedAtGap, t0: sel[0].t, t1: end };
   }, [start, length, bars, beats]);
 
   const running = job && (job.state === 'queued' || job.state === 'running');
@@ -206,10 +259,10 @@ export function CreateStudio() {
                     {span && (
                       <span className={s.spanText}>
                         <b>
-                          {span.first}~{span.last}번째 8카운트
+                          {span.first === span.last ? `${span.first}번째 8카운트 (${span.n}개)` : `${span.first}~${span.last}번째 8카운트`}
                         </b>{' '}
                         · {clock(span.t0)}–{clock(span.t1)} ({Math.round(span.t1 - span.t0)}초)
-                        {span.n < length && ' · 곡 끝까지만'}
+                        {span.n < length && (span.stoppedAtGap ? ` · 연속 ${span.n}개까지만` : ` · ${span.n}개 (곡 끝까지만)`)}
                       </span>
                     )}
                   </div>
@@ -236,7 +289,12 @@ export function CreateStudio() {
           </section>
 
           <div className={s.go}>
-            <button type="button" className={s.primary} disabled={busy || !span} onClick={() => start !== null && void post({ songId, startBar: start, bars: length, members, seed })}>
+            <button
+              type="button"
+              className={s.primary}
+              disabled={busy || !span}
+              onClick={() => span && void post({ songId, startBar: span.first, bars: span.n, members, seed })}
+            >
               안무 만들기
             </button>
             <span className={s.hint}>보통 3분쯤 걸려요. 그동안 다른 화면을 봐도 돼요.</span>
@@ -245,8 +303,29 @@ export function CreateStudio() {
         </div>
       )}
 
-      {jobId && !job && <p className={s.hint}>불러오는 중…</p>}
-      {job && running && <Working job={job} onCancel={() => void fetch(`/api/create/jobs/${encodeURIComponent(job.jobId)}`, { method: 'DELETE' })} />}
+      {jobId && !job && !pollError && <p className={s.hint}>불러오는 중…</p>}
+      {jobId && !job && reconnecting && (
+        <p className={s.hint} role="status">
+          연결을 다시 시도하는 중
+        </p>
+      )}
+      {jobId && !job && pollError && (
+        <div className={s.work}>
+          <p className={s.workWhat}>{pollError}</p>
+          <div className={s.go}>
+            <button type="button" className={s.primary} onClick={() => showJob(null)}>
+              설정으로 돌아가기
+            </button>
+          </div>
+        </div>
+      )}
+      {job && running && (
+        <Working
+          job={job}
+          reconnecting={reconnecting}
+          onCancel={() => void fetch(`/api/create/jobs/${encodeURIComponent(job.jobId)}`, { method: 'DELETE' })}
+        />
+      )}
       {job && (job.state === 'failed' || job.state === 'cancelled' || job.state === 'interrupted') && (
         <div className={s.work}>
           <p className={s.workTitle}>{job.state === 'failed' ? '만들다가 멈췄어요' : '만들기를 멈췄어요'}</p>
@@ -262,7 +341,9 @@ export function CreateStudio() {
       {job?.state === 'done' && job.results && (
         <Result
           job={job}
+          busy={busy}
           onAgain={() => {
+            if (busy) return;
             setSongId(job.params.songId);
             setStart(job.params.startBar);
             setLength(job.params.bars);
@@ -321,8 +402,8 @@ function SongRibbon({
     if (g && g.key === key) g.bars.push(b);
     else groups.push({ key, label: key >= 0 ? sections[key].label.replace(/^구간\s*/, '') : '', bars: [b] });
   }
-  const i0 = start === null ? -1 : bars.findIndex((b) => b.bar === start);
-  const on = new Set(i0 >= 0 ? bars.slice(i0, i0 + length).map((b) => b.bar) : []);
+  const run = contiguousBarSpan(bars, start, length);
+  const on = new Set(run ? run.bars.map((b) => b.bar) : []);
   return (
     <div className={s.ribbon} role="group" aria-label="곡 전체 8카운트">
       {groups.map((g, gi) => (
@@ -350,7 +431,7 @@ function SongRibbon({
   );
 }
 
-function Working({ job, onCancel }: { job: CreateGenJobView; onCancel: () => void }) {
+function Working({ job, reconnecting, onCancel }: { job: CreateGenJobView; reconnecting: boolean; onCancel: () => void }) {
   const [, tick] = useState(0);
   useEffect(() => {
     const t = window.setInterval(() => tick((n) => n + 1), 1000);
@@ -366,7 +447,14 @@ function Working({ job, onCancel }: { job: CreateGenJobView; onCancel: () => voi
       <p className={s.workWhat}>
         {job.params.songTitle} · {job.params.startBar}번째 8카운트부터 {job.params.bars}개 · {job.params.members}명
       </p>
-      <div className={s.bar} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(job.progress * 100)}>
+      <div
+        className={s.bar}
+        role="progressbar"
+        aria-label="안무 만드는 진행률"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(job.progress * 100)}
+      >
         <i style={{ width: `${Math.round(job.progress * 100)}%` }} />
       </div>
       <ol className={s.stages}>
@@ -376,6 +464,11 @@ function Working({ job, onCancel }: { job: CreateGenJobView; onCancel: () => voi
           </li>
         ))}
       </ol>
+      {reconnecting && (
+        <p className={s.hint} role="status">
+          연결을 다시 시도하는 중
+        </p>
+      )}
       <div className={s.go}>
         <button type="button" className={s.secondary} onClick={onCancel}>
           그만 만들기
@@ -394,7 +487,7 @@ function Log({ lines }: { lines: string[] }) {
   );
 }
 
-function Result({ job, onAgain, onBack }: { job: CreateGenJobView; onAgain: () => void; onBack: () => void }) {
+function Result({ job, busy, onAgain, onBack }: { job: CreateGenJobView; busy: boolean; onAgain: () => void; onBack: () => void }) {
   const [routine, setRoutine] = useState<GenRoutineV1 | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(0);
@@ -417,28 +510,73 @@ function Result({ job, onAgain, onBack }: { job: CreateGenJobView; onAgain: () =
 
   const flat = useMemo(() => (routine ? flatCounts(routine) : []), [routine]);
   const total = flat.length;
+  const countTimes = routine?.count_times;
+  const countEndTime = routine?.count_end_time;
 
-  // the count under the playhead, smooth for the floor map
+  // the count under the playhead, smooth for the floor map; rAF runs only while playing
   useEffect(() => {
     const v = video.current;
     if (!v || !total) return;
     let raf = 0;
-    const loop = () => {
-      const d = v.duration;
-      if (d > 0) {
-        setNow(countAtTime(v.currentTime, d, total));
-        setAt(Math.min(total - 0.001, (v.currentTime / d) * total));
+    const sync = () => {
+      const d = Number.isFinite(v.duration) ? v.duration : 0;
+      if (d > 0 || countTimes?.length === total) {
+        setNow(countAtTime(v.currentTime, d, total, countTimes));
+        setAt(fractionalCountAtTime(v.currentTime, d, total, countTimes, countEndTime));
       }
-      raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [total]);
+    const stop = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    const tick = () => {
+      sync();
+      if (!v.paused && !v.ended) {
+        raf = requestAnimationFrame(tick);
+      } else {
+        raf = 0;
+      }
+    };
+    const onPlay = () => {
+      stop();
+      raf = requestAnimationFrame(tick);
+    };
+    const onStop = () => {
+      stop();
+      sync();
+    };
+    sync();
+    if (!v.paused && !v.ended) onPlay();
+    v.addEventListener('play', onPlay);
+    v.addEventListener('playing', onPlay);
+    v.addEventListener('pause', onStop);
+    v.addEventListener('ended', onStop);
+    v.addEventListener('seeked', sync);
+    v.addEventListener('loadedmetadata', sync);
+    return () => {
+      stop();
+      v.removeEventListener('play', onPlay);
+      v.removeEventListener('playing', onPlay);
+      v.removeEventListener('pause', onStop);
+      v.removeEventListener('ended', onStop);
+      v.removeEventListener('seeked', sync);
+      v.removeEventListener('loadedmetadata', sync);
+    };
+  }, [total, countTimes, countEndTime]);
 
   const seek = (idx: number) => {
     const v = video.current;
-    if (!v || !(v.duration > 0)) return;
-    v.currentTime = timeOfCount(idx, v.duration, total) + 0.01;
+    const d = v && Number.isFinite(v.duration) ? v.duration : 0;
+    if (!v || (!(d > 0) && countTimes?.length !== total)) return;
+    const base = timeOfCount(idx, d, total, countTimes);
+    const nextT = countTimes?.length === total ? (idx + 1 < total ? countTimes[idx + 1] : (countEndTime ?? d)) : d;
+    const nudge = countTimes?.length === total ? 0.04 : 0.01;
+    const target = nextT > base ? Math.min(base + nudge, nextT - 0.005) : base + nudge;
+    v.currentTime = d > 0 ? Math.min(d, Math.max(0, target)) : Math.max(0, target);
+    setNow(idx);
+    setAt(idx);
     v.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
 
@@ -457,7 +595,7 @@ function Result({ job, onAgain, onBack }: { job: CreateGenJobView; onAgain: () =
           <button type="button" className={s.secondary} onClick={onBack}>
             구간·인원 바꾸기
           </button>
-          <button type="button" className={s.primary} onClick={onAgain}>
+          <button type="button" className={s.primary} disabled={busy} onClick={onAgain}>
             다른 버전 만들기
           </button>
         </div>

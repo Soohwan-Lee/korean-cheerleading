@@ -28,7 +28,8 @@ export interface RunHandle {
   pid: number | null;
   /** file the process writes its output to (so a restarted server can read it again) */
   logFile: string | null;
-  kill(): void;
+  /** Stops the process; may return a Promise resolving `true` once confirmed exited, or `false` on timeout. */
+  kill(): void | Promise<void | boolean>;
 }
 /** What a restarted server knows about a job it did not start. */
 export interface AttachInfo {

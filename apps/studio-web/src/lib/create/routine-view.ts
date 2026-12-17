@@ -85,13 +85,55 @@ export function formationAt(r: GenRoutineV1, idx: number): string {
   return cur;
 }
 
-/** Count index playing at time t of the preview video, assuming it covers the routine's counts evenly. */
-export function countAtTime(t: number, duration: number, total: number): number {
-  if (!(duration > 0) || total <= 0) return 0;
+/**
+ * Count index playing at time `t` of the preview video. Uses real per-count preview times when provided (accounting
+ * for `generate4.py`'s 0.3 s lead-in and tempo changes), falling back to an even split of `duration` otherwise.
+ */
+export function countAtTime(t: number, duration: number, total: number, countTimes?: readonly number[]): number {
+  if (total <= 0) return 0;
+  if (countTimes && countTimes.length === total) {
+    const probe = t + 1e-6;
+    if (probe < countTimes[0]) return 0;
+    let lo = 0;
+    let hi = total - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (countTimes[mid] <= probe) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+  if (!(duration > 0)) return 0;
   return Math.max(0, Math.min(total - 1, Math.floor((t / duration) * total)));
 }
 
-export const timeOfCount = (idx: number, duration: number, total: number) => (duration > 0 && total > 0 ? (idx / total) * duration : 0);
+/** Fractional count position in `[0, total)` for smooth floor-map interpolation, using real count times when available. */
+export function fractionalCountAtTime(
+  t: number,
+  duration: number,
+  total: number,
+  countTimes?: readonly number[],
+  endTime?: number,
+): number {
+  if (total <= 0) return 0;
+  if (countTimes && countTimes.length === total) {
+    if (t <= countTimes[0]) return 0;
+    const i = countAtTime(t, duration, total, countTimes);
+    const startT = countTimes[i];
+    const nextT = i + 1 < total ? countTimes[i + 1] : Math.max(startT + 1e-3, endTime ?? duration);
+    const frac = nextT > startT ? Math.max(0, Math.min(0.999, (t - startT) / (nextT - startT))) : 0;
+    return Math.min(total - 0.001, i + frac);
+  }
+  if (!(duration > 0)) return 0;
+  return Math.max(0, Math.min(total - 0.001, (t / duration) * total));
+}
+
+export function timeOfCount(idx: number, duration: number, total: number, countTimes?: readonly number[]): number {
+  if (total <= 0) return 0;
+  const clamped = Math.max(0, Math.min(total - 1, idx));
+  if (countTimes && countTimes.length === total) return countTimes[clamped];
+  return duration > 0 ? (clamped / total) * duration : 0;
+}
 
 /** Song bars that can be generated: 8 counts and followed by another bar (the generator needs the next downbeat). */
 export function fullBars(counts: { t: number; bar: number; count: number }[]): { bar: number; t: number }[] {
@@ -101,6 +143,41 @@ export function fullBars(counts: { t: number; bar: number; count: number }[]): {
     .filter(([b, ts]) => ts.length === 8 && (by.get(b + 1)?.length ?? 0) > 0)
     .map(([bar, ts]) => ({ bar, t: Math.min(...ts) }))
     .sort((a, b) => a.bar - b.bar);
+}
+
+/** Contiguous run of full bars starting at `start` up to `length`, stopping immediately at any bar gap. */
+export function contiguousBarSpan<T extends { bar: number }>(
+  bars: readonly T[],
+  start: number | null,
+  length: number,
+): { bars: T[]; first: number; last: number; n: number; stoppedAtGap: boolean } | null {
+  if (start === null || length <= 0) return null;
+  const i = bars.findIndex((b) => b.bar === start);
+  if (i < 0) return null;
+  const sel: T[] = [];
+  let stoppedAtGap = false;
+  for (let k = 0; k < length && i + k < bars.length; k++) {
+    const item = bars[i + k];
+    if (item.bar !== start + k) {
+      stoppedAtGap = true;
+      break;
+    }
+    sel.push(item);
+  }
+  if (!sel.length) return null;
+  return {
+    bars: sel,
+    first: sel[0].bar,
+    last: sel[sel.length - 1].bar,
+    n: sel.length,
+    stoppedAtGap,
+  };
+}
+
+/** Poll delay with capped exponential backoff after consecutive poll failures. */
+export function nextPollDelayMs(failures: number): number {
+  if (failures <= 0) return 1500;
+  return Math.min(15_000, 1500 * 2 ** Math.min(failures, 4));
 }
 
 export function clock(sec: number): string {

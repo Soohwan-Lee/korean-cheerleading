@@ -99,9 +99,98 @@ export function parseCreateJobParams(body: unknown): CreateJobParams {
   return { songId, startBar, bars, members, seed, ref };
 }
 
-/** Mirrors `generate4.py`'s bar selection rule so invalid `startBar` ranges fail fast with a 400. */
+export interface BeatCountPoint {
+  t: number;
+  bar: number;
+  count: number;
+}
+
+/** Preview videos rendered by `generate4.py` start 0.3 s before the first count of the first bar. */
+export const PREVIEW_LEAD_IN_SEC = 0.3;
+
+/**
+ * Mirrors `services/posebench/generate.py:regularise_counts`: puts the beat grid on one metrical level inside
+ * `[loBpm, hiBpm]` and renumbers bars/counts from the first count 1.
+ */
+export function regulariseCounts(counts: readonly BeatCountPoint[], loBpm = 110, hiBpm = 190): BeatCountPoint[] {
+  if (counts.length < 2) return counts.map((c) => ({ ...c }));
+  const loDt = 60 / hiBpm;
+  const hiDt = 60 / loBpm;
+  const ok: number[] = [];
+  for (let i = 1; i < counts.length; i++) {
+    const dt = counts[i].t - counts[i - 1].t;
+    if (dt >= loDt && dt <= hiDt) ok.push(dt);
+  }
+  if (ok.length < 8) return counts.map((c) => ({ ...c }));
+  ok.sort((a, b) => a - b);
+  const mid = ok.length >> 1;
+  const p = ok.length % 2 === 1 ? ok[mid] : 0.5 * (ok[mid - 1] + ok[mid]);
+
+  const out: number[] = [counts[0].t];
+  for (let i = 1; i < counts.length; i++) {
+    const a = counts[i - 1].t;
+    const b = counts[i].t;
+    const k = Math.max(1, Math.round((b - a) / p));
+    for (let j = 1; j <= k; j++) {
+      out.push(a + ((b - a) * j) / k);
+    }
+  }
+  const first1 = counts.find((c) => c.count === 1) ?? counts[0];
+  const bar0 = Math.trunc(first1.bar ?? 0);
+  let i1 = 0;
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < out.length; i++) {
+    const diff = Math.abs(out[i] - first1.t);
+    if (diff < best) {
+      best = diff;
+      i1 = i;
+    }
+  }
+  return out.map((x, i) => ({
+    t: Math.round(x * 1000) / 1000,
+    bar: bar0 + Math.floor((i - i1) / 8),
+    count: ((((i - i1) % 8) + 8) % 8) + 1,
+  }));
+}
+
+/**
+ * Computes each generated count's start time (and final end time) within `preview.mp4` from the song's `beats.json`,
+ * matching `generate4.py` (`t0 = firstBeat - 0.3`). Returns `null` when any routine bar or following downbeat is missing.
+ */
+export function computePreviewCountTimes(
+  counts: readonly BeatCountPoint[],
+  routineBars: readonly number[],
+): { countTimes: number[]; endTime: number; previewStartSec: number } | null {
+  if (routineBars.length === 0 || counts.length === 0) return null;
+  const reg = regulariseCounts(counts);
+  const byBar = new Map<number, number[]>();
+  for (const c of reg) {
+    const list = byBar.get(c.bar) ?? [];
+    list.push(c.t);
+    byBar.set(c.bar, list);
+  }
+  const rawTimes: number[] = [];
+  for (const b of routineBars) {
+    const ts = byBar.get(b);
+    if (!ts || ts.length !== 8) return null;
+    rawTimes.push(...ts);
+  }
+  const nextBar = byBar.get(routineBars[routineBars.length - 1] + 1);
+  if (!nextBar || nextBar.length === 0) return null;
+
+  const previewStartSec = rawTimes[0] - PREVIEW_LEAD_IN_SEC;
+  const roundMs = (x: number) => Math.max(0, Math.round(x * 1000) / 1000);
+  const countTimes = rawTimes.map((t) => roundMs(t - previewStartSec));
+  const endTime = roundMs(nextBar[0] - previewStartSec);
+  return { countTimes, endTime, previewStartSec };
+}
+
+/**
+ * Validates a contiguous span of usable 8-count bars starting at `startBar` (stopping at the first gap so UI and
+ * generator always agree on the exact contiguous run). Fails fast with 400 when `startBar` itself is unusable.
+ */
 export function checkBeatsBarRange(
-  counts: { t: number; bar: number; count: number }[],
+  counts: readonly BeatCountPoint[],
   startBar: number,
   bars: number,
 ): { matchedBars: number[]; firstBeatSec: number } {
@@ -120,6 +209,8 @@ export function checkBeatsBarRange(
   for (let b = startBar; b < startBar + bars; b++) {
     if ((byBar.get(b)?.length ?? 0) === 8 && (byBar.get(b + 1)?.length ?? 0) > 0) {
       matchedBars.push(b);
+    } else {
+      break;
     }
   }
   if (matchedBars.length === 0) {

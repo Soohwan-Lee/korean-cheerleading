@@ -40,6 +40,36 @@ export function resolveGenResultFile(genRoot: string, jobId: string, name: GenRe
   return file;
 }
 
+const QUEUE_JOB_ID_RE = /^gen-[0-9a-z]{7,12}-[0-9a-z]{1,8}$/;
+const OUT_FLAG_RE = /(?:^|[\s"'])--out(?:\s+|=)["']?([A-Za-z0-9][A-Za-z0-9_-]{0,80})(?:["']|\s|$)/;
+
+/** Extracts the `--out` argument from a process command line containing `generate4.py`, or `null`. */
+export function extractGenerate4OutArg(commandLine: string): string | null {
+  if (!/generate4\.py(?:["'\s]|$)/i.test(commandLine)) return null;
+  const m = OUT_FLAG_RE.exec(commandLine);
+  return m ? m[1] : null;
+}
+
+/** True iff `commandLine` is a `generate4.py` invocation whose `--out` equals `jobId`. */
+export function commandMatchesGenJob(commandLine: string, jobId: string): boolean {
+  if (!isValidGenJobId(jobId)) return false;
+  return extractGenerate4OutArg(commandLine) === jobId;
+}
+
+/**
+ * True iff `commandLine` is a `generate4.py` process belonging to this queue: either its `--out` matches a known
+ * job ID in the queue or follows the queue's generated `gen-<timestamp36>-<seq36>` naming format.
+ * External manual CLI runs (e.g. `--out gen75`, `--out gen4-s1`) return `false`.
+ */
+export function isQueueGenerate4Command(commandLine: string, knownJobIds: Iterable<string> = []): boolean {
+  const outName = extractGenerate4OutArg(commandLine);
+  if (!outName) return false;
+  for (const id of knownJobIds) {
+    if (id === outName) return true;
+  }
+  return QUEUE_JOB_ID_RE.test(outName);
+}
+
 /** Parses `posebench/moves/sources.tsv` text into available reference options and default ref (`style === "base"` with ref member). */
 export function parseSourcesTsv(raw: string, envDefaultRef?: string): RefConfig {
   const refs: RefOption[] = [];

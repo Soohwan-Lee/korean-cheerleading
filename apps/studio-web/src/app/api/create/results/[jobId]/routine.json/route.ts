@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { NextResponse } from 'next/server';
 import { GenRoutineParseError, parseGenRoutineV1 } from '@kc/shared-domain';
-import { isValidGenJobId } from '@/lib/create/gen-params';
-import { genResultFile } from '@/lib/server/create-gen-runtime';
+import { computePreviewCountTimes, isValidGenJobId } from '@/lib/create/gen-params';
+import { createGenQueue, genResultFile } from '@/lib/server/create-gen-runtime';
+import { readBeats } from '@/lib/server/songs';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,6 +33,21 @@ export async function GET(_req: Request, { params }: { params: Promise<{ jobId: 
 
   try {
     const parsed = parseGenRoutineV1(JSON.parse(raw));
+    if (!parsed.count_times) {
+      try {
+        const job = (await createGenQueue()).get(jobId);
+        if (job?.params.songId) {
+          const beats = await readBeats(job.params.songId);
+          const timing = beats ? computePreviewCountTimes(beats.counts, parsed.bars) : null;
+          if (timing) {
+            parsed.count_times = timing.countTimes;
+            parsed.count_end_time = timing.endTime;
+          }
+        }
+      } catch {
+        /* fallback: serve routine without count_times if song beats are unavailable */
+      }
+    }
     return NextResponse.json(parsed, { headers: { 'cache-control': 'private, max-age=3600' } });
   } catch (error) {
     const message =

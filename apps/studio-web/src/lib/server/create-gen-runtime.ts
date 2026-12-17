@@ -1,8 +1,7 @@
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseGenRoutineV1 } from '@kc/shared-domain';
-import { isValidGenJobId, type CreateGenJobState } from '../create/gen-params.ts';
 import { uvBinary } from './analyzer';
 import {
   CreateGenQueue,
@@ -11,20 +10,25 @@ import {
 } from './create-gen-queue.ts';
 import {
   buildGenerate4Spawn,
+  commandMatchesGenJob,
+  isQueueGenerate4Command,
   parseSourcesTsv,
   resolveGenOutputDir,
   resolveGenResultFile,
   type GenResultArtifact,
   type RefConfig,
 } from './create-gen-spawn.ts';
+import {
+  createCreateJobsPersister,
+  createRecoveryAttach,
+  readCreateJobsFile,
+} from './create-gen-store.ts';
 import { LogTail } from './log-tail.ts';
 import { mediaRoot } from './media';
-import { killPid, killTree, pidExists, pidIsOurs, spawnTree } from './proc.ts';
+import { findPidsMatching, killPid, killTree, pidExists, readCommandLine, spawnTree } from './proc.ts';
 
 export { buildGenerate4Spawn, parseSourcesTsv, resolveGenOutputDir, resolveGenResultFile };
 export type { GenResultArtifact, RefConfig };
-
-const CREATE_JOBS_SCHEMA = 'kc-create-jobs-v1';
 
 export const createJobsDir = () => path.join(mediaRoot(), 'jobs');
 export const createJobsFile = () => path.join(createJobsDir(), 'create-jobs.json');
@@ -70,6 +74,22 @@ export async function readRefConfig(): Promise<RefConfig> {
 }
 
 const NO_POSEBENCH = 'services/posebench 폴더를 찾지 못했어요. KC_POSEBENCH_DIR 환경 변수로 위치를 알려 주세요.';
+
+async function resolveOwnedGenPids(jobId: string, pid: number | null): Promise<number[]> {
+  const found = new Set<number>();
+  if (pid && pidExists(pid)) {
+    const cmd = await readCommandLine(pid);
+    if (cmd && commandMatchesGenJob(cmd, jobId)) found.add(pid);
+  }
+  const scanned = await findPidsMatching((cmd) => commandMatchesGenJob(cmd, jobId));
+  for (const p of scanned) found.add(p);
+  return [...found];
+}
+
+async function hasActiveQueueGenerate4(knownJobIds: string[]): Promise<boolean> {
+  const pids = await findPidsMatching((cmd) => isQueueGenerate4Command(cmd, knownJobIds));
+  return pids.length > 0;
+}
 
 const processRunner: CreateGenRunner = {
   run(input, jobId, { onLine, onExit }) {
@@ -120,37 +140,39 @@ const processRunner: CreateGenRunner = {
       void tail.stop().then(() => onExit({ code }));
     });
     child.unref();
-    return { pid: child.pid ?? null, logFile, kill: () => killTree(child) };
-  },
-
-  attach({ jobId, pid, logFile }, { onLine, onExit }) {
-    const tail = logFile ? new LogTail(logFile, onLine) : null;
-    tail?.start();
-    let stopped = false;
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const finish = () => {
-      if (stopped) return;
-      stopped = true;
-      if (timer) clearInterval(timer);
-      void (tail?.stop() ?? Promise.resolve()).then(() => onExit({ code: null, unknown: true }));
-    };
-    const ours = pid ? pidIsOurs(pid, ['generate4.py', jobId]) : Promise.resolve(false);
-    let verified = false;
-    void ours.then((yes) => {
-      if (!yes || !pid) return finish();
-      verified = true;
-      timer = setInterval(() => {
-        if (!pidExists(pid)) finish();
-      }, 1000);
-      timer.unref?.();
-    });
     return {
-      pid,
+      pid: child.pid ?? null,
       logFile,
-      kill() {
-        if (pid && verified && !stopped) killPid(pid, () => pidExists(pid));
+      async kill(): Promise<boolean> {
+        let gone = await killTree(child);
+        const remaining = await resolveOwnedGenPids(jobId, null).catch(() => []);
+        if (remaining.length > 0) {
+          const res = await Promise.all(remaining.map((p) => killPid(p, () => pidExists(p))));
+          if (res.some((ok) => !ok)) gone = false;
+          const after = await resolveOwnedGenPids(jobId, null).catch(() => []);
+          if (after.length > 0) gone = false;
+        }
+        return gone;
       },
     };
+  },
+
+  attach({ jobId, pid, logFile }, callbacks) {
+    const resolvedLog = logFile ?? path.join(createJobsDir(), `create-${jobId}.log`);
+    return createRecoveryAttach(
+      { jobId, pid, logFile: resolvedLog },
+      callbacks,
+      {
+        resolveOwnedPids: resolveOwnedGenPids,
+        pidExists,
+        killPid: (targetPid) => killPid(targetPid, () => pidExists(targetPid)),
+        startTail: (file, onLine) => {
+          const tail = new LogTail(file, onLine);
+          tail.start();
+          return tail;
+        },
+      },
+    );
   },
 };
 
@@ -184,63 +206,6 @@ export async function verifyGenOutput(jobId: string, since: number): Promise<voi
   }
 }
 
-const VALID_STATES: CreateGenJobState[] = ['queued', 'running', 'done', 'failed', 'cancelled', 'interrupted'];
-
-function isPersistedCreateJob(value: unknown): value is PersistedCreateGenJob {
-  if (!value || typeof value !== 'object') return false;
-  const j = value as Record<string, unknown>;
-  const input = j.input as Record<string, unknown> | undefined;
-  return (
-    typeof j.id === 'string' &&
-    isValidGenJobId(j.id) &&
-    typeof j.state === 'string' &&
-    VALID_STATES.includes(j.state as CreateGenJobState) &&
-    typeof j.createdAt === 'number' &&
-    !!input &&
-    typeof input.songId === 'string' &&
-    typeof input.audioJsonPath === 'string' &&
-    !!j.progress &&
-    typeof j.progress === 'object' &&
-    Array.isArray(j.tail)
-  );
-}
-
-async function readCreateJobsFile(file: string): Promise<PersistedCreateGenJob[]> {
-  try {
-    const data = JSON.parse(await readFile(file, 'utf8')) as { schema?: unknown; jobs?: unknown };
-    if (data.schema !== CREATE_JOBS_SCHEMA || !Array.isArray(data.jobs)) return [];
-    return data.jobs.filter(isPersistedCreateJob);
-  } catch {
-    return [];
-  }
-}
-
-function createPersister(file: string) {
-  let pending: PersistedCreateGenJob[] | null = null;
-  let running: Promise<void> | null = null;
-  const drain = async () => {
-    while (pending) {
-      const jobs = pending;
-      pending = null;
-      try {
-        await mkdir(path.dirname(file), { recursive: true });
-        const tmp = `${file}.${process.pid}.tmp`;
-        await writeFile(tmp, JSON.stringify({ schema: CREATE_JOBS_SCHEMA, jobs }, null, 1) + '\n');
-        await rename(tmp, file);
-      } catch {
-        /* ignore persistence failure */
-      }
-    }
-    running = null;
-  };
-  return {
-    save(jobs: PersistedCreateGenJob[]) {
-      pending = jobs;
-      running ??= drain();
-    },
-  };
-}
-
 async function removeStaleCreateLogs(kept: PersistedCreateGenJob[]): Promise<void> {
   const used = new Set(kept.map((j) => (j.logFile ? path.basename(j.logFile) : '')));
   try {
@@ -259,11 +224,18 @@ const globalCreateQueue = globalThis as unknown as { __kcCreateGenQueue?: Promis
 /** Singleton serial GPU queue for `generate4.py` runs (survives Next.js dev hot reload). */
 export function createGenQueue(): Promise<CreateGenQueue> {
   return (globalCreateQueue.__kcCreateGenQueue ??= (async () => {
-    const writer = createPersister(createJobsFile());
+    const writer = createCreateJobsPersister(createJobsFile(), {
+      onError: (error, attempt) => {
+        if (attempt === 1) {
+          console.warn('[create-gen] create-jobs.json 저장에 실패해 재시도할게요:', error instanceof Error ? error.message : String(error));
+        }
+      },
+    });
     const queue = new CreateGenQueue({
       runner: processRunner,
       verify: verifyGenOutput,
       save: (jobs) => writer.save(jobs),
+      hasActiveQueueProcess: hasActiveQueueGenerate4,
       onDrop: (job) => {
         if (job.logFile) void rm(/*turbopackIgnore: true*/ job.logFile, { force: true });
       },

@@ -1,7 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { GenRoutineV1 } from '../../../packages/shared-domain/src/gen-routine.ts';
-import { armsKo, countAtTime, flatCounts, formationAt, fullBars, legsKo, positionsAt } from '../src/lib/create/routine-view.ts';
+import {
+  armsKo,
+  contiguousBarSpan,
+  countAtTime,
+  flatCounts,
+  formationAt,
+  fractionalCountAtTime,
+  fullBars,
+  legsKo,
+  nextPollDelayMs,
+  positionsAt,
+  timeOfCount,
+} from '../src/lib/create/routine-view.ts';
 
 const c = (over = {}) => ({ pair: ['T side', 'T side'] as [string, string], move: 'snap' as const, leg: 'stand', ...over });
 
@@ -66,4 +78,63 @@ test('only full 8-counts followed by another bar can be generated', () => {
   for (let b = 1; b <= 3; b++) for (let k = 1; k <= 8; k++) counts.push({ t: (b - 1) * 4 + k * 0.5, bar: b, count: k });
   counts.push({ t: 99, bar: 4, count: 1 });
   assert.deepEqual(fullBars(counts).map((b) => b.bar), [1, 2, 3]);
+});
+
+test('Finding 6: countAtTime, fractionalCountAtTime, and timeOfCount use real count_times (0.3s lead-in + tempo shift) and fall back evenly', () => {
+  // 4 counts with 0.3s lead-in and uneven intervals: 0.3, 0.8 (+0.5), 1.3 (+0.5), 1.7 (+0.4), end 2.1
+  const times = [0.3, 0.8, 1.3, 1.7];
+  assert.equal(countAtTime(0.0, 2.1, 4, times), 0);
+  assert.equal(countAtTime(0.29, 2.1, 4, times), 0);
+  assert.equal(countAtTime(0.3, 2.1, 4, times), 0);
+  assert.equal(countAtTime(0.79, 2.1, 4, times), 0);
+  assert.equal(countAtTime(0.8, 2.1, 4, times), 1);
+  assert.equal(countAtTime(1.5, 2.1, 4, times), 2);
+  assert.equal(countAtTime(1.7, 2.1, 4, times), 3);
+  assert.equal(countAtTime(2.05, 2.1, 4, times), 3);
+
+  assert.equal(timeOfCount(0, 2.1, 4, times), 0.3);
+  assert.equal(timeOfCount(3, 2.1, 4, times), 1.7);
+  // Fallback when count_times is absent
+  assert.equal(timeOfCount(2, 8, 4), 4);
+  assert.equal(countAtTime(4, 8, 4), 2);
+
+  // Fractional interpolation uses real interval durations
+  assert.equal(fractionalCountAtTime(0.1, 2.1, 4, times, 2.1), 0);
+  assert.ok(Math.abs(fractionalCountAtTime(1.05, 2.1, 4, times, 2.1) - 1.5) < 1e-6);
+  assert.ok(Math.abs(fractionalCountAtTime(1.9, 2.1, 4, times, 2.1) - 3.5) < 1e-6);
+});
+
+test('Finding 7: contiguousBarSpan stops at bar gaps instead of jumping across missing bars', () => {
+  const bars = [
+    { bar: 2, t: 1 },
+    { bar: 4, t: 5 },
+    { bar: 5, t: 9 },
+  ];
+  const fromGap = contiguousBarSpan(bars, 2, 2);
+  assert.deepEqual(fromGap, { bars: [{ bar: 2, t: 1 }], first: 2, last: 2, n: 1, stoppedAtGap: true });
+
+  const contiguous = contiguousBarSpan(bars, 4, 2);
+  assert.deepEqual(contiguous, {
+    bars: [
+      { bar: 4, t: 5 },
+      { bar: 5, t: 9 },
+    ],
+    first: 4,
+    last: 5,
+    n: 2,
+    stoppedAtGap: false,
+  });
+
+  const clippedAtEnd = contiguousBarSpan(bars, 4, 4);
+  assert.equal(clippedAtEnd?.n, 2);
+  assert.equal(clippedAtEnd?.stoppedAtGap, false);
+});
+
+test('Finding 10: nextPollDelayMs backs off after consecutive failures and caps at 15s', () => {
+  assert.equal(nextPollDelayMs(0), 1500);
+  assert.equal(nextPollDelayMs(1), 3000);
+  assert.equal(nextPollDelayMs(2), 6000);
+  assert.equal(nextPollDelayMs(3), 12000);
+  assert.equal(nextPollDelayMs(4), 15000);
+  assert.equal(nextPollDelayMs(10), 15000);
 });
