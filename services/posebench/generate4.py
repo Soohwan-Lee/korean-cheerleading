@@ -36,7 +36,6 @@ Outputs in <work_root>/gen/<name>/: routine.json (the notation, 8-count by 8-cou
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
 import os
 import subprocess
@@ -617,9 +616,11 @@ def lower_body_library(windows: list[str], ref_wid: str | None = None) -> list[d
 
                 # Real floor displacement & planted-foot kinematic stride in MHR coords (+x right, +z front)
                 kx, kz = _kinematic_odometry_mhr(k_al, air_seg)
-                # Max ankle vertical lift above lowest ankle in k_al (y is down, so max_y - y is lift)
+                # Floor-coordinate foot lift: lowest ankle on each frame sets floor_y (cam_up = [0, -1, 0], +y down),
+                # so lowering/bouncing the pelvis shifts both ankles equally and never passes as a foot lift.
                 la_y, ra_y = k_al[:, 15, 1], k_al[:, 16, 1]
-                foot_lift = float(max(np.max(la_y) - np.min(la_y), np.max(ra_y) - np.min(ra_y)))
+                floor_y = np.maximum(la_y, ra_y)
+                foot_lift = float(max(np.max(floor_y - la_y), np.max(floor_y - ra_y)))
                 # Upright torso check in leveled k_al (cam_up = [0, -1, 0]): reject bowing/hunched clips for travel
                 t_vec = 0.5 * (k_al[:, L_SHO] + k_al[:, R_SHO]) - 0.5 * (k_al[:, L_HIP] + k_al[:, R_HIP])
                 t_norm = np.linalg.norm(t_vec, axis=1, keepdims=True)
@@ -715,6 +716,35 @@ def _mirror_lower_clip(c: dict) -> dict:
         "b": b_m,
         "f_start": _lower_feat(k_m, 0),
         "f_end": _lower_feat(k_m, -1),
+    }
+
+
+def _reverse_lower_clip(c: dict) -> dict:
+    """Time-reverse a grounded stand->stand lower-body clip to expand backward/diagonal travelling coverage."""
+    k_r = c["k"][::-1].copy()
+    g_r = c["g"][::-1].copy()
+    b_r = c["b"][::-1].copy()
+    air_r = c["air"][::-1].copy()
+    dx_d, dz_d = c.get("disp_xz", (0.0, 0.0))
+    kx_d, kz_d = c.get("kin_xz", (0.0, 0.0))
+    step_flip = {"step out": "close", "close": "step out"}.get(c.get("step"), c.get("step"))
+    return {
+        **c,
+        "lg0": c["lg1"],
+        "s0": c["s1"],
+        "lg1": c["lg0"],
+        "s1": c["s0"],
+        "reversed": not c.get("reversed", False),
+        "step": step_flip,
+        "disp_xz": (-dx_d, -dz_d),
+        "kin_xz": (-kx_d, -kz_d),
+        "travel_dir": _travel_dir_from_xz(-kx_d, -kz_d, min_dist=0.07),
+        "k": k_r,
+        "g": g_r,
+        "b": b_r,
+        "air": air_r,
+        "f_start": _lower_feat(k_r, 0),
+        "f_end": _lower_feat(k_r, -1),
     }
 
 
@@ -982,6 +1012,9 @@ def _anchor_feet(verts: np.ndarray, kp: np.ndarray, air: np.ndarray, decay: floa
     return out
 
 
+_MHR_LEG_PARAMS = tuple(range(44, 62))  # 9 right-leg (44..52) + 9 left-leg (53..61); 0 effect on upper body/arms
+
+
 def plan_travel_clips(
     rng,
     clips: list[dict],
@@ -993,70 +1026,72 @@ def plan_travel_clips(
     """Choose `n_counts` real grounded travelling 1-count lower-body clips for a member moving `delta_xz`
     over counts `[count_start .. count_start + n_counts - 1]`.
 
-    Uses direction-matched real stepping clips (plus L<->R mirrored copies), prefers alternating
-    `step out` <-> `close` rhythm on counts and contiguous same-dancer steps, and minimises boundary
-    pose jumps from `base_plan[count_start - 1]` and into `base_plan[count_start + n_counts]`.
+    Uses direction-matched real stepping clips (plus L<->R mirrored and time-reversed stand->stand copies),
+    tracks cumulative natural stride toward `delta_xz`, prefers alternating `step out` <-> `close` rhythm and
+    contiguous same-dancer steps, and minimises boundary pose jumps into `base_plan`.
     """
     from mhr_fit import ARM_PARAMS
 
     dx, dz = float(delta_xz[0]), float(delta_xz[1])
     dist = float(np.hypot(dx, dz))
-    if dist < 0.15:
+    if dist < 0.05:
         return list(base_plan[count_start : count_start + n_counts])
 
-    want_dir = _travel_dir_from_xz(dx, dz, min_dist=0.01)
-    dir_u = np.array([dx / dist, dz / dist], float)
-    target_step = dist / max(n_counts, 1)
+    target_vec = np.array([dx, dz], float)
+    dir_u = target_vec / dist
 
     arm_mask = np.zeros(133, bool)
     arm_mask[ARM_PARAMS] = True
     leg_idx = np.where(~arm_mask)[0]
 
-    # Build directional pool including L<->R mirrors
+    # Build directional pool including L<->R mirrors and time-reversed stand->stand copies
     pool_all: list[dict] = []
     for c in clips:
         if c.get("travel_dir") is not None:
             pool_all.append(c)
             pool_all.append(_mirror_lower_clip(c))
+            if c["lg0"] == "stand" and c["lg1"] == "stand" and not c["has_flight"]:
+                rc = _reverse_lower_clip(c)
+                if rc.get("travel_dir") is not None:
+                    pool_all.append(rc)
+                    pool_all.append(_mirror_lower_clip(rc))
     if not pool_all:
-        # Fallback to grounded upright stepping clips if travel_dir pool is empty
         pool_all = [c for c in clips if c["lg1"] == "stand" and not c["has_flight"]]
 
-    # Match exact direction with strong aligned stride first, then positive dot-product alignment along dir_u
-    exact = [
-        c for c in pool_all
-        if c.get("travel_dir") == want_dir and float(np.dot(np.array(c.get("kin_xz", (0.0, 0.0))), dir_u)) >= 0.10
-    ]
-    if len(exact) < 4:
-        exact = [c for c in pool_all if c.get("travel_dir") == want_dir]
-    aligned = [
-        c for c in pool_all
-        if float(np.dot(np.array(c.get("kin_xz", (0.0, 0.0))), dir_u)) >= 0.08
-    ]
-    cands = exact if len(exact) >= 4 else (aligned or pool_all)
+    # Filter by true 2D vector alignment along dir_u (so front-right vs back-right diagonals stay distinct)
+    def _cos_proj(c: dict) -> tuple[float, float]:
+        kv = np.array(c.get("kin_xz", (0.0, 0.0)), float)
+        km = float(np.linalg.norm(kv))
+        if km < 1e-6:
+            return -1.0, 0.0
+        pr = float(np.dot(kv, dir_u))
+        return pr / km, pr
+
+    strong = [c for c in pool_all if _cos_proj(c)[0] >= 0.65 and _cos_proj(c)[1] >= 0.08]
+    aligned = [c for c in pool_all if _cos_proj(c)[0] >= 0.35 and _cos_proj(c)[1] >= 0.05]
+    cands = strong if len(strong) >= 4 else (aligned or pool_all)
 
     prev_c = base_plan[count_start - 1] if count_start > 0 else None
     next_c = base_plan[count_start + n_counts] if (count_start + n_counts) < len(base_plan) else None
     used: Counter = Counter()
     chosen: list[dict] = []
+    cum_xz = np.zeros(2, float)
 
     for j in range(n_counts):
         want_step = "step out" if j % 2 == 0 else "close"
+        step_tgt = (target_vec - cum_xz) / max(n_counts - j, 1)
         ranked = []
         for c in cands:
             kv = np.array(c.get("kin_xz", (0.0, 0.0)), float)
-            proj = float(np.dot(kv, dir_u))
-            orth = float(np.linalg.norm(kv - proj * dir_u))
+            vec_err = float(np.linalg.norm(kv - step_tgt))
             gap = 0.0
             if prev_c is not None:
                 g_kp = float(np.linalg.norm(c["f_start"] - prev_c["f_end"]))
                 g_b = float(np.linalg.norm(c["b"][0, leg_idx] - prev_c["b"][-1, leg_idx])) / np.sqrt(len(leg_idx))
-                gap += 0.65 * (g_kp + 0.35 * g_b)
+                gap += 0.55 * (g_kp + 0.35 * g_b)
             if j == n_counts - 1 and next_c is not None:
                 gap += 0.35 * float(np.linalg.norm(c["f_end"] - next_c["f_start"]))
-            # Prefer real stride closely matching target_step along dir_u and crisp visible foot lift
-            dir_pen = abs(proj - target_step) * 2.2 + orth * 1.0
-            lift_bon = -0.18 if c.get("foot_lift", 0.0) >= 0.06 else 0.10
+            lift_bon = -0.18 if c.get("foot_lift", 0.0) >= 0.06 else 0.08
             step_bon = -0.14 if c.get("step") == want_step else (0.0 if c.get("step") in ("step out", "close", "step") else 0.12)
             cont_bon = (
                 -0.25
@@ -1065,15 +1100,20 @@ def plan_travel_clips(
                 and c["m"] == prev_c["m"]
                 and c["f0"] == prev_c["f1"]
                 and bool(c.get("mirrored")) == bool(prev_c.get("mirrored"))
+                and bool(c.get("reversed", False)) == bool(prev_c.get("reversed", False))
                 else 0.0
             )
-            rep = 0.14 * used[(c["wid"], c["m"], c["f0"], bool(c.get("mirrored", False)))]
-            sc = gap + dir_pen + lift_bon + step_bon + cont_bon + rep - 0.06 * c["clarity"]
+            key = (c["wid"], c["m"], c["f0"], bool(c.get("mirrored", False)), bool(c.get("reversed", False)))
+            rep = 0.14 * used[key]
+            rev_pen = 0.02 if c.get("reversed", False) else 0.0
+            sc = gap + vec_err * 2.4 + lift_bon + step_bon + cont_bon + rep + rev_pen - 0.06 * c["clarity"]
             ranked.append((sc, c))
         ranked.sort(key=lambda x: x[0])
         k_top = min(2, len(ranked))
         pick = ranked[int(rng.integers(k_top))][1] if (k_top > 1 and ranked[1][0] < ranked[0][0] + 0.05) else ranked[0][1]
-        used[(pick["wid"], pick["m"], pick["f0"], bool(pick.get("mirrored", False)))] += 1
+        pkey = (pick["wid"], pick["m"], pick["f0"], bool(pick.get("mirrored", False)), bool(pick.get("reversed", False)))
+        used[pkey] += 1
+        cum_xz += np.array(pick.get("kin_xz", (0.0, 0.0)), float)
         chosen.append(pick)
         prev_c = pick
     return chosen
@@ -1085,14 +1125,13 @@ def travel_root_trajectory(
     beat_t_seg: np.ndarray,
     t_seg: np.ndarray,
     delta_xz: tuple[float, float],
+    max_res_per_frame: float = 0.015,
 ) -> np.ndarray:
-    """Compute per-frame `(T, 2)` root `(x, z)` displacement from `(0, 0)` to `delta_xz` over a travel block.
+    """Compute per-frame `(T, 2)` root `(x, z)` displacement from `(0, 0)` using planted-foot odometry.
 
-    1. Anchors the planted stance foot at every grounded frame (`d_nat[f] = -delta(planted_foot_xz)`),
-       yielding natural real-dancer stride motion with exact 0.00 m/s planted-foot slip.
-    2. Concentrates any remaining distance adjustment (`delta_xz - sum(d_nat)`) strictly onto stance-switch,
-       airborne, and beat-transition transfer frames (zero residual added to locked same-stance planted frames),
-       so planted feet never glide between steps while landing cleanly on `delta_xz` at the end of the travel.
+    Never moves the root beyond the clip's own motion while any foot is continuously planted:
+    any small remainder is distributed strictly onto no-foot-continuously-grounded (flight / stance-switch)
+    frames only and capped per frame at `max_res_per_frame`.
     """
     from run_pose import G_MAP
 
@@ -1103,97 +1142,386 @@ def travel_root_trajectory(
 
     la = kp_placed[:, G_MAP[15]].astype(np.float64)  # (T, 3) MHR model frame (+y up)
     ra = kp_placed[:, G_MAP[16]].astype(np.float64)
-    hL = la[:, 1] - float(np.percentile(la[:, 1], 10))
-    hR = ra[:, 1] - float(np.percentile(ra[:, 1], 10))
+    floor_y = np.minimum(la[:, 1], ra[:, 1])
+    hL = la[:, 1] - floor_y
+    hR = ra[:, 1] - floor_y
+    gL = (~air) & (hL <= 0.025)
+    gR = (~air) & (hR <= 0.025)
 
-    # Stance state per frame: 0=double, 1=L planted, 2=R planted, 3=air
-    stance = np.zeros(T, np.int32)
-    for f in range(T):
-        if air[f]:
-            stance[f] = 3
-        elif hL[f] < hR[f] - 0.020:
-            stance[f] = 1
-        elif hR[f] < hL[f] - 0.020:
-            stance[f] = 2
-        else:
-            stance[f] = 0
-
-    # Natural planted-foot odometry: always lock the lower (planted) foot so even narrow-lift steps
-    # never slide both feet in opposite directions via double-support averaging.
     d_nat = np.zeros((T, 2), np.float64)
     for f in range(1, T):
-        if stance[f] == 3 or stance[f - 1] == 3:
+        cL = bool(gL[f] and gL[f - 1])
+        cR = bool(gR[f] and gR[f - 1])
+        if cL and cR:
+            d = -0.5 * ((la[f, [0, 2]] - la[f - 1, [0, 2]]) + (ra[f, [0, 2]] - ra[f - 1, [0, 2]]))
+            d_nat[f] = np.clip(d, -0.055, 0.055)
+        elif cL:
+            d_nat[f] = np.clip(-(la[f, [0, 2]] - la[f - 1, [0, 2]]), -0.055, 0.055)
+        elif cR:
+            d_nat[f] = np.clip(-(ra[f, [0, 2]] - ra[f - 1, [0, 2]]), -0.055, 0.055)
+        else:
             d_nat[f] = d_nat[f - 1] * 0.85
-            continue
-        use_l = (stance[f] == 1) or (stance[f] == 0 and hL[f] <= hR[f])
-        d = -(la[f, [0, 2]] - la[f - 1, [0, 2]]) if use_l else -(ra[f, [0, 2]] - ra[f - 1, [0, 2]])
-        d_nat[f] = np.clip(d, -0.055, 0.055)
 
     res = target - d_nat.sum(axis=0)
-
-    # Identify frames near beat splice boundaries (|t - beat_t| <= 0.050 s) where step weight transfers happen
-    near_beat = np.zeros(T, bool)
-    if len(beat_t_seg) >= 2:
-        for bt in beat_t_seg[1:-1]:
-            near_beat |= np.abs(t_seg - float(bt)) <= 0.050
-
-    # Distribute residual ONLY onto non-locked transfer frames (stance switches, flight, and brief beat-boundary
-    # weight-transfer frames). Locked grounded frames receive 0.0 -> 0.00 m/s planted-foot slip between steps!
+    # Only frames with NO foot continuously grounded across f-1 -> f may absorb residual displacement
     w = np.zeros(T, np.float64)
     for f in range(1, T):
-        if stance[f] == 3 or stance[f - 1] == 3:
-            w[f] = 1.6
-        elif (hL[f] <= hR[f]) != (hL[f - 1] <= hR[f - 1]):
-            w[f] = 1.6  # stance-foot switch frame (no single foot locked across f-1 -> f)
-        elif near_beat[f]:
-            w[f] = 1.0  # beat-boundary clip splice / weight-transfer window
-        else:
-            w[f] = 0.0  # LOCKED grounded frame -> exact 0.00 m/s planted-foot slip!
+        if not ((gL[f] and gL[f - 1]) or (gR[f] and gR[f - 1])):
+            w[f] = 1.0
+    r_step = np.zeros((T, 2), np.float64)
+    if float(w.sum()) > 0.0:
+        raw = np.outer(w / float(w.sum()), res)
+        norms = np.linalg.norm(raw, axis=1, keepdims=True)
+        scale = np.minimum(1.0, max_res_per_frame / np.maximum(norms, 1e-9))
+        r_step = raw * scale
 
-    if float(w.sum()) < 1e-6:
-        # Fallback: brief pulse right before each beat landing
-        for b0, b1 in itertools.pairwise(beat_t_seg):
-            dt = max(float(b1 - b0), 1e-3)
-            w[1:] += np.exp(-0.5 * ((t_seg[1:] - (b0 + 0.85 * dt)) / (0.08 * dt)) ** 2)
-    r_step = np.outer(w / max(float(w.sum()), 1e-6), res)
-    d_tot = d_nat + r_step
-    root = np.cumsum(d_tot, axis=0)
+    root = np.cumsum(d_nat + r_step, axis=0)
     root[0] = 0.0
-    root[-1] = target
     return root.astype(np.float32)
 
 
-def measure_planted_foot_slip(kp_world: np.ndarray, air: np.ndarray, fps: float = OUT_FPS) -> dict:
-    """Measure horizontal speed (m/s) of the planted stance foot across grounded same-stance frames."""
+def measure_planted_foot_slip(kp_world: np.ndarray, air: np.ndarray, fps: float = OUT_FPS, ground_h: float = 0.03) -> dict:
+    """Measure horizontal speed (m/s) of EACH grounded foot independently across grounded frames (no min())."""
     from run_pose import G_MAP
 
     la = kp_world[:, G_MAP[15]].astype(np.float64)
     ra = kp_world[:, G_MAP[16]].astype(np.float64)
-    hL = la[:, 1] - float(np.percentile(la[:, 1], 10))
-    hR = ra[:, 1] - float(np.percentile(ra[:, 1], 10))
-    speeds = []
+    floor_y = np.minimum(la[:, 1], ra[:, 1])
+    gL = (~air) & ((la[:, 1] - floor_y) <= ground_h)
+    gR = (~air) & ((ra[:, 1] - floor_y) <= ground_h)
+    spd_L, spd_R = [], []
     for f in range(1, len(kp_world)):
-        if air[f] or air[f - 1]:
-            continue
-        both = abs(hL[f] - hR[f]) < 0.035 and abs(hL[f - 1] - hR[f - 1]) < 0.035
-        if both:
-            d = min(
-                float(np.linalg.norm(la[f, [0, 2]] - la[f - 1, [0, 2]])),
-                float(np.linalg.norm(ra[f, [0, 2]] - ra[f - 1, [0, 2]])),
-            )
-            speeds.append(d * fps)
-        elif (hL[f] <= hR[f]) == (hL[f - 1] <= hR[f - 1]):
-            p0, p1 = (la[f - 1, [0, 2]], la[f, [0, 2]]) if (hL[f] <= hR[f]) else (ra[f - 1, [0, 2]], ra[f, [0, 2]])
-            speeds.append(float(np.linalg.norm(p1 - p0)) * fps)
-    if not speeds:
-        return {"n_frames": 0, "median_mps": 0.0, "p90_mps": 0.0, "max_mps": 0.0}
-    arr = np.asarray(speeds, float)
-    return {
-        "n_frames": len(arr),
-        "median_mps": round(float(np.median(arr)), 3),
-        "p90_mps": round(float(np.percentile(arr, 90)), 3),
-        "max_mps": round(float(np.max(arr)), 3),
-    }
+        if gL[f] and gL[f - 1]:
+            spd_L.append(float(np.linalg.norm(la[f, [0, 2]] - la[f - 1, [0, 2]])) * fps)
+        if gR[f] and gR[f - 1]:
+            spd_R.append(float(np.linalg.norm(ra[f, [0, 2]] - ra[f - 1, [0, 2]])) * fps)
+
+    def _stat(arr: list[float]) -> dict:
+        if not arr:
+            return {"n_frames": 0, "median_mps": 0.0, "p90_mps": 0.0, "max_mps": 0.0}
+        a = np.asarray(arr, float)
+        return {
+            "n_frames": len(a),
+            "median_mps": round(float(np.median(a)), 3),
+            "p90_mps": round(float(np.percentile(a, 90)), 3),
+            "max_mps": round(float(np.max(a)), 3),
+        }
+
+    both = _stat(spd_L + spd_R)
+    return {**both, "L": _stat(spd_L), "R": _stat(spd_R)}
+
+
+def _foot_and_pelvis_verts(body) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Identify left-foot sole, right-foot sole, and pelvis vertex indices on the rest MHR mesh."""
+    from run_pose import G_MAP
+
+    v0, kp0 = body.posed(np.zeros((1, 3), np.float32), np.zeros((1, 133), np.float32), straight_wrists=False)
+    v, kp = v0[0], kp0[0]
+    la, ra = kp[G_MAP[15]], kp[G_MAP[16]]
+    hip = 0.5 * (kp[9] + kp[10])
+    ymin = float(v[:, 1].min())
+    low = np.where(v[:, 1] <= ymin + 0.04)[0]
+    dL = np.linalg.norm(v[low][:, [0, 2]] - la[[0, 2]], axis=1)
+    dR = np.linalg.norm(v[low][:, [0, 2]] - ra[[0, 2]], axis=1)
+    p_idx = np.argsort(np.linalg.norm(v - hip[None], axis=1))[:40]
+    return low[dL < dR], low[dR <= dL], p_idx
+
+
+def measure_vertex_foot_slip(
+    v_world: np.ndarray,
+    l_idx: np.ndarray,
+    r_idx: np.ndarray,
+    air: np.ndarray,
+    fps: float = OUT_FPS,
+    ground_h: float = 0.03,
+) -> dict:
+    """Measure horizontal speed (m/s) of EACH grounded foot directly on final rendered vertices (no min())."""
+    l_v = v_world[:, l_idx, :]
+    r_v = v_world[:, r_idx, :]
+    l_y = l_v[..., 1].min(axis=1)
+    r_y = r_v[..., 1].min(axis=1)
+    l_xz = l_v[..., [0, 2]].mean(axis=1)
+    r_xz = r_v[..., [0, 2]].mean(axis=1)
+
+    gL = (~air) & (l_y <= ground_h)
+    gR = (~air) & (r_y <= ground_h)
+    spd_L, spd_R = [], []
+    for f in range(1, len(v_world)):
+        if gL[f] and gL[f - 1]:
+            spd_L.append(float(np.linalg.norm(l_xz[f] - l_xz[f - 1])) * fps)
+        if gR[f] and gR[f - 1]:
+            spd_R.append(float(np.linalg.norm(r_xz[f] - r_xz[f - 1])) * fps)
+
+    def _stat(arr: list[float]) -> dict:
+        if not arr:
+            return {"n_frames": 0, "median_mps": 0.0, "p90_mps": 0.0, "max_mps": 0.0}
+        a = np.asarray(arr, float)
+        return {
+            "n_frames": len(a),
+            "median_mps": round(float(np.median(a)), 3),
+            "p90_mps": round(float(np.percentile(a, 90)), 3),
+            "max_mps": round(float(np.max(a)), 3),
+        }
+
+    both = _stat(spd_L + spd_R)
+    return {**both, "L": _stat(spd_L), "R": _stat(spd_R)}
+
+
+def _build_travel_step_plan(
+    t_seg: np.ndarray,
+    beat_seg: np.ndarray,
+    l_start: np.ndarray,
+    r_start: np.ndarray,
+    l_start_y: float,
+    r_start_y: float,
+    l_end: np.ndarray,
+    r_end: np.ndarray,
+    l_end_y: float,
+    r_end_y: float,
+    delta_xz: tuple[float, float],
+    step_lift: float = 0.085,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Build count-synchronized alternating stepping foothold plan from static entry feet to static exit feet + delta."""
+    T = len(t_seg)
+    n_cnt = len(beat_seg) - 1
+    dx, dz = float(delta_xz[0]), float(delta_xz[1])
+    delta = np.array([dx, dz], np.float64)
+
+    # Dancer faces viewer (+z): dancer's L foot sits at +x (viewer right), R foot at -x (viewer left).
+    # Lead with the foot on the travel side (+x -> L leads, -x -> R leads) so the legs never cross.
+    lead = "L" if dx > 0.04 else "R"
+    trail = "R" if lead == "L" else "L"
+    order = [lead if (k % 2 == 0) else trail for k in range(n_cnt)]
+    n_L = sum(x == "L" for x in order)
+    n_R = sum(x == "R" for x in order)
+
+    L_pos = [l_start.astype(np.float64).copy()]
+    R_pos = [r_start.astype(np.float64).copy()]
+    L_goal = l_end.astype(np.float64) + delta
+    R_goal = r_end.astype(np.float64) + delta
+    sL, sR = 0, 0
+    for k in range(n_cnt):
+        if order[k] == "L":
+            sL += 1
+            L_pos.append(l_start + (L_goal - l_start) * (sL / max(n_L, 1)))
+            R_pos.append(R_pos[-1].copy())
+        else:
+            sR += 1
+            R_pos.append(r_start + (R_goal - r_start) * (sR / max(n_R, 1)))
+            L_pos.append(L_pos[-1].copy())
+
+    tgt_L_xz = np.zeros((T, 2), np.float64)
+    tgt_R_xz = np.zeros((T, 2), np.float64)
+    tgt_L_y = np.zeros(T, np.float64)
+    tgt_R_y = np.zeros(T, np.float64)
+    cL = np.ones(T, bool)
+    cR = np.ones(T, bool)
+
+    swing_a, swing_b = 0.16, 0.86
+    for f, t in enumerate(t_seg):
+        k = int(np.searchsorted(beat_seg, t, side="right")) - 1
+        k = max(0, min(k, n_cnt - 1))
+        t0, t1 = float(beat_seg[k]), float(beat_seg[k + 1])
+        s = float(np.clip((t - t0) / max(t1 - t0, 1e-6), 0.0, 1.0))
+        if s <= swing_a:
+            u = 0.0
+            in_swing = False
+        elif s >= swing_b:
+            u = 1.0
+            in_swing = False
+        else:
+            u_lin = (s - swing_a) / (swing_b - swing_a)
+            u = u_lin * u_lin * (3.0 - 2.0 * u_lin)
+            in_swing = True
+
+        if order[k] == "L":
+            tgt_L_xz[f] = L_pos[k] * (1.0 - u) + L_pos[k + 1] * u
+            tgt_R_xz[f] = R_pos[k]
+            if in_swing:
+                cL[f] = False
+                tgt_L_y[f] = step_lift * np.sin(np.pi * ((s - swing_a) / (swing_b - swing_a)))
+        else:
+            tgt_R_xz[f] = R_pos[k] * (1.0 - u) + R_pos[k + 1] * u
+            tgt_L_xz[f] = L_pos[k]
+            if in_swing:
+                cR[f] = False
+                tgt_R_y[f] = step_lift * np.sin(np.pi * ((s - swing_a) / (swing_b - swing_a)))
+
+        # Smoothly settle an initially elevated foot (e.g. landing from a prior heel kick) over first swing_a
+        if k == 0 and s < swing_a:
+            w0 = 1.0 - s / swing_a
+            if l_start_y > 0.02:
+                tgt_L_y[f] = max(tgt_L_y[f], l_start_y * w0)
+                cL[f] = False
+            if r_start_y > 0.02:
+                tgt_R_y[f] = max(tgt_R_y[f], r_start_y * w0)
+                cR[f] = False
+        if k == n_cnt - 1 and s > swing_b:
+            w1 = (s - swing_b) / (1.0 - swing_b)
+            if l_end_y > 0.02:
+                tgt_L_y[f] = max(tgt_L_y[f], l_end_y * w1)
+                cL[f] = False
+            if r_end_y > 0.02:
+                tgt_R_y[f] = max(tgt_R_y[f], r_end_y * w1)
+                cR[f] = False
+
+    tgt_L_xz[0], tgt_R_xz[0] = l_start, r_start
+    tgt_L_y[0], tgt_R_y[0] = max(0.0, l_start_y), max(0.0, r_start_y)
+    cL[0], cR[0] = (l_start_y <= 0.02), (r_start_y <= 0.02)
+    tgt_L_xz[-1], tgt_R_xz[-1] = L_goal, R_goal
+    tgt_L_y[-1], tgt_R_y[-1] = max(0.0, l_end_y), max(0.0, r_end_y)
+    cL[-1], cR[-1] = (l_end_y <= 0.02), (r_end_y <= 0.02)
+
+    mid0 = 0.5 * (l_start + r_start)
+    mid1 = 0.5 * (L_goal + R_goal)
+    mid = 0.5 * (tgt_L_xz + tgt_R_xz)
+    u_all = np.linspace(0.0, 1.0, T)
+    root_xz = (mid - mid0) - np.outer(u_all, (mid1 - mid0) - delta)
+    root_xz[0] = 0.0
+    root_xz[-1] = delta
+    return tgt_L_xz, tgt_R_xz, tgt_L_y, tgt_R_y, cL, cR, root_xz
+
+
+def _solve_travel_legs(
+    body,
+    g_tr: np.ndarray,
+    b_tr: np.ndarray,
+    g_st: np.ndarray,
+    b_st: np.ndarray,
+    v_st: np.ndarray,
+    shift_st: np.ndarray,
+    l_idx: np.ndarray,
+    r_idx: np.ndarray,
+    t_seg: np.ndarray,
+    beat_seg: np.ndarray,
+    delta_xz: tuple[float, float],
+    step_lift: float = 0.085,
+    iters: int = 140,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Optimise MHR leg params (44..61) + local translation on a travel role so every planted foot stays
+    pinned to its stationary world foothold (< 0.15 m/s) while swinging feet lift cleanly, torso/arms keep
+    the real travel clips + fitted arms, and entry/exit endpoints match `verts_static` with zero blend slip."""
+    import torch
+    from scipy.spatial.transform import Rotation as Rot
+
+    from avatar import GLOBAL_ROT_ORDER
+    from run_pose import G_MAP
+
+    L_seg = len(t_seg)
+    # Smoothly blend torso/root rotation from static entry/exit into real travel clip torso over n_edge frames
+    n_edge = max(2, min(5, L_seg // 6))
+    w_in = np.ones(L_seg, np.float32)
+    ramp = np.linspace(0.0, 1.0, n_edge, dtype=np.float32)
+    ramp = ramp * ramp * (3.0 - 2.0 * ramp)
+    w_in[:n_edge] = ramp
+    w_in[-n_edge:] = np.minimum(w_in[-n_edge:], ramp[::-1])
+    w_in[0] = 0.0
+    w_in[-1] = 0.0
+
+    q_st = Rot.from_euler(GLOBAL_ROT_ORDER, g_st).as_quat()
+    q_tr = Rot.from_euler(GLOBAL_ROT_ORDER, g_tr).as_quat()
+    q_tr = q_tr * np.where((q_tr * q_st).sum(axis=1) < 0, -1.0, 1.0)[:, None]
+    q_mix = (1.0 - w_in[:, None]) * q_st + w_in[:, None] * q_tr
+    q_mix /= np.maximum(np.linalg.norm(q_mix, axis=1, keepdims=True), 1e-8)
+    g_use = Rot.from_quat(q_mix).as_euler(GLOBAL_ROT_ORDER).astype(np.float32)
+    g_use[0] = g_st[0]
+    g_use[-1] = g_st[-1]
+
+    b_use = ((1.0 - w_in[:, None]) * b_st + w_in[:, None] * b_tr).astype(np.float32)
+    b_use[0] = b_st[0]
+    b_use[-1] = b_st[-1]
+
+    l_start = v_st[0, l_idx][:, [0, 2]].mean(axis=0)
+    r_start = v_st[0, r_idx][:, [0, 2]].mean(axis=0)
+    l_start_y = float(v_st[0, l_idx, 1].min())
+    r_start_y = float(v_st[0, r_idx, 1].min())
+    l_end = v_st[-1, l_idx][:, [0, 2]].mean(axis=0)
+    r_end = v_st[-1, r_idx][:, [0, 2]].mean(axis=0)
+    l_end_y = float(v_st[-1, l_idx, 1].min())
+    r_end_y = float(v_st[-1, r_idx, 1].min())
+
+    tgt_L_xz, tgt_R_xz, tgt_L_y, tgt_R_y, cL, cR, root_xz = _build_travel_step_plan(
+        t_seg, beat_seg, l_start, r_start, l_start_y, r_start_y, l_end, r_end, l_end_y, r_end_y,
+        delta_xz, step_lift=step_lift,
+    )
+
+    dev = body.device
+    g_t = torch.tensor(g_use, dtype=torch.float32, device=dev)
+    b_init = torch.tensor(b_use, dtype=torch.float32, device=dev)
+    leg_idx_t = torch.tensor(_MHR_LEG_PARAMS, dtype=torch.long, device=dev)
+    b_leg = b_init[:, leg_idx_t].clone().requires_grad_(True)
+    tr_init = torch.tensor(shift_st.astype(np.float32), dtype=torch.float32, device=dev)
+    d_tr = torch.zeros((L_seg, 3), dtype=torch.float32, device=dev, requires_grad=True)
+
+    tL_xz = torch.tensor(tgt_L_xz, dtype=torch.float32, device=dev)
+    tR_xz = torch.tensor(tgt_R_xz, dtype=torch.float32, device=dev)
+    tL_y = torch.tensor(tgt_L_y, dtype=torch.float32, device=dev)
+    tR_y = torch.tensor(tgt_R_y, dtype=torch.float32, device=dev)
+    mL = torch.tensor(cL.astype(np.float32), device=dev)
+    mR = torch.tensor(cR.astype(np.float32), device=dev)
+    r_xz = torch.tensor(root_xz, dtype=torch.float32, device=dev)
+    l_idx_t = torch.tensor(l_idx, dtype=torch.long, device=dev)
+    r_idx_t = torch.tensor(r_idx, dtype=torch.long, device=dev)
+    end_mask = torch.ones((L_seg, 1), dtype=torch.float32, device=dev)
+    end_mask[0] = 0.0
+    end_mask[-1] = 0.0
+
+    z = lambda k: torch.zeros(L_seg, k, device=dev)
+    sh, sc, ex, gt0 = z(45), z(body.head.scale_comps.shape[0]), z(72), z(3)
+    hiL, kiL, aiL = G_MAP[11], G_MAP[13], G_MAP[15]
+    hiR, kiR, aiR = G_MAP[12], G_MAP[14], G_MAP[16]
+
+    opt = torch.optim.Adam([b_leg, d_tr], lr=0.03)
+    for _ in range(iters):
+        bb = b_init.clone()
+        bb[:, leg_idx_t] = b_init[:, leg_idx_t] + (b_leg - b_init[:, leg_idx_t]) * end_mask
+        v_raw_t, kp_t = body.head.mhr_forward(
+            global_trans=gt0, global_rot=g_t, body_pose_params=bb, hand_pose_params=None,
+            scale_params=sc, shape_params=sh, expr_params=ex, return_keypoints=True,
+        )
+        tr = tr_init + d_tr * end_mask
+        v_loc = v_raw_t + tr[:, None, :]
+        lv, rv = v_loc[:, l_idx_t, :], v_loc[:, r_idx_t, :]
+        l_xz_w = lv[..., [0, 2]].mean(dim=1) + r_xz
+        r_xz_w = rv[..., [0, 2]].mean(dim=1) + r_xz
+        l_y_w = lv[..., 1].min(dim=1).values
+        r_y_w = rv[..., 1].min(dim=1).values
+
+        wL_xz = 320.0 * mL + 45.0 * (1.0 - mL)
+        wR_xz = 320.0 * mR + 45.0 * (1.0 - mR)
+        wL_y = 260.0 * mL + 90.0 * (1.0 - mL)
+        wR_y = 260.0 * mR + 90.0 * (1.0 - mR)
+        loss_pin = (
+            (wL_xz * ((l_xz_w - tL_xz) ** 2).sum(dim=-1)).mean()
+            + (wR_xz * ((r_xz_w - tR_xz) ** 2).sum(dim=-1)).mean()
+            + (wL_y * ((l_y_w - tL_y) ** 2)).mean()
+            + (wR_y * ((r_y_w - tR_y) ** 2)).mean()
+        )
+        loss_floor = 220.0 * (torch.relu(-l_y_w) ** 2 + torch.relu(-r_y_w) ** 2).mean()
+        # Anatomical knee-forward guard: knees stay in front of hip-ankle midpoint in front-facing +z
+        midL_z = 0.5 * (kp_t[:, hiL, 2] + kp_t[:, aiL, 2])
+        midR_z = 0.5 * (kp_t[:, hiR, 2] + kp_t[:, aiR, 2])
+        loss_knee = 150.0 * (torch.relu(midL_z - 0.01 - kp_t[:, kiL, 2]) ** 2 + torch.relu(midR_z - 0.01 - kp_t[:, kiR, 2]) ** 2).mean()
+        loss_tr = 4.0 * (d_tr[:, [0, 2]] ** 2).mean() + 1.0 * (d_tr[:, 1] ** 2).mean()
+        loss_prior = 0.08 * ((b_leg - b_init[:, leg_idx_t]) ** 2).mean()
+        loss_sm = (
+            0.4 * ((bb[2:, leg_idx_t] - 2 * bb[1:-1, leg_idx_t] + bb[:-2, leg_idx_t]) ** 2).mean()
+            + 2.0 * ((tr[2:] - 2 * tr[1:-1] + tr[:-2]) ** 2).mean()
+        )
+        loss = loss_pin + loss_floor + loss_knee + loss_tr + loss_prior + loss_sm
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+
+    b_opt = b_use.copy()
+    b_opt[1:-1, list(_MHR_LEG_PARAMS)] = b_leg.detach().cpu().numpy()[1:-1]
+    tr_opt = (tr_init + d_tr * end_mask).detach().cpu().numpy().astype(np.float32)
+    # Render with straight wrists (matching verts_static), so endpoints match verts_static exactly
+    v_opt_raw, _ = body.posed(g_use, b_opt)
+    v_opt = (v_opt_raw + tr_opt[:, None, :]).astype(np.float32)
+    v_opt[0] = v_st[0]
+    v_opt[-1] = v_st[-1]
+    return v_opt, root_xz.astype(np.float32)
 
 
 def realise_squad_formation(
@@ -1209,13 +1537,19 @@ def realise_squad_formation(
     verts_static: np.ndarray,
     formation: dict,
     free: list[int] | None,
-) -> tuple[np.ndarray, np.ndarray, list[dict], dict]:
+    g_static: np.ndarray | None = None,
+    b_static: np.ndarray | None = None,
+    shift_static: np.ndarray | None = None,
+) -> tuple[np.ndarray, dict[int, list[tuple[int, int, np.ndarray]]], list[dict], dict]:
     """Realise per-member meshes and world `(x, z)` positions over `t_out` for a formation track.
 
-    Static bars share `verts_static` at each member's current formation `(x, z)`.
-    During each travel event, travelling members switch to real travelling lower-body clips matched to
-    their direction `(dx, dz)` with foot-planted root trajectories; mirrored pairs share exact mirrored
-    travel clips/meshes. Returns `(member_pos (F, M, 2), member_overrides, travel_sources, slip_summary)`.
+    - Mirrors a travel role via `mirror_verts` ONLY when ALL frames in `[fi0:fi1)` have symmetric arms
+      (including the held previous pose on the first beat) AND symmetric entry/exit static poses;
+      otherwise mirrors only the lower-body clips and solves with unmirrored arms.
+    - Solves foot-pinned MHR travel legs anchored directly to `verts_static[fi0]` and `verts_static[fi1 - 1]`
+      (zero entry/exit vertex crossfade slip), measures per-foot slip directly on final rendered vertices
+      (including entry/exit boundaries), and verifies pelvis-to-pelvis collision clearance >= 0.45 m on
+      every frame of every travel event.
     """
     from avatar import floor_contact, mirror_verts
     from mhr_fit import ARM_PARAMS, CAM_TO_MODEL, fit_sequence, place
@@ -1225,17 +1559,25 @@ def realise_squad_formation(
     events = formation.get("events", [])
     start_coords = np.asarray(formation["start_coords"], np.float32)  # (M, 2)
     member_pos = np.broadcast_to(start_coords[None, :, :], (F, M, 2)).copy()
-    # Per-member override segments: dict[m] -> list of (fi0, fi1, verts_local_seg (L, V, 3))
     overrides: dict[int, list[tuple[int, int, np.ndarray]]] = {m: [] for m in range(M)}
     travel_sources: list[dict] = []
+    all_spd_L: list[float] = []
+    all_spd_R: list[float] = []
     all_slips: list[dict] = []
 
     if not events:
-        return member_pos, overrides, travel_sources, {"events": 0, "median_mps": 0.0, "p90_mps": 0.0}
+        return member_pos, overrides, travel_sources, {
+            "n_member_travels": 0, "median_mps": 0.0, "p90_mps": 0.0, "max_mps": 0.0,
+            "L_median_mps": 0.0, "L_p90_mps": 0.0, "R_median_mps": 0.0, "R_p90_mps": 0.0,
+            "min_pair_dist_m": None, "collision_violations": 0,
+        }
 
+    l_idx, r_idx, p_idx = _foot_and_pelvis_verts(body)
     dt0 = float(beat_t[1] - beat_t[0])
     count_starts = np.concatenate([[beat_t[0] - dt0], beat_t[:-1]])
     floor_up = np.array([0.0, -1.0, 0.0])
+    min_pair_dist_all = float("inf")
+    collision_violations = 0
 
     for ev in events:
         c0 = int(ev["count_start"])
@@ -1251,104 +1593,168 @@ def realise_squad_formation(
         from_xy = np.asarray(ev["from_coords"], np.float32)
         to_xy = np.asarray(ev["to_coords"], np.float32)
         deltas = to_xy - from_xy  # (M, 2)
+        t_seg = t_out[fi0:fi1]
+        beat_seg = np.concatenate([[t_ev0], beat_t[c0:c1]])
 
-        # Check if travel arms are symmetric across all counts in the event (enables exact mirror_verts reuse)
-        sym_arms = all(flat[k]["pair"][0] == flat[k]["pair"][1] for k in range(c0, min(c1, len(flat))))
+        # Mirroring via mirror_verts is valid ONLY when every frame in [fi0:fi1) has symmetric arms
+        # (including the held previous pose on the first beat) AND symmetric entry/exit static poses.
+        sym_arms = bool(
+            np.allclose(arms["L"][0][fi0:fi1], arms["R"][0][fi0:fi1], atol=1e-3)
+            and np.allclose(arms["L"][1][fi0:fi1], arms["R"][1][fi0:fi1], atol=1e-3)
+        )
+        sym_ends = bool(
+            np.allclose(verts_static[fi0], mirror_verts(verts_static[fi0], body.mirror_perm), atol=0.05)
+            and np.allclose(verts_static[fi1 - 1], mirror_verts(verts_static[fi1 - 1], body.mirror_perm), atol=0.05)
+        )
+        can_mirror_verts = sym_arms and sym_ends
 
-        # Group members by canonical rounded (|dx|, dz) role so mirrored pairs share exact mirrored motions
+        # Cache canonical clip plans by (|dx|, dz) so mirrored pairs share exact mirrored lower-body clips
+        clip_cache: dict[tuple[float, float], list[dict]] = {}
         role_cache: dict[tuple[float, float, int], tuple[np.ndarray, np.ndarray, np.ndarray, list[dict]]] = {}
+        ev_v_world: list[np.ndarray] = []
+
         for m in range(M):
             dx, dz = float(deltas[m, 0]), float(deltas[m, 1])
             dist = float(np.hypot(dx, dz))
-            if dist < 0.15:
-                # Stationary or tiny adjustment: stay at start -> snap smoothly to target
+            if dist < 0.05:
                 member_pos[fi0:fi1, m] = from_xy[m] + np.outer(np.linspace(0.0, 1.0, fi1 - fi0), deltas[m])
                 member_pos[fi1:, m] = to_xy[m]
+                vm_w = verts_static[fi0:fi1] + np.stack(
+                    [member_pos[fi0:fi1, m, 0], np.zeros(fi1 - fi0, np.float32), member_pos[fi0:fi1, m, 1]], axis=-1
+                )[:, None, :]
+                ev_v_world.append(vm_w)
                 continue
 
             sign_x = 1 if dx >= 0 else -1
-            # For symmetric travel arms, pair (dx, dz) and (-dx, dz) under one MHR fit + mirror_verts!
-            canon_key = (round(abs(dx), 2), round(dz, 2), 1 if sym_arms else sign_x)
-            need_mirror = sym_arms and (dx < -1e-3)
+            abs_key = (round(abs(dx), 2), round(dz, 2))
+            if abs_key not in clip_cache:
+                clip_cache[abs_key] = plan_travel_clips(rng, leg_clips, base_plan, c0, n_cnt, (abs(dx), dz))
+
+            canon_key = (abs_key[0], abs_key[1], 1 if can_mirror_verts else sign_x)
+            need_mirror_verts = can_mirror_verts and (dx < -1e-3)
 
             if canon_key not in role_cache:
-                role_delta = (abs(dx) if sym_arms else dx, dz)
-                tr_clips = plan_travel_clips(rng, leg_clips, base_plan, c0, n_cnt, role_delta)
-                # Build padded clip window [c0-1 .. c1] for clean context & edge blending
+                role_delta = (abs(dx) if can_mirror_verts else dx, dz)
+                tr_clips = (
+                    [_mirror_lower_clip(c) for c in clip_cache[abs_key]]
+                    if (not can_mirror_verts and dx < -1e-3)
+                    else list(clip_cache[abs_key])
+                )
                 p0 = max(0, c0 - 1)
                 p1 = min(len(base_plan), c1 + 1)
                 sub_plan = list(base_plan[p0:c0]) + tr_clips + list(base_plan[c1:p1])
                 sub_beats = beat_t[p0:p1]
                 sub_wj = [False] * len(sub_plan)
-                # Time slice covering the travel event with 1-count context
-                t_seg = t_out[fi0:fi1]
                 J_s, G0_s, B0_s, air_s = lower_body_from_clips(sub_plan, sub_wj, sub_beats, t_seg)
                 arms_s = {s: (arms[s][0][fi0:fi1], arms[s][1][fi0:fi1], arms[s][2][fi0:fi1]) for s in "LR"}
                 K_s = compose(J_s, arms_s, ref, up=floor_up)
                 B0_s = B0_s.copy()
                 B0_s[:, ARM_PARAMS] = 0.0
                 g_s, b_s = fit_sequence(body, K_s[:, :17] * CAM_TO_MODEL, G0_s.astype(np.float32), B0_s.astype(np.float32), free=free)
-                v_raw, kp_raw = body.posed(g_s, b_s)
-                v_pl = place(v_raw, kp_raw, np.array([0.0, 1.0, 0.0]))
-                v_pl = floor_contact(v_pl, air_s, t_seg)
-                # Apply the exact rigid per-frame shift from v_raw -> v_pl to kp_raw so ankles match vertices
-                shift = v_pl[:, 0, :] - v_raw[:, 0, :]
-                kp_pl = kp_raw + shift[:, None, :]
-                beat_seg = np.concatenate([[t_ev0], beat_t[c0:c1]])
-                root_xz = travel_root_trajectory(kp_pl, air_s, beat_seg, t_seg, role_delta)
-                role_cache[canon_key] = (v_pl, kp_pl, root_xz, air_s, tr_clips)
 
-            v_role, kp_role, root_role, air_role, tr_clips = role_cache[canon_key]
-            if need_mirror:
+                if g_static is not None and b_static is not None and shift_static is not None:
+                    lifts = [float(c.get("foot_lift", 0.08)) for c in tr_clips]
+                    step_lift = float(np.clip(np.median(lifts) if lifts else 0.085, 0.065, 0.105))
+                    v_role, root_xz = _solve_travel_legs(
+                        body, g_s, b_s, g_static[fi0:fi1], b_static[fi0:fi1],
+                        verts_static[fi0:fi1], shift_static[fi0:fi1],
+                        l_idx, r_idx, t_seg, beat_seg, role_delta, step_lift=step_lift,
+                    )
+                else:
+                    v_raw, kp_raw = body.posed(g_s, b_s)
+                    v_role = floor_contact(place(v_raw, kp_raw, np.array([0.0, 1.0, 0.0])), air_s, t_seg)
+                    shift = v_role[:, 0, :] - v_raw[:, 0, :]
+                    kp_pl = kp_raw + shift[:, None, :]
+                    root_xz = travel_root_trajectory(kp_pl, air_s, beat_seg, t_seg, role_delta)
+                role_cache[canon_key] = (v_role, root_xz, air_s, tr_clips)
+
+            v_role, root_role, air_role, tr_clips = role_cache[canon_key]
+            if need_mirror_verts:
                 v_use = mirror_verts(v_role, body.mirror_perm)
                 root_use = root_role.copy()
                 root_use[:, 0] *= -1.0
-                kp_use = kp_role.copy()
-                kp_use[..., 0] *= -1.0
             else:
                 v_use = v_role.copy()
                 root_use = root_role.copy()
-                kp_use = kp_role.copy()
 
-            # Measure planted-foot slip on world-space ankles during this travel
-            kp_w = kp_use.copy()
-            kp_w[..., 0] += root_use[:, None, 0]
-            kp_w[..., 2] += root_use[:, None, 1]
-            slip = measure_planted_foot_slip(kp_w, air_role, fps=OUT_FPS)
-            all_slips.append(slip)
-
-            # Smooth crossfade with verts_static at event entry/exit (LEG_JOIN_S) so transitions never pop
-            L_seg = fi1 - fi0
-            blend = np.ones(L_seg, np.float32)
-            n_fade = max(2, min(round(LEG_JOIN_S * OUT_FPS), L_seg // 4))
-            ramp = np.linspace(0.0, 1.0, n_fade, dtype=np.float32)
-            ramp = ramp * ramp * (3.0 - 2.0 * ramp)
-            blend[:n_fade] = ramp
-            blend[-n_fade:] = ramp[::-1]
-            v_blended = blend[:, None, None] * v_use + (1.0 - blend[:, None, None]) * verts_static[fi0:fi1]
-
-            overrides[m].append((fi0, fi1, v_blended))
+            overrides[m].append((fi0, fi1, v_use))
             member_pos[fi0:fi1, m] = from_xy[m] + root_use
             member_pos[fi1:, m] = to_xy[m]
+
+            # Build FINAL rendered world vertices including 1-frame pre/post static boundary for exact slip audit
+            vm_w = v_use + np.stack(
+                [member_pos[fi0:fi1, m, 0], np.zeros(fi1 - fi0, np.float32), member_pos[fi0:fi1, m, 1]], axis=-1
+            )[:, None, :]
+            ev_v_world.append(vm_w)
+            chunks = []
+            air_chunks = []
+            if fi0 > 0:
+                chunks.append(
+                    verts_static[fi0 - 1 : fi0] + np.array([from_xy[m, 0], 0.0, from_xy[m, 1]], np.float32)[None, None, :]
+                )
+                air_chunks.append(np.zeros(1, bool))
+            chunks.append(vm_w)
+            air_chunks.append(air_role)
+            if fi1 < F:
+                chunks.append(
+                    verts_static[fi1 : fi1 + 1] + np.array([to_xy[m, 0], 0.0, to_xy[m, 1]], np.float32)[None, None, :]
+                )
+                air_chunks.append(np.zeros(1, bool))
+            v_audit = np.concatenate(chunks, axis=0)
+            air_audit = np.concatenate(air_chunks, axis=0)
+            slip = measure_vertex_foot_slip(v_audit, l_idx, r_idx, air_audit, fps=OUT_FPS)
+            all_slips.append(slip)
+            # Collect pooled per-foot grounded speeds for accurate aggregate p90
+            l_v, r_v = v_audit[:, l_idx, :], v_audit[:, r_idx, :]
+            gL_a = (~air_audit) & (l_v[..., 1].min(axis=1) <= 0.03)
+            gR_a = (~air_audit) & (r_v[..., 1].min(axis=1) <= 0.03)
+            l_xz_a, r_xz_a = l_v[..., [0, 2]].mean(axis=1), r_v[..., [0, 2]].mean(axis=1)
+            for f in range(1, len(v_audit)):
+                if gL_a[f] and gL_a[f - 1]:
+                    all_spd_L.append(float(np.linalg.norm(l_xz_a[f] - l_xz_a[f - 1])) * OUT_FPS)
+                if gR_a[f] and gR_a[f - 1]:
+                    all_spd_R.append(float(np.linalg.norm(r_xz_a[f] - r_xz_a[f - 1])) * OUT_FPS)
+
             travel_sources.append({
                 "bar": ev["bar"],
                 "count_in_bar": ev["count_in_bar"],
                 "member": m + 1,
                 "delta_xz": [round(dx, 3), round(dz, 3)],
-                "mirrored_from_role": need_mirror,
+                "mirrored_from_role": need_mirror_verts,
                 "slip": slip,
                 "clips": [
                     {"wid": c["wid"], "member": c["m"] + 1, "f0": c["f0"], "f1": c["f1"],
-                     "step": c.get("step"), "travel_dir": c.get("travel_dir"), "mirrored": bool(c.get("mirrored"))}
+                     "step": c.get("step"), "travel_dir": c.get("travel_dir"),
+                     "mirrored": bool(c.get("mirrored")), "reversed": bool(c.get("reversed", False))}
                     for c in tr_clips
                 ],
             })
 
+        # Per-frame pelvis-to-pelvis collision check across all pairs on the final rendered event meshes
+        if len(ev_v_world) >= 2:
+            pelv = np.stack([vw[:, p_idx, :][:, :, [0, 2]].mean(axis=1) for vw in ev_v_world], axis=1)  # (L, M, 2)
+            ev_min_d = float("inf")
+            for i in range(M):
+                for j in range(i + 1, M):
+                    d_ij = float(np.linalg.norm(pelv[:, i] - pelv[:, j], axis=1).min())
+                    ev_min_d = min(ev_min_d, d_ij)
+            ev["rendered_min_pair_dist_m"] = round(ev_min_d, 3)
+            min_pair_dist_all = min(min_pair_dist_all, ev_min_d)
+            if ev_min_d < 0.45:
+                collision_violations += 1
+
+    all_spd = all_spd_L + all_spd_R
     slip_summary = {
         "n_member_travels": len(all_slips),
-        "median_mps": round(float(np.median([s["median_mps"] for s in all_slips])), 3) if all_slips else 0.0,
-        "p90_mps": round(float(np.median([s["p90_mps"] for s in all_slips])), 3) if all_slips else 0.0,
-        "max_mps": round(float(np.max([s["max_mps"] for s in all_slips])), 3) if all_slips else 0.0,
+        "median_mps": round(float(np.median(all_spd)), 3) if all_spd else 0.0,
+        "p90_mps": round(float(np.percentile(all_spd, 90)), 3) if all_spd else 0.0,
+        "max_mps": round(float(np.max(all_spd)), 3) if all_spd else 0.0,
+        "L_median_mps": round(float(np.median(all_spd_L)), 3) if all_spd_L else 0.0,
+        "L_p90_mps": round(float(np.percentile(all_spd_L, 90)), 3) if all_spd_L else 0.0,
+        "R_median_mps": round(float(np.median(all_spd_R)), 3) if all_spd_R else 0.0,
+        "R_p90_mps": round(float(np.percentile(all_spd_R, 90)), 3) if all_spd_R else 0.0,
+        "min_pair_dist_m": round(min_pair_dist_all, 3) if np.isfinite(min_pair_dist_all) else None,
+        "collision_violations": collision_violations,
     }
     return member_pos, overrides, travel_sources, slip_summary
 
@@ -1412,7 +1818,9 @@ def sheet(routine: list[list[dict]], bars: list[int]) -> str:
             L, R = c["pair"]
             how = {"hold": "hold", "snap": "snap", "circle": "arm circle"}[c["move"]]
             leg_txt = ""
-            if "leg" in c:
+            if c.get("travel") and c.get("travel_step"):
+                leg_txt = f"   | legs: {c['travel_step']}"
+            elif "leg" in c:
                 lg = c["leg"]
                 sd = f" ({c['leg_side']})" if c.get("leg_side") in ("L", "R") else ""
                 jp = " + jump" if c.get("jump") else ""
@@ -1451,6 +1859,7 @@ def main() -> None:
     if a.grammar:
         grammar.update(json.loads(Path(a.grammar).read_text(encoding="utf-8")))
     rng = np.random.default_rng(a.seed)
+    rng_form = np.random.default_rng(np.random.SeedSequence([a.seed, 1007]))
     vocab = learn_vocab(base_windows())
     print(f"shapes: {len(vocab['open'])} open pairs, {len(vocab['close'])} closed, {len(vocab['mixed'])} mixed")
     audio = load_audio(a.audio)
@@ -1474,9 +1883,11 @@ def main() -> None:
         import canon_grammar
         model = canon_grammar.learn(base_windows())
         routine = canon_grammar.write_routine(rng, model, bars, section_of)
-        formation = canon_grammar.plan_formation(rng, model, routine, bars, section_of, n_members=a.members)
-        print("learned writer:", canon_grammar.check(model, routine))
         dur_min = (by_bar[bars[-1] + 1][0] - by_bar[bars[0]][0]) / 60.0
+        formation = canon_grammar.plan_formation(
+            rng_form, model, routine, bars, section_of, n_members=a.members, dur_min=dur_min,
+        )
+        print("learned writer:", canon_grammar.check(model, routine))
         print("formation track:", canon_grammar.check_formation(formation, dur_min=dur_min))
         table = canon_grammar.shape_table(ref["S"], ref["m"])
 
@@ -1537,7 +1948,8 @@ def main() -> None:
         B0 = B0.copy()
         B0[:, ARM_PARAMS] = 0.0  # start arms/girdle neutral: never inherit 2*pi-wrapped arm params from lower-body clips
     g1, b1 = fit_sequence(body, K[:, :17] * CAM_TO_MODEL, G0.astype(np.float32), B0.astype(np.float32), free=free)
-    verts, kp = body.posed(g1, b1)
+    verts_raw, kp = body.posed(g1, b1)
+    verts = verts_raw
     from mhr_fit import place
     if a.writer == "learned":
         from avatar import floor_contact
@@ -1546,6 +1958,7 @@ def main() -> None:
         verts = place(verts, kp, np.array([0.0, 1.0, 0.0]))
         verts = floor_contact(verts, air_out, t_out)
         verts = _anchor_feet(verts, kp, air_out)
+        shift_static = (verts[:, 0, :] - verts_raw[:, 0, :]).astype(np.float32)
     else:
         up = np.median((kp[:, 5] + kp[:, 6]) / 2 - (kp[:, 9] + kp[:, 10]) / 2, axis=0)
         verts = place(verts, kp, up)
@@ -1553,6 +1966,7 @@ def main() -> None:
         from scipy.ndimage import uniform_filter1d
         low = uniform_filter1d(verts[..., 1].min(axis=1), size=3, mode="nearest")
         verts[..., 1] -= low[:, None]
+        shift_static = None
     name = a.out or f"gen4-s{a.seed}"
     out = work_root() / "gen" / name
     out.mkdir(parents=True, exist_ok=True)
@@ -1563,9 +1977,10 @@ def main() -> None:
     travel_slip: dict = {}
     if a.writer == "learned" and formation is not None:
         member_pos, member_overrides, travel_sources, travel_slip = realise_squad_formation(
-            rng, body, leg_clips, clip_plan, flat, beat_t, t_out, arms, ref, verts, formation, free,
+            rng_form, body, leg_clips, clip_plan, flat, beat_t, t_out, arms, ref, verts, formation, free,
+            g_static=g1, b_static=b1, shift_static=shift_static,
         )
-        print("travel planted-foot slip:", travel_slip)
+        print("travel final-vertex foot slip:", travel_slip)
     else:
         xs = (np.arange(n) - (n - 1) / 2) * 1.45
         member_pos = np.zeros((len(t_out), n, 2), np.float32)
@@ -1628,7 +2043,9 @@ def main() -> None:
             bi = min(i // 8, len(bars) - 1)
             cv2.putText(img, f"{bars[bi]} - {i % 8 + 1}", (28, 46), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (50, 50, 50), 2, cv2.LINE_AA)
             leg_lbl = ""
-            if "leg" in c:
+            if c.get("travel") and c.get("travel_step"):
+                leg_lbl = f"  |  {c['travel_step']}"
+            elif "leg" in c:
                 sd = f" ({c['leg_side']})" if c.get("leg_side") in ("L", "R") else ""
                 jp = "+jump" if c.get("jump") else ""
                 leg_lbl = f"  |  {c['leg']}{sd}{jp}"

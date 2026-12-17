@@ -78,8 +78,10 @@ TRAVEL_SIMPLE_PAIRS = (
     ("low diagonal out", "low diagonal out"),
     ("high diagonal out", "high diagonal out"),
 )
-TRAVEL_MAX_STEP_M = 0.42  # max floor travel per count (within real homography p90 = 0.47 m/count)
+TRAVEL_MAX_STEP_M = 0.28  # max floor travel per count so natural strides cover distance (4c <= 1.12 m, 8c <= 2.24 m)
 TRAVEL_MIN_DIST_M = 0.50  # min net member displacement to count as a travel segment
+MIN_PAIR_DIST_M = 0.45  # minimum pelvis-to-pelvis distance (m) between any two members on any travel frame
+PLAN_MIN_PAIR_DIST_M = 0.55  # planning safety margin above MIN_PAIR_DIST_M for nonlinear step paths
 _VOCAB_CACHE: dict | None = None
 # folds as a coach teaches them (generate4.BENT_CANON, blind-reviewed before): the reference dancer's own IK folds
 # put the fist inside the belly once the arm is placed on another torso (AI review of the first learned routine)
@@ -788,48 +790,50 @@ def formation_coords(name: str, n_members: int, x_shift: float = 0.0) -> list[tu
             xs[half + (1 if has_center else 0) + k] = mag
             xs[half - 1 - k] = -mag
     elif name == "two_rows":
-        # Staggered 2 rows keeping every mirrored pair in the same row and back dancers in front windows
-        inner = 0.65 if not has_center else 0.90
-        step = 0.78 if n >= 7 else 0.92
+        # Staggered 2 rows: back row sits in the gaps between front-row dancers (half-spacing offset
+        # with slight perspective widening on the back row so audience sightlines stay unobstructed).
+        z_f, z_b = 0.55, -0.55
+        h = 0.86 if n >= 7 else 0.96  # half of within-row spacing (within-row spacing = 2*h = 1.72..1.92 m)
+        back_persp = 1.10  # compensate ~10% perspective shrink of back row relative to front row
         if has_center:
-            zs[half] = 0.58
+            zs[half] = z_f
         for k in range(half):
-            mag = inner + k * step
-            # Alternate front/back from inner pair outward so adjacent dancers sit in opposite rows
-            z = 0.58 if (k % 2 == (1 if has_center else 0)) else -0.58
+            is_front = (k % 2 == 1) if has_center else (k % 2 == 0)
+            z = z_f if is_front else z_b
+            base_mag = (k + 1) * h
+            mag = base_mag if is_front else base_mag * back_persp
             r_idx = half + (1 if has_center else 0) + k
             l_idx = half - 1 - k
             xs[r_idx], zs[r_idx] = mag, z
             xs[l_idx], zs[l_idx] = -mag, z
     elif name in ("v_shape", "inv_v"):
         sign = 1.0 if name == "v_shape" else -1.0
-        inner = 0.65 if not has_center else 0.95
-        step = 0.95 if n >= 7 else 1.05
+        inner = 0.78 if not has_center else 1.02
+        step = 0.98 if n >= 7 else 1.08
         max_k = max(half - 1, 1)
         if has_center:
             zs[half] = 0.58 * sign
         for k in range(half):
-            mag = inner + k * step
             frac = (k + (1 if has_center else 0)) / (max_k + (1 if has_center else 0))
-            z = sign * (0.58 - 1.20 * frac)
+            z = sign * (0.58 - 1.16 * frac)
+            # Slight perspective widening for deeper dancers (z < 0) so wings stay cleanly separated
+            persp = 1.0 + 0.08 * max(0.0, -z)
+            mag = (inner + k * step) * persp
             r_idx = half + (1 if has_center else 0) + k
             l_idx = half - 1 - k
             xs[r_idx], zs[r_idx] = mag, z
             xs[l_idx], zs[l_idx] = -mag, z
     elif name == "three_rows" and n >= 7:
-        # 3 symmetric rows (front inner, mid middle, back outer) with strict x-ordering and clean sightlines
-        inner = 0.70 if not has_center else 0.95
-        step = 0.88
+        # Staggered 3 rows (front +0.70, mid 0.00, back -0.70) with half-spacing offset between rows,
+        # strict left-to-right x-ordering, and perspective widening on deeper rows for clean sightlines.
+        h = 0.86 if n <= 8 else 0.84
+        row_cycle = (0.0, -0.70, 0.70) if has_center else (0.70, 0.0, -0.70)
         if has_center:
-            zs[half] = 0.75
+            zs[half] = 0.70
         for k in range(half):
-            mag = inner + k * step
-            if k == 0 and not has_center:
-                z = 0.75
-            elif k == half - 1:
-                z = -0.75
-            else:
-                z = 0.0
+            z = row_cycle[k % 3]
+            persp = 1.0 - 0.08 * z
+            mag = (k + 1) * h * persp
             r_idx = half + (1 if has_center else 0) + k
             l_idx = half - 1 - k
             xs[r_idx], zs[r_idx] = mag, z
@@ -911,6 +915,51 @@ def _simplify_travel_half_arms(
     return False
 
 
+def min_travel_pair_dist(
+    from_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    to_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+) -> float:
+    """Exact minimum Euclidean distance (m) between any two members over alpha in [0, 1] along straight paths."""
+    a = np.asarray(from_coords, dtype=float)
+    b = np.asarray(to_coords, dtype=float)
+    n = len(a)
+    if n < 2:
+        return float("inf")
+    best = float("inf")
+    v = b - a
+    for i in range(n):
+        for j in range(i + 1, n):
+            dp0 = a[i] - a[j]
+            dv = v[i] - v[j]
+            denom = float(dv @ dv)
+            t = float(np.clip(-(dp0 @ dv) / denom, 0.0, 1.0)) if denom > 1e-12 else 0.0
+            d = float(np.linalg.norm(dp0 + t * dv))
+            best = min(best, d)
+    return best
+
+
+def _travel_step_labels(kind: str, deltas: list[tuple[float, float]], ev_cnt: int, nxt_xshift: float, cur_xshift: float) -> list[str]:
+    """Human-readable per-count travel step labels for routine.json and sheet.txt (e.g. 'step R (side)')."""
+    if kind == "unison_shift":
+        # Dancer faces viewer (+z): moving +x (viewer right) is dancer's left (L leads); -x is dancer's right (R leads)
+        moving_pos_x = nxt_xshift > cur_xshift
+        lead, trail = ("L", "R") if moving_pos_x else ("R", "L")
+        return [f"step {lead} (side)" if j % 2 == 0 else f"close {trail} (side)" for j in range(ev_cnt)]
+    moving = [(abs(dx), abs(dz)) for dx, dz in deltas if np.hypot(dx, dz) >= 0.15]
+    if not moving:
+        axis = "side"
+    else:
+        sum_x = sum(ax for ax, _ in moving)
+        sum_z = sum(az for _, az in moving)
+        if sum_x >= 2.0 * sum_z:
+            axis = "side"
+        elif sum_z >= 2.0 * sum_x:
+            axis = "front/back"
+        else:
+            axis = "diag"
+    return [f"step out ({axis})" if j % 2 == 0 else f"close ({axis})" for j in range(ev_cnt)]
+
+
 def plan_formation(
     rng,
     model: dict,
@@ -918,36 +967,29 @@ def plan_formation(
     bars: list[int],
     section_of: dict,
     n_members: int = 8,
+    dur_min: float | None = None,
 ) -> dict:
     """Attach a squad formation & travel track to a written routine.
 
-    - Places start formation and 4-count formation changes / unison side-travels at phrase & section boundaries
-      (rate calibrated to real squads' 3.36 group travels/min & 1.68 row-changes/min).
-    - Preserves mirrored pairs `(m, n_members - 1 - m)` before, during, and after every formation change.
-    - Sets travelling counts to upright `stand` legs (never overlapping or breaking a kneel block) and
-      simplifies travelling arms toward measured travel holds (`hand on hip`, `T side`, diagonals) whenever
-      all arm rules stay at 0 violations.
+    - Uses independent internal RNG sub-streams for slot/arm timing vs member-count-dependent formation
+      geometry so changing `n_members` (>= 2) never alters arm notation or caller RNG state.
+    - Places start formation and 4- or 8-count formation changes / unison side-travels at phrase & section
+      boundaries calibrated to real squads' 3.36 group travels/min & 1.68 row-changes/min.
+    - Preserves mirrored pairs `(m, n_members - 1 - m)` and checks pairwise clearance `>= PLAN_MIN_PAIR_DIST_M`
+      along every candidate travel path.
+    - Sets travelling counts to upright `stand` legs (preserving `check_legs` 0 violations) with explicit
+      `travel_step` labels (e.g. 'step R (side)'), and simplifies travelling arms toward measured travel holds.
     """
+    # Derive fixed-draw child RNGs so caller's RNG advance never depends on n_members or candidate counts
+    s_slot, s_coord = int(rng.integers(0, 2**32 - 1)), int(rng.integers(0, 2**32 - 1))
+    rng_slot = np.random.default_rng(s_slot)
+    rng_coord = np.random.default_rng(s_coord)
+
     n_bars = len(routine)
     n_counts = n_bars * 8
-    avail_forms = [f for f in FORMATION_TYPES if f != "three_rows" or n_members >= 7]
-    start_weights = {
-        "two_rows": 0.40,
-        "single_line": 0.25,
-        "v_shape": 0.20,
-        "three_rows": 0.15,
-        "inv_v": 0.0,
-    }
-    sw = np.array([start_weights.get(f, 0.05) for f in avail_forms], float)
-    sw /= sw.sum()
-    cur_form = avail_forms[int(rng.choice(len(avail_forms), p=sw))]
-    cur_xshift = 0.0
-    cur_coords = formation_coords(cur_form, n_members, cur_xshift)
-    start_form = cur_form
-    start_coords = list(cur_coords)
+    est_dur_min = float(dur_min) if (dur_min is not None and dur_min > 0) else (n_counts * 0.383 / 60.0)
 
-    # Candidate 4-count travel windows (bar_idx, half_idx) at phrase/section boundaries, avoiding bar 0
-    # and avoiding any half-bar containing a kneel block (so MIN_KNEEL_BLOCK is never disrupted).
+    # 1. Choose travel slots & simplify travel arms BEFORE n_members-dependent geometry selection
     sec_change_bars = {
         bi for bi in range(1, n_bars)
         if section_of.get(bars[bi], (None,))[0] != section_of.get(bars[bi - 1], (None,))[0]
@@ -959,7 +1001,6 @@ def plan_formation(
             half = routine[bi][c0 : c0 + 4]
             if any(c.get("leg") == "kneel" for c in half):
                 continue
-            # Also avoid starting right after a bar-0 count-1 or ending on the very last count if other slots exist
             if bi == 1 and hi == 0:
                 continue
             prio = 1.0
@@ -977,24 +1018,25 @@ def plan_formation(
                 prio *= 0.3  # prefer finishing settled in the final formation
             cand_slots.append((prio, bi, hi))
 
-    # Target ~1.65 events per 8-bar routine (~3.9/min, matching real all-11 3.91/min & homog 3.36/min)
+    # Calibrate total group travels to ~3.45/min (real unique-5 homog 3.36/min, 6-homog 3.54/min, all-11 3.91/min)
     target_events = 0
     if n_members >= 2 and cand_slots:
-        expected = max(1.0, round(n_bars / 8.0 * 1.65, 2))
-        lo = max(1, int(np.floor(expected)))
+        expected = max(0.0, 3.45 * est_dur_min)
+        lo = int(np.floor(expected))
         hi = int(np.ceil(expected))
-        target_events = hi if (hi > lo and rng.random() < (expected - lo)) else lo
+        target_events = hi if (hi > lo and rng_slot.random() < (expected - lo)) else lo
+        target_events = max(1, target_events) if est_dur_min >= 0.25 else target_events
 
     chosen_slots: list[tuple[int, int, int]] = []  # (bar_idx, half_idx, n_counts)
     pool = list(cand_slots)
     while len(chosen_slots) < target_events and pool:
         ws = np.array([x[0] for x in pool], float)
-        pick = int(rng.choice(len(pool), p=ws / ws.sum()))
+        pick = int(rng_slot.choice(len(pool), p=ws / ws.sum()))
         _, bi, hi = pool.pop(pick)
         c_idx = bi * 8 + hi * 4
-        # Allow occasional 8-count full-bar travels (~35%) when starting on count 1 and second half has no kneel
+        # Allow 8-count full-bar travels (~40%) on count-1 starts when kneel-free so wider transitions stay natural
         n_cnt = 4
-        if hi == 0 and rng.random() < 0.35 and not any(c.get("leg") == "kneel" for c in routine[bi][4:8]):
+        if hi == 0 and rng_slot.random() < 0.40 and not any(c.get("leg") == "kneel" for c in routine[bi][4:8]):
             n_cnt = 8
         # Keep at least 8 counts (1 full bar) settled between two travel windows
         if any(
@@ -1005,11 +1047,46 @@ def plan_formation(
         chosen_slots.append((bi, hi, n_cnt))
     chosen_slots.sort()
 
+    # Apply upright legs and simplified travel arms on chosen slots (member-count-invariant for all n_members >= 2)
+    for bi, hi, ev_cnt in chosen_slots:
+        c0_bar = hi * 4
+        saved_legs = [
+            (routine[bi][c0_bar + j].get("leg"), routine[bi][c0_bar + j].get("leg_side"), routine[bi][c0_bar + j].get("jump"))
+            for j in range(ev_cnt)
+        ]
+        for j in range(ev_cnt):
+            routine[bi][c0_bar + j]["leg"] = "stand"
+            routine[bi][c0_bar + j]["leg_side"] = None
+            routine[bi][c0_bar + j]["jump"] = False
+        if check_legs(routine)["disallowed_leg_steps"] > 0:
+            for j, (lg, sd, jp) in enumerate(saved_legs):
+                routine[bi][c0_bar + j]["leg"], routine[bi][c0_bar + j]["leg_side"], routine[bi][c0_bar + j]["jump"] = lg, sd, jp
+        else:
+            for h_off in range(ev_cnt // 4):
+                _simplify_travel_half_arms(rng_slot, model, routine, bi, hi + h_off)
+
+    # 2. Choose start formation and collision-free transitions using rng_coord
+    avail_forms = [f for f in FORMATION_TYPES if f != "three_rows" or n_members >= 7]
+    start_weights = {
+        "two_rows": 0.40,
+        "single_line": 0.25,
+        "v_shape": 0.20,
+        "three_rows": 0.15,
+        "inv_v": 0.0,
+    }
+    sw = np.array([start_weights.get(f, 0.05) for f in avail_forms], float)
+    sw /= sw.sum()
+    cur_form = avail_forms[int(rng_coord.choice(len(avail_forms), p=sw))]
+    cur_xshift = 0.0
+    cur_coords = formation_coords(cur_form, n_members, cur_xshift)
+    start_form = cur_form
+    start_coords = list(cur_coords)
+
     events: list[dict] = []
     travel_counts: set[int] = set()
-    # Track per-count formation labels and coords
     per_count_coords: list[list[tuple[float, float]]] = [list(cur_coords) for _ in range(n_counts + 1)]
     count_form_label: list[str] = [cur_form] * n_counts
+    count_step_label: list[str | None] = [None] * n_counts
 
     slot_idx_map = {bi * 8 + hi * 4: (bi, hi, n_cnt) for bi, hi, n_cnt in chosen_slots}
     has_fc = False
@@ -1017,11 +1094,14 @@ def plan_formation(
     while ci < n_counts:
         if ci in slot_idx_map:
             bi, hi, ev_cnt = slot_idx_map[ci]
-            # Guarantee at least one genuine formation change per routine (when n_members >= 4);
-            # otherwise mix ~65% formation_change / ~35% unison_shift (matching real 59% mirror vs 33% unison).
-            remaining_ev = sum(1 for k in slot_idx_map if k > ci)
-            must_fc = (not has_fc) and (remaining_ev == 0) and (n_members >= 4) and (cur_xshift == 0.0)
-            do_unison = (not must_fc) and bool(cur_xshift != 0.0 or (has_fc and rng.random() < 0.40) or ((not has_fc) and rng.random() < 0.20))
+            # Calibrate formation_change rate to real 1.68/min (+-20% = 1.34..2.02/min):
+            # no forced FC on every 24s routine; ~58% FC on first centered event, ~35% on subsequent centered events.
+            if cur_xshift != 0.0 or n_members < 4:
+                do_unison = True
+            else:
+                p_fc = 0.35 if has_fc else 0.58
+                do_unison = bool(rng_coord.random() >= p_fc)
+
             nxt_form = cur_form
             nxt_xshift = cur_xshift
             if do_unison:
@@ -1029,24 +1109,51 @@ def plan_formation(
                 if cur_xshift != 0.0:
                     nxt_xshift = 0.0
                 else:
-                    nxt_xshift = float(rng.choice([-0.85, 0.85]))
+                    shift_mag = 0.80 if ev_cnt == 4 else 1.25
+                    nxt_xshift = float(rng_coord.choice([-shift_mag, shift_mag]))
             else:
                 kind = "formation_change"
                 nxt_xshift = 0.0
                 other_forms = [f for f in avail_forms if f != cur_form]
-                # Filter transitions whose per-member step stays within real measured bounds
+                # Filter transitions whose per-member step fits natural strides AND keeps collision clearance
                 valid_next = []
                 for f_cand in other_forms:
                     cc = formation_coords(f_cand, n_members, 0.0)
                     dists = [float(np.hypot(cc[m][0] - cur_coords[m][0], cc[m][1] - cur_coords[m][1])) for m in range(n_members)]
-                    if max(dists) <= ev_cnt * TRAVEL_MAX_STEP_M and sum(d >= TRAVEL_MIN_DIST_M for d in dists) >= max(2, n_members // 2):
+                    if (
+                        max(dists) <= ev_cnt * TRAVEL_MAX_STEP_M
+                        and sum(d >= TRAVEL_MIN_DIST_M for d in dists) >= max(2, n_members // 2)
+                        and min_travel_pair_dist(cur_coords, cc) >= PLAN_MIN_PAIR_DIST_M
+                    ):
                         valid_next.append(f_cand)
+                # If a 4-count count-1 slot only has wider formation changes, expand 4 -> 8 counts when
+                # the second half is already upright stand (keeps routine arms/legs invariant to n_members)
+                if (
+                    not valid_next
+                    and ev_cnt == 4
+                    and hi == 0
+                    and all(c.get("leg") == "stand" and not c.get("jump") for c in routine[bi][4:8])
+                ):
+                    next_ci = min((k for k in slot_idx_map if k > ci), default=n_counts + 16)
+                    if ci + 8 + 4 <= next_ci:
+                        for f_cand in other_forms:
+                            cc = formation_coords(f_cand, n_members, 0.0)
+                            dists = [float(np.hypot(cc[m][0] - cur_coords[m][0], cc[m][1] - cur_coords[m][1])) for m in range(n_members)]
+                            if (
+                                max(dists) <= 8 * TRAVEL_MAX_STEP_M
+                                and sum(d >= TRAVEL_MIN_DIST_M for d in dists) >= max(2, n_members // 2)
+                                and min_travel_pair_dist(cur_coords, cc) >= PLAN_MIN_PAIR_DIST_M
+                            ):
+                                valid_next.append(f_cand)
+                        if valid_next:
+                            ev_cnt = 8
                 if valid_next:
-                    nxt_form = valid_next[int(rng.integers(len(valid_next)))]
+                    nxt_form = valid_next[int(rng_coord.integers(len(valid_next)))]
                     has_fc = True
                 else:
                     kind = "unison_shift"
-                    nxt_xshift = float(rng.choice([-0.85, 0.85]))
+                    shift_mag = 0.80 if ev_cnt == 4 else 1.25
+                    nxt_xshift = float(rng_coord.choice([-shift_mag, shift_mag]))
 
             nxt_coords = formation_coords(nxt_form, n_members, nxt_xshift)
             deltas = [
@@ -1054,29 +1161,14 @@ def plan_formation(
                 for m in range(n_members)
             ]
             dists = [float(np.hypot(dx, dz)) for dx, dz in deltas]
-
-            # Update legs on the travel counts to upright stand (verified against all leg rules)
-            c0_bar = hi * 4
-            saved_legs = [
-                (routine[bi][c0_bar + j].get("leg"), routine[bi][c0_bar + j].get("leg_side"), routine[bi][c0_bar + j].get("jump"))
-                for j in range(ev_cnt)
-            ]
-            for j in range(ev_cnt):
-                routine[bi][c0_bar + j]["leg"] = "stand"
-                routine[bi][c0_bar + j]["leg_side"] = None
-                routine[bi][c0_bar + j]["jump"] = False
-            if check_legs(routine)["disallowed_leg_steps"] > 0:
-                for j, (lg, sd, jp) in enumerate(saved_legs):
-                    routine[bi][c0_bar + j]["leg"], routine[bi][c0_bar + j]["leg_side"], routine[bi][c0_bar + j]["jump"] = lg, sd, jp
-            else:
-                # Simplify travelling arms toward measured travel holds (0 arm rule violations guaranteed)
-                for h_off in range(ev_cnt // 4):
-                    _simplify_travel_half_arms(rng, model, routine, bi, hi + h_off)
+            min_pd = min_travel_pair_dist(cur_coords, nxt_coords)
 
             lbl = f"{cur_form} -> {nxt_form}" if kind == "formation_change" else f"{cur_form} (shift {'R' if nxt_xshift > cur_xshift else 'L'})"
+            step_lbls = _travel_step_labels(kind, deltas, ev_cnt, nxt_xshift, cur_xshift)
             for j in range(ev_cnt):
                 travel_counts.add(ci + j)
                 count_form_label[ci + j] = lbl
+                count_step_label[ci + j] = step_lbls[j]
                 frac = (j + 1) / float(ev_cnt)
                 per_count_coords[ci + j + 1] = [
                     (round(cur_coords[m][0] + frac * deltas[m][0], 3), round(cur_coords[m][1] + frac * deltas[m][1], 3))
@@ -1099,6 +1191,7 @@ def plan_formation(
                 "member_deltas": [list(d) for d in deltas],
                 "med_dist_m": round(float(np.median(dists)), 3),
                 "max_dist_m": round(float(np.max(dists)), 3),
+                "min_pair_dist_m": round(float(min_pd), 3) if np.isfinite(min_pd) else None,
             })
             cur_form, cur_xshift, cur_coords = nxt_form, nxt_xshift, nxt_coords
             ci += ev_cnt
@@ -1113,6 +1206,10 @@ def plan_formation(
             idx = bi * 8 + j
             c["travel"] = idx in travel_counts
             c["formation"] = count_form_label[idx]
+            if count_step_label[idx] is not None:
+                c["travel_step"] = count_step_label[idx]
+            else:
+                c.pop("travel_step", None)
 
     return {
         "n_members": n_members,
@@ -1128,11 +1225,12 @@ def plan_formation(
 
 
 def check_formation(formation: dict, dur_min: float | None = None) -> dict:
-    """Verify mirrored-pair symmetry across all formations/transitions and summarise travel metrics."""
+    """Verify mirrored-pair symmetry and pairwise collision clearance across all formations/transitions."""
     n = int(formation["n_members"])
     events = formation.get("events", [])
     n_counts = max(len(formation.get("per_count_coords", [])) - 1, 1)
     sym_violations = 0
+    collision_violations = 0
 
     def check_sym(coords: list[list[float]]) -> int:
         xc = float(np.mean([p[0] for p in coords]))
@@ -1146,10 +1244,17 @@ def check_formation(formation: dict, dur_min: float | None = None) -> dict:
         return bad
 
     sym_violations += check_sym(formation["start_coords"])
+    min_pair_dist = min_travel_pair_dist(formation["start_coords"], formation["start_coords"])
+    if n >= 2 and min_pair_dist < MIN_PAIR_DIST_M:
+        collision_violations += 1
     max_mpc = 0.0
     for ev in events:
         sym_violations += check_sym(ev["from_coords"])
         sym_violations += check_sym(ev["to_coords"])
+        d_ev = min_travel_pair_dist(ev["from_coords"], ev["to_coords"])
+        min_pair_dist = min(min_pair_dist, d_ev)
+        if n >= 2 and d_ev < MIN_PAIR_DIST_M:
+            collision_violations += 1
         max_mpc = max(max_mpc, float(ev["max_dist_m"]) / max(int(ev["n_counts"]), 1))
 
     travel_share = len(formation.get("travel_counts", [])) / n_counts
@@ -1159,6 +1264,8 @@ def check_formation(formation: dict, dur_min: float | None = None) -> dict:
         "formation_changes": n_fc,
         "travel_share": round(travel_share, 3),
         "mirrored_pair_violations": sym_violations,
+        "collision_violations": collision_violations,
+        "min_pair_dist_m": round(float(min_pair_dist), 3) if np.isfinite(min_pair_dist) else None,
         "max_m_per_count": round(max_mpc, 3),
     }
     if dur_min and dur_min > 0:
