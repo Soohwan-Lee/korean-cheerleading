@@ -2,7 +2,7 @@
 
 import type { KcSheetV1 } from '@kc/shared-domain';
 import { GRADE_STEPS, instruction, memberReport } from '@/lib/sheet/grade';
-import { memberSlips } from '@/lib/sheet/formation';
+import { memberSlips, type FloorView } from '@/lib/sheet/formation';
 import { shapeKo, type Bar } from '@/lib/sheet/shapes';
 import { ArmFigure } from './ArmFigure';
 import s from './sheet.module.css';
@@ -18,16 +18,18 @@ export function MemberReport({
   member,
   onSeek,
   onPractise,
+  view,
 }: {
   sheet: KcSheetV1;
   member: string;
   onSeek: (countIndex: number) => void;
   onPractise: (b: Bar) => void;
+  view: FloorView;
 }) {
   const r = memberReport(sheet, member);
   const label = GRADE_STEPS.find((g) => g.grade === r.grade)?.label ?? '';
   const habits = r.habits.filter((h) => h.times >= 2).slice(0, 3);
-  const slips = memberSlips(sheet, member);
+  const slips = memberSlips(sheet, member, view);
   const firstCount = (bar: number) => Math.max(0, sheet.counts.findIndex((c) => c.bar === bar));
   return (
     <section className={s.report} aria-label={`${member}번 리포트`}>
@@ -100,7 +102,7 @@ export function MemberReport({
                   </button>
                 ))}
               </p>
-              <p className={s.more}>방향은 관객석에서 본 기준이에요.</p>
+              <p className={s.more}>{view === 'dancer' ? '무대에서 관객석을 바라볼 때' : '관객석에서 볼 때'}의 왼쪽, 오른쪽이에요.</p>
             </div>
           )}
         </div>

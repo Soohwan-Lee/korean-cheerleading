@@ -1,7 +1,7 @@
 'use client';
 
 import type { KcSheetV1 } from '@kc/shared-domain';
-import { floorExtent, formationNote, formationOf } from '@/lib/sheet/formation';
+import { floorExtent, formationNote, formationOf, type FloorView } from '@/lib/sheet/formation';
 import s from './sheet.module.css';
 
 const W = 320;
@@ -30,32 +30,60 @@ function IdealMark({ from, to }: { from: [number, number]; to: [number, number] 
 
 /**
  * "이 8카운트 대형": where everyone's feet were during the current 8-count, seen from above with the audience at the
- * bottom, the centre line dashed. When a dancer stands off their mirrored partner, they are orange, their partner is
+ * bottom (or, in the squad's own view, from the stage facing the seats: audience at the top, left and right
+ * swapped), the centre line dashed. When a dancer stands off their mirrored partner, they are orange, their partner is
  * ringed, and a dashed circle with an arrow shows the spot that would mirror the partner.
  */
-export function FormationCard({ sheet, bar, who }: { sheet: KcSheetV1; bar: number; who: string | null }) {
+export function FormationCard({
+  sheet,
+  bar,
+  who,
+  view,
+  onView,
+}: {
+  sheet: KcSheetV1;
+  bar: number;
+  who: string | null;
+  view: FloorView;
+  onView: (v: FloorView) => void;
+}) {
   const f = formationOf(sheet, bar);
   const ext = floorExtent(sheet);
-  const note = formationNote(f);
+  const note = formationNote(f, view);
   if (!f || !ext || !note) return null;
 
   const scale = Math.min((W - 2 * R) / (ext.x1 - ext.x0), 150 / (ext.y1 - ext.y0));
   const H = Math.round((ext.y1 - ext.y0) * scale + 2 * R);
-  // audience's right is screen right; the back of the stage is up
-  const px = (x: number) => W / 2 + x * scale;
-  const py = (y: number) => R + (ext.y1 - y) * scale;
+  // seats' view: the audience's right is screen right and the back of the stage is up; the squad's view turns it round
+  const turn = view === 'dancer';
+  const px = (x: number) => W / 2 + (turn ? -x : x) * scale;
+  const py = (y: number) => R + (turn ? y - ext.y0 : ext.y1 - y) * scale;
   const off = note.off;
   const ideal = off?.ideal ?? null;
   const me = off ? f.positions[off.member] : undefined;
 
   return (
     <section className={s.form} aria-label={`${bar}번째 8카운트 대형`}>
-      <p className={s.label}>이 8카운트 대형</p>
+      <div className={s.formHead}>
+        <p className={s.label}>이 8카운트 대형</p>
+        <span className={s.formView} role="radiogroup" aria-label="왼쪽 오른쪽 기준">
+          {(
+            [
+              ['audience', '관객석에서 보기'],
+              ['dancer', '단원 입장에서 보기'],
+            ] as const
+          ).map(([v, label]) => (
+            <button key={v} type="button" role="radio" aria-checked={view === v} onClick={() => onView(v)}>
+              {label}
+            </button>
+          ))}
+        </span>
+      </div>
       <p className={s.formNote} data-tone={note.tone}>
         {note.text}
       </p>
-      <div className={s.formFloor}>
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="위에서 본 무대. 아래쪽이 관객석이에요.">
+      <div className={s.formFloor} data-view={view}>
+        <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`위에서 본 무대. ${turn ? '위쪽' : '아래쪽'}이 관객석이에요.`}>
           <defs>
             <marker id="formArrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
               <path d="M0 0 L8 4 L0 8 z" fill="var(--g-weak)" />
@@ -79,7 +107,7 @@ export function FormationCard({ sheet, bar, who }: { sheet: KcSheetV1; bar: numb
       </div>
       {off && !off.ambiguous && off.partner && (
         <p className={s.more}>
-          점선 원은 {off.partner}번과 좌우 거울이 되는 자리예요. 방향은 관객석에서 본 기준이에요.
+          점선 원은 {off.partner}번과 좌우 거울이 되는 자리예요. {turn ? '무대에서 관객석을 바라볼 때' : '관객석에서 볼 때'}의 왼쪽, 오른쪽이에요.
         </p>
       )}
     </section>

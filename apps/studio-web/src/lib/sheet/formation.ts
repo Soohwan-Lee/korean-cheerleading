@@ -10,6 +10,13 @@ import type { KcSheetV1, SheetBarFormation } from '@kc/shared-domain';
 
 export type FormationTone = 'ok' | 'slip' | 'neutral';
 
+/**
+ * Whose left and right: 'audience' as seen from the seats (the video's view), 'dancer' as the squad sees it standing
+ * on stage facing the seats, which swaps left and right and puts the audience at the top of the floor drawing.
+ */
+export type FloorView = 'audience' | 'dancer';
+const FLIP = { left: 'right', right: 'left', front: 'front', back: 'back' } as const;
+
 export interface FormationNote {
   tone: FormationTone;
   /** one plain sentence for the coaching panel */
@@ -28,12 +35,13 @@ export function isSlip(f: SheetBarFormation | null): boolean {
   return !!f && f.verdict === 'broken' && !f.moving && !!f.worstOffender && f.worstOffender.axis !== 'unpaired';
 }
 
-export function formationNote(f: SheetBarFormation | null): FormationNote | null {
+export function formationNote(f: SheetBarFormation | null, view: FloorView = 'audience'): FormationNote | null {
   if (!f) return null;
   if (f.moving) return { tone: 'neutral', text: '자리를 옮기는 중이라 대형은 보지 않았어요.' };
   if (isSlip(f)) {
     const o = f.worstOffender!;
-    const where = o.axis === 'x' ? `${DIR_KO[o.direction]}으로` : o.direction === 'front' ? '앞으로' : '뒤로';
+    const dir = view === 'dancer' ? FLIP[o.direction] : o.direction;
+    const where = o.axis === 'x' ? `${DIR_KO[dir]}으로` : o.direction === 'front' ? '앞으로' : '뒤로';
     const who = o.ambiguous && o.partner ? `${o.member}번과 ${o.partner}번 짝이 함께` : `${o.member}번이`;
     const tail = o.axis === 'x' ? '치우쳤어요' : o.direction === 'front' ? '나와 있어요' : '물러나 있어요';
     return {
@@ -77,14 +85,15 @@ export function floorExtent(sheet: KcSheetV1): { x0: number; x1: number; y0: num
 }
 
 /** Bars where `member` was the one off (as offender, or with their partner when the blame is shared). */
-export function memberSlips(sheet: KcSheetV1, member: string): { bar: number; text: string; short: string }[] {
+export function memberSlips(sheet: KcSheetV1, member: string, view: FloorView = 'audience'): { bar: number; text: string; short: string }[] {
   const out: { bar: number; text: string; short: string }[] = [];
   for (const [k, f] of Object.entries(sheet.formation ?? {})) {
     if (!isSlip(f)) continue;
     const o = f.worstOffender!;
     if (o.member !== member && !(o.ambiguous && o.partner === member)) continue;
-    const short = `${o.ambiguous ? '짝과 함께 ' : ''}${DIR_KO[o.direction]} ${metres(o.metres)}`;
-    out.push({ bar: Number(k), text: formationNote(f)!.text, short });
+    const dir = view === 'dancer' ? FLIP[o.direction] : o.direction;
+    const short = `${o.ambiguous ? '짝과 함께 ' : ''}${DIR_KO[dir]} ${metres(o.metres)}`;
+    out.push({ bar: Number(k), text: formationNote(f, view)!.text, short });
   }
   return out.sort((a, b) => a.bar - b.bar);
 }

@@ -9,6 +9,7 @@ import { BarStrip } from './BarStrip';
 import { CountSheet } from './CountSheet';
 import { FixList } from './FixList';
 import { FormationCard } from './FormationCard';
+import type { FloorView } from '@/lib/sheet/formation';
 import { FreezeLineup } from './FreezeLineup';
 import { MemberReport } from './MemberReport';
 import { StageMap } from './StageMap';
@@ -38,6 +39,15 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
   const [t, setT] = useState(sheet.counts[0]?.t ?? 0);
   const [playing, setPlaying] = useState(false);
   const [who, setWho] = useState<string | null>(null);
+  // whose left and right the formation is told in; remembered on this computer
+  const [view, setViewState] = useState<FloorView>('audience');
+  useEffect(() => {
+    if (window.localStorage.getItem('kc.floorView') === 'dancer') setViewState('dancer');
+  }, []);
+  const setView = useCallback((v: FloorView) => {
+    setViewState(v);
+    window.localStorage.setItem('kc.floorView', v);
+  }, []);
   const [loopNo, setLoopNo] = useState<number | null>(null);
   const [rate, setRate] = useState(1);
   const [mirror, setMirror] = useState(false);
@@ -231,11 +241,11 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
               {who ? `${who}번이 ` : ''}다음에 어긋난 곳으로 ({nextOff.bar}번째 8카운트)
             </button>
           )}
-          <FormationCard sheet={sheet} bar={bar.bar} who={who} />
+          <FormationCard sheet={sheet} bar={bar.bar} who={who} view={view} onView={setView} />
         </aside>
       </div>
 
-      {who && <MemberReport sheet={sheet} member={who} onSeek={seekCount} onPractise={practise} />}
+      {who && <MemberReport sheet={sheet} member={who} onSeek={seekCount} onPractise={practise} view={view} />}
 
       <CountSheet sheet={sheet} bar={bar} ci={ci} who={who} onPick={seekCount} />
 

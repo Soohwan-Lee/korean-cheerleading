@@ -21,6 +21,8 @@ test('a sideways slip names the member, the direction and the distance', () => {
   assert.equal(n.tone, 'slip');
   assert.equal(n.text, '3번이 왼쪽으로 0.6 m 치우쳤어요.');
   assert.deepEqual(n.off?.ideal, [2, 0.1]); // mirror of member 1 about x = 0, own depth kept
+  // the squad's own view swaps left and right
+  assert.equal(formationNote(sideways, 'dancer')!.text, '3번이 오른쪽으로 0.6 m 치우쳤어요.');
 });
 
 test('a depth slip says forward or back, and shared blame names the pair', () => {
@@ -63,5 +65,6 @@ test('memberSlips lists the bars where that member was off', () => {
     [2, 4],
   );
   assert.equal(memberSlips(sheet, '3')[0].short, '왼쪽 0.6 m');
+  assert.equal(memberSlips(sheet, '3', 'dancer')[0].short, '오른쪽 0.6 m');
   assert.deepEqual(memberSlips(sheet, '1'), []);
 });
