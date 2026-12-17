@@ -67,4 +67,5 @@ test('memberSlips lists the bars where that member was off', () => {
   assert.equal(memberSlips(sheet, '3')[0].short, '왼쪽 0.6 m');
   assert.equal(memberSlips(sheet, '3', 'dancer')[0].short, '오른쪽 0.6 m');
   assert.deepEqual(memberSlips(sheet, '1'), []);
+  assert.deepEqual(memberSlips({ ...sheet, roleExempt: ['3'] } as unknown as KcSheetV1, '3'), []);
 });

@@ -28,9 +28,10 @@ from pathlib import Path
 
 import numpy as np
 
-from canon_eval import canon_cache_matches_trim, has_current_legs, load_canon_doc
+from canon_eval import canon_cache_matches_roles, canon_cache_matches_trim, has_current_legs, load_canon_doc
 from canon_eval import evaluate as evaluate_canon
-from clips import media_root
+from clips import load_role_exempt, media_root
+from formation_check import evaluate_bar as evaluate_formation_bar
 from leg_eval import (
     LEG_UNKNOWN,
     LEG_VERSION,
@@ -258,7 +259,7 @@ def test_standard_synthetic() -> None:
     assert all(excl_refs[m][0] is None for m in mir_members)
 
     # Intentional level-part rule: centre member (odd N) and mirror pair (1/N, 2/N-1), 2+ consecutive counts
-    # with matching arms -> "level"; 1-count diff, arms off, or opposite heel kick stay "off"; roleExempt -> "level".
+    # with matching arms -> "level"; 1-count diff, arms off, or opposite heel kick stay "off"; roleExempt -> "none".
     mids_5 = ["1", "2", "3", "4", "5"]
     # 5 counts:
     # c0..c1: centre m3 holds kneel while team stands/kicks with matching arms -> level
@@ -292,8 +293,10 @@ def test_standard_synthetic() -> None:
     assert adj["2"] == ["match", "match", "match", "level", "level"], adj["2"]
     assert adj["4"] == ["match", "match", "match", "level", "level"], adj["4"]
     assert adj["1"][0] == "off", adj["1"]
-    adj_ex = apply_level_parts(mids_5, lvl_grades, lvl_legs, lvl_refs, lvl_arm, role_exempt={"m1"})
-    assert adj_ex["1"][0] == "level", adj_ex["1"]
+    adj_ex = apply_level_parts(mids_5, lvl_grades, lvl_legs, lvl_refs, lvl_arm, role_exempt={"1"})
+    assert adj_ex["1"] == ["none"] * 5, adj_ex["1"]
+    adj_ctr = apply_level_parts(mids_5, lvl_grades, lvl_legs, lvl_refs, lvl_arm, role_exempt={"3"})
+    assert adj_ctr["3"] == ["none"] * 5 and adj_ctr["2"][3:] == ["level", "level"] and adj_ctr["4"][3:] == ["level", "level"]
 
     # Synthetic tuck jump vs real kneel vs one-foot step vs weak RTMW confidence
     fps_s = 15.0
@@ -370,8 +373,65 @@ def test_standard_synthetic() -> None:
     assert canon_cache_matches_trim(stale_doc, mock_s)
     trimmed_s = {**mock_s, "active_range": (10, t_len)}
     assert not canon_cache_matches_trim(stale_doc, trimmed_s)
+    assert canon_cache_matches_roles(stale_doc, set())
+    assert not canon_cache_matches_roles(stale_doc, {"3"})
+    assert canon_cache_matches_roles({**stale_doc, "role_exempt": ["3"]}, {"3"})
+    assert not canon_cache_matches_roles({**stale_doc, "role_exempt": ["3"]}, {"3", "5"})
 
-    print("  [PASS] Conservative leg rules: tuck jump vs kneel, step != jump, weak 2D gate, mirror flip, level parts, and cache validation")
+    # (e) Role-exempt (roles.json): excluded from parts, arm/leg majority, ref choice, formation pairs, and grades
+    with tempfile.TemporaryDirectory() as td:
+        rf = Path(td) / "roles.json"
+        rf.write_text(json.dumps({"syn_w": {"roleExempt": ["3"], "why": "different role"}}), encoding="utf-8")
+        assert load_role_exempt("syn_w", roles_file=rf) == {"3"}
+        assert load_role_exempt("other_w", roles_file=rf) == set()
+        # Synthetic 5-member bar: 1,2,4,5 do T side / stand; exempt member 3 does up / kneel (and ref_member=3 must be ignored)
+        def _syn_counts(left: str, right: str, leg: str) -> list[dict]:
+            return [
+                {
+                    "t": k * 0.5,
+                    "bar": 1,
+                    "count": k + 1,
+                    "L": left,
+                    "R": right,
+                    "leg": leg,
+                    "leg_conf": 0.95,
+                    "leg_low_peak": 0.0,
+                    "leg_v": LEG_VERSION,
+                }
+                for k in range(8)
+            ]
+
+        syn_doc = {
+            "window": "syn_w",
+            "members": {
+                "1": _syn_counts("T side", "T side", "stand"),
+                "2": _syn_counts("T side", "T side", "stand"),
+                "3": _syn_counts("up", "up", "kneel"),
+                "4": _syn_counts("T side", "T side", "stand"),
+                "5": _syn_counts("T side", "T side", "stand"),
+            },
+        }
+        ev = evaluate_canon(syn_doc, 3, roles_file=rf)
+        assert ev["3"]["role_exempt"] is True and ev["3"]["judged_arm_counts"] == 0 and ev["3"]["leg_summary"]["judged"] == 0
+        assert all(r["L"] is None and r["R"] is None and r["leg"] == "kneel" and r["ref_leg"] is None and r["leg_grade"] == "none" for r in ev["3"]["per_count"])
+        assert all(ev[m]["match"] == 1.0 and ev[m]["leg_summary"]["off"] == 0 for m in ("1", "2", "4", "5"))
+        assert ev.get("_role_exempt") == ["3"]
+        # Formation symmetry: exempt member 3 stands off-centre at x=+0.8m; 1,2,4,5 are symmetric -> verdict stays symmetric, 3 still in rows
+        xy_f = np.zeros((16, 5, 2), dtype=np.float64)
+        coords = [(-2.0, 0.0), (-1.0, 0.0), (0.8, -0.8), (1.0, 0.0), (2.0, 0.0)]
+        for mi, (cx, cy) in enumerate(coords):
+            xy_f[:, mi, 0] = cx
+            xy_f[:, mi, 1] = cy
+        t_f = np.arange(16, dtype=float) / 15.0
+        noise_f = {"std_x_p50_m": 0.05, "std_y_p50_m": 0.05, "tol_x_m": 0.35, "tol_y_m": 0.45, "tol_center_x_m": 0.25}
+        f_rep = evaluate_formation_bar(1, list(range(16)), xy_f, t_f, noise_f, exempt_ids={3})
+        assert f_rep["verdict"] == "symmetric" and f_rep["worst_offender"] is None, f_rep
+        row_ids = [m["id"] for row in f_rep["rows"] for m in row["members"]]
+        assert 3 in row_ids, row_ids
+        pair_ids = {m for p in f_rep["pairs"] for m in (p["left"], p["right"])}
+        assert 3 not in pair_ids, pair_ids
+
+    print("  [PASS] Conservative leg rules, role-exempt isolation (arms/legs/formation), and cache validation")
 
 
 def test_real_clip_invariance() -> None:
@@ -574,7 +634,20 @@ def test_real_clip_invariance() -> None:
         sh_old, sh_src, _, _ = export_sheet(wid, canon_path=old_path)
         assert sh_src.startswith("cached ("), sh_src
         assert len(sh_old["counts"]) == len(fresh_doc["members"]["1"])
-    print("  [PASS] Old _canon.json cache without `fi`/`leg_v`: shared loader and sheet_export recompute identical legs")
+        # Changing roles.json must invalidate the cached _canon.json and exclude that member from sheet summary/grades
+        rf_clip = Path(td) / "roles.json"
+        rf_clip.write_text(json.dumps({wid: {"roleExempt": ["2"], "why": "test"}}), encoding="utf-8")
+        re_doc, re_src = load_canon_doc(wid, S_clip, canon_path=old_path, k2=k2_clip, height=h_clip, roles_file=rf_clip)
+        assert re_src == "decoded" and re_doc.get("role_exempt") == ["2"], (re_src, re_doc.get("role_exempt"))
+        sh_ex, _, _, _ = export_sheet(wid, canon_path=old_path, roles_file=rf_clip)
+        assert {"id": "2", "roleExempt": True} in sh_ex["members"] and "2" not in sh_ex["summary"]
+        assert all(
+            c["cells"]["2"]["relL"] is None
+            and c["cells"]["2"]["relR"] is None
+            and c["cells"]["2"]["legGrade"] == "none"
+            for c in sh_ex["counts"]
+        )
+    print("  [PASS] Old _canon.json cache without `fi`/`leg_v` + roles.json cache invalidation")
 
 
 def test_kneel_jump_fix_across_corpus() -> None:

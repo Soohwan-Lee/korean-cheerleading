@@ -26,9 +26,9 @@ from canon_eval import (
     relation,
 )
 from cheer_canon import count_phases
-from clips import media_root
+from clips import load_role_exempt, media_root
 from formation_check import analyze_session, video_id_from_window
-from leg_eval import apply_level_parts, grade_leg, leg_references, load_role_exempt, resolve_count_fi
+from leg_eval import apply_level_parts, grade_leg, leg_references, resolve_count_fi
 from notation import source_row
 from pilot_eval import load_session
 
@@ -90,6 +90,7 @@ def build_sheet_formation(
     height: int,
     member_ids: list[str],
     exclude_bars: set[int] | None = None,
+    role_exempt: set[str] | None = None,
 ) -> dict[str, dict] | None:
     """Compute optional per-bar floor formation symmetry & positions when floor homography exists."""
     vid = video_id_from_window(wid)
@@ -97,7 +98,15 @@ def build_sheet_formation(
     if not analysis_path.exists():
         return None
     try:
-        report = analyze_session(wid, S, float(width), float(height), analysis_path, exclude_bars=exclude_bars)
+        report = analyze_session(
+            wid,
+            S,
+            float(width),
+            float(height),
+            analysis_path,
+            exclude_bars=exclude_bars,
+            role_exempt=role_exempt,
+        )
     except ValueError:
         return None
 
@@ -163,6 +172,7 @@ def export_sheet(
     ref_override: int | None = None,
     *,
     canon_path: Path | None = None,
+    roles_file: Path | None = None,
 ) -> tuple[dict, str, list[int], int]:
     row = source_row(wid)
     audio_path = str(media_root() / row["audio"].replace("\\", "/"))
@@ -174,12 +184,17 @@ def export_sheet(
     fps: int | float = int(fps_val) if fps_val.is_integer() else fps_val
 
     k2 = stitch_2d_keypoints(S, row["model"])
-    doc, source_kind = load_canon_doc(wid, S, canon_path=canon_path, k2=k2, height=float(height))
+    doc, source_kind = load_canon_doc(
+        wid, S, canon_path=canon_path, k2=k2, height=float(height), roles_file=roles_file
+    )
 
     members_counts: dict[str, list[dict]] = doc["members"]
     member_ids = sort_member_ids(list(members_counts.keys()))
+    role_exempt = load_role_exempt(wid, roles_file=roles_file)
     ref_num = ref_override if ref_override is not None else row["ref"]
     ref_key = str(ref_num) if ref_num is not None else None
+    if ref_key in role_exempt:
+        ref_key = None
 
     n_counts = min(len(v) for v in members_counts.values()) if members_counts else 0
     base_counts = members_counts[member_ids[0]][:n_counts] if member_ids else []
@@ -213,11 +228,10 @@ def export_sheet(
             recs.append(rec)
         eval_members[m_id] = recs
 
-    part_refs, found_parts = part_references(eval_members, ref_key)
+    part_refs, found_parts = part_references(eval_members, ref_key, role_exempt=role_exempt)
     excl_mask, _ = excluded_count_mask(eval_members)
-    outside = outside_part_assignments(eval_members, found_parts, excl_mask)
-    leg_refs = leg_references(eval_members, found_parts, excl_mask, outside_part=outside)
-    role_exempt = load_role_exempt(wid)
+    outside = outside_part_assignments(eval_members, found_parts, excl_mask, role_exempt=role_exempt)
+    leg_refs = leg_references(eval_members, found_parts, excl_mask, outside_part=outside, role_exempt=role_exempt)
 
     rel_counts: dict[str, Counter] = {m_id: Counter() for m_id in member_ids}
     counts_out: list[dict] = []
@@ -236,13 +250,14 @@ def export_sheet(
         is_edge = phase in ("entrance", "exit")
         cells: dict[str, dict] = {}
         for m_id in member_ids:
+            is_exempt = m_id in role_exempt
             rec = eval_members[m_id][i]
             ref = part_refs[m_id][i]
             rels: dict[str, str | None] = {}
             for side in "LR":
                 mine = rec[side]
                 r_shape = ref[side]
-                if is_edge or r_shape is None or kind(mine) == "none":
+                if is_edge or is_exempt or r_shape is None or kind(mine) == "none":
                     rels[side] = None
                 else:
                     mapped = map_relation(relation(mine, r_shape))
@@ -255,18 +270,18 @@ def export_sheet(
             else:
                 box = None
             m_leg = None if is_edge else rec.get("leg")
-            r_leg = None if is_edge else leg_refs[m_id][i]
-            l_grade = "none" if is_edge else grade_leg(m_leg, rec.get("leg_conf"), r_leg, rec.get("leg_low_peak"))
+            r_leg = None if (is_edge or is_exempt) else leg_refs[m_id][i]
+            l_grade = "none" if (is_edge or is_exempt) else grade_leg(m_leg, rec.get("leg_conf"), r_leg, rec.get("leg_low_peak"))
             raw_leg_grades[m_id].append(l_grade)
             raw_legs[m_id].append(m_leg)
             raw_ref_legs[m_id].append(r_leg)
             arm_vals = [rels[s] for s in "LR" if rels[s] is not None]
-            raw_arm_ok[m_id].append((not is_edge) and bool(arm_vals) and all(v in ("match", "near") for v in arm_vals))
+            raw_arm_ok[m_id].append((not is_edge) and (not is_exempt) and bool(arm_vals) and all(v in ("match", "near") for v in arm_vals))
             cell: dict = {
                 "L": rec["L"],
                 "R": rec["R"],
-                "refL": None if is_edge else ref["L"],
-                "refR": None if is_edge else ref["R"],
+                "refL": None if (is_edge or is_exempt) else ref["L"],
+                "refR": None if (is_edge or is_exempt) else ref["R"],
                 "relL": rels["L"],
                 "relR": rels["R"],
                 "box": box,
@@ -286,7 +301,7 @@ def export_sheet(
             cnt_entry["phase"] = phase
         counts_out.append(cnt_entry)
 
-    # Reclassify intentional centre/mirror-pair/roleExempt level differences from "off" -> "level".
+    # Reclassify intentional centre/mirror-pair level differences from "off" -> "level"; exempt stays "none".
     adj_leg_grades = apply_level_parts(
         member_ids, raw_leg_grades, raw_legs, raw_ref_legs, raw_arm_ok, role_exempt=role_exempt
     )
@@ -299,6 +314,8 @@ def export_sheet(
     parts_out = {str(bar): found_parts[bar] for bar in sorted(found_parts) if bar not in full_excluded_bars}
     summary_out: dict[str, dict] = {}
     for m_id in member_ids:
+        if m_id in role_exempt:
+            continue
         c = rel_counts[m_id]
         judged = sum(c.values())
         summary_out[m_id] = {
@@ -307,14 +324,20 @@ def export_sheet(
             "matchOrNear": round((c["match"] + c["near"]) / max(judged, 1), 3),
         }
 
-    formation_out = build_sheet_formation(wid, S, width, height, member_ids, exclude_bars=full_excluded_bars)
+    members_out: list[str | dict] = [
+        {"id": m_id, "roleExempt": True} if m_id in role_exempt else m_id
+        for m_id in member_ids
+    ]
+    formation_out = build_sheet_formation(
+        wid, S, width, height, member_ids, exclude_bars=full_excluded_bars, role_exempt=role_exempt
+    )
     sheet = {
         "schema": SCHEMA,
         "window": wid,
         "fps": fps,
         "refMember": ref_key,
         "video": {"width": width, "height": height},
-        "members": member_ids,
+        "members": members_out,
         "counts": counts_out,
         "parts": parts_out,
         "summary": summary_out,
@@ -350,9 +373,13 @@ def main() -> None:
         f_asym = sum(v["verdict"] == "asymmetric" for v in f_vals)
         print(f"  formation: {len(f_vals)} bars (symmetric={f_sym}, broken={f_brk}, asymmetric={f_asym})")
     print(f"  tracklet cuts: {n_cuts}, duplicate frames per member: {dup_frames} (total {sum(dup_frames)})")
-    for m_id in sheet["members"]:
-        s = sheet["summary"][m_id]
-        print(f"  member {m_id}: judged={s['judged']}, match={s['match']}, matchOrNear={s['matchOrNear']}")
+    for entry in sheet["members"]:
+        m_id = entry["id"] if isinstance(entry, dict) else str(entry)
+        if isinstance(entry, dict) and entry.get("roleExempt") is True:
+            print(f"  member {m_id}: role-exempt (not graded)")
+        else:
+            s = sheet["summary"][m_id]
+            print(f"  member {m_id}: judged={s['judged']}, match={s['match']}, matchOrNear={s['matchOrNear']}")
     print("->", out_path)
 
 

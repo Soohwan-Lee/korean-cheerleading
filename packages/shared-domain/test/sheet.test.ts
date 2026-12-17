@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   SHEET_SCHEMA,
   SheetParseError,
+  gradedMembers,
+  isRoleExemptMember,
   parseKcSheetV1,
   type KcSheetV1,
 } from '../src/index.ts';
@@ -224,6 +226,41 @@ test('drops stray relL/relR and legGrade on entrance/exit phase counts and prese
   assert.deepEqual(parsed.trim, { startSec: 1.5, endSec: 0 });
 });
 
+test('parses roleExempt entries in members[] while keeping old string-only sheets compatible', () => {
+  const oldParsed = parseKcSheetV1(JSON.parse(JSON.stringify(validSheet())));
+  assert.equal(oldParsed.roleExempt, undefined);
+  assert.deepEqual(gradedMembers(oldParsed), ['1', '2', '3', '4']);
+  assert.equal(isRoleExemptMember(oldParsed, '3'), false);
+
+  const raw = JSON.parse(JSON.stringify(validSheet())) as Record<string, unknown>;
+  raw.members = ['1', { id: '2', roleExempt: false }, { id: '3', roleExempt: true }, { id: '4' }];
+  // Stray grades/summary on member 3 must be cleared while decoded arm/leg labels stay intact
+  const cells0 = (raw.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;
+  cells0['3'].leg = 'kneel';
+  cells0['3'].refLeg = 'stand';
+  cells0['3'].legGrade = 'off';
+
+  const parsed = parseKcSheetV1(raw);
+  assert.deepEqual(parsed.members, ['1', '2', '3', '4']);
+  assert.deepEqual(parsed.roleExempt, ['3']);
+  assert.equal(isRoleExemptMember(parsed, '3'), true);
+  assert.equal(isRoleExemptMember(parsed, '2'), false);
+  assert.deepEqual(gradedMembers(parsed), ['1', '2', '4']);
+  assert.equal(parsed.counts[0].cells['3'].L, 'down');
+  assert.equal(parsed.counts[0].cells['3'].leg, 'kneel');
+  assert.equal(parsed.counts[0].cells['3'].relL, null);
+  assert.equal(parsed.counts[0].cells['3'].relR, null);
+  assert.equal(parsed.counts[0].cells['3'].refL, null);
+  assert.equal(parsed.counts[0].cells['3'].refR, null);
+  assert.equal(parsed.counts[0].cells['3'].refLeg, null);
+  assert.equal(parsed.counts[0].cells['3'].legGrade, 'none');
+  assert.equal('3' in parsed.summary, false);
+
+  // Parsed KcSheetV1 round-trips cleanly through JSON.stringify -> parseKcSheetV1
+  const reparsed = parseKcSheetV1(JSON.parse(JSON.stringify(parsed)));
+  assert.deepEqual(reparsed, parsed);
+});
+
 test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
   const clone = (): Record<string, unknown> => JSON.parse(JSON.stringify(validSheet())) as Record<string, unknown>;
   const cases: [() => unknown, RegExp][] = [
@@ -235,6 +272,11 @@ test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
     [() => ({ ...clone(), video: { width: 1920, height: -1 } }), /^video\.height:/],
     [() => ({ ...clone(), members: [] }), /^members:/],
     [() => ({ ...clone(), members: ['1', '1'] }), /^members\[1\]:/],
+    [() => ({ ...clone(), members: [{ id: '' }, '2'] }), /^members\[0\]\.id:/],
+    [() => ({ ...clone(), members: [{ id: '1', roleExempt: 'yes' }, '2'] }), /^members\[0\]\.roleExempt:/],
+    [() => ({ ...clone(), members: [{ id: '1' }, '1'] }), /^members\[1\]:/],
+    [() => ({ ...clone(), members: ['1', { id: '2', roleExempt: true }, '3', '4'], refMember: '2' }), /^refMember:/],
+    [() => ({ ...clone(), roleExempt: ['99'] }), /^roleExempt\[0\]:/],
     [() => ({ ...clone(), refMember: '99' }), /^refMember:/],
     [() => {
       const s = clone();

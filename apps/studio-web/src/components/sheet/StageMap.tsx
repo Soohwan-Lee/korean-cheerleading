@@ -1,6 +1,6 @@
 'use client';
 
-import type { KcSheetV1 } from '@kc/shared-domain';
+import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { gradeOf } from '@/lib/sheet/grade';
 import s from './sheet.module.css';
 
@@ -26,10 +26,17 @@ export function StageMap({
   onWho: (m: string | null) => void;
   teamAvg: number;
 }) {
+  const whoExempt = who ? isRoleExemptMember(sheet, who) : false;
   return (
     <section className={s.stageWrap} aria-label="멤버 고르기">
       <div className={s.stageBar}>
-        <span className={s.stageAsk}>{who ? `${who}번 기준으로 보고 있어요` : '내 번호를 눌러 보세요. 그 사람 기준으로 화면이 바뀌어요.'}</span>
+        <span className={s.stageAsk}>
+          {who
+            ? whoExempt
+              ? `${who}번 · 역할 예외 · 채점 안 함`
+              : `${who}번 기준으로 보고 있어요`
+            : '내 번호를 눌러 보세요. 그 사람 기준으로 화면이 바뀌어요.'}
+        </span>
         {who ? (
           <button type="button" className={s.textLink} onClick={() => onWho(null)}>
             팀 전체로 돌아가기
@@ -43,22 +50,28 @@ export function StageMap({
       <div className={s.stage}>
         {order.map((m) => {
           const [x, y] = spots[m] ?? [0.5, 0.5];
-          const sm = sheet.summary[m];
+          const exempt = isRoleExemptMember(sheet, m);
+          const sm = exempt ? undefined : sheet.summary[m];
           return (
             <button
               key={m}
               type="button"
               className={s.spot}
+              data-exempt={exempt || undefined}
               style={{ left: `${6 + x * 88}%`, top: `${26 + y * 40}%` }}
               aria-pressed={who === m}
               onClick={() => onWho(who === m ? null : m)}
-              aria-label={`${m}번${sm ? `, 자기 파트와 ${pct(sm.matchOrNear)} 맞음` : ''}${m === sheet.refMember ? ', 대표 동작 기준' : ''}`}
+              aria-label={
+                exempt
+                  ? `${m}번, 역할 예외 · 채점 안 함`
+                  : `${m}번${sm ? `, 자기 파트와 ${pct(sm.matchOrNear)} 맞음` : ''}${m === sheet.refMember ? ', 대표 동작 기준' : ''}`
+              }
             >
               <span className={s.disc}>{m}</span>
-              <span className={s.spotPct} data-grade={gradeOf(sm ? sm.matchOrNear : null)}>
-                {sm ? pct(sm.matchOrNear) : '-'}
+              <span className={s.spotPct} data-grade={exempt ? 'none' : gradeOf(sm ? sm.matchOrNear : null)}>
+                {exempt ? '역할 예외 · 채점 안 함' : sm ? pct(sm.matchOrNear) : '-'}
               </span>
-              {m === sheet.refMember && <span className={s.spotRef}>기준</span>}
+              {!exempt && m === sheet.refMember && <span className={s.spotRef}>기준</span>}
             </button>
           );
         })}

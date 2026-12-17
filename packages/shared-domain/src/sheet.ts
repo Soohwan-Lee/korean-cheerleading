@@ -148,6 +148,13 @@ export interface SheetMemberSummary {
   matchOrNear: number;
 }
 
+export interface SheetMemberEntry {
+  id: string;
+  roleExempt?: boolean;
+}
+
+export type SheetMemberInput = string | SheetMemberEntry;
+
 export interface KcSheetV1 {
   schema: typeof SHEET_SCHEMA;
   window: string;
@@ -155,6 +162,8 @@ export interface KcSheetV1 {
   refMember: string | null;
   video: SheetVideo;
   members: string[];
+  /** Optional list of role-exempt member IDs (not graded; parsed from `members[]` `{ id, roleExempt: true }` entries). */
+  roleExempt?: string[];
   counts: SheetCount[];
   parts: Record<string, SheetBarParts>;
   /** Optional per-bar floor formation symmetry & member floor positions, keyed by bar number. */
@@ -162,6 +171,15 @@ export interface KcSheetV1 {
   /** Optional seconds trimmed at start/end for entrance/exit segments. */
   trim?: SheetTrim;
   summary: Record<string, SheetMemberSummary>;
+}
+
+export function isRoleExemptMember(sheet: Pick<KcSheetV1, 'roleExempt'>, member: string): boolean {
+  return Boolean(sheet.roleExempt?.includes(member));
+}
+
+export function gradedMembers(sheet: Pick<KcSheetV1, 'members' | 'roleExempt'>): string[] {
+  const ex = sheet.roleExempt;
+  return ex?.length ? sheet.members.filter((m) => !ex.includes(m)) : sheet.members;
 }
 
 export class SheetParseError extends TypeError {
@@ -275,7 +293,18 @@ function parseCell(value: unknown, path: string): SheetCell {
   return cell;
 }
 
-function parseCounts(value: unknown, memberIds: Set<string>): SheetCount[] {
+function clearCellGrades(cell: SheetCell, clearRefs: boolean): void {
+  cell.relL = null;
+  cell.relR = null;
+  if (clearRefs) {
+    cell.refL = null;
+    cell.refR = null;
+  }
+  if (cell.refLeg !== undefined) cell.refLeg = null;
+  if (cell.legGrade !== undefined) cell.legGrade = 'none';
+}
+
+function parseCounts(value: unknown, memberIds: Set<string>, exemptIds: Set<string>): SheetCount[] {
   let prevT = -Infinity;
   return arr(value, 'counts').map((item, i): SheetCount => {
     const p = `counts[${i}]`;
@@ -290,17 +319,16 @@ function parseCounts(value: unknown, memberIds: Set<string>): SheetCount[] {
     const cells: Record<string, SheetCell> = {};
     for (const [id, rawCell] of Object.entries(cellsRaw)) {
       if (!memberIds.has(id)) fail(`${p}.cells.${id}`, 'unknown member id');
-      cells[id] = parseCell(rawCell, `${p}.cells.${id}`);
+      const cell = parseCell(rawCell, `${p}.cells.${id}`);
+      if (exemptIds.has(id)) clearCellGrades(cell, true);
+      cells[id] = cell;
     }
     const entry: SheetCount = { t, bar, count, cells };
     if (c.phase !== undefined && c.phase !== null) {
       entry.phase = oneOf(c.phase, SHEET_COUNT_PHASES, `${p}.phase`);
       // Entrance/exit counts are excluded from grading; drop any stray relation or leg grade labels.
       for (const cell of Object.values(entry.cells)) {
-        cell.relL = null;
-        cell.relR = null;
-        if (cell.refLeg !== undefined) cell.refLeg = null;
-        if (cell.legGrade !== undefined) cell.legGrade = 'none';
+        clearCellGrades(cell, false);
       }
     }
     return entry;
@@ -402,18 +430,23 @@ function parseFormation(value: unknown, memberIds: Set<string>): Record<string, 
   return out;
 }
 
-function parseSummary(value: unknown, memberIds: Set<string>): Record<string, SheetMemberSummary> {
+function parseSummary(
+  value: unknown,
+  memberIds: Set<string>,
+  exemptIds: Set<string>,
+): Record<string, SheetMemberSummary> {
   const o = obj(value, 'summary');
   const out: Record<string, SheetMemberSummary> = {};
   for (const [id, raw] of Object.entries(o)) {
     const p = `summary.${id}`;
     if (!memberIds.has(id)) fail(p, 'unknown member id');
     const s = obj(raw, p);
-    out[id] = {
+    const parsed: SheetMemberSummary = {
       judged: nonNegInt(s.judged, `${p}.judged`),
       match: unitNum(s.match, `${p}.match`),
       matchOrNear: unitNum(s.matchOrNear, `${p}.matchOrNear`),
     };
+    if (!exemptIds.has(id)) out[id] = parsed;
   }
   return out;
 }
@@ -435,15 +468,41 @@ export function parseKcSheetV1(input: unknown): KcSheetV1 {
   if (membersRaw.length === 0) fail('members', 'must list at least one member');
   const members: string[] = [];
   const memberIds = new Set<string>();
+  const exemptIds = new Set<string>();
   membersRaw.forEach((item, i) => {
-    const id = nonEmptyStr(item, `members[${i}]`);
-    if (memberIds.has(id)) fail(`members[${i}]`, `duplicate member id ${JSON.stringify(id)}`);
+    const p = `members[${i}]`;
+    let id: string;
+    let isExempt = false;
+    if (typeof item === 'string') {
+      id = nonEmptyStr(item, p);
+    } else if (isRecord(item)) {
+      id = nonEmptyStr(item.id, `${p}.id`);
+      isExempt = optionalBool(item.roleExempt, `${p}.roleExempt`) === true;
+    } else {
+      fail(p, 'must be a non-empty string or { id, roleExempt? }');
+    }
+    if (memberIds.has(id)) fail(p, `duplicate member id ${JSON.stringify(id)}`);
     memberIds.add(id);
     members.push(id);
+    if (isExempt) exemptIds.add(id);
   });
+  if (o.roleExempt !== undefined) {
+    const seen = new Set<string>();
+    arr(o.roleExempt, 'roleExempt').forEach((item, i) => {
+      const p = `roleExempt[${i}]`;
+      const id = nonEmptyStr(item, p);
+      if (!memberIds.has(id)) fail(p, `unknown member id ${JSON.stringify(id)}`);
+      if (seen.has(id)) fail(p, `duplicate member id ${JSON.stringify(id)}`);
+      seen.add(id);
+      exemptIds.add(id);
+    });
+  }
   const refMember = o.refMember === null || o.refMember === undefined ? null : nonEmptyStr(o.refMember, 'refMember');
   if (refMember !== null && !memberIds.has(refMember)) {
     fail('refMember', `unknown member id ${JSON.stringify(refMember)}`);
+  }
+  if (refMember !== null && exemptIds.has(refMember)) {
+    fail('refMember', `role-exempt member ${JSON.stringify(refMember)} cannot be refMember`);
   }
   const sheet: KcSheetV1 = {
     schema: SHEET_SCHEMA,
@@ -452,10 +511,13 @@ export function parseKcSheetV1(input: unknown): KcSheetV1 {
     refMember,
     video,
     members,
-    counts: parseCounts(o.counts, memberIds),
+    counts: parseCounts(o.counts, memberIds, exemptIds),
     parts: parseParts(o.parts, memberIds),
-    summary: parseSummary(o.summary, memberIds),
+    summary: parseSummary(o.summary, memberIds, exemptIds),
   };
+  if (exemptIds.size > 0) {
+    sheet.roleExempt = members.filter((id) => exemptIds.has(id));
+  }
   if (o.formation !== undefined) {
     sheet.formation = parseFormation(o.formation, memberIds);
   }

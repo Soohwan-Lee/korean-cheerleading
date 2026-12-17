@@ -26,8 +26,8 @@ from pathlib import Path
 import numpy as np
 
 from cheer_canon import FOLDS, STRAIGHT, TRANSIT
-from clips import media_root, work_root
-from leg_eval import LEG_VERSION, apply_level_parts, decode_member_legs, grade_leg, leg_references, load_role_exempt
+from clips import load_role_exempt, media_root, role_exempt_key, work_root
+from leg_eval import LEG_VERSION, apply_level_parts, decode_member_legs, grade_leg, leg_references
 from notation import source_row
 
 MIN_VOTERS = 3
@@ -217,14 +217,31 @@ def part_relation(
     return best
 
 
-def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
+def part_references(
+    members: dict,
+    ref_member: str | None,
+    role_exempt: set[str] | None = None,
+) -> tuple[dict, dict]:
     """Per member, the reference shapes per count (own part's most common shape; in a bar without parts the
-    team's; a member outside every part takes the part they agree with most), and the parts found per 8-count."""
+    team's; a member outside every part takes the part they agree with most), and the parts found per 8-count.
+
+    Role-exempt members are excluded from part clustering, part/team majorities, and reference selection,
+    and receive `{"L": None, "R": None}` on every count.
+    """
+    exempt = set(role_exempt or ())
+    n = min((len(v) for v in members.values()), default=0)
+    active = {m: v for m, v in members.items() if m not in exempt}
+    if not active:
+        return {m: [{"L": None, "R": None} for _ in range(n)] for m in members}, {}
+    eff_ref = None if (ref_member in exempt) else ref_member
     excl_mask, excl_bars = excluded_count_mask(members)
-    team = references(members, ref_member, excluded_mask=excl_mask)
-    refs = {m: list(team) for m in members}
+    team = references(active, eff_ref, excluded_mask=excl_mask)
+    refs = {
+        m: ([{"L": None, "R": None} for _ in range(len(team))] if m in exempt else list(team))
+        for m in members
+    }
     found = {}
-    first = next(iter(members.values()))
+    first = next(iter(active.values()))
     bars: dict[int, list[int]] = {}
     for i in range(len(team)):
         bars.setdefault(int(first[i]["bar"]), []).append(i)
@@ -232,10 +249,10 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
         if bar in excl_bars or all(excl_mask[i] for i in idx):
             continue
         active_idx = [i for i in idx if not excl_mask[i]]
-        parts = [p for p in parts_of_bar(members, active_idx) if len(p) >= PART_MIN]
+        parts = [p for p in parts_of_bar(active, active_idx) if len(p) >= PART_MIN]
         if len(parts) < 2:
             continue
-        rels = [part_relation(members, parts[0], q, active_idx, len(team), excluded_mask=excl_mask) for q in parts[1:]]
+        rels = [part_relation(active, parts[0], q, active_idx, len(team), excluded_mask=excl_mask) for q in parts[1:]]
         # a two-member "mirror" part is usually the pose model swapping left and right, not choreography (an AI
         # blind check on clip-54 saw unison where such a part was found); mirror parts need MIRROR_MIN members
         keep = [0] + [k + 1 for k, r in enumerate(rels)
@@ -245,13 +262,13 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
             continue
         parts = [parts[k] for k in keep]
         inside = {m for p in parts for m in p}
-        if (len(members) - len(inside)) / len(members) > PART_MAX_OUTSIDE + 1e-9:
+        if (len(active) - len(inside)) / len(active) > PART_MAX_OUTSIDE + 1e-9:
             continue
         found[bar] = {"parts": parts, "relations": [rels[k - 1] for k in keep[1:]]}
         part_refs = [
             references(
-                {m: members[m] for m in p},
-                ref_member if ref_member in p else None,
+                {m: active[m] for m in p},
+                eff_ref if eff_ref in p else None,
                 min(MIN_VOTERS, len(p)),
                 tie_none=True,
                 excluded_mask=excl_mask,
@@ -264,12 +281,12 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
                     refs[m][i] = {side: sub_refs[i][side] for side in "LR"}
         # a member in no part is judged against the part they dance most like, not the whole team (whose majority
         # may be the other part): their own deviations show, the other part's choreography does not
-        for m, counts in members.items():
+        for m, counts in active.items():
             if m in inside:
                 continue
             scores = []
             for j, p in enumerate(parts):
-                vals = [v for x in p if (v := agreement(counts, members[x], active_idx)) is not None]
+                vals = [v for x in p if (v := agreement(counts, active[x], active_idx)) is not None]
                 if vals:
                     scores.append((float(np.mean(vals)), j))
             if not scores:
@@ -284,13 +301,18 @@ def outside_part_assignments(
     members: dict,
     found: dict,
     excluded_mask: list[bool] | None = None,
+    role_exempt: set[str] | None = None,
 ) -> dict[tuple[int, str], int]:
-    """Map `(bar, member_id)` -> nearest part index for members outside every part of a split bar."""
+    """Map `(bar, member_id)` -> nearest part index for graded members outside every part of a split bar."""
     if not members or not found:
         return {}
+    exempt = set(role_exempt or ())
+    active = {m: v for m, v in members.items() if m not in exempt}
+    if not active:
+        return {}
     mask = excluded_mask if excluded_mask is not None else excluded_count_mask(members)[0]
-    n = min(len(v) for v in members.values())
-    first = next(iter(members.values()))
+    n = min(len(v) for v in active.values())
+    first = next(iter(active.values()))
     bars: dict[int, list[int]] = {}
     for i in range(n):
         bars.setdefault(int(first[i]["bar"]), []).append(i)
@@ -300,12 +322,12 @@ def outside_part_assignments(
         active_idx = [i for i in idx if not mask[i]]
         parts = pinfo["parts"]
         inside = {m for p in parts for m in p}
-        for m, counts in members.items():
+        for m, counts in active.items():
             if m in inside:
                 continue
             scores = []
             for j, p in enumerate(parts):
-                vals = [v for x in p if (v := agreement(counts, members[x], active_idx)) is not None]
+                vals = [v for x in p if x in active and (v := agreement(counts, active[x], active_idx)) is not None]
                 if vals:
                     scores.append((float(np.mean(vals)), j))
             if scores:
@@ -337,6 +359,16 @@ def canon_cache_matches_trim(doc: dict, S: dict) -> bool:
     return (cur_active == [0, len(S["t"])]) and not has_phase
 
 
+def canon_cache_matches_roles(doc: dict, role_exempt: set[str] | list[str]) -> bool:
+    """True when a cached `_canon.json` matches the current `roles.json` `roleExempt` list for its window."""
+    if not isinstance(doc, dict):
+        return False
+    raw = doc.get("role_exempt")
+    cached = sorted({str(x) for x in raw}, key=lambda x: (0, int(x)) if x.isdigit() else (1, x)) if isinstance(raw, list) else []
+    cur = sorted({str(x) for x in role_exempt}, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
+    return cached == cur
+
+
 def load_canon_doc(
     wid: str,
     S: dict,
@@ -345,24 +377,27 @@ def load_canon_doc(
     k2: np.ndarray | None = None,
     height: float | None = None,
     fill_legs: bool = True,
+    roles_file: Path | None = None,
 ) -> tuple[dict, str]:
-    """Load `<work_root>/notation/<wid>_canon.json` when it matches `S['active_range']` (`KC_TRIM_EDGES`),
-    else decode every member fresh from `S`. When reusing a cache whose `leg_v` predates `LEG_VERSION`,
-    recompute legs in-memory so callers never grade stale leg labels.
+    """Load `<work_root>/notation/<wid>_canon.json` when it matches `S['active_range']` (`KC_TRIM_EDGES`)
+    and `roles.json`, else decode every member fresh from `S`. When reusing a cache whose `leg_v` predates
+    `LEG_VERSION`, recompute legs in-memory so callers never grade stale leg labels.
 
     Returns `(doc, source_kind)` where count records are copied and safe for callers to mutate.
     """
     path = canon_path if canon_path is not None else (work_root() / "notation" / f"{wid}_canon.json")
     cur_active = list(S.get("active_range", (0, len(S["t"]))))
+    cur_roles = role_exempt_key(wid, roles_file=roles_file)
     doc: dict | None = None
     source_kind = "decoded"
 
     if path.exists():
         cand = json.loads(path.read_text(encoding="utf-8"))
-        if canon_cache_matches_trim(cand, S):
+        if canon_cache_matches_trim(cand, S) and canon_cache_matches_roles(cand, cur_roles):
             doc = {
                 **cand,
                 "window": cand.get("window") or wid,
+                "role_exempt": cur_roles,
                 "members": {m_id: [dict(r) for r in cs] for m_id, cs in cand["members"].items()},
             }
             source_kind = f"cached ({path.name})"
@@ -377,6 +412,7 @@ def load_canon_doc(
                 "end_s": S.get("trim_end_s", 0.0),
                 "active_range": cur_active,
             },
+            "role_exempt": cur_roles,
             "members": {str(m + 1): decode_member(S, m)["counts"] for m in range(S["M"])},
         }
         source_kind = "decoded"
@@ -395,24 +431,42 @@ def load_canon_doc(
     return doc, source_kind
 
 
-def evaluate(doc: dict, ref_member: int | None) -> dict:
+def evaluate(
+    doc: dict,
+    ref_member: int | None,
+    *,
+    role_exempt: set[str] | None = None,
+    roles_file: Path | None = None,
+) -> dict:
     members = doc["members"]
+    exempt = (
+        set(role_exempt)
+        if role_exempt is not None
+        else (load_role_exempt(doc.get("window"), roles_file=roles_file) if doc.get("window") else set())
+    )
     ref_key = str(ref_member) if ref_member else None
+    if ref_key in exempt:
+        ref_key = None
     excl_mask, excl_bars = excluded_count_mask(members)
     parts: dict = {}
     if USE_PARTS:
-        part_refs, parts = part_references(members, ref_key)
+        part_refs, parts = part_references(members, ref_key, role_exempt=exempt)
+    else:
+        active = {m: v for m, v in members.items() if m not in exempt}
+        n_c = min((len(v) for v in members.values()), default=0)
+        team_refs = references(active, ref_key, excluded_mask=excl_mask) if active else [{"L": None, "R": None} for _ in range(n_c)]
+        part_refs = {m: ([{"L": None, "R": None} for _ in range(n_c)] if m in exempt else team_refs) for m in members}
     has_legs = has_current_legs(members)
-    outside = outside_part_assignments(members, parts, excl_mask) if (USE_PARTS and has_legs) else {}
-    leg_refs = leg_references(members, parts, excl_mask, outside_part=outside) if has_legs else {}
-    role_exempt = load_role_exempt(doc["window"]) if (has_legs and doc.get("window")) else set()
+    outside = outside_part_assignments(members, parts, excl_mask, role_exempt=exempt) if (USE_PARTS and has_legs) else {}
+    leg_refs = leg_references(members, parts, excl_mask, outside_part=outside, role_exempt=exempt) if has_legs else {}
     out = {}
     raw_leg_grades: dict[str, list[str]] = {}
     raw_legs: dict[str, list[str | None]] = {}
     raw_ref_legs: dict[str, list[str | None]] = {}
     raw_arm_ok: dict[str, list[bool]] = {}
     for m, counts in members.items():
-        refs = part_refs[m] if USE_PARTS else references(members, ref_key, excluded_mask=excl_mask)
+        is_exempt = m in exempt
+        refs = part_refs[m]
         rel = Counter()
         per_count = []
         m_grades: list[str] = []
@@ -422,17 +476,18 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
         for i, ref in enumerate(refs):
             row = {"t": counts[i]["t"], "bar": counts[i]["bar"], "count": counts[i]["count"]}
             phase = counts[i].get("phase")
-            if phase in ("entrance", "exit") or excl_mask[i]:
+            is_edge = phase in ("entrance", "exit") or excl_mask[i]
+            if is_edge or is_exempt:
                 if phase in ("entrance", "exit"):
                     row["phase"] = phase
                 row["L"] = None
                 row["R"] = None
                 if has_legs:
-                    row["leg"] = None
+                    row["leg"] = None if is_edge else counts[i].get("leg")
                     row["ref_leg"] = None
                     row["leg_grade"] = "none"
                     m_grades.append("none")
-                    m_legs.append(None)
+                    m_legs.append(row["leg"])
                     m_rlegs.append(None)
                     m_arm_ok.append(False)
                 per_count.append(row)
@@ -462,38 +517,41 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
             raw_legs[m] = m_legs
             raw_ref_legs[m] = m_rlegs
             raw_arm_ok[m] = m_arm_ok
-        # timing / mirror per 8-count
-        bars: dict[int, list[int]] = {}
-        for i, c in enumerate(counts[:len(refs)]):
-            bars.setdefault(int(c["bar"]), []).append(i)
+        # timing / mirror per 8-count (skipped for role-exempt members)
         timing = []
-        for bar, idx in sorted(bars.items()):
-            if bar in excl_bars:
-                continue
-            def score(shift: int, swap: bool = False, idx=idx, counts=counts, refs=refs) -> int:
-                k = 0
-                for i in idx:
-                    j = i - shift
-                    if not 0 <= j < len(refs):
-                        continue
-                    for side in "LR":
-                        rs = refs[j]["R" if side == "L" else "L"] if swap else refs[j][side]
-                        k += rs is not None and counts[i][side] == rs
-                return k
-            s0 = score(0)
-            best = max(SHIFTS, key=score)
-            if score(best) >= s0 + SHIFT_GAIN:
-                timing.append({"bar": bar, "shift_counts": best, "matches": [s0, score(best)]})
-            elif score(0, swap=True) >= s0 + SHIFT_GAIN:
-                timing.append({"bar": bar, "mirrored": True, "matches": [s0, score(0, swap=True)]})
+        if not is_exempt:
+            bars: dict[int, list[int]] = {}
+            for i, c in enumerate(counts[:len(refs)]):
+                bars.setdefault(int(c["bar"]), []).append(i)
+            for bar, idx in sorted(bars.items()):
+                if bar in excl_bars:
+                    continue
+                def score(shift: int, swap: bool = False, idx=idx, counts=counts, refs=refs) -> int:
+                    k = 0
+                    for i in idx:
+                        j = i - shift
+                        if not 0 <= j < len(refs):
+                            continue
+                        for side in "LR":
+                            rs = refs[j]["R" if side == "L" else "L"] if swap else refs[j][side]
+                            k += rs is not None and counts[i][side] == rs
+                    return k
+                s0 = score(0)
+                best = max(SHIFTS, key=score)
+                if score(best) >= s0 + SHIFT_GAIN:
+                    timing.append({"bar": bar, "shift_counts": best, "matches": [s0, score(best)]})
+                elif score(0, swap=True) >= s0 + SHIFT_GAIN:
+                    timing.append({"bar": bar, "mirrored": True, "matches": [s0, score(0, swap=True)]})
         judged = sum(rel.values())
-        entry = {"judged_arm_counts": judged, "match": round(rel["match"] / max(judged, 1), 3),
-                 "match_or_near": round((rel["match"] + rel["near (one grid step)"]) / max(judged, 1), 3),
-                 "relations": dict(rel.most_common()), "timing": timing, "per_count": per_count}
+        entry: dict = {"judged_arm_counts": judged, "match": round(rel["match"] / max(judged, 1), 3),
+                       "match_or_near": round((rel["match"] + rel["near (one grid step)"]) / max(judged, 1), 3),
+                       "relations": dict(rel.most_common()), "timing": timing, "per_count": per_count}
+        if is_exempt:
+            entry["role_exempt"] = True
         out[m] = entry
     if has_legs and members:
         adj_grades = apply_level_parts(
-            list(members.keys()), raw_leg_grades, raw_legs, raw_ref_legs, raw_arm_ok, role_exempt=role_exempt
+            list(members.keys()), raw_leg_grades, raw_legs, raw_ref_legs, raw_arm_ok, role_exempt=exempt
         )
         for m in members:
             leg_rel = Counter()
@@ -511,6 +569,8 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
             }
     if USE_PARTS:
         out["_parts"] = {str(b): p for b, p in parts.items()}
+    if exempt:
+        out["_role_exempt"] = sorted(exempt, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
     return out
 
 
@@ -531,7 +591,10 @@ def main() -> None:
     for b, part in res.get("_parts", {}).items():
         print(f"8-count {b}: parts {part['parts']}, vs the first part: {part['relations']}")
     for m, r in res.items():
-        if m == "_parts":
+        if m.startswith("_"):
+            continue
+        if r.get("role_exempt"):
+            print(f"member {m}: role-exempt (not graded)")
             continue
         tm = [(t["bar"], t.get("shift_counts", "mirror")) for t in r["timing"]]
         print(f"member {m}: {r['judged_arm_counts']} arm-counts judged, match {r['match']}, with near {r['match_or_near']}, "

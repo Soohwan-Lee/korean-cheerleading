@@ -1,6 +1,6 @@
 'use client';
 
-import type { KcSheetV1 } from '@kc/shared-domain';
+import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { GRADE_STEPS, barScore, gradeOf } from '@/lib/sheet/grade';
 import { formationOf, isSlip } from '@/lib/sheet/formation';
 import { barPhase, type Bar } from '@/lib/sheet/shapes';
@@ -27,9 +27,11 @@ export function BarStrip({
   who: string | null;
   onBar: (b: Bar) => void;
 }) {
+  const whoExempt = who ? isRoleExemptMember(sheet, who) : false;
   const scores = bars.map((b) => barScore(sheet, b, who));
   // someone stood off their mirrored partner (for a picked member: only where they were the one off, or the partner)
   const slips = bars.map((b) => {
+    if (whoExempt) return false;
     const f = formationOf(sheet, b.bar);
     if (!isSlip(f)) return false;
     const o = f!.worstOffender!;
@@ -41,6 +43,7 @@ export function BarStrip({
   const label = (k: number) => {
     if (phases[k] === 'entrance') return `${bars[k].bar}번째 8카운트: 들어오는 중, 채점 안 함`;
     if (phases[k] === 'exit') return `${bars[k].bar}번째 8카운트: 나가는 중, 채점 안 함`;
+    if (whoExempt) return `${bars[k].bar}번째 8카운트: 역할 예외 · 채점 안 함`;
     const sc = scores[k];
     if (sc.score === null) return `${bars[k].bar}번째 8카운트: 판단할 칸 없음`;
     return `${bars[k].bar}번째 8카운트: ${Math.round(sc.score * 100)}% 맞음, 어긋난 팔 ${sc.off}개${slips[k] ? ', 대형 자리 어긋남' : ''}`;

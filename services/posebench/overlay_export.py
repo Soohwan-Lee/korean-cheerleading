@@ -21,7 +21,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from clips import media_root
+from clips import load_role_exempt, media_root
 from notation import source_row
 from pilot_eval import load_session
 from sheet_export import export_sheet
@@ -338,12 +338,25 @@ def extract_crop(img: np.ndarray, rect: tuple[int, int, int, int]) -> np.ndarray
     return cv2.resize(patch, (CELL_W, CELL_H), interpolation=interp)
 
 
+def sheet_member_ids(sheet: dict) -> list[str]:
+    """Extract canonical string member IDs from `sheet['members']` (strings or `{id, roleExempt}` dicts)."""
+    return [m["id"] if isinstance(m, dict) else str(m) for m in sheet["members"]]
+
+
+def sheet_role_exempt(sheet: dict) -> set[str]:
+    """Extract role-exempt member IDs from `sheet['members']` (or optional top-level `roleExempt`)."""
+    out = {m["id"] for m in sheet.get("members", []) if isinstance(m, dict) and m.get("roleExempt") is True}
+    if isinstance(sheet.get("roleExempt"), list):
+        out.update(str(m) for m in sheet["roleExempt"])
+    return out
+
+
 def load_or_build_sheet(wid: str, out_dir: Path, ref_override: int | None) -> dict:
-    """Load existing `sheet.json` if it matches `wid`, else build via `sheet_export.export_sheet`."""
+    """Load existing `sheet.json` if it matches `wid` and current `roles.json`, else build via `sheet_export.export_sheet`."""
     sheet_path = out_dir / "sheet.json"
     if sheet_path.exists() and ref_override is None:
         doc = json.loads(sheet_path.read_text(encoding="utf-8"))
-        if doc.get("window") == wid:
+        if doc.get("window") == wid and sheet_role_exempt(doc) == load_role_exempt(wid):
             return doc
     sheet, _, _, _ = export_sheet(wid, ref_override)
     return sheet
@@ -373,7 +386,7 @@ def export_crops(
     out_dir: Path,
 ) -> dict:
     """Render one JPEG sprite per 8-count (`crops/bar-<n>.jpg`) and write `crops.json`."""
-    rows: list[str] = list(sheet["members"])
+    rows: list[str] = sheet_member_ids(sheet)
     count_fis = resolve_count_frames(sheet, len(S["t"]), fps, t0)
 
     # Group counts by bar number
@@ -559,7 +572,7 @@ def export_overlay_and_crops(wid: str, ref_override: int | None = None) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     sheet = load_or_build_sheet(wid, out_dir, ref_override)
-    members: list[str] = list(sheet["members"])
+    members: list[str] = sheet_member_ids(sheet)
     expected_members = [str(m + 1) for m in range(S["M"])]
     if members != expected_members:
         raise RuntimeError(f"sheet members {members} do not match stitched session members {expected_members}")

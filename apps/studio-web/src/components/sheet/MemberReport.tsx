@@ -32,6 +32,26 @@ export function MemberReport({
   view: FloorView;
 }) {
   const r = memberReport(sheet, member);
+  if (r.roleExempt) {
+    return (
+      <section className={s.report} aria-label={`${member}번 리포트`}>
+        <div className={s.reportHead}>
+          <h2 className={s.h2}>
+            <span className={s.num}>{member}</span>번 리포트
+          </h2>
+          <p className={s.reportScore}>
+            <span className={s.reportPct} data-grade="none">
+              채점 안 함
+            </span>
+            역할 예외 · 채점 안 함
+          </p>
+        </div>
+        <p className={s.allClear}>
+          {member}번은 역할 예외 멤버로 팔·다리·대형 채점과 팀 평균에서 제외했어요.
+        </p>
+      </section>
+    );
+  }
   const label = GRADE_STEPS.find((g) => g.grade === r.grade)?.label ?? '';
   const habits = r.habits.filter((h) => h.times >= 2).slice(0, 3);
   const legHabits = r.legHabits.filter((h) => h.times >= 2).slice(0, 3);

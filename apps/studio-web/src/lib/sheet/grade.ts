@@ -1,4 +1,4 @@
-import type { KcSheetV1, SheetLeg, SheetShape } from '@kc/shared-domain';
+import { gradedMembers, isRoleExemptMember, type KcSheetV1, type SheetLeg, type SheetShape } from '@kc/shared-domain';
 import { barPhase, barsOf, fixesInBar, shapeKo, type Bar, type Fix } from './shapes.ts';
 
 /**
@@ -22,11 +22,13 @@ export function gradeOf(score: number | null): Grade {
 
 /** Share of judged arm-counts in one 8-count that matched (or were one step off), for one member or everyone. */
 export function barScore(sheet: KcSheetV1, bar: Bar, member: string | null): { score: number | null; judged: number; off: number } {
+  if (member && isRoleExemptMember(sheet, member)) return { score: null, judged: 0, off: 0 };
   let judged = 0;
   let off = 0;
+  const targets = member ? [member] : gradedMembers(sheet);
   for (const i of bar.idx) {
     if (sheet.counts[i].phase) continue;
-    for (const m of member ? [member] : sheet.members) {
+    for (const m of targets) {
       const c = sheet.counts[i].cells[m];
       for (const r of [c?.relL, c?.relR]) {
         if (!r) continue;
@@ -103,10 +105,25 @@ export interface MemberReport {
   worst: { bar: Bar; score: number; off: number }[];
   /** 8-counts where the member could not be seen at all */
   unseenBars: number;
+  /** True when the member is role-exempt (not graded at all). */
+  roleExempt?: boolean;
 }
 
 /** A per-member summary for the "N번 리포트": overall score, the slips they repeat, where to practise first. */
 export function memberReport(sheet: KcSheetV1, member: string): MemberReport {
+  if (isRoleExemptMember(sheet, member)) {
+    return {
+      member,
+      score: 0,
+      grade: 'none',
+      judged: 0,
+      habits: [],
+      legHabits: [],
+      worst: [],
+      unseenBars: 0,
+      roleExempt: true,
+    };
+  }
   const bars = barsOf(sheet);
   const sum = sheet.summary[member];
   const byKey = new Map<string, Habit>();

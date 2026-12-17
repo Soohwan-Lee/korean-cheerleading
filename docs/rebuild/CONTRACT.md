@@ -243,9 +243,9 @@ Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (
   "schema": "kc-sheet-v1",
   "window": "clip-54_002-094_f30",
   "fps": 30,
-  "refMember": "4",                              // 1-based reference member id, or null
+  "refMember": "4",                              // 1-based reference member id, or null (never a role-exempt member)
   "video": { "width": 1920, "height": 1080 },
-  "members": ["1", "2", "3", "4"],
+  "members": ["1", "2", { "id": "3", "roleExempt": true }, "4"], // string id, or { "id", "roleExempt": true } for role-exempt members (old string-only sheets still parse)
   "counts": [
     {
       "t": 2.7, "bar": 1, "count": 7,            // source-video seconds; count 1..8
@@ -281,9 +281,11 @@ Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (
       }
     }
   },
-  "summary": {
+  "summary": {                                   // role-exempt members are omitted from summary and all team averages
     "4": { "judged": 358, "match": 0.796, "matchOrNear": 0.86 }
   }
 }
 ```
+
+Role-exempt members (members performing a different role from the squad) are configured privately per posebench window in `$KC_MEDIA_ROOT/posebench/roles.json` (`{ "<window_id>": { "roleExempt": ["3"], "why": "..." } }`; posebench never reads `kc-ids` `ids.json` because member numbering differs). Exempt members are excluded from part clustering, arm/leg majority voting, reference member selection, formation symmetry pairs (their floor position stays visible in `formation[bar].positions`, unjudged), and `summary`; their cells keep decoded arm/leg labels (`L`, `R`, `leg`, `box`) with `refL/refR/relL/relR/refLeg = null` and `legGrade = "none"`. `parseKcSheetV1` normalises `members[]` into `members: string[]` plus optional `roleExempt?: string[]`.
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { KcSheetV1, SheetCell } from '@kc/shared-domain';
+import { isRoleExemptMember, type KcSheetV1, type SheetCell } from '@kc/shared-domain';
 import { decodeOverlay, parseOverlayHeader, type DecodedOverlay, type OverlayPoint } from '@/lib/sheet/overlay';
 import { cellMark } from '@/lib/sheet/shapes';
 import s from './sheet.module.css';
@@ -150,9 +150,10 @@ export function PoseOverlay({
       for (const { m, mi } of order) {
         const pts = data.memberFrame(fi, mi);
         if (!pts) continue;
+        const exempt = isRoleExemptMember(sheet, m);
         const faded = pick !== null && m !== pick;
         const width = (m === pick ? 1.6 : 1) * unit;
-        ctx.globalAlpha = faded ? 0.35 : 1;
+        ctx.globalAlpha = faded ? (exempt ? 0.25 : 0.35) : exempt ? 0.7 : 1;
         const seg = (a: number, b: number, color: string, w: number) => {
           const pa = P(pts[a]);
           const pb = P(pts[b]);
@@ -170,7 +171,7 @@ export function PoseOverlay({
         for (const [a, b] of trunk) seg(a, b, BODY, width);
         const c = cells[m];
         for (const side of ['L', 'R'] as const) {
-          const tone = faded ? null : armTone(c, side);
+          const tone = faded || exempt ? null : armTone(c, side);
           for (const [a, b] of arms[side]) if (a >= 0 && b >= 0) seg(a, b, tone ?? BODY, tone ? width * 1.5 : width);
         }
 
@@ -187,7 +188,7 @@ export function PoseOverlay({
         const bh = fs * 1.45;
         const bx = anchor[0] - bw / 2;
         const by = anchor[1] - fs * 3.2;
-        ctx.fillStyle = faded ? 'rgba(26,33,48,0.75)' : TAG[cellMark(c)];
+        ctx.fillStyle = faded ? 'rgba(26,33,48,0.75)' : exempt ? TAG.unsure : TAG[cellMark(c)];
         ctx.beginPath();
         ctx.roundRect(bx, by, bw, bh, bh / 2);
         ctx.fill();

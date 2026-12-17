@@ -170,3 +170,18 @@ test('leg notes and model row leg labels: show non-standing expected legs and sh
   assert.deepEqual(part.rows, ['2']);
   assert.deepEqual(part.clean, ['1']);
 });
+
+test('role-exempt members are folded out of slip rows and never picked as exemplars', () => {
+  const sh = sheetOf([
+    { '1': cell(), '2': off, '3': cell() },
+    { '1': cell(), '2': cell(), '3': off },
+  ]);
+  sh.roleExempt = ['2'];
+  const bar = { bar: 1, idx: [0, 1] };
+  const part = partitionBarMembers(sh, bar, ['1', '2', '3']);
+  assert.deepEqual(part.rows, ['3']);
+  assert.deepEqual(part.clean, ['1']);
+  assert.deepEqual(part.exempt, ['2']);
+  assert.equal(exemplarOfBar(sh, bar, ['2']), null);
+  assert.equal(exemplarAt(sh, 1, ['2', '1'], '2'), '1');
+});

@@ -1,4 +1,4 @@
-import type { KcSheetV1, SheetCell, SheetCountPhase } from '@kc/shared-domain';
+import { isRoleExemptMember, type KcSheetV1, type SheetCell, type SheetCountPhase } from '@kc/shared-domain';
 import type { CropsManifest } from './overlay.ts';
 import { instruction } from './grade.ts';
 import { cellMark, legKo, legSlipText, shapeKo, type Bar, type CellMark } from './shapes.ts';
@@ -42,6 +42,7 @@ export function exemplarOfBar(sheet: KcSheetV1, bar: Bar, members: string[]): st
   let bestOk = 0;
   let bestScore = -1;
   for (const m of members) {
+    if (isRoleExemptMember(sheet, m)) continue;
     let ok = 0;
     for (const i of bar.idx) if (isJudgedMatch(sheet.counts[i]?.cells[m])) ok++;
     if (ok === 0) continue;
@@ -58,8 +59,8 @@ export function exemplarOfBar(sheet: KcSheetV1, bar: Bar, members: string[]): st
 /** For one count: the bar's exemplar if they match there, else another member of the part who does, else `null`. */
 export function exemplarAt(sheet: KcSheetV1, countIdx: number, members: string[], barExemplar: string | null): string | null {
   const cells = sheet.counts[countIdx]?.cells ?? {};
-  if (barExemplar && isJudgedMatch(cells[barExemplar])) return barExemplar;
-  return members.find((m) => isJudgedMatch(cells[m])) ?? null;
+  if (barExemplar && !isRoleExemptMember(sheet, barExemplar) && isJudgedMatch(cells[barExemplar])) return barExemplar;
+  return members.find((m) => !isRoleExemptMember(sheet, m) && isJudgedMatch(cells[m])) ?? null;
 }
 
 /** What the part does at this count, short: "T / 손허리", or one shape when both arms agree. */
@@ -118,14 +119,21 @@ export interface BarMemberPartition {
   clean: string[];
   /** Members unseen on every count of this 8-count. */
   unseen: string[];
+  /** Role-exempt members folded into one line instead of slip rows. */
+  exempt: string[];
 }
 
-/** Partition a part's members in one 8-count into rows (slips), clean (judged matches), and unseen-all. */
+/** Partition a part's members in one 8-count into rows (slips), clean (judged matches), unseen-all, and role-exempt. */
 export function partitionBarMembers(sheet: KcSheetV1, bar: Bar, members: string[]): BarMemberPartition {
   const rows: string[] = [];
   const clean: string[] = [];
   const unseen: string[] = [];
+  const exempt: string[] = [];
   for (const m of members) {
+    if (isRoleExemptMember(sheet, m)) {
+      exempt.push(m);
+      continue;
+    }
     const cells = bar.idx.map((i) => sheet.counts[i]?.cells[m]);
     const marks = cells.map((c) => cellMark(c));
     const hasLegOff = bar.idx.some((i) => {
@@ -140,7 +148,7 @@ export function partitionBarMembers(sheet: KcSheetV1, bar: Bar, members: string[
       clean.push(m);
     }
   }
-  return { rows, clean, unseen };
+  return { rows, clean, unseen, exempt };
 }
 
 export interface ModelCell {

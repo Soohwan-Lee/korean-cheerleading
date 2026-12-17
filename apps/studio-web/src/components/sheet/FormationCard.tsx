@@ -1,6 +1,6 @@
 'use client';
 
-import type { KcSheetV1 } from '@kc/shared-domain';
+import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { floorExtent, formationNote, formationOf, type FloorView } from '@/lib/sheet/formation';
 import s from './sheet.module.css';
 
@@ -92,7 +92,16 @@ export function FormationCard({
           <line x1={px(f.centreX)} x2={px(f.centreX)} y1={2} y2={H - 2} className={s.formCentre} />
           {ideal && me && <IdealMark from={[px(me[0]), py(me[1])]} to={[px(ideal[0]), py(ideal[1])]} />}
           {Object.entries(f.positions).map(([m, [x, y]]) => {
-            const role = off && (m === off.member || (off.ambiguous && m === off.partner)) ? 'off' : off && m === off.partner ? 'mate' : who === m ? 'me' : 'plain';
+            const exempt = isRoleExemptMember(sheet, m);
+            const role = exempt
+              ? 'exempt'
+              : off && (m === off.member || (off.ambiguous && m === off.partner))
+                ? 'off'
+                : off && m === off.partner
+                  ? 'mate'
+                  : who === m
+                    ? 'me'
+                    : 'plain';
             return (
               <g key={m} className={s.formDot} data-role={role} data-me={who === m}>
                 <circle cx={px(x)} cy={py(y)} r={R} />
@@ -105,6 +114,12 @@ export function FormationCard({
         </svg>
         <span className={s.formFront}>무대 앞 (관객 쪽)</span>
       </div>
+      {(() => {
+        const exemptHere = Object.keys(f.positions).filter((m) => isRoleExemptMember(sheet, m));
+        return exemptHere.length > 0 ? (
+          <p className={s.more}>{exemptHere.join('·')}번은 역할 예외 · 채점 안 함 (대형 대칭 비교에서 제외)</p>
+        ) : null;
+      })()}
       {off && !off.ambiguous && off.partner && (
         <p className={s.more}>
           점선 원은 {off.partner}번과 좌우 거울이 되는 자리예요. {turn ? '무대에서 관객석을 바라볼 때' : '관객석에서 볼 때'}의 왼쪽, 오른쪽이에요.

@@ -33,7 +33,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from clips import media_root
+from clips import load_role_exempt, media_root
 from notation import source_row
 from pilot_eval import load_session
 
@@ -194,10 +194,15 @@ def bars_from_session(
     return bars
 
 
-def estimate_standing_noise(xy: np.ndarray, bars: dict[int, list[int]]) -> dict:
+def estimate_standing_noise(
+    xy: np.ndarray,
+    bars: dict[int, list[int]],
+    exempt_ids: set[int] | None = None,
+) -> dict:
     """Measure within-bar (x, y) spread of standing members (net drift < STANDING_DRIFT_MAX_M)
     and derive symmetry tolerances from it."""
     M = xy.shape[1]
+    skip = exempt_ids or set()
     std_x: list[float] = []
     std_y: list[float] = []
     for fis in bars.values():
@@ -206,6 +211,8 @@ def estimate_standing_noise(xy: np.ndarray, bars: dict[int, list[int]]) -> dict:
         min_obs = max(5, int(0.5 * span))
         sub = xy[f0:f1]
         for m in range(M):
+            if (m + 1) in skip:
+                continue
             ok = np.where(np.isfinite(sub[:, m, 0]))[0]
             if len(ok) < min_obs:
                 continue
@@ -444,26 +451,33 @@ def _extract_bar_positions(
     fis: list[int],
     xy: np.ndarray,
     ground_band_m: float,
-) -> tuple[list[tuple[int, float, float]], list[int], float, bool]:
-    """Extract ground-contact `(member_id, x, y)` per observed member, missing IDs, and bar drift."""
+    exempt_ids: set[int] | None = None,
+) -> tuple[list[tuple[int, float, float]], list[tuple[int, float, float]], list[int], float, bool]:
+    """Extract ground-contact `(member_id, x, y)` per observed member (judged and all), missing non-exempt IDs, and bar drift."""
     M = xy.shape[1]
+    skip = exempt_ids or set()
     f0, f1 = min(fis), max(fis) + 1
     sub = xy[f0:f1]
-    pts: list[tuple[int, float, float]] = []
+    all_pts: list[tuple[int, float, float]] = []
+    judged_pts: list[tuple[int, float, float]] = []
     drifts: list[float] = []
     observed_ids: set[int] = set()
     for m in range(M):
+        mid = m + 1
         ok = np.where(np.isfinite(sub[:, m, 0]))[0]
         if len(ok) >= MIN_MEMBER_BAR_FRAMES:
-            observed_ids.add(m + 1)
+            observed_ids.add(mid)
             gx, gy = ground_contact_xy(sub[:, m], ok, band_m=ground_band_m)
-            pts.append((m + 1, gx, gy))
-            q = max(1, len(ok) // 4)
-            drifts.append(float(np.linalg.norm(np.median(sub[ok[-q:], m], axis=0) - np.median(sub[ok[:q], m], axis=0))))
-    missing = [m + 1 for m in range(M) if (m + 1) not in observed_ids]
+            pt = (mid, gx, gy)
+            all_pts.append(pt)
+            if mid not in skip:
+                judged_pts.append(pt)
+                q = max(1, len(ok) // 4)
+                drifts.append(float(np.linalg.norm(np.median(sub[ok[-q:], m], axis=0) - np.median(sub[ok[:q], m], axis=0))))
+    missing = [m + 1 for m in range(M) if (m + 1) not in skip and (m + 1) not in observed_ids]
     med_drift = float(np.median(drifts)) if drifts else 0.0
     moving = med_drift >= MOVING_BAR_DRIFT_M
-    return pts, missing, med_drift, moving
+    return judged_pts, all_pts, missing, med_drift, moving
 
 
 def _format_offender_ko(member: int, partner: int | None, ambiguous: bool, direction: str, dist_m: float) -> str:
@@ -481,11 +495,18 @@ def evaluate_bar(
     gap_m: float = ROW_GAP_M,
     xc_prior: float | None = None,
     ground_band_m: float | None = None,
+    exempt_ids: set[int] | None = None,
 ) -> dict:
-    """Evaluate row-aware floor symmetry for a single 8-count bar."""
+    """Evaluate row-aware floor symmetry for a single 8-count bar.
+
+    Role-exempt members (`exempt_ids`) are kept visible in `rows` (so the floor map still renders them)
+    but excluded from centre-line fitting, symmetry pairs, coverage, missing counts, and offender blame.
+    """
     f0, f1 = min(fis), max(fis) + 1
     band_m = ground_band_m if ground_band_m is not None else max(GROUND_BAND_FLOOR_M, SIGMA_MULT * noise["std_y_p50_m"])
-    pts, missing, med_drift, moving = _extract_bar_positions(fis, xy, ground_band_m=band_m)
+    pts, all_pts, missing, med_drift, moving = _extract_bar_positions(
+        fis, xy, ground_band_m=band_m, exempt_ids=exempt_ids
+    )
     fi_mid = int(fis[len(fis) // 2])
     base = {
         "bar": int(bar),
@@ -515,6 +536,7 @@ def evaluate_bar(
     tol_cx = noise["tol_center_x_m"]
 
     rows = cluster_rows_by_depth(pts, gap_m=gap_m)
+    all_rows = rows if not exempt_ids else cluster_rows_by_depth(all_pts, gap_m=gap_m)
     prior_w = CENTRE_PRIOR_MISS_W if (xc_prior is not None and missing) else CENTRE_PRIOR_W
     xc, match = fit_centre_line(
         rows,
@@ -526,18 +548,20 @@ def evaluate_bar(
         prior_weight=prior_w,
     )
 
-    rows_out: list[dict] = []
+    rows_out: list[dict] = [
+        {
+            "row": ri,
+            "y_median_m": round(float(np.median([p[2] for p in row])), 3),
+            "members": [{"id": p[0], "x_m": round(p[1], 3), "y_m": round(p[2], 3)} for p in row],
+        }
+        for ri, row in enumerate(all_rows)
+    ]
     pairs_out: list[dict] = []
     centers_out: list[dict] = []
     unpaired_raw: list[tuple[int, tuple[int, float, float]]] = []
     offenders: list[tuple[float, dict]] = []
 
     for ri, (row, (pairs, ctr, unp)) in enumerate(zip(rows, match, strict=True)):
-        rows_out.append({
-            "row": ri,
-            "y_median_m": round(float(np.median([p[2] for p in row])), 3),
-            "members": [{"id": p[0], "x_m": round(p[1], 3), "y_m": round(p[2], 3)} for p in row],
-        })
         for i_l, i_r in pairs:
             L, R = row[i_l], row[i_r]
             dx = (L[1] - xc) + (R[1] - xc)
@@ -767,6 +791,7 @@ def _steady_centre_priors(
     gap_m: float,
     ground_band_m: float,
     radius: int = CENTRE_NEIGHBOUR_RADIUS,
+    exempt_ids: set[int] | None = None,
 ) -> dict[int, float]:
     """Pass 1 raw centre lines -> per-bar `+-radius` neighbouring-bar median prior.
 
@@ -777,7 +802,9 @@ def _steady_centre_priors(
     tol_x, tol_y, tol_cx = noise["tol_x_m"], noise["tol_y_m"], noise["tol_center_x_m"]
     raw_info: dict[int, tuple[float, bool, bool]] = {}
     for bar, fis in sorted(bars_map.items()):
-        pts, missing, _, moving = _extract_bar_positions(fis, xy, ground_band_m=ground_band_m)
+        pts, _, missing, _, moving = _extract_bar_positions(
+            fis, xy, ground_band_m=ground_band_m, exempt_ids=exempt_ids
+        )
         if len(pts) < MIN_BAR_MEMBERS:
             continue
         rows = cluster_rows_by_depth(pts, gap_m=gap_m)
@@ -812,15 +839,20 @@ def analyze_session(
     analysis_path: Path,
     gap_m: float = ROW_GAP_M,
     exclude_bars: set[int] | None = None,
+    role_exempt: set[str] | None = None,
 ) -> dict:
     """Run row-aware floor symmetry analysis on an already-loaded posebench session."""
     H, floor_meta = load_floor_homography(analysis_path)
+    exempt = set(role_exempt) if role_exempt is not None else load_role_exempt(wid)
+    exempt_ids = {int(x) for x in exempt if x.isdigit()}
 
     xy = project_members_to_floor(S, H, width, height)
     bars_map = bars_from_session(S, exclude_bars=exclude_bars)
-    noise = estimate_standing_noise(xy, bars_map)
+    noise = estimate_standing_noise(xy, bars_map, exempt_ids=exempt_ids)
     ground_band_m = max(GROUND_BAND_FLOOR_M, SIGMA_MULT * noise["std_y_p50_m"])
-    priors = _steady_centre_priors(bars_map, xy, noise, gap_m=gap_m, ground_band_m=ground_band_m)
+    priors = _steady_centre_priors(
+        bars_map, xy, noise, gap_m=gap_m, ground_band_m=ground_band_m, exempt_ids=exempt_ids
+    )
 
     bar_reports = [
         evaluate_bar(
@@ -832,6 +864,7 @@ def analyze_session(
             gap_m=gap_m,
             xc_prior=priors.get(bar),
             ground_band_m=ground_band_m,
+            exempt_ids=exempt_ids,
         )
         for bar, fis in sorted(bars_map.items())
     ]

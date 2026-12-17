@@ -1,4 +1,4 @@
-import type { KcSheetV1 } from '@kc/shared-domain';
+import { gradedMembers, type KcSheetV1 } from '@kc/shared-domain';
 import { barScore, gradeOf, type Grade } from './grade.ts';
 import { barsOf } from './shapes.ts';
 
@@ -21,12 +21,13 @@ export function sheetDigest(sheet: KcSheetV1): SheetDigest {
   let judged = 0;
   let off = 0;
   let worst: { bar: number; score: number } | null = null;
+  const gradedCount = gradedMembers(sheet).length;
   const bars = barsOf(sheet).map((b) => {
     const r = barScore(sheet, b, null);
     judged += r.judged;
     off += r.off;
     // ignore 8-counts where only a handful of arms could be judged: their score is mostly noise
-    if (r.score !== null && r.judged >= sheet.members.length * 4 && (!worst || r.score < worst.score)) worst = { bar: b.bar, score: r.score };
+    if (r.score !== null && r.judged >= gradedCount * 4 && (!worst || r.score < worst.score)) worst = { bar: b.bar, score: r.score };
     return { bar: b.bar, grade: gradeOf(r.score) };
   });
   const first = sheet.counts[0]?.t ?? 0;

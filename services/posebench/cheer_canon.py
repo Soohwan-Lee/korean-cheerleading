@@ -33,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from clips import media_root, work_root
+from clips import media_root, role_exempt_key, work_root
 from notation import ARM, OUT, from_el_az, source_row
 from pilot_eval import HAND, L_EAR, L_HIP, L_SHO, NOSE, R_EAR, R_HIP, R_SHO, body_frame, load_session, unit
 
@@ -668,6 +668,7 @@ def main() -> None:
                 "end_s": S.get("trim_end_s", 0.0),
                 "active_range": list(S.get("active_range", (0, len(S["t"])))),
             },
+            "role_exempt": role_exempt_key(a.wid),
             "members": {},
         }
         for mm in range(S["M"]):

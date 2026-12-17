@@ -1,6 +1,6 @@
 'use client';
 
-import type { KcSheetV1, SheetCountPhase } from '@kc/shared-domain';
+import { isRoleExemptMember, type KcSheetV1, type SheetCountPhase } from '@kc/shared-domain';
 import { instruction } from '@/lib/sheet/grade';
 import type { CropsManifest } from '@/lib/sheet/overlay';
 import { exemplarAt, spriteStyle } from '@/lib/sheet/photos';
@@ -45,6 +45,9 @@ export function FixList({
   onSeek: (i: number) => void;
 }) {
   if (phase) return <p className={s.allClear}>단원들이 들어오거나 나가는 구간이라 채점하지 않아요.</p>;
+  if (who && isRoleExemptMember(sheet, who)) {
+    return <p className={s.allClear}>{who}번은 역할 예외 · 채점 안 함이에요.</p>;
+  }
   const items = merge(fixes);
   if (!items.length) return <p className={s.allClear}>이 8카운트는 {who ? `${who}번이` : '모두'} 자기 파트 대표 동작과 맞았어요.</p>;
   return (

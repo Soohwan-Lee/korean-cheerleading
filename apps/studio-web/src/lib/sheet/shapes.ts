@@ -1,4 +1,4 @@
-import type { KcSheetV1, SheetCell, SheetCount, SheetCountPhase, SheetLeg, SheetShape } from '@kc/shared-domain';
+import { gradedMembers, isRoleExemptMember, type KcSheetV1, type SheetCell, type SheetCount, type SheetCountPhase, type SheetLeg, type SheetShape } from '@kc/shared-domain';
 import { symmetrize } from './grade.ts';
 
 /** Korean names of the arm shapes, as a coach would say them. */
@@ -175,7 +175,7 @@ export interface Fix {
 /** Runs of counts in one bar where a member's arm differs from their part, longest and clearest first. */
 export function fixesInBar(sheet: KcSheetV1, bar: Bar): Fix[] {
   const fixes: Fix[] = [];
-  for (const m of sheet.members) {
+  for (const m of gradedMembers(sheet)) {
     for (const side of ['L', 'R'] as const) {
       const rel = (i: number) => (sheet.counts[i].phase ? null : (sheet.counts[i].cells[m]?.[side === 'L' ? 'relL' : 'relR'] ?? null));
       const mine = (i: number) => sheet.counts[i].cells[m]?.[side] ?? null;
@@ -204,13 +204,16 @@ export function fixesInBar(sheet: KcSheetV1, bar: Bar): Fix[] {
   return fixes.sort((a, b) => Number(a.near) - Number(b.near) || b.to - b.from - (a.to - a.from));
 }
 
-/** The members of a bar in display order: by part (largest first), then anyone not in a part. */
+/** The graded members of a bar in display order: by part (largest first), then anyone not in a part. */
 export function rowsOfBar(sheet: KcSheetV1, bar: number): { label: string | null; members: string[] }[] {
+  const graded = gradedMembers(sheet);
   const p = sheet.parts[String(bar)];
-  if (!p) return [{ label: null, members: sheet.members }];
-  const seen = new Set(p.parts.flat());
-  const rest = sheet.members.filter((m) => !seen.has(m));
-  const groups = p.parts.map((members, i) => ({ label: `파트 ${i + 1}`, members }));
+  if (!p) return [{ label: null, members: graded }];
+  const parts = p.parts.map((ms) => ms.filter((m) => !isRoleExemptMember(sheet, m))).filter((ms) => ms.length > 0);
+  if (!parts.length) return [{ label: null, members: graded }];
+  const seen = new Set(parts.flat());
+  const rest = graded.filter((m) => !seen.has(m));
+  const groups = parts.map((members, i) => ({ label: `파트 ${i + 1}`, members }));
   if (rest.length) groups.push({ label: '파트 밖', members: rest });
   return groups;
 }
@@ -289,10 +292,12 @@ export function stageOrder(sheet: KcSheetV1): string[] {
 
 /** Arm-counts marked off in one bar, for one member or (null) everyone. */
 export function offInBar(sheet: KcSheetV1, bar: Bar, member: string | null): number {
+  if (member && isRoleExemptMember(sheet, member)) return 0;
   let n = 0;
+  const targets = member ? [member] : gradedMembers(sheet);
   for (const i of bar.idx) {
     if (sheet.counts[i].phase) continue;
-    for (const m of member ? [member] : sheet.members) {
+    for (const m of targets) {
       const c = sheet.counts[i].cells[m];
       n += Number(c?.relL === 'off') + Number(c?.relR === 'off');
     }

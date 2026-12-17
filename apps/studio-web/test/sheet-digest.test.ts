@@ -28,3 +28,12 @@ test('sheetDigest skips thinly judged 8-counts when picking the worst', () => {
   const d = sheetDigest(sheet([Array(8).fill('match'), ['off']]));
   assert.equal(d.worstBar, 1);
 });
+
+test('sheetDigest excludes role-exempt members from team score while keeping total member count', () => {
+  const sh = sheet([Array(8).fill('off')]);
+  sh.roleExempt = ['1'];
+  const d = sheetDigest(sh);
+  assert.equal(d.members, 2);
+  assert.equal(d.score, 1);
+  assert.equal(d.bars[0].grade, 'good');
+});

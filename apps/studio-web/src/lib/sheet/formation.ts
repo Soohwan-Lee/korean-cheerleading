@@ -1,4 +1,4 @@
-import type { KcSheetV1, SheetBarFormation } from '@kc/shared-domain';
+import { isRoleExemptMember, type KcSheetV1, type SheetBarFormation } from '@kc/shared-domain';
 
 /**
  * Floor formation per 8-count (kc-sheet-v1 `formation`, written by posebench formation_check.py): where everyone's
@@ -86,6 +86,7 @@ export function floorExtent(sheet: KcSheetV1): { x0: number; x1: number; y0: num
 
 /** Bars where `member` was the one off (as offender, or with their partner when the blame is shared). */
 export function memberSlips(sheet: KcSheetV1, member: string, view: FloorView = 'audience'): { bar: number; text: string; short: string }[] {
+  if (isRoleExemptMember(sheet, member)) return [];
   const out: { bar: number; text: string; short: string }[] = [];
   for (const [k, f] of Object.entries(sheet.formation ?? {})) {
     if (!isSlip(f)) continue;

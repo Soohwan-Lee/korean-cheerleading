@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import type { KcSheetV1 } from '@kc/shared-domain';
+import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import type { CropsManifest } from '@/lib/sheet/overlay';
 import { cellLegNote, cellNote, modelRowOfBar, partitionBarMembers, spriteStyle } from '@/lib/sheet/photos';
 import { rowsOfBar, type Bar } from '@/lib/sheet/shapes';
@@ -26,7 +26,9 @@ interface Props {
 export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props) {
   const [all, setAll] = useState(false);
   const groups = rowsOfBar(sheet, bar.bar);
-  const shown = who && !all ? groups.filter((g) => g.members.includes(who)) : groups;
+  const whoExempt = who ? isRoleExemptMember(sheet, who) : false;
+  const exemptMembers = sheet.roleExempt ?? [];
+  const shown = who && !all ? (whoExempt ? [] : groups.filter((g) => g.members.includes(who))) : groups;
   const counts = bar.idx.map((i) => sheet.counts[i]);
 
   return (
@@ -44,9 +46,15 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
         )}
       </div>
 
+      {who && whoExempt && !all && (
+        <p className={s.scoreClean}>
+          {who}번은 역할 예외 · 채점 안 함이라 이 8카운트 악보에서 접어 두었어요.
+        </p>
+      )}
+
       {shown.map((g) => {
         const model = modelRowOfBar(sheet, bar, g.members);
-        const part = who && !all ? { rows: [who], clean: [], unseen: [] } : partitionBarMembers(sheet, bar, g.members);
+        const part = who && !all ? { rows: [who], clean: [], unseen: [], exempt: [] } : partitionBarMembers(sheet, bar, g.members);
         const { rows, clean, unseen } = part;
         return (
           <div key={g.label ?? 'all'} className={s.score} style={{ '--cols': counts.length } as React.CSSProperties}>
@@ -133,6 +141,12 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
           </div>
         );
       })}
+
+      {(!who || all) && exemptMembers.length > 0 && (
+        <p className={s.scoreClean}>
+          {exemptMembers.join('·')}번은 역할 예외 · 채점 안 함이라 악보에서 접어 두었어요.
+        </p>
+      )}
 
       <p className={s.scoreKey}>
         <span data-mark="off" /> 파트와 다른 팔

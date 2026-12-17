@@ -108,3 +108,21 @@ test('memberReport collects recurring leg slips separately without changing arm 
   const r2 = memberReport(sheet, '2');
   assert.equal(r2.legHabits.find((h) => h.ref === 'kneel')?.times, 1);
 });
+
+test('role-exempt members are excluded from barScore, offInBar, fixesInBar, and memberReport', () => {
+  const sheet = tiny();
+  sheet.roleExempt = ['2'];
+  const [bar] = barsOf(sheet);
+  assert.deepEqual(barScore(sheet, bar, '2'), { score: null, judged: 0, off: 0 });
+  assert.deepEqual(barScore(sheet, bar, null), { score: 1, judged: 16, off: 0 });
+  assert.equal(offInBar(sheet, bar, '2'), 0);
+  assert.equal(offInBar(sheet, bar, null), 0);
+  assert.equal(fixesInBar(sheet, bar).length, 0);
+  const r = memberReport(sheet, '2');
+  assert.equal(r.roleExempt, true);
+  assert.equal(r.grade, 'none');
+  assert.equal(r.judged, 0);
+  assert.deepEqual(r.habits, []);
+  assert.deepEqual(r.legHabits, []);
+  assert.deepEqual(r.worst, []);
+});

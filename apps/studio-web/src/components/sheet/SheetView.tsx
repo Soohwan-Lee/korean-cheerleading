@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { KcSheetV1 } from '@kc/shared-domain';
+import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { barScore } from '@/lib/sheet/grade';
 import { barLead, barPhase, barsOf, countAt, fixesInBar, stageOrder, stagePositions, type Bar } from '@/lib/sheet/shapes';
 import { parseCropsManifest, type CropsManifest } from '@/lib/sheet/overlay';
@@ -87,7 +87,9 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
   const fixes = useMemo(() => (bar ? fixesInBar(sheet, bar).filter((f) => !who || f.member === who) : []), [sheet, bar, who]);
   const offs = useMemo(() => bars.map((b) => barScore(sheet, b, who).off), [bars, sheet, who]);
   const teamAvg = useMemo(() => {
-    const v = Object.values(sheet.summary);
+    const v = Object.entries(sheet.summary)
+      .filter(([m]) => !isRoleExemptMember(sheet, m))
+      .map(([, x]) => x);
     return v.length ? v.reduce((a, x) => a + x.matchOrNear, 0) / v.length : 0;
   }, [sheet]);
   const nextOff = useMemo(() => {

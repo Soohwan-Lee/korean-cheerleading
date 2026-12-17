@@ -13,10 +13,10 @@ Rules (squad wisdom — a false "you did it wrong" is worse than a missed slip):
   - Lenient grading: upright stand vs heel kick is "match"; shallow crouch/bend differences
     (stand/heel kick vs squat/lunge, kneel vs squat, squat vs lunge) are "none"; opposite-foot
     heel kick L vs R in a unison part is "off". Mirror parts flip L/R.
-  - Intentional level parts: members marked `roleExempt` in `kc-ids-v1` (`ids.json`), or a
-    structural level part (same leg-level difference held for 2+ consecutive counts while arms
-    match their part, by the centre member or by both members of a mirror pair 1/N, 2/N-1 ...)
-    are graded as "level" (not a slip) instead of "off".
+  - Intentional level parts: a structural level part (same leg-level difference held for 2+
+    consecutive counts while arms match their part, by the centre member or by both members of a
+    mirror pair 1/N, 2/N-1 ...) is graded as "level" (not a slip) instead of "off". Members listed
+    in `roleExempt` (posebench `roles.json`) are never graded at all (`refLeg=None`, `legGrade="none"`).
   - Proportion- and camera-distance-invariant: 3D features use body-frame unit thigh/shin vectors;
     all 2D heights, lifts, and 3D/2D discrepancies are normalised by standing body height (`bh`).
 """
@@ -24,12 +24,11 @@ Rules (squad wisdom — a false "you did it wrong" is worse than a missed slip):
 from __future__ import annotations
 
 import json
-import re
 from collections import Counter
-from pathlib import Path
 
 import numpy as np
 
+from clips import load_role_exempt  # noqa: F401
 from geom3d import L_ANK, L_HIP, L_KNE, R_ANK, R_HIP, R_KNE, angle
 from motion_units import foot_tracks
 from moves import _elev
@@ -626,23 +625,32 @@ def leg_references(
     found_parts: dict[int, dict],
     excluded_mask: list[bool],
     outside_part: dict[tuple[int, str], int] | None = None,
+    role_exempt: set[str] | None = None,
 ) -> dict[str, list[str | None]]:
     """Per member, expected leg class per count from the member's own part majority.
 
     In mirror parts, each part votes on its own members first (preserving its own L/R orientation)
     and falls back to the mirrored Part 0 majority when the second part lacks enough confident voters.
+    Role-exempt members never vote in team/part majorities and always receive `None`.
     """
     if not members:
         return {}
+    exempt = set(role_exempt or ())
     mids = list(members.keys())
+    active_mids = [m for m in mids if m not in exempt]
     n = min(len(v) for v in members.values())
     first = next(iter(members.values()))
 
     team_ref: list[str | None] = [
-        None if excluded_mask[i] else _part_leg_vote(members, mids, i, min(LEG_MIN_VOTERS, len(mids)))
+        None
+        if (excluded_mask[i] or not active_mids)
+        else _part_leg_vote(members, active_mids, i, min(LEG_MIN_VOTERS, len(active_mids)))
         for i in range(n)
     ]
-    refs: dict[str, list[str | None]] = {m: list(team_ref) for m in mids}
+    refs: dict[str, list[str | None]] = {
+        m: ([None] * n if m in exempt else list(team_ref))
+        for m in mids
+    }
 
     bars: dict[int, list[int]] = {}
     for i in range(n):
@@ -652,11 +660,14 @@ def leg_references(
         if bar not in found_parts:
             continue
         pinfo = found_parts[bar]
-        parts: list[list[str]] = pinfo["parts"]
+        parts: list[list[str]] = [[m for m in p if m not in exempt] for p in pinfo["parts"]]
         rels: list[dict] = pinfo.get("relations", [])
         inside = {m for p in parts for m in p}
         part_refs: list[list[str | None]] = []
         for p in parts:
+            if not p:
+                part_refs.append([None] * len(idx))
+                continue
             min_v = min(LEG_MIN_VOTERS, len(p))
             part_refs.append([None if excluded_mask[i] else _part_leg_vote(members, p, i, min_v) for i in idx])
         # Mirror part fallback: when a mirror part lacks a majority on a count, flip Part 0's expected leg
@@ -670,7 +681,7 @@ def leg_references(
                 for pos, i in enumerate(idx):
                     refs[m][i] = sub[pos]
         if outside_part:
-            for m in mids:
+            for m in active_mids:
                 if m in inside:
                     continue
                 k = outside_part.get((bar, m))
@@ -718,36 +729,6 @@ def grade_leg(
     return "off"
 
 
-def load_role_exempt(wid: str, library_dir: Path | None = None) -> set[str]:
-    """Read `roleExempt` member IDs from `<KC_MEDIA_ROOT>/library/<video_id>/ids.json` (`kc-ids-v1`), if present.
-
-    Normalises IDs like `"m4"` -> `"4"` (while keeping the raw token too) so they match sheet member IDs.
-    """
-    if library_dir is None:
-        from clips import media_root
-
-        library_dir = media_root() / "library"
-    vid = re.sub(r"_\d+-\d+(?:_f\d+(?:\.\d+)?)?$", "", wid)
-    ids_path = library_dir / vid / "ids.json"
-    if not ids_path.exists():
-        return set()
-    try:
-        doc = json.loads(ids_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return set()
-    raw = doc.get("roleExempt")
-    if not isinstance(raw, list):
-        return set()
-    out: set[str] = set()
-    for item in raw:
-        if isinstance(item, str) and item.strip():
-            tok = item.strip()
-            out.add(tok)
-            if tok.lower().startswith("m") and tok[1:].isdigit():
-                out.add(tok[1:])
-    return out
-
-
 def apply_level_parts(
     member_ids: list[str],
     grades: dict[str, list[str]],
@@ -756,10 +737,11 @@ def apply_level_parts(
     arm_matches: dict[str, list[bool]],
     role_exempt: set[str] | None = None,
 ) -> dict[str, list[str]]:
-    """Reclassify intentional level/role differences from `'off'` to `'level'` (shown as no slip).
+    """Reclassify intentional structural level differences from `'off'` to `'level'` (shown as no slip).
 
-    Two simple rules:
-      1. Members listed in `role_exempt` (from `kc-ids-v1` `ids.json`): any leg `'off'` -> `'level'`.
+    Rules:
+      1. Members listed in `role_exempt` (from posebench `roles.json`) are never graded: every count
+         becomes `'none'`, and their centre / mirror-pair slot is skipped.
       2. Structural level part: the same vertical leg-level difference (`(ref_bucket, mine_bucket)`
          where `stand`/`heel kick` share `'upright'`, so opposite-foot heel kicks never qualify)
          held for 2+ consecutive counts while arms match their part (`arm_matches[m][i]` is True),
@@ -771,18 +753,19 @@ def apply_level_parts(
     if not ordered:
         return out
     n = min(len(out[m]) for m in ordered)
-    exempt = role_exempt or set()
+    exempt = set(role_exempt or ())
 
-    # 1. Explicit role-exempt members from kc-ids
+    # 1. Explicit role-exempt members are never graded at all
     for m in ordered:
-        if m in exempt or f"m{m}" in exempt:
-            for i in range(n):
-                if out[m][i] == "off":
-                    out[m][i] = "level"
+        if m in exempt:
+            out[m] = ["none"] * len(out[m])
 
     # Build per-count level-difference signatures (only when grade == 'off', distinct level bucket, and arms match part)
     sigs: dict[str, list[tuple[str, str] | None]] = {}
     for m in ordered:
+        if m in exempt:
+            sigs[m] = [None] * n
+            continue
         s_row: list[tuple[str, str] | None] = []
         for i in range(n):
             if out[m][i] == "off" and arm_matches[m][i]:
@@ -797,23 +780,26 @@ def apply_level_parts(
     num_m = len(ordered)
     if num_m % 2 == 1:
         cm = ordered[num_m // 2]
-        i = 0
-        while i < n:
-            sd = sigs[cm][i]
-            if sd is not None:
-                j = i + 1
-                while j < n and sigs[cm][j] == sd:
-                    j += 1
-                if j - i >= 2:
-                    for k in range(i, j):
-                        out[cm][k] = "level"
-                i = j
-            else:
-                i += 1
+        if cm not in exempt:
+            i = 0
+            while i < n:
+                sd = sigs[cm][i]
+                if sd is not None:
+                    j = i + 1
+                    while j < n and sigs[cm][j] == sd:
+                        j += 1
+                    if j - i >= 2:
+                        for k in range(i, j):
+                            out[cm][k] = "level"
+                    i = j
+                else:
+                    i += 1
 
-    # 2b. Mirror pairs (1/N, 2/N-1, ...)
+    # 2b. Mirror pairs (1/N, 2/N-1, ...); skip any pair containing an exempt member
     for p_idx in range(num_m // 2):
         ma, mb = ordered[p_idx], ordered[num_m - 1 - p_idx]
+        if ma in exempt or mb in exempt:
+            continue
         i = 0
         while i < n:
             sd = sigs[ma][i]
