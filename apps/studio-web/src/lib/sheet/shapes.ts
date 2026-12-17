@@ -134,7 +134,7 @@ export function armPath(shape: SheetShape | null, side: 'L' | 'R'): { d: string;
 /** unseen: the member was not found in the frame at this count (no box), so nothing is judged or drawn */
 export type CellMark = 'off' | 'near' | 'unsure' | 'unseen' | 'ok';
 
-/** How a cell is marked: off (differs from the member's part), near (one grid step), unsure (not judged). */
+/** How a cell is marked: off (differs from the member's part), near (one grid step or a camera look-alike), unsure (not judged). */
 export function cellMark(c: SheetCell | undefined): CellMark {
   if (!c || !c.box) return 'unseen';
   const rel = [c.relL, c.relR];

@@ -4,7 +4,7 @@ import { barPhase, barsOf, fixesInBar, shapeKo, type Bar, type Fix } from './sha
 /**
  * How well something matched, on the four-step scale a coach would use: green = in sync, yellow = a few slips,
  * orange = needs work, red = clearly off. The score is the share of judged arm-counts that matched the member's
- * part (one grid step off counts as matched, like the per-member "matchOrNear" in the sheet summary).
+ * part ("near" — one grid step or a camera look-alike — counts as matched, like the per-member "matchOrNear" in the sheet summary).
  */
 export type Grade = 'good' | 'fair' | 'weak' | 'bad' | 'none';
 

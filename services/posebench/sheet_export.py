@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from canon_eval import (
+    NEAR_RELATIONS,
     excluded_count_mask,
     kind,
     load_canon_doc,
@@ -74,7 +75,7 @@ def keypoint_box(kp_frame: np.ndarray, width: float, height: float, pad: float =
 def map_relation(raw_rel: str) -> str:
     if raw_rel == "match":
         return "match"
-    if raw_rel == "near (one grid step)":
+    if raw_rel in NEAR_RELATIONS:
         return "near"
     return "off"
 

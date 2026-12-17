@@ -71,7 +71,7 @@ export function FixList({
                 </p>
                 <p className={s.fixNow}>
                   지금은 {shapeKo(f.mine)}
-                  {f.near ? ' (한 칸 차이)' : ''}
+                  {f.near ? ' (거의 같음)' : ''}
                 </p>
               </div>
               <div className={s.pair} aria-hidden>

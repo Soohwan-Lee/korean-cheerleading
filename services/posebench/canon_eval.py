@@ -5,7 +5,8 @@ held shape wobbles 15-30 deg in the estimate, so a dancer whose silhouette is ri
 Here every member's count is first decoded to a cheer shape (cheer_canon.py) and only the shapes are compared:
   reference   per count and arm, the group's most common shape among members who hold one (ties: the
               reference member's); a count with fewer than MIN_VOTERS holding members is not judged
-  match       same shape; "near" when both are straight and one grid step apart (45 deg, same heading)
+  match       same shape; "near" when both are straight and one grid step apart (45 deg, same heading) or the
+              two shapes are a camera look-alike pair (LOOK_ALIKE: depth, sleeves, neighbouring hand spots)
   wrong       a different shape; the kind is named: straight vs fold, other direction, other fold
   timing      per member and 8-count, the member's shapes are also compared with the reference shifted by
               -2..+2 counts (a banded alignment, DTW with the band at the count grid): when a shift matches
@@ -54,7 +55,34 @@ def kind(lab: str | None) -> str:
     return "none" if lab in (None, TRANSIT) else ("straight" if lab in STRAIGHT else "fold" if lab in FOLDS else "?")
 
 
+# Look-alike pairs: shapes the 3D estimate confuses on one camera (depth, sleeves, hand spots a hand-width apart).
+# A member decoded as one of these while the team holds the other is graded "near" (yellow), not "off".
+# Measured 2026-12-17 on the five sheet windows: these pairs were 34 % of all off arm-cells, and in a blind AI
+# (Gemini) photo check 24 of 28 readable pairs were judged the same shape (control: other off cells 7/12;
+# a split team 4/14, so splits stay off). AI judgement, not a human check.
+LOOK_ALIKE = frozenset(frozenset(p) for p in (
+    ("up", "front high"),  # depth: straight up vs forward-up
+    ("T side", "front"),
+    ("high diagonal out", "front high"),
+    ("low diagonal out", "front low"),
+    ("over face", "hand beside own ear / back of head"),
+    ("hand at neck", "hand beside own ear / back of head"),
+    ("fist at chest", "over face"),
+    ("hand on hip", "fist at chest"),
+    ("hand on hip", "low diagonal out"),  # sleeves hide a bent elbow
+    ("hand on hip", "down"),
+))
+NEAR_LOOK = "near (look-alike)"
+NEAR_RELATIONS = ("near (one grid step)", NEAR_LOOK)
+
+
 def relation(mine: str, ref: str) -> str:
+    if mine != ref and frozenset((mine, ref)) in LOOK_ALIKE:
+        return NEAR_LOOK
+    return _shape_relation(mine, ref)
+
+
+def _shape_relation(mine: str, ref: str) -> str:
     if mine == ref:
         return "match"
     km, kr = kind(mine), kind(ref)
@@ -70,7 +98,8 @@ def relation(mine: str, ref: str) -> str:
 
 def is_structural_diff(mine: str, ref: str) -> bool:
     """True for straight-vs-fold or wrong-direction differences; False for match, 1-step near, or other fold."""
-    return relation(mine, ref) not in ("match", "near (one grid step)", "other fold")
+    # Part splitting keeps the plain shape relation (look-alikes are a grading leniency, not part evidence).
+    return _shape_relation(mine, ref) not in ("match", "near (one grid step)", "other fold")
 
 
 def is_excluded_count(rec: dict) -> bool:
@@ -141,7 +170,7 @@ def agreement(a: list[dict], b: list[dict], idx: list[int]) -> float | None:
             x, y = a[i][side], b[i][side]
             if kind(x) != "none" and kind(y) != "none":
                 n += 1
-                same += relation(x, y) in ("match", "other fold")
+                same += _shape_relation(x, y) in ("match", "other fold")
     return same / n if n >= MIN_OVERLAP else None
 
 
@@ -510,7 +539,7 @@ def evaluate(
                 m_legs.append(m_leg)
                 m_rlegs.append(r_leg)
                 arm_vals = [row[s] for s in "LR" if row[s] is not None]
-                m_arm_ok.append(bool(arm_vals) and all(v in ("match", "near (one grid step)") for v in arm_vals))
+                m_arm_ok.append(bool(arm_vals) and all(v in ("match", *NEAR_RELATIONS) for v in arm_vals))
             per_count.append(row)
         if has_legs:
             raw_leg_grades[m] = m_grades
@@ -544,7 +573,7 @@ def evaluate(
                     timing.append({"bar": bar, "mirrored": True, "matches": [s0, score(0, swap=True)]})
         judged = sum(rel.values())
         entry: dict = {"judged_arm_counts": judged, "match": round(rel["match"] / max(judged, 1), 3),
-                       "match_or_near": round((rel["match"] + rel["near (one grid step)"]) / max(judged, 1), 3),
+                       "match_or_near": round((rel["match"] + sum(rel[r] for r in NEAR_RELATIONS)) / max(judged, 1), 3),
                        "relations": dict(rel.most_common()), "timing": timing, "per_count": per_count}
         if is_exempt:
             entry["role_exempt"] = True

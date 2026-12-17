@@ -28,7 +28,14 @@ from pathlib import Path
 
 import numpy as np
 
-from canon_eval import canon_cache_matches_roles, canon_cache_matches_trim, has_current_legs, load_canon_doc
+from canon_eval import (
+    canon_cache_matches_roles,
+    canon_cache_matches_trim,
+    has_current_legs,
+    is_structural_diff,
+    load_canon_doc,
+    relation,
+)
 from canon_eval import evaluate as evaluate_canon
 from clips import load_role_exempt, media_root
 from formation_check import evaluate_bar as evaluate_formation_bar
@@ -755,7 +762,23 @@ def test_kneel_jump_fix_across_corpus() -> None:
     assert sust_red >= 0.85 and dur_red >= 0.60, f"Expected >=85% sustained-kneel & >=60% landing-kneel reduction, got {sust_red:.1%}, {dur_red:.1%}"
 
 
+def test_look_alike_is_near() -> None:
+    """Camera look-alike pairs grade as near both ways; real differences and part splitting are unchanged."""
+    assert relation("over face", "hand beside own ear / back of head") == "near (look-alike)"
+    assert relation("hand beside own ear / back of head", "over face") == "near (look-alike)"
+    assert relation("up", "front high") == "near (look-alike)"
+    assert relation("hand on hip", "low diagonal out") == "near (look-alike)"
+    assert relation("up", "up") == "match"
+    assert relation("up", "high diagonal out") == "near (one grid step)"
+    assert relation("hand on hip", "T side") == "fold instead of straight"
+    assert relation("hand on hip", "hand beside own ear / back of head") == "other fold"
+    assert is_structural_diff("hand on hip", "low diagonal out")  # still part evidence
+    assert not is_structural_diff("over face", "fist at chest")
+    print("  [PASS] look-alike pairs are near; other relations unchanged")
+
+
 if __name__ == "__main__":
+    test_look_alike_is_near()
     test_standard_synthetic()
     test_real_clip_invariance()
     test_kneel_jump_fix_across_corpus()

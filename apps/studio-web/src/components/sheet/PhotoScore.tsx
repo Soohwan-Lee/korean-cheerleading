@@ -150,7 +150,7 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
 
       <p className={s.scoreKey}>
         <span data-mark="off" /> 파트와 다른 팔
-        <span data-mark="near" /> 한 칸 차이
+        <span data-mark="near" /> 거의 같음
         <span data-mark="unseen" /> 영상에서 안 보임
       </p>
     </section>

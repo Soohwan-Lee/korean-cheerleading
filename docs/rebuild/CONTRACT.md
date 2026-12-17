@@ -236,7 +236,7 @@ Applying: `applyCuration(library, curation)` is pure and idempotent; `buildProvi
 
 Written by `services/posebench/sheet_export.py` to `$KC_MEDIA_ROOT/library/<clipId>/sheet.json` (local only — derived from club videos; never commit). Validated by `parseKcSheetV1` in `packages/shared-domain/src/sheet.ts` and served by `apps/studio-web` via `GET /api/library/<clipId>/sheet` (404 JSON error when missing, 422 when malformed).
 
-Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (`[x0, y0, x1, y1]`) from the member's 2D keypoints at that count padded 15% on each side (`null` if missing); arm shapes are English labels of `cheer_canon.VOCAB` (`"moving"` = transit); `relL` / `relR` map `canon_eval.relation` (`"match"` -> `"match"`, `"near (one grid step)"` -> `"near"`, any other non-match -> `"off"`, unjudged -> `null`). Missing values are `null`, never NaN.
+Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (`[x0, y0, x1, y1]`) from the member's 2D keypoints at that count padded 15% on each side (`null` if missing); arm shapes are English labels of `cheer_canon.VOCAB` (`"moving"` = transit); `relL` / `relR` map `canon_eval.relation` (`"match"` -> `"match"`, `"near (one grid step)"` and `"near (look-alike)"` (a `canon_eval.LOOK_ALIKE` camera look-alike pair) -> `"near"`, any other non-match -> `"off"`, unjudged -> `null`). Missing values are `null`, never NaN.
 
 ```jsonc
 {
