@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { KcSheetV1 } from '@kc/shared-domain';
 import { barScore, gradeOf, memberReport, symmetrize } from '../src/lib/sheet/grade.ts';
-import { barsOf } from '../src/lib/sheet/shapes.ts';
+import { barsOf, fixesInBar, offInBar } from '../src/lib/sheet/shapes.ts';
 
 test('grade steps: 90 / 80 / 70 percent boundaries, nothing judged is none', () => {
   assert.equal(gradeOf(0.95), 'good');
@@ -63,4 +63,20 @@ test('bar score counts off arms against judged arms; the report finds the repeat
   assert.equal(r.habits.length, 1);
   assert.deepEqual([r.habits[0].side, r.habits[0].ref, r.habits[0].mine, r.habits[0].times], ['L', 'hand on hip', 'fist at chest', 2]);
   assert.equal(r.worst[0].bar.bar, 1);
+});
+
+test('scoring and fixes ignore entrance/exit phase counts even when relL/relR are set', () => {
+  const sheet = tiny();
+  sheet.counts[1].phase = 'entrance'; // count 2 had relL='off' for member 2
+  sheet.counts[4].phase = 'exit'; // count 5 had relL='off' for member 2
+  const [bar] = barsOf(sheet);
+  assert.deepEqual(barScore(sheet, bar, '2'), { score: 1, judged: 12, off: 0 });
+  assert.deepEqual(barScore(sheet, bar, null), { score: 1, judged: 24, off: 0 });
+  assert.equal(offInBar(sheet, bar, '2'), 0);
+  assert.equal(fixesInBar(sheet, bar).length, 0);
+
+  // Full entrance bar returns null score with 0 judged/off even if cells carry relL='off'
+  for (const c of sheet.counts) c.phase = 'entrance';
+  assert.deepEqual(barScore(sheet, bar, '2'), { score: null, judged: 0, off: 0 });
+  assert.deepEqual(barScore(sheet, bar, null), { score: null, judged: 0, off: 0 });
 });

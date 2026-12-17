@@ -76,11 +76,37 @@ def is_excluded_count(rec: dict) -> bool:
     return rec.get("phase") in ("entrance", "exit")
 
 
-def references(members: dict, ref_member: str | None, min_voters: int = MIN_VOTERS, tie_none: bool = False) -> list[dict]:
+def excluded_count_mask(members: dict) -> tuple[list[bool], set[int]]:
+    """Return per-count exclusion mask and excluded bar set.
+
+    A count is excluded if any member tags it entrance/exit, and any bar where half or more of its
+    counts are entrance/exit is promoted so the entire bar is excluded before reference estimation.
+    """
+    if not members:
+        return [], set()
     n = min(len(v) for v in members.values())
+    direct = [any(is_excluded_count(v[i]) for v in members.values()) for i in range(n)]
+    first = next(iter(members.values()))
+    bar_idx: dict[int, list[int]] = {}
+    for i in range(n):
+        bar_idx.setdefault(int(first[i]["bar"]), []).append(i)
+    excl_bars = {b for b, idx in bar_idx.items() if sum(direct[i] for i in idx) * 2 >= len(idx)}
+    mask = [direct[i] or int(first[i]["bar"]) in excl_bars for i in range(n)]
+    return mask, excl_bars
+
+
+def references(
+    members: dict,
+    ref_member: str | None,
+    min_voters: int = MIN_VOTERS,
+    tie_none: bool = False,
+    excluded_mask: list[bool] | None = None,
+) -> list[dict]:
+    n = min(len(v) for v in members.values())
+    mask = excluded_mask if excluded_mask is not None else excluded_count_mask(members)[0]
     refs = []
     for i in range(n):
-        if any(is_excluded_count(v[i]) for v in members.values()):
+        if i < len(mask) and mask[i]:
             refs.append({"L": None, "R": None})
             continue
         r = {}
@@ -138,11 +164,18 @@ def parts_of_bar(members: dict, idx: list[int]) -> list[list[str]]:
     return sorted((sorted(g, key=int) for g in groups), key=lambda g: (-len(g), int(g[0])))
 
 
-def part_relation(members: dict, a: list[str], b: list[str], idx: list[int], all_n: int) -> dict:
+def part_relation(
+    members: dict,
+    a: list[str],
+    b: list[str],
+    idx: list[int],
+    all_n: int,
+    excluded_mask: list[bool] | None = None,
+) -> dict:
     """How part b relates to part a over this 8-count: the same arms some counts later (canon / wave), the same
     arms left-right swapped (mirror), or different choreography."""
-    ra = references({m: members[m] for m in a}, None, min(MIN_VOTERS, len(a))) if len(a) >= 2 else None
-    rb = references({m: members[m] for m in b}, None, min(MIN_VOTERS, len(b))) if len(b) >= 2 else None
+    ra = references({m: members[m] for m in a}, None, min(MIN_VOTERS, len(a)), excluded_mask=excluded_mask) if len(a) >= 2 else None
+    rb = references({m: members[m] for m in b}, None, min(MIN_VOTERS, len(b)), excluded_mask=excluded_mask) if len(b) >= 2 else None
     if ra is None or rb is None:
         return {"kind": "unclear"}
 
@@ -185,20 +218,22 @@ def part_relation(members: dict, a: list[str], b: list[str], idx: list[int], all
 def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
     """Per member, the reference shapes per count (own part's most common shape; in a bar without parts the
     team's; a member outside every part takes the part they agree with most), and the parts found per 8-count."""
-    team = references(members, ref_member)
+    excl_mask, excl_bars = excluded_count_mask(members)
+    team = references(members, ref_member, excluded_mask=excl_mask)
     refs = {m: list(team) for m in members}
     found = {}
     first = next(iter(members.values()))
     bars: dict[int, list[int]] = {}
     for i in range(len(team)):
-        bars.setdefault(first[i]["bar"], []).append(i)
+        bars.setdefault(int(first[i]["bar"]), []).append(i)
     for bar, idx in bars.items():
-        if all(is_excluded_count(first[i]) for i in idx):
+        if bar in excl_bars or all(excl_mask[i] for i in idx):
             continue
-        parts = [p for p in parts_of_bar(members, idx) if len(p) >= PART_MIN]
+        active_idx = [i for i in idx if not excl_mask[i]]
+        parts = [p for p in parts_of_bar(members, active_idx) if len(p) >= PART_MIN]
         if len(parts) < 2:
             continue
-        rels = [part_relation(members, parts[0], q, idx, len(team)) for q in parts[1:]]
+        rels = [part_relation(members, parts[0], q, active_idx, len(team), excluded_mask=excl_mask) for q in parts[1:]]
         # a two-member "mirror" part is usually the pose model swapping left and right, not choreography (an AI
         # blind check on clip-54 saw unison where such a part was found); mirror parts need MIRROR_MIN members
         keep = [0] + [k + 1 for k, r in enumerate(rels)
@@ -211,8 +246,16 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
         if (len(members) - len(inside)) / len(members) > PART_MAX_OUTSIDE + 1e-9:
             continue
         found[bar] = {"parts": parts, "relations": [rels[k - 1] for k in keep[1:]]}
-        part_refs = [references({m: members[m] for m in p}, ref_member if ref_member in p else None,
-                                min(MIN_VOTERS, len(p)), tie_none=True) for p in parts]
+        part_refs = [
+            references(
+                {m: members[m] for m in p},
+                ref_member if ref_member in p else None,
+                min(MIN_VOTERS, len(p)),
+                tie_none=True,
+                excluded_mask=excl_mask,
+            )
+            for p in parts
+        ]
         for p, sub_refs in zip(parts, part_refs, strict=True):
             for m in p:
                 for i in idx:
@@ -224,7 +267,7 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
                 continue
             scores = []
             for j, p in enumerate(parts):
-                vals = [v for x in p if (v := agreement(counts, members[x], idx)) is not None]
+                vals = [v for x in p if (v := agreement(counts, members[x], active_idx)) is not None]
                 if vals:
                     scores.append((float(np.mean(vals)), j))
             if not scores:
@@ -238,18 +281,20 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
 def evaluate(doc: dict, ref_member: int | None) -> dict:
     members = doc["members"]
     ref_key = str(ref_member) if ref_member else None
+    excl_mask, excl_bars = excluded_count_mask(members)
     if USE_PARTS:
         part_refs, parts = part_references(members, ref_key)
     out = {}
     for m, counts in members.items():
-        refs = part_refs[m] if USE_PARTS else references(members, ref_key)
+        refs = part_refs[m] if USE_PARTS else references(members, ref_key, excluded_mask=excl_mask)
         rel = Counter()
         per_count = []
         for i, ref in enumerate(refs):
             row = {"t": counts[i]["t"], "bar": counts[i]["bar"], "count": counts[i]["count"]}
             phase = counts[i].get("phase")
-            if phase in ("entrance", "exit"):
-                row["phase"] = phase
+            if phase in ("entrance", "exit") or excl_mask[i]:
+                if phase in ("entrance", "exit"):
+                    row["phase"] = phase
                 row["L"] = None
                 row["R"] = None
                 per_count.append(row)
@@ -265,9 +310,11 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
         # timing / mirror per 8-count
         bars: dict[int, list[int]] = {}
         for i, c in enumerate(counts[:len(refs)]):
-            bars.setdefault(c["bar"], []).append(i)
+            bars.setdefault(int(c["bar"]), []).append(i)
         timing = []
         for bar, idx in sorted(bars.items()):
+            if bar in excl_bars:
+                continue
             def score(shift: int, swap: bool = False, idx=idx, counts=counts, refs=refs) -> int:
                 k = 0
                 for i in idx:

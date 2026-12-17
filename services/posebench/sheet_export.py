@@ -80,6 +80,7 @@ def build_sheet_formation(
     width: int,
     height: int,
     member_ids: list[str],
+    exclude_bars: set[int] | None = None,
 ) -> dict[str, dict] | None:
     """Compute optional per-bar floor formation symmetry & positions when floor homography exists."""
     vid = video_id_from_window(wid)
@@ -87,7 +88,7 @@ def build_sheet_formation(
     if not analysis_path.exists():
         return None
     try:
-        report = analyze_session(wid, S, float(width), float(height), analysis_path)
+        report = analyze_session(wid, S, float(width), float(height), analysis_path, exclude_bars=exclude_bars)
     except ValueError:
         return None
 
@@ -157,11 +158,25 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
     fps_val = float(S["fps"])
     fps: int | float = int(fps_val) if fps_val.is_integer() else fps_val
 
+    cur_active = list(S.get("active_range", (0, len(S["t"]))))
     canon_path = work_root() / "notation" / f"{wid}_canon.json"
+    doc = None
     if canon_path.exists():
-        doc = json.loads(canon_path.read_text(encoding="utf-8"))
-        source_kind = f"cached ({canon_path.name})"
-    else:
+        cand = json.loads(canon_path.read_text(encoding="utf-8"))
+        cache_trim = cand.get("trim")
+        if isinstance(cache_trim, dict) and "active_range" in cache_trim:
+            cache_ok = list(cache_trim["active_range"]) == cur_active
+        else:
+            has_phase = any(
+                is_excluded_count(rec)
+                for cs in cand.get("members", {}).values()
+                for rec in cs
+            )
+            cache_ok = (cur_active == [0, len(S["t"])]) and not has_phase
+        if cache_ok:
+            doc = cand
+            source_kind = f"cached ({canon_path.name})"
+    if doc is None:
         doc = {"window": wid, "members": {str(m + 1): decode_member(S, m)["counts"] for m in range(S["M"])}}
         source_kind = "decoded"
 
@@ -170,25 +185,54 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
     ref_num = ref_override if ref_override is not None else row["ref"]
     ref_key = str(ref_num) if ref_num is not None else None
 
-    part_refs, found_parts = part_references(members_counts, ref_key)
-    k2 = stitch_2d_keypoints(S, row["model"])
-
     n_counts = min(len(v) for v in members_counts.values()) if members_counts else 0
     base_counts = members_counts[member_ids[0]][:n_counts] if member_ids else []
-    fallback_phases = count_phases(S, base_counts) if base_counts and all("fi" in c for c in base_counts) else [None] * n_counts
+    # Authoritatively derive entrance/exit phases from the current session's active_range so a
+    # cache can never disagree with KC_TRIM_EDGES, and promote >=50%-excluded bars to whole-bar
+    # exclusion BEFORE computing part references, grading, and formation analysis.
+    if base_counts and all("fi" in c for c in base_counts):
+        phases: list[str | None] = count_phases(S, base_counts)
+    else:
+        phases = [c.get("phase") if is_excluded_count(c) else None for c in base_counts]
+    bar_idx: dict[int, list[int]] = {}
+    for i, c in enumerate(base_counts):
+        bar_idx.setdefault(int(c["bar"]), []).append(i)
+    full_excluded_bars: set[int] = set()
+    for b, idx in bar_idx.items():
+        ent = sum(phases[i] == "entrance" for i in idx)
+        ext = sum(phases[i] == "exit" for i in idx)
+        if (ent + ext) * 2 >= len(idx):
+            full_excluded_bars.add(b)
+            bar_phase = "entrance" if ent >= ext else "exit"
+            for i in idx:
+                phases[i] = bar_phase
+
+    # Build phase-aligned member records so part_references() excludes whole entrance/exit bars.
+    eval_members: dict[str, list[dict]] = {}
+    for m_id in member_ids:
+        recs: list[dict] = []
+        for i in range(n_counts):
+            rec = dict(members_counts[m_id][i])
+            if phases[i] in ("entrance", "exit"):
+                rec["phase"] = phases[i]
+            else:
+                rec.pop("phase", None)
+            recs.append(rec)
+        eval_members[m_id] = recs
+
+    part_refs, found_parts = part_references(eval_members, ref_key)
+    k2 = stitch_2d_keypoints(S, row["model"])
+
     rel_counts: dict[str, Counter] = {m_id: Counter() for m_id in member_ids}
     counts_out: list[dict] = []
-    excluded_bars: set[int] = set()
 
     for i in range(n_counts):
-        base = members_counts[member_ids[0]][i]
+        base = base_counts[i]
         base_fi = base.get("fi")
         # S["t"] starts at tracks.json frames[0]["t"], which prep.sample_frames writes in source-video seconds.
         t_sec = round(float(S["t"][base_fi]), 3) if base_fi is not None and 0 <= base_fi < len(S["t"]) else round(float(base["t"]), 3)
-        phase = base.get("phase") if is_excluded_count(base) else fallback_phases[i]
+        phase = phases[i]
         is_edge = phase in ("entrance", "exit")
-        if is_edge:
-            excluded_bars.add(int(base["bar"]))
         cells: dict[str, dict] = {}
         for m_id in member_ids:
             rec = members_counts[m_id][i]
@@ -230,11 +274,6 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
             cnt_entry["phase"] = phase
         counts_out.append(cnt_entry)
 
-    # Mark a bar as excluded from parts/formation only if at least half its counts are entrance/exit
-    bar_totals: Counter = Counter(c["bar"] for c in counts_out)
-    bar_excl: Counter = Counter(c["bar"] for c in counts_out if c.get("phase") in ("entrance", "exit"))
-    full_excluded_bars = {b for b, tot in bar_totals.items() if bar_excl[b] * 2 >= tot}
-
     parts_out = {str(bar): found_parts[bar] for bar in sorted(found_parts) if bar not in full_excluded_bars}
     summary_out: dict[str, dict] = {}
     for m_id in member_ids:
@@ -246,9 +285,7 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
             "matchOrNear": round((c["match"] + c["near"]) / max(judged, 1), 3),
         }
 
-    formation_out = build_sheet_formation(wid, S, width, height, member_ids)
-    if formation_out is not None and full_excluded_bars:
-        formation_out = {k: v for k, v in formation_out.items() if int(k) not in full_excluded_bars} or None
+    formation_out = build_sheet_formation(wid, S, width, height, member_ids, exclude_bars=full_excluded_bars)
     sheet = {
         "schema": SCHEMA,
         "window": wid,

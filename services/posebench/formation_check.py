@@ -135,12 +135,62 @@ def project_members_to_floor(S: dict, H: np.ndarray, width: float, height: float
     return xy
 
 
-def bars_from_session(S: dict) -> dict[int, list[int]]:
-    """Map 8-count bar number -> list of landing frame indices inside the window."""
+def edge_excluded_bars(S: dict) -> set[int]:
+    """Return leading/trailing bar numbers where >=50% of landing frames lie outside `S['active_range']`."""
+    n_frames = len(S["t"])
+    a0, a1 = S.get("active_range", (0, n_frames))
+    if a0 <= 0 and a1 >= n_frames:
+        return set()
+    bar_runs: list[tuple[int, list[int]]] = []
+    for i, c in enumerate(S["counts"]):
+        if not S["beats_in"][i]:
+            continue
+        b = int(c["bar"])
+        fi = int(S["beat_idx"][i])
+        if bar_runs and bar_runs[-1][0] == b:
+            bar_runs[-1][1].append(fi)
+        else:
+            bar_runs.append((b, [fi]))
+    excl: set[int] = set()
+    for b, fis in bar_runs:
+        if sum(fi < a0 for fi in fis) * 2 >= len(fis):
+            excl.add(b)
+        else:
+            break
+    for b, fis in reversed(bar_runs):
+        if sum(fi >= a1 for fi in fis) * 2 >= len(fis):
+            excl.add(b)
+        else:
+            break
+    return excl
+
+
+def bars_from_session(
+    S: dict,
+    exclude_bars: set[int] | None = None,
+    exclude_edges: bool = True,
+) -> dict[int, list[int]]:
+    """Map 8-count bar number -> list of landing frame indices inside the window.
+
+    When `exclude_edges` is True, whole entrance/exit bars (leading/trailing bars with >=50% counts
+    outside `S['active_range']`) and any bars in `exclude_bars` are omitted, and remaining boundary
+    counts outside `active_range` are dropped so trimmed edges never bias noise or centre-line priors.
+    """
+    n_frames = len(S["t"])
+    a0, a1 = S.get("active_range", (0, n_frames))
+    trimmed = exclude_edges and (a0 > 0 or a1 < n_frames)
+    skip_bars = (edge_excluded_bars(S) if trimmed else set()) | (set(exclude_bars) if exclude_bars else set())
     bars: dict[int, list[int]] = {}
     for i, c in enumerate(S["counts"]):
-        if S["beats_in"][i]:
-            bars.setdefault(int(c["bar"]), []).append(int(S["beat_idx"][i]))
+        if not S["beats_in"][i]:
+            continue
+        b = int(c["bar"])
+        if b in skip_bars:
+            continue
+        fi = int(S["beat_idx"][i])
+        if trimmed and (fi < a0 or fi >= a1):
+            continue
+        bars.setdefault(b, []).append(fi)
     return bars
 
 
@@ -761,12 +811,13 @@ def analyze_session(
     height: float,
     analysis_path: Path,
     gap_m: float = ROW_GAP_M,
+    exclude_bars: set[int] | None = None,
 ) -> dict:
     """Run row-aware floor symmetry analysis on an already-loaded posebench session."""
     H, floor_meta = load_floor_homography(analysis_path)
 
     xy = project_members_to_floor(S, H, width, height)
-    bars_map = bars_from_session(S)
+    bars_map = bars_from_session(S, exclude_bars=exclude_bars)
     noise = estimate_standing_noise(xy, bars_map)
     ground_band_m = max(GROUND_BAND_FLOOR_M, SIGMA_MULT * noise["std_y_p50_m"])
     priors = _steady_centre_priors(bars_map, xy, noise, gap_m=gap_m, ground_band_m=ground_band_m)

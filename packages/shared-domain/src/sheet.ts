@@ -270,6 +270,11 @@ function parseCounts(value: unknown, memberIds: Set<string>): SheetCount[] {
     const entry: SheetCount = { t, bar, count, cells };
     if (c.phase !== undefined && c.phase !== null) {
       entry.phase = oneOf(c.phase, SHEET_COUNT_PHASES, `${p}.phase`);
+      // Entrance/exit counts are excluded from grading; drop any stray relation labels.
+      for (const cell of Object.values(entry.cells)) {
+        cell.relL = null;
+        cell.relR = null;
+      }
     }
     return entry;
   });

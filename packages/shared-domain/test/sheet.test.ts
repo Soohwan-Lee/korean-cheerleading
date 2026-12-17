@@ -177,6 +177,21 @@ test('keeps old sheets without formation parsing cleanly', () => {
   assert.equal(parsed.formation, undefined);
 });
 
+test('drops stray relL/relR on entrance/exit phase counts and preserves trim metadata', () => {
+  const input = validSheet();
+  input.counts[0].phase = 'entrance';
+  input.counts[0].cells['1'].relL = 'off';
+  input.counts[0].cells['1'].relR = 'near';
+  input.trim = { startSec: 1.5, endSec: 0 };
+  const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(input)));
+  assert.equal(parsed.counts[0].phase, 'entrance');
+  assert.equal(parsed.counts[0].cells['1'].relL, null);
+  assert.equal(parsed.counts[0].cells['1'].relR, null);
+  assert.equal(parsed.counts[0].cells['3'].relL, null);
+  assert.equal(parsed.counts[1].cells['1'].relL, 'match');
+  assert.deepEqual(parsed.trim, { startSec: 1.5, endSec: 0 });
+});
+
 test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
   const clone = (): Record<string, unknown> => JSON.parse(JSON.stringify(validSheet())) as Record<string, unknown>;
   const cases: [() => unknown, RegExp][] = [

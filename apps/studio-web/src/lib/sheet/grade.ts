@@ -24,7 +24,8 @@ export function gradeOf(score: number | null): Grade {
 export function barScore(sheet: KcSheetV1, bar: Bar, member: string | null): { score: number | null; judged: number; off: number } {
   let judged = 0;
   let off = 0;
-  for (const i of bar.idx)
+  for (const i of bar.idx) {
+    if (sheet.counts[i].phase) continue;
     for (const m of member ? [member] : sheet.members) {
       const c = sheet.counts[i].cells[m];
       for (const r of [c?.relL, c?.relR]) {
@@ -33,6 +34,7 @@ export function barScore(sheet: KcSheetV1, bar: Bar, member: string | null): { s
         if (r === 'off') off++;
       }
     }
+  }
   return { score: judged ? 1 - off / judged : null, judged, off };
 }
 

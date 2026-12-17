@@ -41,14 +41,17 @@ BG_SMALL_H_RATIO = 0.62
 BG_FAR_DEPTH_M = 1.20
 BG_SIDE_MARGIN_M = 0.90
 SQUAD_EXTENT_HALF_WIN_S = 2.0  # local rolling-median window (+-2 s) for time-varying squad x-extent
+BG_CLUSTER_GAP_STEP = 2.5  # max lateral gap (in squad steps, floor 1.8 m) to belong to the squad cluster
+BG_CLUSTER_GAP_FLOOR_M = 1.80
+BG_MAX_GROW_STEP = 1.5  # max lateral growth of x_lo_t/x_hi_t beyond global bounds (in squad steps, 0.80..1.50 m)
 
 # Rule-based entrance / exit detection on multi-member clips (before first / after last stable formation).
 ENTRANCE_MIN_CLIP_S = 8.0
 ENTRANCE_BIN_S = 1.5
 ENTRANCE_STEP_S = 0.5
 ENTRANCE_STABLE_BINS = 2  # 2 consecutive 1.5 s bins (step 0.5 s) = 2.0 s sustained stable formation
-ENTRANCE_MIN_PRES_FRAC = 0.80  # median in-squad count >= 80% of squad size
-ENTRANCE_MIN_FLOOR_FRAC = 0.70  # min in-squad count within bin >= 70% of squad size
+ENTRANCE_MIN_PRES_FRAC = 0.80  # required in-squad count >= 80% of squad size
+ENTRANCE_MIN_PRES_TIME_FRAC = 0.80  # >= 80% of frames in a 1.5 s bin meet min_pres (tolerates <=0.3 s drops)
 ENTRANCE_MAX_MED_DISP_M = 0.75  # median 1.5 s ground-contact net displacement (m)
 ENTRANCE_MAX_P75_DISP_M = 1.05  # p75 1.5 s ground-contact net displacement (m)
 ENTRANCE_MAX_TRIM_FRAC = 0.25  # guardrail: never trim more than 25% from either end
@@ -102,6 +105,24 @@ def _proj_floor(b_arr: np.ndarray, floor_H: np.ndarray, img_size: tuple[float, f
     return cv2.perspectiveTransform(pts.astype(np.float64), floor_H).reshape(-1, 2)
 
 
+def _main_lateral_cluster(xs: np.ndarray, max_gap: float) -> np.ndarray:
+    """Keep the contiguous lateral cluster containing the median x (drops isolated off-stage bystanders)."""
+    if len(xs) <= 1:
+        return xs
+    sx = np.sort(xs)
+    splits = np.where(np.diff(sx) > max_gap)[0]
+    if len(splits) == 0:
+        return sx
+    starts = np.concatenate(([0], splits + 1))
+    ends = np.concatenate((splits + 1, [len(sx)]))
+    mid_idx = len(sx) // 2
+    for s, e in zip(starts, ends):
+        if s <= mid_idx < e:
+            return sx[s:e]
+    best = int(np.argmax(ends - starts))
+    return sx[starts[best] : ends[best]]
+
+
 def compute_squad_context(
     boxes: dict[int, dict[int, list]],
     tids: list[int],
@@ -119,7 +140,6 @@ def compute_squad_context(
     sample_fis = list(range(0, n_frames, stride))
     h_samples_f: list[int] = []
     h_samples_v: list[float] = []
-    core_x: list[float] = []
     core_y: list[float] = []
     frame_pts: list[tuple[int, np.ndarray, np.ndarray]] = []
     by_frame: dict[int, list[list[float]]] = {}
@@ -139,42 +159,58 @@ def compute_squad_context(
         h_samples_v.append(h_med)
         if floor_H is not None:
             pts = _proj_floor(np.array([b[:4] for b in top], dtype=float), floor_H, (W, Himg))
-            core_x.extend(pts[:, 0].tolist())
             core_y.extend(pts[:, 1].tolist())
             frame_pts.append((fi, pts, hs / max(h_med, 1e-4)))
     if not h_samples_f:
         return None
     h_squad = np.interp(np.arange(n_frames, dtype=float), h_samples_f, h_samples_v)
     y_back = float(np.percentile(core_y, 90)) if core_y else None
-    x_lo = float(np.percentile(core_x, 2)) if core_x else None
-    x_hi = float(np.percentile(core_x, 98)) if core_x else None
 
+    x_lo: float | None = None
+    x_hi: float | None = None
     x_lo_t: np.ndarray | None = None
     x_hi_t: np.ndarray | None = None
-    if frame_pts and y_back is not None and x_lo is not None and x_hi is not None:
-        loc_f: list[int] = []
-        loc_lo: list[float] = []
-        loc_hi: list[float] = []
+    if frame_pts and y_back is not None:
+        # Estimate typical inter-member horizontal spacing from height- and depth-filtered detections.
+        adj_gaps: list[float] = []
+        filtered_x: list[tuple[int, np.ndarray]] = []
         for fi, pts, rel_h in frame_pts:
             ok = (rel_h >= BG_SMALL_H_RATIO) & (rel_h <= 1.50) & (pts[:, 1] <= y_back + BG_DEPTH_MARGIN_M)
             sub_x = pts[ok, 0] if ok.any() else pts[:, 0]
+            filtered_x.append((fi, sub_x))
+            if len(sub_x) >= 2:
+                adj_gaps.extend(np.diff(np.sort(sub_x)).tolist())
+        squad_step = float(np.clip(np.median(adj_gaps), 0.45, 1.50)) if adj_gaps else 0.80
+        cluster_gap = max(BG_CLUSTER_GAP_FLOOR_M, BG_CLUSTER_GAP_STEP * squad_step)
+        max_grow = min(1.50, max(0.80, BG_MAX_GROW_STEP * squad_step))
+
+        core_x: list[float] = []
+        loc_f: list[int] = []
+        loc_lo: list[float] = []
+        loc_hi: list[float] = []
+        for fi, sub_x in filtered_x:
+            cl_x = _main_lateral_cluster(sub_x, cluster_gap)
+            core_x.extend(cl_x.tolist())
             loc_f.append(fi)
-            loc_lo.append(float(np.min(sub_x)))
-            loc_hi.append(float(np.max(sub_x)))
-        loc_f_arr = np.array(loc_f, dtype=float)
-        loc_lo_arr = np.array(loc_lo, dtype=float)
-        loc_hi_arr = np.array(loc_hi, dtype=float)
-        half_w = max(stride, round(SQUAD_EXTENT_HALF_WIN_S * fps))
-        smooth_lo = np.empty_like(loc_lo_arr)
-        smooth_hi = np.empty_like(loc_hi_arr)
-        for k, fk in enumerate(loc_f_arr):
-            i0 = int(np.searchsorted(loc_f_arr, fk - half_w, side="left"))
-            i1 = int(np.searchsorted(loc_f_arr, fk + half_w, side="right"))
-            smooth_lo[k] = float(np.median(loc_lo_arr[i0:i1]))
-            smooth_hi[k] = float(np.median(loc_hi_arr[i0:i1]))
-        all_f = np.arange(n_frames, dtype=float)
-        x_lo_t = np.minimum(np.interp(all_f, loc_f_arr, smooth_lo), x_lo)
-        x_hi_t = np.maximum(np.interp(all_f, loc_f_arr, smooth_hi), x_hi)
+            loc_lo.append(float(cl_x[0]))
+            loc_hi.append(float(cl_x[-1]))
+        x_lo = float(np.percentile(core_x, 2)) if core_x else None
+        x_hi = float(np.percentile(core_x, 98)) if core_x else None
+        if x_lo is not None and x_hi is not None:
+            loc_f_arr = np.array(loc_f, dtype=float)
+            loc_lo_arr = np.array(loc_lo, dtype=float)
+            loc_hi_arr = np.array(loc_hi, dtype=float)
+            half_w = max(stride, round(SQUAD_EXTENT_HALF_WIN_S * fps))
+            smooth_lo = np.empty_like(loc_lo_arr)
+            smooth_hi = np.empty_like(loc_hi_arr)
+            for k, fk in enumerate(loc_f_arr):
+                i0 = int(np.searchsorted(loc_f_arr, fk - half_w, side="left"))
+                i1 = int(np.searchsorted(loc_f_arr, fk + half_w, side="right"))
+                smooth_lo[k] = float(np.median(loc_lo_arr[i0:i1]))
+                smooth_hi[k] = float(np.median(loc_hi_arr[i0:i1]))
+            all_f = np.arange(n_frames, dtype=float)
+            x_lo_t = np.maximum(np.minimum(np.interp(all_f, loc_f_arr, smooth_lo), x_lo), x_lo - max_grow)
+            x_hi_t = np.minimum(np.maximum(np.interp(all_f, loc_f_arr, smooth_hi), x_hi), x_hi + max_grow)
 
     ctx: dict = {
         "boxes": boxes,
@@ -296,19 +332,20 @@ def detect_entrance_exit(
     sub_n = max(3, round(0.45 * fps))
     min_track_obs = max(6, round(0.9 * fps))
     min_pres = max(2, math.ceil(ENTRANCE_MIN_PRES_FRAC * n_members))
-    min_floor_cnt = max(2, math.ceil(ENTRANCE_MIN_FLOOR_FRAC * n_members))
     max_med_disp = ENTRANCE_MAX_MED_DISP_M if has_floor else 0.55
     max_p75_disp = ENTRANCE_MAX_P75_DISP_M if has_floor else 0.85
 
-    bin_info: list[tuple[int, int, bool]] = []
+    # Per bin: (f0, f1, cnt_ok, travel_ok). Use the fraction of frames meeting min_pres rather than
+    # the per-bin minimum so a brief 1-2 frame missed detection cannot fail three overlapping bins.
+    bin_info: list[tuple[int, int, bool, bool]] = []
     for f0 in range(0, n_frames, step):
         f1 = min(n_frames, f0 + win)
         if f1 - f0 < max(4, round(0.8 * fps)):
             continue
         cs = in_squad_cnt[f0:f1]
-        cnt_ok = float(np.median(cs)) >= min_pres and int(np.min(cs)) >= min_floor_cnt
+        cnt_ok = float(np.mean(cs >= min_pres)) >= ENTRANCE_MIN_PRES_TIME_FRAC
         if not cnt_ok:
-            bin_info.append((f0, f1, False))
+            bin_info.append((f0, f1, False, False))
             continue
         disps: list[float] = []
         for fis_arr, pts_arr in tid_pts.values():
@@ -324,14 +361,31 @@ def detect_entrance_exit(
         travel_ok = (len(disps) == 0) or (
             float(np.median(disps)) <= max_med_disp and float(np.percentile(disps, 75)) <= max_p75_disp
         )
-        bin_info.append((f0, f1, travel_ok))
+        bin_info.append((f0, f1, True, travel_ok))
 
     need = ENTRANCE_STABLE_BINS
     if len(bin_info) < need + 2:
         return 0, n_frames
 
-    first_idx = next((i for i in range(len(bin_info) - need + 1) if all(bin_info[i + k][2] for k in range(need))), None)
-    last_idx = next((i for i in range(len(bin_info) - 1, need - 2, -1) if all(bin_info[i - k][2] for k in range(need))), None)
+    # Movement trims an edge only when the squad count is not yet/no longer stably full at that edge;
+    # when every member is already present from the start (or through the end), fast collective motion
+    # is travelling choreography, not an entrance or exit.
+    start_cnt_stable = all(bin_info[k][2] for k in range(need))
+    if start_cnt_stable:
+        first_idx: int | None = 0
+    else:
+        first_idx = next(
+            (i for i in range(len(bin_info) - need + 1) if all(bin_info[i + k][2] and bin_info[i + k][3] for k in range(need))),
+            None,
+        )
+    end_cnt_stable = all(bin_info[len(bin_info) - 1 - k][2] for k in range(need))
+    if end_cnt_stable:
+        last_idx: int | None = len(bin_info) - 1
+    else:
+        last_idx = next(
+            (i for i in range(len(bin_info) - 1, need - 2, -1) if all(bin_info[i - k][2] and bin_info[i - k][3] for k in range(need))),
+            None,
+        )
     if first_idx is None or last_idx is None or first_idx >= last_idx:
         return 0, n_frames
 
@@ -401,9 +455,12 @@ def _is_outside_squad_span(span: dict, ctx: dict | None) -> bool:
         xh = x_hi_t[f_clip] if x_hi_t is not None else ctx["x_hi"]
         dx_lo = pts[:, 0] - xl
         dx_hi = pts[:, 0] - xh
+        # Continuous-exit exemption requires starting or ending inside the global squad bounds,
+        # not inside a locally widened edge that a bystander could temporarily pull outward.
+        g_lo, g_hi = ctx["x_lo"], ctx["x_hi"]
         starts_or_ends_inside = (
-            (dx_lo[0] >= -BG_SIDE_MARGIN_M and dx_hi[0] <= BG_SIDE_MARGIN_M)
-            or (dx_lo[-1] >= -BG_SIDE_MARGIN_M and dx_hi[-1] <= BG_SIDE_MARGIN_M)
+            (pts[0, 0] >= g_lo - BG_SIDE_MARGIN_M and pts[0, 0] <= g_hi + BG_SIDE_MARGIN_M)
+            or (pts[-1, 0] >= g_lo - BG_SIDE_MARGIN_M and pts[-1, 0] <= g_hi + BG_SIDE_MARGIN_M)
         )
         if not starts_or_ends_inside and (
             float(np.median(dx_lo)) < -BG_SIDE_MARGIN_M or float(np.median(dx_hi)) > BG_SIDE_MARGIN_M

@@ -133,7 +133,7 @@ export function fixesInBar(sheet: KcSheetV1, bar: Bar): Fix[] {
   const fixes: Fix[] = [];
   for (const m of sheet.members) {
     for (const side of ['L', 'R'] as const) {
-      const rel = (i: number) => sheet.counts[i].cells[m]?.[side === 'L' ? 'relL' : 'relR'] ?? null;
+      const rel = (i: number) => (sheet.counts[i].phase ? null : (sheet.counts[i].cells[m]?.[side === 'L' ? 'relL' : 'relR'] ?? null));
       const mine = (i: number) => sheet.counts[i].cells[m]?.[side] ?? null;
       let k = 0;
       while (k < bar.idx.length) {
@@ -246,11 +246,13 @@ export function stageOrder(sheet: KcSheetV1): string[] {
 /** Arm-counts marked off in one bar, for one member or (null) everyone. */
 export function offInBar(sheet: KcSheetV1, bar: Bar, member: string | null): number {
   let n = 0;
-  for (const i of bar.idx)
+  for (const i of bar.idx) {
+    if (sheet.counts[i].phase) continue;
     for (const m of member ? [member] : sheet.members) {
       const c = sheet.counts[i].cells[m];
       n += Number(c?.relL === 'off') + Number(c?.relR === 'off');
     }
+  }
   return n;
 }
 
