@@ -1,0 +1,109 @@
+import type { GenFloorCoord, GenRoutineCount, GenRoutineV1 } from '@kc/shared-domain';
+import { SHAPE_KO } from '../sheet/shapes.ts';
+
+/** Formation names as a squad would say them. */
+export const FORMATION_KO: Record<string, string> = {
+  single_line: '한 줄',
+  two_rows: '두 줄',
+  three_rows: '세 줄',
+  v_shape: 'V자',
+  inv_v: '역V자',
+};
+
+export const formationKo = (f: string | null | undefined) => (f ? (FORMATION_KO[f] ?? f) : '');
+
+const LEG_KO: Record<string, string> = {
+  'heel kick': '차기',
+  lunge: '런지',
+  squat: '앉기',
+  kneel: '무릎 꿇기',
+};
+
+const SIDE_KO: Record<string, string> = { L: '왼', R: '오른', both: '양' };
+
+/** "양팔 T" when both arms agree, otherwise "왼 위 대각 · 오른 손허리". */
+export function armsKo(pair: [string, string]): { both: boolean; text: string; left: string; right: string } {
+  const left = SHAPE_KO[pair[0]] ?? pair[0];
+  const right = SHAPE_KO[pair[1]] ?? pair[1];
+  if (pair[0] === pair[1]) return { both: true, text: `양팔 ${left}`, left, right };
+  return { both: false, text: `왼 ${left} · 오른 ${right}`, left, right };
+}
+
+/** What the legs do on this count, or '' for plain standing. Travel counts say they step. */
+export function legsKo(c: GenRoutineCount): string {
+  const parts: string[] = [];
+  if (c.travel) parts.push('스텝 이동');
+  else if (c.leg && c.leg !== 'stand') {
+    const side = c.leg_side ? (SIDE_KO[c.leg_side] ?? '') : '';
+    const name = LEG_KO[c.leg] ?? c.leg;
+    parts.push(side && c.leg !== 'squat' && c.leg !== 'kneel' ? `${side}${side === '양' ? '' : '발'} ${name}` : name);
+  }
+  if (c.jump) parts.push('점프');
+  return parts.join(' + ');
+}
+
+/** Flat list of counts with their bar number and count-in-bar (1..8). */
+export function flatCounts(r: GenRoutineV1): { bar: number; count: number; idx: number; c: GenRoutineCount }[] {
+  const out: { bar: number; count: number; idx: number; c: GenRoutineCount }[] = [];
+  r.notation.forEach((counts, bi) => counts.forEach((c, ci) => out.push({ bar: r.bars[bi], count: ci + 1, idx: out.length, c })));
+  return out;
+}
+
+/**
+ * Member floor positions (metres; +x to the viewer's right, +z towards the audience) at a fractional count index.
+ * Uses per-count coordinates when the generator wrote them, otherwise the start formation and the travel events,
+ * moving linearly through each event's counts.
+ */
+export function positionsAt(r: GenRoutineV1, at: number): { coords: GenFloorCoord[]; travelling: boolean; to: string | null } | null {
+  const f = r.formation;
+  if (!f) return null;
+  if (f.per_count_coords?.length) {
+    const i = Math.max(0, Math.min(f.per_count_coords.length - 1, Math.floor(at)));
+    const ev = f.events.find((e) => at >= e.count_start && at < e.count_end);
+    return { coords: f.per_count_coords[i], travelling: !!ev, to: ev ? ev.to_formation : null };
+  }
+  let coords = f.start_coords;
+  for (const e of [...f.events].sort((a, b) => a.count_start - b.count_start)) {
+    if (at < e.count_start) break;
+    if (at >= e.count_end) {
+      coords = e.to_coords;
+      continue;
+    }
+    const k = (at - e.count_start) / Math.max(1, e.count_end - e.count_start);
+    const lerp = e.from_coords.map(([x, z], m) => [x + (e.to_coords[m][0] - x) * k, z + (e.to_coords[m][1] - z) * k] as GenFloorCoord);
+    return { coords: lerp, travelling: true, to: e.to_formation };
+  }
+  return { coords, travelling: false, to: null };
+}
+
+/** Formation the squad stands in at a whole count (the target while travelling). */
+export function formationAt(r: GenRoutineV1, idx: number): string {
+  const f = r.formation;
+  if (!f) return '';
+  let cur = f.start_formation;
+  for (const e of [...f.events].sort((a, b) => a.count_start - b.count_start)) if (idx >= e.count_start) cur = e.to_formation;
+  return cur;
+}
+
+/** Count index playing at time t of the preview video, assuming it covers the routine's counts evenly. */
+export function countAtTime(t: number, duration: number, total: number): number {
+  if (!(duration > 0) || total <= 0) return 0;
+  return Math.max(0, Math.min(total - 1, Math.floor((t / duration) * total)));
+}
+
+export const timeOfCount = (idx: number, duration: number, total: number) => (duration > 0 && total > 0 ? (idx / total) * duration : 0);
+
+/** Song bars that can be generated: 8 counts and followed by another bar (the generator needs the next downbeat). */
+export function fullBars(counts: { t: number; bar: number; count: number }[]): { bar: number; t: number }[] {
+  const by = new Map<number, number[]>();
+  for (const c of counts) by.set(c.bar, [...(by.get(c.bar) ?? []), c.t]);
+  return [...by.entries()]
+    .filter(([b, ts]) => ts.length === 8 && (by.get(b + 1)?.length ?? 0) > 0)
+    .map(([bar, ts]) => ({ bar, t: Math.min(...ts) }))
+    .sort((a, b) => a.bar - b.bar);
+}
+
+export function clock(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
