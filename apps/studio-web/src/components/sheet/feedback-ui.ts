@@ -1,4 +1,6 @@
 import type { KcSheetV1 } from '@kc/shared-domain';
+import type { SlipTiming } from '../../lib/sheet/feedback.ts';
+import { shapeKo } from '../../lib/sheet/shapes.ts';
 
 /** URL of a sharp still of one member at a video time (cut from the source video, cached on the server). */
 export const stillUrl = (clipId: string, t: number, member: string, h = 480) =>
@@ -55,3 +57,11 @@ export function clock(sec: number): string {
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
+/** "~(으)로 보여요", or for a timing slip "한 카운트 늦었어요 (아직 ~)" / "한 카운트 빨랐어요 (벌써 ~)". */
+export function timingWords(timing: SlipTiming | null, from: string): string {
+  const shape = `\u2018${shapeKo(from)}\u2019`;
+  if (timing === 'late') return `한 카운트 늦었어요 (아직 ${shape})`;
+  if (timing === 'early') return `한 카운트 빨랐어요 (벌써 ${shape})`;
+  return `${shape}(으)로 보여요`;
+}
+

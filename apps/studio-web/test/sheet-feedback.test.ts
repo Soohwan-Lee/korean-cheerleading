@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { KcSheetV1, SheetBarFormation, SheetCell, SheetCount } from '@kc/shared-domain';
 import {
   armInstruction,
+  armSlipTiming,
   memberDoneWell,
   memberHabits,
   scoreWords,
@@ -381,4 +382,42 @@ test('memberDoneWell does not praise a bar where many arms are unsure (< 75% jud
   assert.equal(wellPartial.bestBar?.bar, 2);
   assert.equal(wellPartial.bestBar?.judged, 12);
   assert.doesNotMatch(wellPartial.text, /끝까지 정확하게/);
+});
+
+test('armSlipTiming: showing the previous count\'s shape is "late", the next count\'s is "early"', () => {
+  const ms = ['1', '2', '3'];
+  // the part does R: up (count 3) -> T side (count 4) -> down (count 5)
+  const refR = (c: number) => (c === 3 ? 'up' : c === 4 ? 'T side' : c === 5 ? 'down' : 'T side');
+  const counts = makeBarCounts(1, 0, ms, {}, (c, m) => {
+    const ref = refR(c);
+    let mine = ref;
+    if (m === '2' && c === 4) mine = 'up'; // still the shape of count 3
+    if (m === '3' && c === 4) mine = 'down'; // already the shape of count 5
+    if (m === '1' && c === 4) mine = 'over face'; // a different shape
+    return { R: mine, refR: ref, relR: mine === ref ? 'match' : 'off' };
+  });
+  const sheet = makeSheet(ms, counts);
+  assert.equal(armSlipTiming(sheet, 3, '2', 'R'), 'late');
+  assert.equal(armSlipTiming(sheet, 3, '3', 'R'), 'early');
+  assert.equal(armSlipTiming(sheet, 3, '1', 'R'), null);
+  assert.equal(armSlipTiming(sheet, 2, '2', 'R'), null); // not off
+  const team = teamMoments(sheet, 1)[0]!;
+  assert.equal(team.bar, 1);
+  const m2 = memberHabits(sheet, '2', 3).arms[0]!;
+  assert.equal(m2.timing, 'late');
+  const m1 = memberHabits(sheet, '1', 3).arms[0]!;
+  assert.equal(m1.timing, null);
+});
+
+test('armSlipTiming needs adjacent counts and a change of part shape', () => {
+  const ms = ['1', '2'];
+  // part goes up (count 3) -> T side (count 4); member 2 still shows up at count 4
+  const counts = makeBarCounts(1, 0, ms, {}, (c, m) =>
+    m === '2' && c === 4 ? { R: 'up', refR: 'T side', relR: 'off' } : c === 3 ? { R: 'up', refR: 'up' } : undefined,
+  );
+  const sheet = makeSheet(ms, counts);
+  assert.equal(armSlipTiming(sheet, 3, '2', 'R'), 'late');
+  // drop count 3 from the sheet: no neighbour, no timing
+  const gap = makeSheet(ms, counts.filter((c) => c.count !== 3));
+  assert.equal(armSlipTiming(gap, 2, '2', 'R'), null);
 });

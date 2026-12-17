@@ -29,6 +29,12 @@ export interface ArmSlipWhat {
   to: SheetShape;
 }
 
+/**
+ * A slip that is really a timing slip: the arm shows the part's shape of the count before ("late") or the count
+ * after ("early") instead of this count's. Telling someone "한 카운트 늦었어요" helps more than a wrong-shape note.
+ */
+export type SlipTiming = 'late' | 'early';
+
 export interface TeamMoment {
   bar: number;
   /** 1..8 count numbers in this 8-count where clear arm slips occur, sorted ascending. */
@@ -45,6 +51,8 @@ export interface TeamMoment {
   mainCount: number;
   /** Action-first Korean coaching phrase for `what`. */
   instruction: string;
+  /** Set when most of the `what` slips are one count late / early rather than a different shape. */
+  timing: SlipTiming | null;
 }
 
 export interface TeamHabit {
@@ -81,6 +89,8 @@ export interface MemberArmHabit {
   refMember: string | null;
   /** Action-first Korean instruction ("오른팔을 귀 옆에" style). */
   instruction: string;
+  /** Set when most runs are one count late / early rather than a different shape. */
+  timing: SlipTiming | null;
 }
 
 export interface MemberLegHabit {
@@ -164,6 +174,38 @@ function cellArmRef(cell: SheetCell | undefined, side: ArmSide): SheetShape | nu
 
 function cellArmRel(cell: SheetCell | undefined, side: ArmSide): SheetCell['relL'] {
   return cell ? (side === 'L' ? cell.relL : cell.relR) : null;
+}
+
+/**
+ * Whether the off arm of `member` at sheet count `i` is the part's shape of the neighbouring count (one count late
+ * or early), or null when it is simply a different shape. Neighbours must be the adjacent counts of the same song
+ * stretch (no phase) and their part shape must differ from this count's.
+ */
+export function armSlipTiming(sheet: KcSheetV1, i: number, member: string, side: ArmSide): SlipTiming | null {
+  const cnt = sheet.counts[i];
+  const cell = cnt?.cells[member];
+  const mine = cellArmShape(cell, side);
+  const ref = cellArmRef(cell, side);
+  if (!cnt || cnt.phase || !mine || !ref || cellArmRel(cell, side) !== 'off') return null;
+  const neighbourRef = (j: number): SheetShape | null => {
+    const c = sheet.counts[j];
+    if (!c || c.phase) return null;
+    // only the next/previous count of the same 8-count, or across a bar line (8 -> 1)
+    const adjacent = Math.abs(c.count - cnt.count) === 1 || (c.count === 1 && cnt.count === 8) || (c.count === 8 && cnt.count === 1);
+    return adjacent ? cellArmRef(c.cells[member], side) : null;
+  };
+  const prev = neighbourRef(i - 1);
+  if (prev && prev !== ref && prev === mine) return 'late';
+  const next = neighbourRef(i + 1);
+  if (next && next !== ref && next === mine) return 'early';
+  return null;
+}
+
+/** The timing most of these slips share (at least half of them), or null. */
+function majorityTiming(ts: (SlipTiming | null)[]): SlipTiming | null {
+  if (!ts.length) return null;
+  for (const v of ['late', 'early'] as const) if (ts.filter((x) => x === v).length * 2 >= ts.length) return v;
+  return null;
 }
 
 function memberPartSet(sheet: KcSheetV1, bar: number, anchorMembers: readonly string[]): Set<string> | null {
@@ -469,6 +511,11 @@ export function teamMoments(sheet: KcSheetV1, max = 3): TeamMoment[] {
         t: mainStat.t,
         mainCount: mainStat.count,
         instruction: armInstruction(topPair.what.side, topPair.what.to),
+        timing: majorityTiming(
+          slips
+            .filter((s) => s.side === topPair.what.side && s.from === topPair.what.from && s.to === topPair.what.to)
+            .map((s) => armSlipTiming(sheet, s.countIdx, s.member, s.side)),
+        ),
       },
     });
   }
@@ -607,6 +654,7 @@ export function memberHabits(sheet: KcSheetV1, member: string, max = 3): MemberH
         spots,
         refMember: bestRef,
         instruction: armInstruction(entry.side, entry.to),
+        timing: majorityTiming(entry.runs.map((r) => armSlipTiming(sheet, r.countIdxs[0]!, member, entry.side))),
       },
     });
   }

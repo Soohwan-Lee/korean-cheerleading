@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { memberDoneWell, memberHabits, scoreWords, type MemberArmHabit } from '@/lib/sheet/feedback';
 import { shapeKo } from '@/lib/sheet/shapes';
-import { clock, countIndex, practiceSpan, stillUrl } from './feedback-ui';
+import { clock, countIndex, practiceSpan, stillUrl, timingWords } from './feedback-ui';
 import { Still } from './Still';
 import f from './feedback.module.css';
 
@@ -136,7 +136,7 @@ function HabitCard({
       </p>
       <p className={f.todo}>{h.instruction}</p>
       <p className={f.why}>
-        지금은 &lsquo;{shapeKo(h.from)}&rsquo;(으)로 보여요 · {spot.bar}번째 8카운트 {spot.count}카운트 · 영상 {clock(spot.t)}
+        {h.timing ? timingWords(h.timing, h.from) : <>지금은 &lsquo;{shapeKo(h.from)}&rsquo;(으)로 보여요</>} · {spot.bar}번째 8카운트 {spot.count}카운트 · 영상 {clock(spot.t)}
       </p>
       <div className={f.pair}>
         {ref ? (

@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { scoreWords, teamHabits, teamMoments, type TeamMoment } from '@/lib/sheet/feedback';
 import { shapeKo } from '@/lib/sheet/shapes';
-import { clock, countIndex, practiceSpan, stillUrl } from './feedback-ui';
+import { clock, countIndex, practiceSpan, stillUrl, timingWords } from './feedback-ui';
 import { Still } from './Still';
 import f from './feedback.module.css';
 
@@ -119,7 +119,7 @@ export function TeamFeedback({
               </p>
               <p className={f.todo}>{mo.instruction}</p>
               <p className={f.why}>
-                {doers.length === 1 ? `${doers[0].member}번이` : `${doers.length}명이`} &lsquo;{shapeKo(mo.what.from)}&rsquo;(으)로 보여요
+                {doers.length === 1 ? `${doers[0].member}번이` : `${doers.length}명이`} {timingWords(mo.timing, mo.what.from)}
                 {others > 0 && <span className={f.whyMore}> · 다른 동작 어긋남 {others}명</span>}
               </p>
               <div className={f.photos}>
