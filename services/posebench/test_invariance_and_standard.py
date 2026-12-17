@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from canon_eval import (
+    LOOK_ALIKE,
     canon_cache_matches_roles,
     canon_cache_matches_trim,
     has_current_legs,
@@ -37,6 +38,7 @@ from canon_eval import (
     relation,
 )
 from canon_eval import evaluate as evaluate_canon
+from cheer_canon import TRANSIT, VOCAB
 from clips import load_role_exempt, media_root
 from formation_check import evaluate_bar as evaluate_formation_bar
 from leg_eval import (
@@ -75,6 +77,7 @@ from pilot_eval import (
     segment_dirs,
     unit,
 )
+from sheet_export import map_relation
 from standard_form import grade_circle_standard, grade_hold_standard, grade_step_standard
 from technique import circle_events
 
@@ -774,7 +777,23 @@ def test_look_alike_is_near() -> None:
     assert relation("hand on hip", "hand beside own ear / back of head") == "other fold"
     assert is_structural_diff("hand on hip", "low diagonal out")  # still part evidence
     assert not is_structural_diff("over face", "fist at chest")
-    print("  [PASS] look-alike pairs are near; other relations unchanged")
+    for pair in LOOK_ALIKE:  # every pair is two different held shapes of the vocabulary (a typo would never match)
+        assert len(pair) == 2 and all(x in VOCAB and x != TRANSIT for x in pair), pair
+    assert map_relation("near (look-alike)") == "near" and map_relation("near (one grid step)") == "near"
+    assert map_relation("other fold") == "off"
+    # a leg slip next to look-alike arms stays a slip (the leniency must not create level parts)
+    def mk(al: str, ar: str, leg: str) -> list[dict]:
+        return [{"t": k * 0.5, "bar": 1, "count": k + 1, "L": al, "R": ar, "leg": leg, "leg_conf": 0.95,
+                 "leg_low_peak": 0.0, "leg_v": LEG_VERSION} for k in range(8)]
+    team = mk("low diagonal out", "low diagonal out", "kneel")
+    doc = {"window": "syn", "members": {
+        "1": team, "2": copy.deepcopy(team), "4": copy.deepcopy(team), "5": copy.deepcopy(team),
+        "3": mk("hand on hip", "low diagonal out", "stand")[:2] + copy.deepcopy(team)[2:],
+    }}
+    m3 = evaluate_canon(doc, 1, role_exempt=set())["3"]
+    assert m3["per_count"][0]["L"] == "near (look-alike)"
+    assert [r["leg_grade"] for r in m3["per_count"][:2]] == ["off", "off"], m3["per_count"][:2]
+    print("  [PASS] look-alike pairs are near; other relations, parts and leg level parts unchanged")
 
 
 if __name__ == "__main__":

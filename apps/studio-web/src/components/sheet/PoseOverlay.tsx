@@ -58,7 +58,7 @@ function contentRect(v: HTMLVideoElement): { x: number; y: number; w: number; h:
 
 /**
  * The squad's joints drawn on the video itself, read from the same 3D pose the count sheet uses. Bodies are white;
- * an arm turns red where it differs from the member's part at this count, yellow where it is one step off, green
+ * an arm turns red where it differs from the member's part at this count, yellow where it nearly matches (near), green
  * where it matches. Each member carries their number above the head. With a member picked, the others fade.
  */
 export function PoseOverlay({

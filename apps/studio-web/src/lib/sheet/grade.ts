@@ -20,7 +20,7 @@ export function gradeOf(score: number | null): Grade {
   return GRADE_STEPS.find((g) => score >= g.min)?.grade ?? 'bad';
 }
 
-/** Share of judged arm-counts in one 8-count that matched (or were one step off), for one member or everyone. */
+/** Share of judged arm-counts in one 8-count that matched (or nearly matched: near), for one member or everyone. */
 export function barScore(sheet: KcSheetV1, bar: Bar, member: string | null): { score: number | null; judged: number; off: number } {
   if (member && isRoleExemptMember(sheet, member)) return { score: null, judged: 0, off: 0 };
   let judged = 0;
@@ -97,7 +97,7 @@ export interface MemberReport {
   score: number;
   grade: Grade;
   judged: number;
-  /** recurring arm slips, most frequent first (only clear differences, not "one step off") */
+  /** recurring arm slips, most frequent first (only clear differences, not "near") */
   habits: Habit[];
   /** recurring coarse leg slips, most frequent first */
   legHabits: LegHabit[];

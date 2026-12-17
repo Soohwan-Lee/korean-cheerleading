@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from canon_eval import (
+    LEVEL_ARM_OK,
     NEAR_RELATIONS,
     excluded_count_mask,
     kind,
@@ -255,13 +256,16 @@ def export_sheet(
             rec = eval_members[m_id][i]
             ref = part_refs[m_id][i]
             rels: dict[str, str | None] = {}
+            level_ok: list[bool] = []
             for side in "LR":
                 mine = rec[side]
                 r_shape = ref[side]
                 if is_edge or is_exempt or r_shape is None or kind(mine) == "none":
                     rels[side] = None
                 else:
-                    mapped = map_relation(relation(mine, r_shape))
+                    raw_rel = relation(mine, r_shape)
+                    level_ok.append(raw_rel in LEVEL_ARM_OK)
+                    mapped = map_relation(raw_rel)
                     rels[side] = mapped
                     rel_counts[m_id][mapped] += 1
             m_fi = resolve_count_fi(S, rec, t_arr=t_arr) if "fi" in rec else base_fi
@@ -276,8 +280,7 @@ def export_sheet(
             raw_leg_grades[m_id].append(l_grade)
             raw_legs[m_id].append(m_leg)
             raw_ref_legs[m_id].append(r_leg)
-            arm_vals = [rels[s] for s in "LR" if rels[s] is not None]
-            raw_arm_ok[m_id].append((not is_edge) and (not is_exempt) and bool(arm_vals) and all(v in ("match", "near") for v in arm_vals))
+            raw_arm_ok[m_id].append((not is_edge) and (not is_exempt) and bool(level_ok) and all(level_ok))
             cell: dict = {
                 "L": rec["L"],
                 "R": rec["R"],

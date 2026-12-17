@@ -74,6 +74,9 @@ LOOK_ALIKE = frozenset(frozenset(p) for p in (
 ))
 NEAR_LOOK = "near (look-alike)"
 NEAR_RELATIONS = ("near (one grid step)", NEAR_LOOK)
+# Arms that count as "the same" when deciding an intentional level part for the legs (leg_eval.apply_level_parts):
+# the plain shape relation only, so the look-alike leniency never turns a leg slip into a level part.
+LEVEL_ARM_OK = ("match", "near (one grid step)")
 
 
 def relation(mine: str, ref: str) -> str:
@@ -539,7 +542,7 @@ def evaluate(
                 m_legs.append(m_leg)
                 m_rlegs.append(r_leg)
                 arm_vals = [row[s] for s in "LR" if row[s] is not None]
-                m_arm_ok.append(bool(arm_vals) and all(v in ("match", *NEAR_RELATIONS) for v in arm_vals))
+                m_arm_ok.append(bool(arm_vals) and all(v in LEVEL_ARM_OK for v in arm_vals))
             per_count.append(row)
         if has_legs:
             raw_leg_grades[m] = m_grades

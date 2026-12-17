@@ -1324,8 +1324,8 @@
   font-weight: 700;
   line-height: 1.45;
 }
-/* a leg slip on a count whose arms match still gets a frame, so it is not missed */
-.cell[data-leg='off']:not([data-mark='off']):not([data-mark='near']) .photo {
+/* a leg slip on a count whose arms match or nearly match still gets a red frame, so it is not missed */
+.cell[data-leg='off']:not([data-mark='off']) .photo {
   box-shadow: 0 0 0 3px var(--g-bad);
 }
 .cell[data-mark='near'] .note {

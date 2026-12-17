@@ -11,7 +11,7 @@ export interface SheetDigest {
   /** analysed span in seconds (first to last count) */
   seconds: number;
   bars: { bar: number; grade: Grade }[];
-  /** share of judged arm-counts that matched or were one step off, over the whole video */
+  /** share of judged arm-counts that matched or nearly matched (near), over the whole video */
   score: number | null;
   /** the 8-count with the lowest score among those with enough judged arms, or null */
   worstBar: number | null;
