@@ -136,7 +136,8 @@ class Grammar:
 def regularise_counts(counts: list[dict], lo_bpm=110.0, hi_bpm=190.0) -> list[dict]:
     """Beat trackers sometimes switch metrical level inside a song (e.g. 83 <-> 166 BPM). Put the count
     grid on one level: the period is the median interval inside the usual cheer count tempo range, and an
-    interval of k periods gets k-1 counts inserted. Counts are renumbered from the first count 1."""
+    interval of k periods gets k-1 counts inserted. Counts are renumbered from the first count 1,
+    preserving its song bar number."""
     t = np.array([c["t"] for c in counts], float)
     d = np.diff(t)
     ok = (d >= 60 / hi_bpm) & (d <= 60 / lo_bpm)
@@ -147,9 +148,10 @@ def regularise_counts(counts: list[dict], lo_bpm=110.0, hi_bpm=190.0) -> list[di
     for a, b in pairwise(t):
         k = max(1, round((b - a) / p))
         out += [a + (b - a) * j / k for j in range(1, k + 1)]
-    first1 = next((c["t"] for c in counts if c["count"] == 1), t[0])
-    i1 = int(np.argmin(np.abs(np.array(out) - first1)))
-    return [{"t": round(float(x), 3), "bar": (i - i1) // 8, "count": (i - i1) % 8 + 1} for i, x in enumerate(out)]
+    first1 = next((c for c in counts if c["count"] == 1), counts[0])
+    bar0 = int(first1.get("bar", 0))
+    i1 = int(np.argmin(np.abs(np.array(out) - float(first1["t"]))))
+    return [{"t": round(float(x), 3), "bar": bar0 + (i - i1) // 8, "count": (i - i1) % 8 + 1} for i, x in enumerate(out)]
 
 
 def mirror_key(t):

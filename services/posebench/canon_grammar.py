@@ -35,6 +35,12 @@ MIN_STEP = 0.03  # an arm step a -> b in one count needs at least this probabili
 MIN_STEP_N = 5
 PAIR_POWER = 1.0
 MAX_HOLD = 4  # counts one pair may be held at most (a half); the data's pair hold rate is ~0.4
+HIP_PAIR = ("hand on hip", "hand on hip")
+MAX_HIP_HOLD = 2  # hands on hips is a resting/linking pose, not held for a whole half mid-routine
+MAX_BAR_HIP = 3  # max counts per 8-count with both hands on hips (real active squads: median 0, p90 0.50)
+MIN_BAR_PAIRS = 3  # fewest distinct pairs in a written 8-count (forbids static bars; real active p10=2, median=5)
+HIP_WEIGHT = 0.45  # writer-only damping on both-hands-on-hips to counter waiting-bar bias in training data
+BAR_RETRIES = 30
 # folds as a coach teaches them (generate4.BENT_CANON, blind-reviewed before): the reference dancer's own IK folds
 # put the fist inside the belly once the arm is placed on another torso (AI review of the first learned routine)
 COACH_FOLDS = {"hand on hip": "hand on hip", "hand beside own ear / back of head": "hand to head",
@@ -125,8 +131,15 @@ def bridge(model: dict, a: str, b: str) -> list[str]:
     return path[::-1]
 
 
-def next_pair(rng, model: dict, cur: tuple | None, hold_ok: bool = True) -> tuple:
+def next_pair(rng, model: dict, cur: tuple | None, hold_ok: bool = True, hip_scale: float = 1.0) -> tuple:
     cands, w = pair_weights(model, cur, hold_ok)
+    if hip_scale != 1.0:
+        w2 = w.copy()
+        for i, p in enumerate(cands):
+            if p == HIP_PAIR:
+                w2[i] *= hip_scale
+        if w2.sum() > 0:
+            w = w2 / w2.sum()
     return cands[rng.choice(len(cands), p=w)]
 
 
@@ -142,17 +155,23 @@ def pair_weights(model: dict, cur: tuple | None, hold_ok: bool = True) -> tuple[
                 w[i] = 0.0
         if w.sum() > 0:
             # the arms move together: what the squads did next after this very pair, backed off to the arms' own
-            # steps where the pair was seen only a few times (Witten-Bell style weight)
+            # steps where the pair was seen only a few times (Witten-Bell style weight; pruned rare exits back off
+            # instead of inflating self-hold)
             seen = model["pair_step"].get(cur, Counter())
             n, kinds = sum(seen.values()), len(seen)
-            lam = n / (n + max(kinds, 1)) if n else 0.0
             big = np.array([seen.get(p, 0) for p in cands], float)
             if not hold_ok:
                 big[[i for i, p in enumerate(cands) if p == cur]] = 0.0
             big[w == 0] = 0.0  # a pair step is still made of allowed arm steps
-            w = (1 - lam) * w / w.sum() + (lam * big / big.sum() if big.sum() > 0 else 0.0)
+            kept = float(big.sum())
+            lam = kept / (n + max(kinds, 1)) if n else 0.0
+            w = (1 - lam) * w / w.sum() + (lam * big / kept if kept > 0 else 0.0)
         else:  # nothing allowed from here (a shape the squads barely use): restart from the pair counts
             w = np.array([model["pairs"][p] for p in cands], float)
+            if not hold_ok:
+                w[[i for i, p in enumerate(cands) if p == cur]] = 0.0
+            if w.sum() <= 0:
+                w = np.array([model["pairs"][p] for p in cands], float)
     return cands, w / w.sum()
 
 
@@ -165,38 +184,92 @@ def reach(model: dict, cur: tuple, target: tuple) -> list[tuple]:
     return list(zip(pl[1:], pr[1:]))
 
 
+def _max_runs(seq: list[tuple]) -> tuple[int, int]:
+    """Longest consecutive run of any pair, and of HIP_PAIR, in seq."""
+    best_any = best_hip = 0
+    cur_p, run = None, 0
+    for p in seq:
+        if p == cur_p:
+            run += 1
+        else:
+            cur_p, run = p, 1
+        best_any = max(best_any, run)
+        if p == HIP_PAIR:
+            best_hip = max(best_hip, run)
+    return best_any, best_hip
+
+
+def _trailing_run(seq: list[tuple]) -> int:
+    if not seq:
+        return 0
+    run = 1
+    while run < len(seq) and seq[-1 - run] == seq[-1]:
+        run += 1
+    return run
+
+
+def _disallowed_count(model: dict, seq: list[tuple]) -> int:
+    return sum(1 for a, b in itertools.pairwise(seq) for s in (0, 1) if b[s] not in model["allowed"].get(a[s], ()))
+
+
+def _realise_bar(model: dict, want: list[tuple], cur: tuple | None) -> list[tuple]:
+    """Make every count reachable from the one before it: a jump becomes connecting shape(s)."""
+    bar, c = [], cur
+    for p in want:
+        if c is None or len(bar) >= 8:
+            bar.append(p)
+            c = p
+            continue
+        path = reach(model, c, p)
+        bar.extend(path)
+        c = path[-1] if path else c
+    return bar[:8]
+
+
 def write_routine(rng, model: dict, bars: list[int], section_of: dict) -> list[list[dict]]:
     """8 counts per bar: {"pair": (L, R), "move": hold | snap}. A chorus that comes back is danced the same."""
     written: dict = {}
     routine, cur = [], None
+    tail: list[tuple] = []
     for b in bars:
         key = section_of.get(b)
+        reused = False
         if key in written:
             want = [c["pair"] for c in written[key]]
-        else:
-            want = []
-            c = cur
-            for i in range(8):
-                if i >= 4 and len(want) == 4 and rng.random() < model["repeat"]:
-                    want += want[:4]
+            bar = _realise_bar(model, want, cur)
+            if _disallowed_count(model, tail[-1:] + bar) == 0:
+                reused = True
+        if not reused:
+            best_bar, best_score = None, (999, 999, 999, 999)
+            for _ in range(BAR_RETRIES):
+                want, c = [], cur
+                for i in range(8):
+                    if i == 4 and len(set(want)) >= 2 and rng.random() < model["repeat"]:
+                        cand = want + want[:4]
+                        r_any, r_hip = _max_runs(tail[-MAX_HOLD:] + cand)
+                        if r_any <= MAX_HOLD and r_hip <= MAX_HIP_HOLD:
+                            want = cand
+                            break
+                    hist = tail[-MAX_HOLD:] + want
+                    lim = MAX_HIP_HOLD if c == HIP_PAIR else MAX_HOLD
+                    hold_ok = c is not None and _trailing_run(hist) < lim
+                    hip_ok = sum(p == HIP_PAIR for p in want) < MAX_BAR_HIP
+                    c = next_pair(rng, model, c, hold_ok=hold_ok, hip_scale=HIP_WEIGHT if hip_ok else 0.0)
+                    want.append(c)
+                bar = _realise_bar(model, want, cur)
+                full = tail[-MAX_HOLD:] + bar
+                bad_n = _disallowed_count(model, full)
+                r_any, r_hip = _max_runs(full)
+                run_over = max(0, r_any - MAX_HOLD) + max(0, r_hip - MAX_HIP_HOLD)
+                pair_short = max(0, MIN_BAR_PAIRS - len(set(bar)))
+                hip_over = max(0, sum(p == HIP_PAIR for p in bar) - MAX_BAR_HIP)
+                score = (bad_n, run_over, pair_short, hip_over)
+                if score == (0, 0, 0, 0):
+                    best_bar = bar
                     break
-                run = 1
-                while run < len(want) and want[-1 - run] == want[-1]:
-                    run += 1
-                c = next_pair(rng, model, c, hold_ok=bool(want) and run < MAX_HOLD)
-                want.append(c)
-        # make every count reachable from the one before it: a jump becomes the connecting shape(s), the
-        # written shape lands as soon as the arms can get there
-        bar, c = [], cur
-        for p in want:
-            if c is None or len(bar) >= 8:
-                bar.append(p)
-                c = p
-                continue
-            path = reach(model, c, p)
-            bar.extend(path)
-            c = path[-1] if path else c
-        bar = bar[:8]
+                if score < best_score:
+                    best_score, best_bar = score, bar
+            bar = best_bar
         out = []
         prev = cur
         for p in bar:
@@ -206,6 +279,7 @@ def write_routine(rng, model: dict, bars: list[int], section_of: dict) -> list[l
             written[key] = out
         routine.append(out)
         cur = out[-1]["pair"]
+        tail.extend(bar)
     return routine
 
 

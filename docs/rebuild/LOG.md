@@ -28,6 +28,17 @@ evaluation runs on tutorial windows. Results over 13 tutorials:
   diagonal 0.99, low diagonal 0.89, up 0.99 (4 tutorials not used for tuning: 0.89-1.00). Down and front/across
   stay excluded.
 
+**Generated routines as busy as real squads** (`canon_grammar.py`, `generate.py`; Gemini, reviewed). Next to a real
+squad on the same song (clip-75), the learned writer looked static: 27 of 64 counts had both hands on hips and one
+8-count never changed. Measured first on the 11 decoded squad windows (261 full 8-counts): both-hands-on-hips share
+median 0 (mean 0.20), 5 distinct arm pairs per 8-count, longest unchanged run 3. Two causes fixed: pruned rare exits
+from a pair no longer inflate holding it (the pair term is weighted by what is kept), and the writer now caps a held
+pair at 4 counts and hands on hips at 2 even across a repeated half or a bar join, wants 3+ different pairs per
+8-count and at most 3 hands-on-hips counts. 50 seeds: hands-on-hips mean 0.17, 5 pairs per 8-count, no static bar,
+no disallowed step. The held-out next-pair test (leave one window out, 7 windows) did not get worse: perplexity
+59.1 -> 57.6 (with tutorials mixed in 68.0 -> 65.8). Generated bars now carry the song's own bar numbers. Whether it
+looks more like a real squad is an AI frame check (Gemini), not people.
+
 **Formation on the count sheet** (studio, design by Claude). The coaching panel shows "이 8카운트 대형": a top-down
 floor of the current 8-count (audience at the bottom, centre line dashed, one scale for the whole song) and one
 sentence. Only a sideways or front/back slip is blamed ("7번이 왼쪽으로 0.6 m 치우쳤어요"), with the dancer in
