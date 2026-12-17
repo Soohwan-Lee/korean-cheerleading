@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
-import { memberDoneWell, memberHabits, scoreWords, type MemberArmHabit } from '@/lib/sheet/feedback';
+import { armSlipTiming, memberDoneWell, memberHabits, scoreWords, type MemberArmHabit } from '@/lib/sheet/feedback';
 import { shapeKo } from '@/lib/sheet/shapes';
 import { clock, countIndex, practiceSpan, stillUrl, timingWords } from './feedback-ui';
 import { Still } from './Still';
@@ -46,7 +46,11 @@ export function MemberFeedback({
     <div className={f.panel}>
       <p className={f.kicker}>{member}번</p>
       <h2 className={f.headline}>{scoreWords(score)}</h2>
-      {score !== null && <p className={f.sub}>팔 동작 일치율 {Math.round(score * 100)}%</p>}
+      {score !== null && (
+        <p className={f.sub}>
+          팔 동작 일치·근접 {Math.round(score * 100)}%{sum?.unsure ? ` · 확인이 어려운 팔 동작 ${sum.unsure}번은 빼고 셌어요` : ''}
+        </p>
+      )}
 
       {good && (
         <p className={f.good}>
@@ -107,6 +111,8 @@ function HabitCard({
   const spot = spots[at] ?? spots[0];
   const i = countIndex(sheet, spot.bar, spot.count);
   const span = i >= 0 ? practiceSpan(sheet, i, i) : null;
+  // timing is told for this spot only: another spot of the same habit may be a plain wrong shape
+  const spotTiming = i >= 0 ? armSlipTiming(sheet, i, member, h.side) : null;
   // the comparison person must hold the right shape at this very count: keep the suggested one if they do,
   // otherwise the first graded teammate who does
   const ref = useMemo(() => {
@@ -136,13 +142,13 @@ function HabitCard({
       </p>
       <p className={f.todo}>{h.instruction}</p>
       <p className={f.why}>
-        {h.timing ? timingWords(h.timing, h.from) : <>지금은 &lsquo;{shapeKo(h.from)}&rsquo;(으)로 보여요</>} · {spot.bar}번째 8카운트 {spot.count}카운트 · 영상 {clock(spot.t)}
+        {spotTiming ? timingWords(spotTiming, h.from) : <>지금은 &lsquo;{shapeKo(h.from)}&rsquo;(으)로 보여요</>} · {spot.bar}번째 8카운트 {spot.count}카운트 · 영상 {clock(spot.t)}
       </p>
       <div className={f.pair}>
         {ref ? (
           <Still src={stillUrl(clipId, spot.t, ref)} caption={`비교 기준 · ${ref}번`} tone="ref" />
         ) : (
-          <p className={f.noRef}>이 순간 제대로 한 사람이 화면에 없어요. 영상으로 확인해 보세요.</p>
+          <p className={f.noRef}>이 장면에서는 비교하기 좋은 사진을 찾지 못했어요. 영상으로 확인해 보세요.</p>
         )}
         <Still src={stillUrl(clipId, spot.t, member)} caption={`나 · ${member}번`} tone="me" />
       </div>

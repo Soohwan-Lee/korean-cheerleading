@@ -195,16 +195,18 @@ export function armSlipTiming(sheet: KcSheetV1, i: number, member: string, side:
     return adjacent ? cellArmRef(c.cells[member], side) : null;
   };
   const prev = neighbourRef(i - 1);
-  if (prev && prev !== ref && prev === mine) return 'late';
   const next = neighbourRef(i + 1);
+  // the part goes A -> B -> A and the arm stays at A: a skipped or small move (or a misread), not a timing slip
+  if (prev && next && prev === next) return null;
+  if (prev && prev !== ref && prev === mine) return 'late';
   if (next && next !== ref && next === mine) return 'early';
   return null;
 }
 
-/** The timing most of these slips share (at least half of them), or null. */
+/** The timing more than half of these slips share, or null (a tie is no answer). */
 function majorityTiming(ts: (SlipTiming | null)[]): SlipTiming | null {
   if (!ts.length) return null;
-  for (const v of ['late', 'early'] as const) if (ts.filter((x) => x === v).length * 2 >= ts.length) return v;
+  for (const v of ['late', 'early'] as const) if (ts.filter((x) => x === v).length * 2 > ts.length) return v;
   return null;
 }
 

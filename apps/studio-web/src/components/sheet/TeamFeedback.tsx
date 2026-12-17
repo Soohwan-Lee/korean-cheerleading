@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
-import { scoreWords, teamHabits, teamMoments, type TeamMoment } from '@/lib/sheet/feedback';
+import { armSlipTiming, scoreWords, teamHabits, teamMoments, type SlipTiming, type TeamMoment } from '@/lib/sheet/feedback';
 import { shapeKo } from '@/lib/sheet/shapes';
 import { clock, countIndex, practiceSpan, stillUrl, timingWords } from './feedback-ui';
 import { Still } from './Still';
@@ -12,8 +12,9 @@ const NUM = ['①', '②', '③'];
 
 interface Moment {
   mo: TeamMoment;
-  /** the members who made this moment's slip (not everyone who slipped somewhere in the 8-count), at the count they did */
-  doers: { member: string; t: number }[];
+  /** the members who made this moment's slip (not everyone who slipped somewhere in the 8-count), at the count they
+   * did it (the main count first, so the photos show the same moment as the reference), each with its own timing */
+  doers: { member: string; t: number; count: number; timing: SlipTiming | null }[];
   /** the counts at which the slip was made */
   whatCounts: number[];
   /** someone doing it right at the main count, never one of the doers */
@@ -24,21 +25,23 @@ interface Moment {
 
 function describe(sheet: KcSheetV1, mo: TeamMoment): Moment {
   const { side, from, to } = mo.what;
-  const doers: { member: string; t: number }[] = [];
+  const doers: Moment['doers'] = [];
   const whatCounts = new Set<number>();
   for (const m of mo.members) {
-    let best: { t: number; main: boolean } | null = null;
-    for (const c of sheet.counts) {
+    let best: { t: number; main: boolean; count: number; idx: number } | null = null;
+    for (let idx = 0; idx < sheet.counts.length; idx++) {
+      const c = sheet.counts[idx];
       if (c.bar !== mo.bar) continue;
       const cell = c.cells[m];
       if (!cell) continue;
       const hit = (side === 'L' ? cell.L : cell.R) === from && (side === 'L' ? cell.refL : cell.refR) === to && (side === 'L' ? cell.relL : cell.relR) === 'off';
       if (!hit) continue;
       whatCounts.add(c.count);
-      if (!best || (!best.main && c.count === mo.mainCount)) best = { t: c.t, main: c.count === mo.mainCount };
+      if (!best || (!best.main && c.count === mo.mainCount)) best = { t: c.t, main: c.count === mo.mainCount, count: c.count, idx };
     }
-    if (best) doers.push({ member: m, t: best.main ? mo.t : best.t });
+    if (best) doers.push({ member: m, t: best.main ? mo.t : best.t, count: best.count, timing: armSlipTiming(sheet, best.idx, m, side) });
   }
+  doers.sort((a, b) => Number(b.count === mo.mainCount) - Number(a.count === mo.mainCount));
   const isDoer = (m: string) => doers.some((d) => d.member === m);
   const main = sheet.counts.find((c) => c.bar === mo.bar && c.count === mo.mainCount);
   const other = side === 'L' ? 'relR' : 'relL';
@@ -51,6 +54,23 @@ function describe(sheet: KcSheetV1, mo: TeamMoment): Moment {
   const pick = (strict: number) => (mo.refMember && right(mo.refMember, strict) ? mo.refMember : sheet.members.find((m) => right(m, strict)));
   const ref = pick(2) ?? pick(1) ?? pick(0) ?? null;
   return { mo, doers, whatCounts: [...whatCounts].sort((a, b) => a - b), ref, others: mo.members.length - doers.length };
+}
+
+/**
+ * Who did what, timing per person: "2명은 앞 카운트 동작(‘X’)이 남아 있는 것 같아요" when all of them look late
+ * (or early), else "3명이 ‘X’(으)로 보여요 · 그중 2명은 앞 카운트 동작이 남은 것 같아요".
+ */
+function whyLine(doers: Moment['doers'], from: string): string {
+  const n = doers.length;
+  const who = (topic: boolean) => (n === 1 ? `${doers[0].member}번${topic ? '은' : '이'}` : `${n}명${topic ? '은' : '이'}`);
+  const late = doers.filter((d) => d.timing === 'late').length;
+  const early = doers.filter((d) => d.timing === 'early').length;
+  if (n && late === n) return `${who(true)} ${timingWords('late', from)}`;
+  if (n && early === n) return `${who(true)} ${timingWords('early', from)}`;
+  const base = `${who(false)} ${timingWords(null, from)}`;
+  if (late) return `${base} · 그중 ${late}명은 앞 카운트 동작이 남은 것 같아요`;
+  if (early) return `${base} · 그중 ${early}명은 다음 동작을 미리 한 것 같아요`;
+  return base;
 }
 
 /** "3카운트", "2~4카운트", or "2·6카운트" when the counts are not next to each other. */
@@ -94,6 +114,10 @@ export function TeamFeedback({
   );
   const habits = useMemo(() => teamHabits(sheet, 2), [sheet]);
   const pct = teamAvg === null ? null : Math.round(teamAvg * 100);
+  const unsure = useMemo(
+    () => Object.entries(sheet.summary).reduce((a, [m, x]) => a + (isRoleExemptMember(sheet, m) ? 0 : (x.unsure ?? 0)), 0),
+    [sheet],
+  );
 
   return (
     <div className={f.panel}>
@@ -102,9 +126,13 @@ export function TeamFeedback({
         {scoreWords(teamAvg)}
         {moments.length ? (all.length > moments.length ? ' · 먼저 이 3곳부터 맞춰요' : ` · ${moments.length}곳만 다시 맞춰요`) : ''}
       </h2>
-      {pct !== null && <p className={f.sub}>팔 동작 일치율 {pct}% · 애매한 동작은 빼고 셌어요</p>}
+      {pct !== null && (
+        <p className={f.sub}>
+          팔 동작 일치·근접 {pct}%{unsure > 0 ? ` · 확인이 어려운 팔 동작 ${unsure}번은 빼고 셌어요` : ''}
+        </p>
+      )}
 
-      {moments.length === 0 && teamAvg !== null && <p className={f.empty}>다시 맞출 곳이 없어요. 영상으로 마지막 확인만 해 보세요.</p>}
+      {moments.length === 0 && teamAvg !== null && <p className={f.empty}>뚜렷하게 다른 팔 동작은 발견되지 않았어요. 영상으로 마지막 확인만 해 보세요.</p>}
 
       <ol className={f.cards}>
         {moments.map(({ mo, doers, whatCounts, ref, others }, k) => {
@@ -119,17 +147,24 @@ export function TeamFeedback({
               </p>
               <p className={f.todo}>{mo.instruction}</p>
               <p className={f.why}>
-                {doers.length === 1 ? `${doers[0].member}번이` : `${doers.length}명이`} {timingWords(mo.timing, mo.what.from)}
+                {whyLine(doers, mo.what.from)}
                 {others > 0 && <span className={f.whyMore}> · 다른 동작 어긋남 {others}명</span>}
               </p>
               <div className={f.photos}>
                 {ref ? (
                   <Still src={stillUrl(clipId, mo.t, ref)} caption={`비교 기준 · ${ref}번`} tone="ref" />
                 ) : (
-                  <p className={f.noRef}>제대로 한 사람이 화면에 없어요</p>
+                  <p className={f.noRef}>이 장면에서는 비교하기 좋은 사진을 찾지 못했어요</p>
                 )}
-                {shown.map(({ member: m, t }) => (
-                  <Still key={m} src={stillUrl(clipId, t, m)} caption={`${m}번 ›`} tone="off" onOpen={() => onWho(m)} openLabel={`${m}번 피드백 보기`} />
+                {shown.map(({ member: m, t, count }) => (
+                  <Still
+                    key={m}
+                    src={stillUrl(clipId, t, m)}
+                    caption={count === mo.mainCount ? `${m}번 ›` : `${m}번 · ${count}카운트 ›`}
+                    tone="off"
+                    onOpen={() => onWho(m)}
+                    openLabel={`${m}번 피드백 보기`}
+                  />
                 ))}
               </div>
               {doers.length > shown.length && (

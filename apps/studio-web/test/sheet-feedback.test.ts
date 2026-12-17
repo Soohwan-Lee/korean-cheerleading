@@ -421,3 +421,16 @@ test('armSlipTiming needs adjacent counts and a change of part shape', () => {
   const gap = makeSheet(ms, counts.filter((c) => c.count !== 3));
   assert.equal(armSlipTiming(gap, 2, '2', 'R'), null);
 });
+
+test('armSlipTiming: A -> B -> A with the arm staying at A is not called late or early', () => {
+  const ms = ['1', '2'];
+  const refR = (c: number) => (c === 4 ? 'high diagonal out' : 'T side');
+  const counts = makeBarCounts(1, 0, ms, {}, (c, m) => {
+    const ref = refR(c);
+    const mine = m === '2' ? 'T side' : ref; // member 2 skips the count-4 move
+    return { R: mine, refR: ref, relR: mine === ref ? 'match' : 'off' };
+  });
+  const sheet = makeSheet(ms, counts);
+  assert.equal(armSlipTiming(sheet, 3, '2', 'R'), null);
+  assert.equal(memberHabits(sheet, '2', 3).arms[0]!.timing, null);
+});

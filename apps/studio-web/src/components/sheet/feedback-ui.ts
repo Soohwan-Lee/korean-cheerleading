@@ -57,11 +57,14 @@ export function clock(sec: number): string {
   const s = Math.max(0, Math.round(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
-/** "~(으)로 보여요", or for a timing slip "한 카운트 늦었어요 (아직 ~)" / "한 카운트 빨랐어요 (벌써 ~)". */
+/**
+ * What the arm looked like, without a subject: "‘X’(으)로 보여요", or for a likely timing slip
+ * "앞 카운트 동작(‘X’)이 남아 있는 것 같아요" / "다음 카운트 동작(‘X’)을 미리 한 것 같아요".
+ * Worded as a guess: one count of evidence cannot tell a late arm from a skipped move for sure.
+ */
 export function timingWords(timing: SlipTiming | null, from: string): string {
   const shape = `\u2018${shapeKo(from)}\u2019`;
-  if (timing === 'late') return `한 카운트 늦었어요 (아직 ${shape})`;
-  if (timing === 'early') return `한 카운트 빨랐어요 (벌써 ${shape})`;
+  if (timing === 'late') return `앞 카운트 동작(${shape})이 남아 있는 것 같아요`;
+  if (timing === 'early') return `다음 카운트 동작(${shape})을 미리 한 것 같아요`;
   return `${shape}(으)로 보여요`;
 }
-
