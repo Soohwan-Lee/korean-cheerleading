@@ -730,6 +730,8 @@ def _reverse_lower_clip(c: dict) -> dict:
     step_flip = {"step out": "close", "close": "step out"}.get(c.get("step"), c.get("step"))
     return {
         **c,
+        "f0": c["f1"],
+        "f1": c["f0"],
         "lg0": c["lg1"],
         "s0": c["s1"],
         "lg1": c["lg0"],
@@ -746,6 +748,17 @@ def _reverse_lower_clip(c: dict) -> dict:
         "f_start": _lower_feat(k_r, 0),
         "f_end": _lower_feat(k_r, -1),
     }
+
+
+def _clips_contiguous(a: dict, b: dict) -> bool:
+    """True iff clip `b` directly continues clip `a` from the same dancer, mirror state, and playback direction."""
+    return (
+        a["wid"] == b["wid"]
+        and a["m"] == b["m"]
+        and a["f1"] == b["f0"]
+        and bool(a.get("mirrored", False)) == bool(b.get("mirrored", False))
+        and bool(a.get("reversed", False)) == bool(b.get("reversed", False))
+    )
 
 
 def plan_lower_body(
@@ -918,13 +931,7 @@ def lower_body_from_clips(
 
     contiguous = [False] * n_clips
     for i in range(1, n_clips):
-        a, b = clip_plan[i - 1], clip_plan[i]
-        contiguous[i] = (
-            a["wid"] == b["wid"]
-            and a["m"] == b["m"]
-            and a["f1"] == b["f0"]
-            and bool(a.get("mirrored", False)) == bool(b.get("mirrored", False))
-        )
+        contiguous[i] = _clips_contiguous(clip_plan[i - 1], clip_plan[i])
 
     J = np.zeros((len(t_out), 25, 3))
     Q = np.zeros((len(t_out), 4))
@@ -1093,16 +1100,7 @@ def plan_travel_clips(
                 gap += 0.35 * float(np.linalg.norm(c["f_end"] - next_c["f_start"]))
             lift_bon = -0.18 if c.get("foot_lift", 0.0) >= 0.06 else 0.08
             step_bon = -0.14 if c.get("step") == want_step else (0.0 if c.get("step") in ("step out", "close", "step") else 0.12)
-            cont_bon = (
-                -0.25
-                if prev_c is not None
-                and c["wid"] == prev_c["wid"]
-                and c["m"] == prev_c["m"]
-                and c["f0"] == prev_c["f1"]
-                and bool(c.get("mirrored")) == bool(prev_c.get("mirrored"))
-                and bool(c.get("reversed", False)) == bool(prev_c.get("reversed", False))
-                else 0.0
-            )
+            cont_bon = -0.25 if prev_c is not None and _clips_contiguous(prev_c, c) else 0.0
             key = (c["wid"], c["m"], c["f0"], bool(c.get("mirrored", False)), bool(c.get("reversed", False)))
             rep = 0.14 * used[key]
             rev_pen = 0.02 if c.get("reversed", False) else 0.0
@@ -1129,9 +1127,9 @@ def travel_root_trajectory(
 ) -> np.ndarray:
     """Compute per-frame `(T, 2)` root `(x, z)` displacement from `(0, 0)` using planted-foot odometry.
 
-    Never moves the root beyond the clip's own motion while any foot is continuously planted:
-    any small remainder is distributed strictly onto no-foot-continuously-grounded (flight / stance-switch)
-    frames only and capped per frame at `max_res_per_frame`.
+    Preferentially distributes residual displacement onto no-foot-continuously-grounded (flight / stance-switch)
+    frames capped at `max_res_per_frame`; if any shortfall remains, carries it smoothly across the event interior
+    so `root[-1]` always reaches `delta_xz` with zero post-event jump.
     """
     from run_pose import G_MAP
 
@@ -1163,7 +1161,7 @@ def travel_root_trajectory(
             d_nat[f] = d_nat[f - 1] * 0.85
 
     res = target - d_nat.sum(axis=0)
-    # Only frames with NO foot continuously grounded across f-1 -> f may absorb residual displacement
+    # 1. Preferentially absorb residual on frames with NO foot continuously grounded (flight / stance-switch)
     w = np.zeros(T, np.float64)
     for f in range(1, T):
         if not ((gL[f] and gL[f - 1]) or (gR[f] and gR[f - 1])):
@@ -1175,8 +1173,27 @@ def travel_root_trajectory(
         scale = np.minimum(1.0, max_res_per_frame / np.maximum(norms, 1e-9))
         r_step = raw * scale
 
+    # 2. If any shortfall remains (continuous stance overlap or per-frame cap), carry it smoothly across
+    #    the event interior so root[-1] reaches target exactly with zero post-event teleport.
+    rem = target - (d_nat + r_step).sum(axis=0)
+    if float(np.linalg.norm(rem)) > 1e-6 and T > 1:
+        n_steps = T - 1
+        ramp_n = max(1, min(5, n_steps // 4))
+        prof = np.ones(n_steps, np.float64)
+        if ramp_n > 1:
+            r_up = np.linspace(1.0 / (ramp_n + 1), 1.0, ramp_n, dtype=np.float64)
+            r_up = r_up * r_up * (3.0 - 2.0 * r_up)
+            prof[:ramp_n] = r_up
+            prof[-ramp_n:] = np.minimum(prof[-ramp_n:], r_up[::-1])
+        both_g = np.array([bool(gL[f] and gL[f - 1] and gR[f] and gR[f - 1]) for f in range(1, T)], dtype=bool)
+        w_carry = prof * np.where(both_g, 0.75, 1.25)
+        w_sum = float(w_carry.sum())
+        if w_sum > 1e-12:
+            r_step[1:] += np.outer(w_carry / w_sum, rem)
+
     root = np.cumsum(d_nat + r_step, axis=0)
     root[0] = 0.0
+    root[-1] = target
     return root.astype(np.float32)
 
 
@@ -1544,8 +1561,9 @@ def realise_squad_formation(
     """Realise per-member meshes and world `(x, z)` positions over `t_out` for a formation track.
 
     - Mirrors a travel role via `mirror_verts` ONLY when ALL frames in `[fi0:fi1)` have symmetric arms
-      (including the held previous pose on the first beat) AND symmetric entry/exit static poses;
-      otherwise mirrors only the lower-body clips and solves with unmirrored arms.
+      (including the held previous pose on the first beat) AND entry/exit static poses match their mirror
+      within 5 mm, while keeping pinned endpoint frames unmirrored; otherwise mirrors only the lower-body
+      clips and solves with unmirrored arms.
     - Solves foot-pinned MHR travel legs anchored directly to `verts_static[fi0]` and `verts_static[fi1 - 1]`
       (zero entry/exit vertex crossfade slip), measures per-foot slip directly on final rendered vertices
       (including entry/exit boundaries), and verifies pelvis-to-pelvis collision clearance >= 0.45 m on
@@ -1603,8 +1621,8 @@ def realise_squad_formation(
             and np.allclose(arms["L"][1][fi0:fi1], arms["R"][1][fi0:fi1], atol=1e-3)
         )
         sym_ends = bool(
-            np.allclose(verts_static[fi0], mirror_verts(verts_static[fi0], body.mirror_perm), atol=0.05)
-            and np.allclose(verts_static[fi1 - 1], mirror_verts(verts_static[fi1 - 1], body.mirror_perm), atol=0.05)
+            np.allclose(verts_static[fi0], mirror_verts(verts_static[fi0], body.mirror_perm), atol=0.005)
+            and np.allclose(verts_static[fi1 - 1], mirror_verts(verts_static[fi1 - 1], body.mirror_perm), atol=0.005)
         )
         can_mirror_verts = sym_arms and sym_ends
 
@@ -1626,7 +1644,7 @@ def realise_squad_formation(
                 continue
 
             sign_x = 1 if dx >= 0 else -1
-            abs_key = (round(abs(dx), 2), round(dz, 2))
+            abs_key = (round(abs(dx), 3), round(dz, 3))
             if abs_key not in clip_cache:
                 clip_cache[abs_key] = plan_travel_clips(rng, leg_clips, base_plan, c0, n_cnt, (abs(dx), dz))
 
@@ -1671,6 +1689,10 @@ def realise_squad_formation(
             v_role, root_role, air_role, tr_clips = role_cache[canon_key]
             if need_mirror_verts:
                 v_use = mirror_verts(v_role, body.mirror_perm)
+                if g_static is not None and b_static is not None and shift_static is not None:
+                    # Never mirror pinned endpoint frames: keep the member's exact static mesh at both seams
+                    v_use[0] = verts_static[fi0]
+                    v_use[-1] = verts_static[fi1 - 1]
                 root_use = root_role.copy()
                 root_use[:, 0] *= -1.0
             else:
@@ -1680,6 +1702,12 @@ def realise_squad_formation(
             overrides[m].append((fi0, fi1, v_use))
             member_pos[fi0:fi1, m] = from_xy[m] + root_use
             member_pos[fi1:, m] = to_xy[m]
+            if fi0 > 0:
+                pre_jump = float(np.linalg.norm(member_pos[fi0, m] - member_pos[fi0 - 1, m]))
+                assert pre_jump <= 1e-3, f"pre-event root jump {pre_jump:.4f} m for member {m + 1} at frame {fi0}"
+            if fi1 < F:
+                post_jump = float(np.linalg.norm(member_pos[fi1, m] - member_pos[fi1 - 1, m]))
+                assert post_jump <= 1e-3, f"post-event root jump {post_jump:.4f} m for member {m + 1} at frame {fi1}"
 
             # Build FINAL rendered world vertices including 1-frame pre/post static boundary for exact slip audit
             vm_w = v_use + np.stack(

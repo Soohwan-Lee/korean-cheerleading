@@ -1088,6 +1088,27 @@ def plan_formation(
     count_form_label: list[str] = [cur_form] * n_counts
     count_step_label: list[str | None] = [None] * n_counts
 
+    def _travel_ok(
+        from_cc: list[tuple[float, float]], to_cc: list[tuple[float, float]], n_cnt_: int,
+    ) -> bool:
+        dists_ = [
+            float(np.hypot(to_cc[m][0] - from_cc[m][0], to_cc[m][1] - from_cc[m][1]))
+            for m in range(n_members)
+        ]
+        return (
+            max(dists_) <= n_cnt_ * TRAVEL_MAX_STEP_M + 1e-9
+            and sum(d >= TRAVEL_MIN_DIST_M for d in dists_) >= max(2, n_members // 2)
+            and min_travel_pair_dist(from_cc, to_cc) >= PLAN_MIN_PAIR_DIST_M
+        )
+
+    def _can_expand_to_8(bi_: int, hi_: int, ci_: int, ev_cnt_: int) -> bool:
+        if ev_cnt_ != 4 or hi_ != 0:
+            return False
+        if not all(c.get("leg") == "stand" and not c.get("jump") for c in routine[bi_][4:8]):
+            return False
+        next_ci = min((k for k in slot_idx_map if k > ci_), default=n_counts + 16)
+        return ci_ + 8 + 4 <= next_ci
+
     slot_idx_map = {bi * 8 + hi * 4: (bi, hi, n_cnt) for bi, hi, n_cnt in chosen_slots}
     has_fc = False
     ci = 0
@@ -1104,56 +1125,70 @@ def plan_formation(
 
             nxt_form = cur_form
             nxt_xshift = cur_xshift
-            if do_unison:
-                kind = "unison_shift"
-                if cur_xshift != 0.0:
-                    nxt_xshift = 0.0
-                else:
-                    shift_mag = 0.80 if ev_cnt == 4 else 1.25
-                    nxt_xshift = float(rng_coord.choice([-shift_mag, shift_mag]))
-            else:
+            valid_event = False
+            if not do_unison:
                 kind = "formation_change"
                 nxt_xshift = 0.0
                 other_forms = [f for f in avail_forms if f != cur_form]
-                # Filter transitions whose per-member step fits natural strides AND keeps collision clearance
-                valid_next = []
-                for f_cand in other_forms:
-                    cc = formation_coords(f_cand, n_members, 0.0)
-                    dists = [float(np.hypot(cc[m][0] - cur_coords[m][0], cc[m][1] - cur_coords[m][1])) for m in range(n_members)]
-                    if (
-                        max(dists) <= ev_cnt * TRAVEL_MAX_STEP_M
-                        and sum(d >= TRAVEL_MIN_DIST_M for d in dists) >= max(2, n_members // 2)
-                        and min_travel_pair_dist(cur_coords, cc) >= PLAN_MIN_PAIR_DIST_M
-                    ):
-                        valid_next.append(f_cand)
+                valid_next = [
+                    f_cand for f_cand in other_forms
+                    if _travel_ok(cur_coords, formation_coords(f_cand, n_members, 0.0), ev_cnt)
+                ]
                 # If a 4-count count-1 slot only has wider formation changes, expand 4 -> 8 counts when
                 # the second half is already upright stand (keeps routine arms/legs invariant to n_members)
-                if (
-                    not valid_next
-                    and ev_cnt == 4
-                    and hi == 0
-                    and all(c.get("leg") == "stand" and not c.get("jump") for c in routine[bi][4:8])
-                ):
-                    next_ci = min((k for k in slot_idx_map if k > ci), default=n_counts + 16)
-                    if ci + 8 + 4 <= next_ci:
-                        for f_cand in other_forms:
-                            cc = formation_coords(f_cand, n_members, 0.0)
-                            dists = [float(np.hypot(cc[m][0] - cur_coords[m][0], cc[m][1] - cur_coords[m][1])) for m in range(n_members)]
-                            if (
-                                max(dists) <= 8 * TRAVEL_MAX_STEP_M
-                                and sum(d >= TRAVEL_MIN_DIST_M for d in dists) >= max(2, n_members // 2)
-                                and min_travel_pair_dist(cur_coords, cc) >= PLAN_MIN_PAIR_DIST_M
-                            ):
-                                valid_next.append(f_cand)
-                        if valid_next:
-                            ev_cnt = 8
+                if not valid_next and _can_expand_to_8(bi, hi, ci, ev_cnt):
+                    valid_next = [
+                        f_cand for f_cand in other_forms
+                        if _travel_ok(cur_coords, formation_coords(f_cand, n_members, 0.0), 8)
+                    ]
+                    if valid_next:
+                        ev_cnt = 8
                 if valid_next:
                     nxt_form = valid_next[int(rng_coord.integers(len(valid_next)))]
                     has_fc = True
+                    valid_event = True
                 else:
-                    kind = "unison_shift"
+                    do_unison = True
+
+            if do_unison:
+                kind = "unison_shift"
+                nxt_form = cur_form
+                if cur_xshift != 0.0:
+                    # Apply the same step-cap, 8-count extension, and collision rules to return moves
+                    cand_coords = formation_coords(cur_form, n_members, 0.0)
+                    if _travel_ok(cur_coords, cand_coords, ev_cnt):
+                        nxt_xshift = 0.0
+                        valid_event = True
+                    elif _can_expand_to_8(bi, hi, ci, ev_cnt) and _travel_ok(cur_coords, cand_coords, 8):
+                        ev_cnt = 8
+                        nxt_xshift = 0.0
+                        valid_event = True
+                    else:
+                        # Cannot expand to 8 counts: take a valid partial return step toward center
+                        max_reach = ev_cnt * TRAVEL_MAX_STEP_M
+                        half_step = round(abs(cur_xshift) / 2.0, 3)
+                        if TRAVEL_MIN_DIST_M <= half_step <= max_reach + 1e-9:
+                            step_mag = half_step
+                        else:
+                            step_mag = round(min(max_reach, abs(cur_xshift)), 3)
+                        cand_xshift = round(cur_xshift - float(np.sign(cur_xshift)) * step_mag, 3)
+                        if abs(cand_xshift) < 1e-6:
+                            cand_xshift = 0.0
+                        if _travel_ok(cur_coords, formation_coords(cur_form, n_members, cand_xshift), ev_cnt):
+                            nxt_xshift = cand_xshift
+                            valid_event = True
+                else:
                     shift_mag = 0.80 if ev_cnt == 4 else 1.25
-                    nxt_xshift = float(rng_coord.choice([-shift_mag, shift_mag]))
+                    cand_xshift = float(rng_coord.choice([-shift_mag, shift_mag]))
+                    if _travel_ok(cur_coords, formation_coords(cur_form, n_members, cand_xshift), ev_cnt):
+                        nxt_xshift = cand_xshift
+                        valid_event = True
+
+            if not valid_event:
+                count_form_label[ci] = cur_form
+                per_count_coords[ci + 1] = list(cur_coords)
+                ci += 1
+                continue
 
             nxt_coords = formation_coords(nxt_form, n_members, nxt_xshift)
             deltas = [
@@ -1248,6 +1283,7 @@ def check_formation(formation: dict, dur_min: float | None = None) -> dict:
     if n >= 2 and min_pair_dist < MIN_PAIR_DIST_M:
         collision_violations += 1
     max_mpc = 0.0
+    step_violations = 0
     for ev in events:
         sym_violations += check_sym(ev["from_coords"])
         sym_violations += check_sym(ev["to_coords"])
@@ -1255,7 +1291,10 @@ def check_formation(formation: dict, dur_min: float | None = None) -> dict:
         min_pair_dist = min(min_pair_dist, d_ev)
         if n >= 2 and d_ev < MIN_PAIR_DIST_M:
             collision_violations += 1
-        max_mpc = max(max_mpc, float(ev["max_dist_m"]) / max(int(ev["n_counts"]), 1))
+        ev_mpc = float(ev["max_dist_m"]) / max(int(ev["n_counts"]), 1)
+        max_mpc = max(max_mpc, ev_mpc)
+        if ev_mpc > TRAVEL_MAX_STEP_M + 1e-6:
+            step_violations += 1
 
     travel_share = len(formation.get("travel_counts", [])) / n_counts
     n_fc = sum(ev["kind"] == "formation_change" for ev in events)
@@ -1265,6 +1304,7 @@ def check_formation(formation: dict, dur_min: float | None = None) -> dict:
         "travel_share": round(travel_share, 3),
         "mirrored_pair_violations": sym_violations,
         "collision_violations": collision_violations,
+        "step_violations": step_violations,
         "min_pair_dist_m": round(float(min_pair_dist), 3) if np.isfinite(min_pair_dist) else None,
         "max_m_per_count": round(max_mpc, 3),
     }
