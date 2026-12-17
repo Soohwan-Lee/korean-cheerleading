@@ -16,10 +16,18 @@ from collections import Counter
 
 import numpy as np
 
-from canon_eval import is_excluded_count, kind, part_references, relation
+from canon_eval import (
+    excluded_count_mask,
+    is_excluded_count,
+    kind,
+    outside_part_assignments,
+    part_references,
+    relation,
+)
 from cheer_canon import count_phases, decode_member
 from clips import media_root, work_root
 from formation_check import analyze_session, video_id_from_window
+from leg_eval import LEG_VERSION, apply_level_parts, decode_member_legs, grade_leg, leg_references, load_role_exempt
 from notation import source_row
 from pilot_eval import load_session
 
@@ -153,6 +161,7 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
     row = source_row(wid)
     audio_path = str(media_root() / row["audio"].replace("\\", "/"))
     S = load_session(wid, row["model"], audio_path, row["members"])
+    S["model"] = row["model"]
     tr = json.loads((S["d"] / "tracks.json").read_text(encoding="utf-8"))
     width, height = int(tr["size"][0]), int(tr["size"][1])
     fps_val = float(S["fps"])
@@ -223,8 +232,29 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
     part_refs, found_parts = part_references(eval_members, ref_key)
     k2 = stitch_2d_keypoints(S, row["model"])
 
+    # Fill per-count leg classes on eval_members if the cached _canon.json predates the current leg_v.
+    for m_id in member_ids:
+        recs = eval_members[m_id]
+        if recs and not all(r.get("leg_v") == LEG_VERSION for r in recs):
+            m_idx = int(m_id) - 1 if m_id.isdigit() else -1
+            if 0 <= m_idx < S["M"]:
+                legs = decode_member_legs(S, m_idx, recs, k2=k2, height=float(height))
+                for rec, lg in zip(recs, legs, strict=True):
+                    rec["leg"] = lg["leg"]
+                    rec["leg_conf"] = lg["leg_conf"]
+                    rec["leg_low_peak"] = lg["leg_low_peak"]
+                    rec["leg_v"] = lg["leg_v"]
+    excl_mask, _ = excluded_count_mask(eval_members)
+    outside = outside_part_assignments(eval_members, found_parts, excl_mask)
+    leg_refs = leg_references(eval_members, found_parts, excl_mask, outside_part=outside)
+    role_exempt = load_role_exempt(wid)
+
     rel_counts: dict[str, Counter] = {m_id: Counter() for m_id in member_ids}
     counts_out: list[dict] = []
+    raw_leg_grades: dict[str, list[str]] = {m_id: [] for m_id in member_ids}
+    raw_legs: dict[str, list[str | None]] = {m_id: [] for m_id in member_ids}
+    raw_ref_legs: dict[str, list[str | None]] = {m_id: [] for m_id in member_ids}
+    raw_arm_ok: dict[str, list[bool]] = {m_id: [] for m_id in member_ids}
 
     for i in range(n_counts):
         base = base_counts[i]
@@ -235,7 +265,7 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
         is_edge = phase in ("entrance", "exit")
         cells: dict[str, dict] = {}
         for m_id in member_ids:
-            rec = members_counts[m_id][i]
+            rec = eval_members[m_id][i]
             ref = part_refs[m_id][i]
             rels: dict[str, str | None] = {}
             for side in "LR":
@@ -253,6 +283,14 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
                 box = keypoint_box(k2[m_fi, m_idx], width, height)
             else:
                 box = None
+            m_leg = None if is_edge else rec.get("leg")
+            r_leg = None if is_edge else leg_refs[m_id][i]
+            l_grade = "none" if is_edge else grade_leg(m_leg, rec.get("leg_conf"), r_leg, rec.get("leg_low_peak"))
+            raw_leg_grades[m_id].append(l_grade)
+            raw_legs[m_id].append(m_leg)
+            raw_ref_legs[m_id].append(r_leg)
+            arm_vals = [rels[s] for s in "LR" if rels[s] is not None]
+            raw_arm_ok[m_id].append((not is_edge) and bool(arm_vals) and all(v in ("match", "near") for v in arm_vals))
             cell: dict = {
                 "L": rec["L"],
                 "R": rec["R"],
@@ -261,6 +299,9 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
                 "relL": rels["L"],
                 "relR": rels["R"],
                 "box": box,
+                "leg": m_leg,
+                "refLeg": r_leg,
+                "legGrade": l_grade,
             }
             src = rec.get("src") or {}
             if not is_edge:
@@ -273,6 +314,16 @@ def export_sheet(wid: str, ref_override: int | None = None) -> tuple[dict, str, 
         if is_edge:
             cnt_entry["phase"] = phase
         counts_out.append(cnt_entry)
+
+    # Reclassify intentional centre/mirror-pair/roleExempt level differences from "off" -> "level".
+    adj_leg_grades = apply_level_parts(
+        member_ids, raw_leg_grades, raw_legs, raw_ref_legs, raw_arm_ok, role_exempt=role_exempt
+    )
+    for i, cnt_entry in enumerate(counts_out):
+        if cnt_entry.get("phase") in ("entrance", "exit"):
+            continue
+        for m_id in member_ids:
+            cnt_entry["cells"][m_id]["legGrade"] = adj_leg_grades[m_id][i]
 
     parts_out = {str(bar): found_parts[bar] for bar in sorted(found_parts) if bar not in full_excluded_bars}
     summary_out: dict[str, dict] = {}

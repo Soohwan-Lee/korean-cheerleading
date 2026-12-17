@@ -26,6 +26,7 @@ import numpy as np
 
 from cheer_canon import FOLDS, STRAIGHT, TRANSIT
 from clips import work_root
+from leg_eval import apply_level_parts, grade_leg, leg_references, load_role_exempt
 from notation import source_row
 
 MIN_VOTERS = 3
@@ -278,17 +279,64 @@ def part_references(members: dict, ref_member: str | None) -> tuple[dict, dict]:
     return refs, found
 
 
+def outside_part_assignments(
+    members: dict,
+    found: dict,
+    excluded_mask: list[bool] | None = None,
+) -> dict[tuple[int, str], int]:
+    """Map `(bar, member_id)` -> nearest part index for members outside every part of a split bar."""
+    if not members or not found:
+        return {}
+    mask = excluded_mask if excluded_mask is not None else excluded_count_mask(members)[0]
+    n = min(len(v) for v in members.values())
+    first = next(iter(members.values()))
+    bars: dict[int, list[int]] = {}
+    for i in range(n):
+        bars.setdefault(int(first[i]["bar"]), []).append(i)
+    assigned: dict[tuple[int, str], int] = {}
+    for bar, pinfo in found.items():
+        idx = bars.get(bar, [])
+        active_idx = [i for i in idx if not mask[i]]
+        parts = pinfo["parts"]
+        inside = {m for p in parts for m in p}
+        for m, counts in members.items():
+            if m in inside:
+                continue
+            scores = []
+            for j, p in enumerate(parts):
+                vals = [v for x in p if (v := agreement(counts, members[x], active_idx)) is not None]
+                if vals:
+                    scores.append((float(np.mean(vals)), j))
+            if scores:
+                _, k = max(scores, key=lambda item: (item[0], -item[1]))
+                assigned[(bar, m)] = k
+    return assigned
+
+
 def evaluate(doc: dict, ref_member: int | None) -> dict:
     members = doc["members"]
     ref_key = str(ref_member) if ref_member else None
     excl_mask, excl_bars = excluded_count_mask(members)
+    parts: dict = {}
     if USE_PARTS:
         part_refs, parts = part_references(members, ref_key)
+    has_legs = any("leg" in rec for cs in members.values() for rec in cs)
+    outside = outside_part_assignments(members, parts, excl_mask) if (USE_PARTS and has_legs) else {}
+    leg_refs = leg_references(members, parts, excl_mask, outside_part=outside) if has_legs else {}
+    role_exempt = load_role_exempt(doc["window"]) if (has_legs and doc.get("window")) else set()
     out = {}
+    raw_leg_grades: dict[str, list[str]] = {}
+    raw_legs: dict[str, list[str | None]] = {}
+    raw_ref_legs: dict[str, list[str | None]] = {}
+    raw_arm_ok: dict[str, list[bool]] = {}
     for m, counts in members.items():
         refs = part_refs[m] if USE_PARTS else references(members, ref_key, excluded_mask=excl_mask)
         rel = Counter()
         per_count = []
+        m_grades: list[str] = []
+        m_legs: list[str | None] = []
+        m_rlegs: list[str | None] = []
+        m_arm_ok: list[bool] = []
         for i, ref in enumerate(refs):
             row = {"t": counts[i]["t"], "bar": counts[i]["bar"], "count": counts[i]["count"]}
             phase = counts[i].get("phase")
@@ -297,6 +345,14 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
                     row["phase"] = phase
                 row["L"] = None
                 row["R"] = None
+                if has_legs:
+                    row["leg"] = None
+                    row["ref_leg"] = None
+                    row["leg_grade"] = "none"
+                    m_grades.append("none")
+                    m_legs.append(None)
+                    m_rlegs.append(None)
+                    m_arm_ok.append(False)
                 per_count.append(row)
                 continue
             for side in "LR":
@@ -306,7 +362,24 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
                     continue
                 row[side] = relation(mine, ref[side])
                 rel[row[side]] += 1
+            if has_legs:
+                m_leg = counts[i].get("leg")
+                r_leg = leg_refs[m][i]
+                lg = grade_leg(m_leg, counts[i].get("leg_conf"), r_leg, counts[i].get("leg_low_peak"))
+                row["leg"] = m_leg
+                row["ref_leg"] = r_leg
+                row["leg_grade"] = lg
+                m_grades.append(lg)
+                m_legs.append(m_leg)
+                m_rlegs.append(r_leg)
+                arm_vals = [row[s] for s in "LR" if row[s] is not None]
+                m_arm_ok.append(bool(arm_vals) and all(v in ("match", "near (one grid step)") for v in arm_vals))
             per_count.append(row)
+        if has_legs:
+            raw_leg_grades[m] = m_grades
+            raw_legs[m] = m_legs
+            raw_ref_legs[m] = m_rlegs
+            raw_arm_ok[m] = m_arm_ok
         # timing / mirror per 8-count
         bars: dict[int, list[int]] = {}
         for i, c in enumerate(counts[:len(refs)]):
@@ -332,9 +405,28 @@ def evaluate(doc: dict, ref_member: int | None) -> dict:
             elif score(0, swap=True) >= s0 + SHIFT_GAIN:
                 timing.append({"bar": bar, "mirrored": True, "matches": [s0, score(0, swap=True)]})
         judged = sum(rel.values())
-        out[m] = {"judged_arm_counts": judged, "match": round(rel["match"] / max(judged, 1), 3),
-                  "match_or_near": round((rel["match"] + rel["near (one grid step)"]) / max(judged, 1), 3),
-                  "relations": dict(rel.most_common()), "timing": timing, "per_count": per_count}
+        entry = {"judged_arm_counts": judged, "match": round(rel["match"] / max(judged, 1), 3),
+                 "match_or_near": round((rel["match"] + rel["near (one grid step)"]) / max(judged, 1), 3),
+                 "relations": dict(rel.most_common()), "timing": timing, "per_count": per_count}
+        out[m] = entry
+    if has_legs and members:
+        adj_grades = apply_level_parts(
+            list(members.keys()), raw_leg_grades, raw_legs, raw_ref_legs, raw_arm_ok, role_exempt=role_exempt
+        )
+        for m in members:
+            leg_rel = Counter()
+            for row, lg in zip(out[m]["per_count"], adj_grades[m], strict=True):
+                row["leg_grade"] = lg
+                if lg != "none":
+                    leg_rel[lg] += 1
+            leg_judged = leg_rel["match"] + leg_rel["off"]
+            out[m]["leg_summary"] = {
+                "judged": leg_judged,
+                "match": leg_rel["match"],
+                "off": leg_rel["off"],
+                "level": leg_rel["level"],
+                "off_rate": round(leg_rel["off"] / max(leg_judged, 1), 3),
+            }
     if USE_PARTS:
         out["_parts"] = {str(b): p for b, p in parts.items()}
     return out

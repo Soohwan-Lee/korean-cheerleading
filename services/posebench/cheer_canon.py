@@ -454,6 +454,14 @@ def decode_member(S: dict, m: int) -> dict:
         else:
             rec["pair"] = PAIRS.get((rec["L"], rec["R"]))
             rec["src"] = {"L": src["L"][k], "R": src["R"][k]}
+    from leg_eval import decode_member_legs
+
+    legs = decode_member_legs(S, m, counts)
+    for rec, lg in zip(counts, legs, strict=True):
+        rec["leg"] = lg["leg"]
+        rec["leg_conf"] = lg["leg_conf"]
+        rec["leg_low_peak"] = lg["leg_low_peak"]
+        rec["leg_v"] = lg["leg_v"]
     return {"paths": {s: [VOCAB[i] for i in paths[s]] for s in "LR"}, "counts": counts}
 
 
@@ -643,6 +651,7 @@ def main() -> None:
     a = ap.parse_args()
     row = source_row(a.wid)
     S = load_session(a.wid, row["model"], str(media_root() / row["audio"].replace("\\", "/")), row["members"])
+    S["model"] = row["model"]
     if a.all:
         doc = {
             "window": a.wid,

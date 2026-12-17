@@ -26,6 +26,16 @@ import copy
 import numpy as np
 
 from clips import media_root
+from leg_eval import (
+    LEG_UNKNOWN,
+    apply_level_parts,
+    classify_count_leg,
+    frame_leg_state,
+    grade_leg,
+    leg_references,
+    leg_signals,
+    mirror_leg,
+)
 from motion_units import foot_tracks, step_in_count
 from moves import load_sources
 from pilot_eval import (
@@ -211,6 +221,125 @@ def test_standard_synthetic() -> None:
     assert st_good["status"] == 0 and st_bad["status"] == 2, (st_good, st_bad)
     print(f"  [PASS] Step standard (kick): clean={st_good['status']}, bent-knee={st_bad['status']} ({st_bad['flags']})")
 
+    # 1f. Conservative coarse leg grading, mirror-part L/R flip, tuck jump vs kneel, weak 2D/3D, and level parts
+    assert grade_leg("stand", 0.9, "stand") == "match"
+    assert grade_leg("stand", 0.9, "heel kick R") == "match"  # heels are lenient
+    assert grade_leg("heel kick L", 0.9, "stand") == "match"  # heels are lenient
+    assert grade_leg("heel kick L", 0.9, "heel kick R") == "off"  # opposite foot in unison
+    assert grade_leg("stand", 0.9, "kneel") == "off"
+    assert grade_leg("kneel", 0.9, "stand") == "off"
+    assert grade_leg("squat", 0.9, "stand") == "none"  # shallow crouch ambiguity stays unjudged
+    assert grade_leg("lunge", 0.9, "stand") == "none"
+    assert grade_leg("squat", 0.9, "heel kick L") == "none"
+    assert grade_leg("moving", 0.3, "kneel") == "none"
+    assert grade_leg("unknown", 0.0, "kneel") == "none"
+    assert grade_leg("stand", 0.4, "kneel") == "none"  # low confidence
+    assert mirror_leg("heel kick R") == "heel kick L" and mirror_leg("kneel") == "kneel"
+    # Mirror part fallback when Part 2 lacks voters
+    mir_members = {
+        "1": [{"bar": 1, "leg": "heel kick R", "leg_conf": 0.9}],
+        "2": [{"bar": 1, "leg": "heel kick R", "leg_conf": 0.9}],
+        "3": [{"bar": 1, "leg": "heel kick L", "leg_conf": 0.9}],
+        "4": [{"bar": 1, "leg": "unknown", "leg_conf": 0.0}],
+    }
+    mir_parts = {1: {"parts": [["1", "2"], ["3", "4"]], "relations": [{"kind": "mirror", "share": 0.9}]}}
+    mir_refs = leg_references(mir_members, mir_parts, [False])
+    assert mir_refs["1"][0] == "heel kick R" and mir_refs["3"][0] == "heel kick L" and mir_refs["4"][0] == "heel kick L"
+    # Entrance/exit excluded mask produces no leg reference
+    excl_refs = leg_references(mir_members, mir_parts, [True])
+    assert all(excl_refs[m][0] is None for m in mir_members)
+
+    # Intentional level-part rule: centre member (odd N) and mirror pair (1/N, 2/N-1), 2+ consecutive counts
+    # with matching arms -> "level"; 1-count diff, arms off, or opposite heel kick stay "off"; roleExempt -> "level".
+    mids_5 = ["1", "2", "3", "4", "5"]
+    # 5 counts:
+    # c0..c1: centre m3 holds kneel while team stands/kicks with matching arms -> level
+    # c2: centre m3 holds kneel with arms off -> stays off
+    # c3..c4: mirror pair m2 & m4 both kneel while team stands/kicks with matching arms -> level
+    # c0: m1 opposite heel kick (R vs L) -> stays off (not a level part)
+    lvl_grades = {
+        "1": ["off", "match", "match", "match", "match"],
+        "2": ["match", "match", "match", "off", "off"],
+        "3": ["off", "off", "off", "match", "match"],
+        "4": ["match", "match", "match", "off", "off"],
+        "5": ["match", "match", "match", "match", "match"],
+    }
+    lvl_legs = {
+        "1": ["heel kick R", "stand", "stand", "stand", "heel kick R"],
+        "2": ["heel kick L", "stand", "stand", "kneel", "kneel"],
+        "3": ["kneel", "kneel", "kneel", "stand", "heel kick R"],
+        "4": ["heel kick L", "stand", "stand", "kneel", "kneel"],
+        "5": ["heel kick L", "stand", "stand", "stand", "heel kick R"],
+    }
+    lvl_refs = {m: ["heel kick L", "stand", "stand", "stand", "heel kick R"] for m in mids_5}
+    lvl_arm = {
+        "1": [True, True, True, True, True],
+        "2": [True, True, True, True, True],
+        "3": [True, True, False, True, True],
+        "4": [True, True, True, True, True],
+        "5": [True, True, True, True, True],
+    }
+    adj = apply_level_parts(mids_5, lvl_grades, lvl_legs, lvl_refs, lvl_arm)
+    assert adj["3"] == ["level", "level", "off", "match", "match"], adj["3"]
+    assert adj["2"] == ["match", "match", "match", "level", "level"], adj["2"]
+    assert adj["4"] == ["match", "match", "match", "level", "level"], adj["4"]
+    assert adj["1"][0] == "off", adj["1"]
+    adj_ex = apply_level_parts(mids_5, lvl_grades, lvl_legs, lvl_refs, lvl_arm, role_exempt={"m1"})
+    assert adj_ex["1"][0] == "level", adj_ex["1"]
+
+    # Synthetic tuck jump vs real kneel vs one-foot step vs weak RTMW confidence
+    fps_s = 15.0
+    t_len = 45
+    base_k3 = np.repeat(make_synthetic_skeleton([1, 0, 0], [1, 0, 0], [-1, 0, 0], [-1, 0, 0]), t_len, axis=0)
+
+    def _proj(k3_arr: np.ndarray, sc: float = 1.0) -> np.ndarray:
+        k2_a = np.zeros((len(k3_arr), 25, 3), dtype=np.float32)
+        k2_a[..., 0] = 400.0 + k3_arr[..., 0] * 200.0
+        k2_a[..., 1] = 500.0 - k3_arr[..., 1] * 200.0
+        k2_a[..., 2] = sc
+        return k2_a
+
+    def _mock_session(k3_arr: np.ndarray) -> dict:
+        return {
+            "t": np.arange(len(k3_arr), dtype=float) / fps_s,
+            "fps": fps_s,
+            "occluded": np.zeros((len(k3_arr), 1), dtype=bool),
+            "hidden": np.zeros((len(k3_arr), 1, 25), dtype=bool),
+            "dirs": [segment_dirs(k3_arr)],
+        }
+
+    # (a) Tuck jump (frames 20..26): whole body rises +0.35m AND both knees fold back in mid-air -> "jump", NOT "kneel"
+    k3_tj = base_k3.copy()
+    for f in range(20, 27):
+        dy = 0.35 * np.sin(np.pi * (f - 19) / 8.0)
+        k3_tj[f, :13, 1] += dy
+        k3_tj[f, L_KNE] = k3_tj[f, L_HIP] + [0.0, -0.35, 0.20]
+        k3_tj[f, R_KNE] = k3_tj[f, R_HIP] + [0.0, -0.35, 0.20]
+        k3_tj[f, L_ANK] = k3_tj[f, L_KNE] + [0.0, 0.05, -0.40]
+        k3_tj[f, R_ANK] = k3_tj[f, R_KNE] + [0.0, 0.05, -0.40]
+    k2_tj = _proj(k3_tj)
+    sig_tj = leg_signals(k2_tj, k3_tj, fps_s, k2m_rtmw=k2_tj)
+    res_tj = classify_count_leg(_mock_session(k3_tj), k2_tj, sig_tj["ft"], 0, 27, 15, 720.0, signals=sig_tj)
+    assert res_tj["leg"] == "jump", f"Expected tuck jump -> 'jump', got {res_tj}"
+    assert frame_leg_state(segment_dirs(k3_tj), k2_tj, sig_tj["bh"], 23, signals=sig_tj)[0] != "kneel"
+
+    # (b) Step / lunge (one foot lifted, other planted, pelvis stays at standing height) -> NOT "jump"
+    k3_st = base_k3.copy()
+    for f in range(20, 26):
+        k3_st[f, L_ANK, 1] += 0.35  # left foot lifts high, right foot stays on floor, hips stay flat
+        k3_st[f, L_KNE, 1] += 0.15
+    k2_st = _proj(k3_st)
+    sig_st = leg_signals(k2_st, k3_st, fps_s, k2m_rtmw=k2_st)
+    res_st = classify_count_leg(_mock_session(k3_st), k2_st, sig_st["ft"], 0, 27, 15, 720.0, signals=sig_st)
+    assert res_st["leg"] != "jump", f"Step/lunge must not classify as jump, got {res_st}"
+
+    # (c) Weak RTMW-x leg confidence -> LEG_UNKNOWN (unjudged)
+    k2_weak = _proj(base_k3, sc=0.40)
+    sig_weak = leg_signals(_proj(base_k3), base_k3, fps_s, k2m_rtmw=k2_weak)
+    assert frame_leg_state(segment_dirs(base_k3), _proj(base_k3), sig_weak["bh"], 20, signals=sig_weak)[0] == LEG_UNKNOWN
+
+    print("  [PASS] Conservative leg rules: tuck jump vs kneel, step != jump, weak 2D gate, mirror flip, and level parts")
+
 
 def test_real_clip_invariance() -> None:
     print("\n=== TEST 2: Real-clip (+-15% body proportions, 0.75x->1.35x camera distance, whole-team wrong, timing-vs-pose) ===")
@@ -280,20 +409,25 @@ def test_real_clip_invariance() -> None:
     max_2d_local_diff = max(local2d_diffs) if local2d_diffs else 0.0
     assert max_s3_diff == 0.0 and max_2d_local_diff < 0.02, (max_s3_diff, max_2d_local_diff)
 
-    # Compare foot_tracks under 0.75x -> 1.35x 2D scale shift (away from the discontinuity +-3 s)
-    ft0 = foot_tracks(k2_0[:, target], S0["k3"][:, target], S0["fps"])
-    ft1 = foot_tracks(k2_dist[:, target], S0["k3"][:, target], S0["fps"])
+    # Compare foot_tracks, leg_signals, and frame_leg_state under 0.75x -> 1.35x 2D scale shift (away from discontinuity +-3 s)
+    sig0 = leg_signals(k2_0[:, target], S0["k3"][:, target], S0["fps"])
+    sig1 = leg_signals(k2_dist[:, target], S0["k3"][:, target], S0["fps"])
+    ft0, ft1 = sig0["ft"], sig1["ft"]
     bi = S0["beat_idx"]
-    step_diffs, step_checked = 0, 0
+    step_diffs = leg_diffs = step_checked = 0
     for i in np.where(S0["beats_in"])[0]:
         if i == 0 or abs(S0["beats"][i] - mid_t) < 3.0:
             continue
-        s0 = step_in_count(ft0, int(bi[i - 1]), int(bi[i]))["step"]
-        s1 = step_in_count(ft1, int(bi[i - 1]), int(bi[i]))["step"]
+        f1 = int(bi[i])
+        s0 = step_in_count(ft0, int(bi[i - 1]), f1)["step"]
+        s1 = step_in_count(ft1, int(bi[i - 1]), f1)["step"]
+        l0 = frame_leg_state(S0["dirs"][target], k2_0[:, target], ft0["bh"], f1, signals=sig0)[0]
+        l1 = frame_leg_state(S0["dirs"][target], k2_dist[:, target], ft1["bh"], f1, signals=sig1)[0]
         step_checked += 1
         step_diffs += int(s0 != s1)
-    assert step_diffs == 0, f"Step diffs under 0.75x->1.35x camera shift: {step_diffs}/{step_checked}"
-    print(f"  [PASS] Camera distance shift (0.75x->1.35x): circle size_3d diff={max_s3_diff:.5f}, size_2d_local max_diff={max_2d_local_diff:.4f}, step diffs={step_diffs}/{step_checked}")
+        leg_diffs += int(l0 != l1)
+    assert step_diffs == 0 and leg_diffs == 0, f"Diffs under 0.75x->1.35x shift: step={step_diffs}, leg={leg_diffs}/{step_checked}"
+    print(f"  [PASS] Camera distance shift (0.75x->1.35x): circle size_3d diff={max_s3_diff:.5f}, size_2d_local max_diff={max_2d_local_diff:.4f}, step diffs={step_diffs}/{step_checked}, leg diffs={leg_diffs}/{step_checked}")
 
     # 2c. Whole-team simultaneously wrong test (everyone bends right elbow 45 deg on a clean straight-arm unison hold)
     # Find a unison hold where all 4 members have standard_status == 0 and a straight-arm shape

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { KcSheetV1, SheetCell } from '../../../packages/shared-domain/src/sheet.ts';
 import {
+  cellLegNote,
   cellNote,
   exemplarAt,
   exemplarOfBar,
@@ -9,6 +10,7 @@ import {
   modelRowOfBar,
   moveName,
   partitionBarMembers,
+  refLegLabel,
   refMoveName,
   spriteStyle,
 } from '../src/lib/sheet/photos.ts';
@@ -137,4 +139,34 @@ test('finding 5: modelRowOfBar labels substitute photo cells and marks the row a
       ['2', '2번'],
     ],
   );
+});
+
+test('leg notes and model row leg labels: show non-standing expected legs and short Korean leg slips', () => {
+  const kneelMatch = cell({ leg: 'kneel', refLeg: 'kneel', legGrade: 'match' });
+  const standOnKneel = cell({ leg: 'stand', refLeg: 'kneel', legGrade: 'off' });
+  const wrongKick = cell({ leg: 'heel kick L', refLeg: 'heel kick R', legGrade: 'off' });
+  const plainStand = cell({ leg: 'stand', refLeg: 'stand', legGrade: 'match' });
+
+  assert.equal(cellLegNote(standOnKneel), '다리: 다들 무릎 꿇는데 서 있어요');
+  assert.equal(cellLegNote(wrongKick), '다리: 오른발 차기인데 왼발을 찼어요');
+  assert.equal(cellLegNote(kneelMatch), null);
+  assert.equal(cellLegNote(standOnKneel, 'entrance'), null);
+
+  assert.equal(refLegLabel({ '1': kneelMatch, '2': standOnKneel }, ['1', '2']), '무릎 꿇기');
+  assert.equal(refLegLabel({ '1': plainStand }, ['1']), null);
+  assert.equal(refLegLabel({ '1': kneelMatch }, ['1'], 'exit'), null);
+
+  const sh = sheetOf([
+    { '1': kneelMatch, '2': standOnKneel },
+    { '1': plainStand, '2': plainStand },
+  ]);
+  const bar = { bar: 1, idx: [0, 1] };
+  const row = modelRowOfBar(sh, bar, ['1', '2']);
+  assert.equal(row.cells[0].leg, '무릎 꿇기');
+  assert.equal(row.cells[1].leg, null);
+
+  // member 2 matched on arms everywhere, but had a leg slip: must appear in photo rows, not clean
+  const part = partitionBarMembers(sh, bar, ['1', '2']);
+  assert.deepEqual(part.rows, ['2']);
+  assert.deepEqual(part.clean, ['1']);
 });

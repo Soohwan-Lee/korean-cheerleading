@@ -177,16 +177,48 @@ test('keeps old sheets without formation parsing cleanly', () => {
   assert.equal(parsed.formation, undefined);
 });
 
-test('drops stray relL/relR on entrance/exit phase counts and preserves trim metadata', () => {
+test('accepts optional leg, refLeg, and legGrade fields and preserves old sheets without them', () => {
+  const oldParsed = parseKcSheetV1(JSON.parse(JSON.stringify(validSheet())));
+  assert.equal(oldParsed.counts[0].cells['1'].leg, undefined);
+  assert.equal(oldParsed.counts[0].cells['1'].refLeg, undefined);
+  assert.equal(oldParsed.counts[0].cells['1'].legGrade, undefined);
+
+  const input = validSheet();
+  input.counts[0].cells['1'].leg = 'kneel';
+  input.counts[0].cells['1'].refLeg = 'kneel';
+  input.counts[0].cells['1'].legGrade = 'match';
+  input.counts[0].cells['2'].leg = 'stand';
+  input.counts[0].cells['2'].refLeg = 'kneel';
+  input.counts[0].cells['2'].legGrade = 'off';
+  input.counts[0].cells['3'].leg = 'unknown';
+  input.counts[0].cells['3'].refLeg = null;
+  input.counts[0].cells['3'].legGrade = 'none';
+  input.counts[1].cells['1'].leg = 'heel kick R';
+  input.counts[1].cells['1'].refLeg = 'heel kick L';
+  input.counts[1].cells['1'].legGrade = 'off';
+  input.counts[1].cells['2'].leg = 'kneel';
+  input.counts[1].cells['2'].refLeg = 'stand';
+  input.counts[1].cells['2'].legGrade = 'level';
+
+  const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(input)));
+  assert.deepEqual(parsed, input);
+});
+
+test('drops stray relL/relR and legGrade on entrance/exit phase counts and preserves trim metadata', () => {
   const input = validSheet();
   input.counts[0].phase = 'entrance';
   input.counts[0].cells['1'].relL = 'off';
   input.counts[0].cells['1'].relR = 'near';
+  input.counts[0].cells['1'].leg = 'stand';
+  input.counts[0].cells['1'].refLeg = 'kneel';
+  input.counts[0].cells['1'].legGrade = 'off';
   input.trim = { startSec: 1.5, endSec: 0 };
   const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(input)));
   assert.equal(parsed.counts[0].phase, 'entrance');
   assert.equal(parsed.counts[0].cells['1'].relL, null);
   assert.equal(parsed.counts[0].cells['1'].relR, null);
+  assert.equal(parsed.counts[0].cells['1'].refLeg, null);
+  assert.equal(parsed.counts[0].cells['1'].legGrade, 'none');
   assert.equal(parsed.counts[0].cells['3'].relL, null);
   assert.equal(parsed.counts[1].cells['1'].relL, 'match');
   assert.deepEqual(parsed.trim, { startSec: 1.5, endSec: 0 });
@@ -244,6 +276,24 @@ test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
       cells['1'].inferR = null;
       return s;
     }, /^counts\[0\]\.cells\.1\.inferR:/],
+    [() => {
+      const s = clone();
+      const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;
+      cells['1'].leg = 'hop';
+      return s;
+    }, /^counts\[0\]\.cells\.1\.leg:/],
+    [() => {
+      const s = clone();
+      const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;
+      cells['1'].refLeg = 'sit';
+      return s;
+    }, /^counts\[0\]\.cells\.1\.refLeg:/],
+    [() => {
+      const s = clone();
+      const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;
+      cells['1'].legGrade = 'near';
+      return s;
+    }, /^counts\[0\]\.cells\.1\.legGrade:/],
     [() => {
       const s = clone();
       const cells = (s.counts as Record<string, unknown>[])[0].cells as Record<string, Record<string, unknown>>;

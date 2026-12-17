@@ -1,7 +1,7 @@
-import type { KcSheetV1, SheetCell } from '@kc/shared-domain';
+import type { KcSheetV1, SheetCell, SheetCountPhase } from '@kc/shared-domain';
 import type { CropsManifest } from './overlay.ts';
 import { instruction } from './grade.ts';
-import { cellMark, shapeKo, type Bar, type CellMark } from './shapes.ts';
+import { cellMark, legKo, legSlipText, shapeKo, type Bar, type CellMark } from './shapes.ts';
 
 /**
  * Real photos instead of drawn figures: every member, cut out of the video at each count of an 8-count, comes in one
@@ -88,10 +88,33 @@ export function refMoveName(cells: Record<string, SheetCell | undefined>, member
   return `${shapeKo(refL)} / ${shapeKo(refR)}`;
 }
 
+/** The part's expected non-standing leg move at one count (Korean label), or `null` for plain standing / unjudged. */
+export function refLegLabel(
+  cells: Record<string, SheetCell | undefined>,
+  members: string[],
+  phase?: SheetCountPhase,
+): string | null {
+  if (phase) return null;
+  for (const m of members) {
+    const leg = cells[m]?.refLeg;
+    if (!leg || leg === 'stand' || leg === 'moving' || leg === 'unknown') continue;
+    const ko = legKo(leg);
+    if (ko) return ko;
+  }
+  return null;
+}
+
+/** One short Korean line for a member's leg slip at one count, or `null` when matched / unjudged / excluded. */
+export function cellLegNote(c: SheetCell | undefined, phase?: SheetCountPhase): string | null {
+  if (phase || !c || c.legGrade !== 'off') return null;
+  const text = legSlipText(c.refLeg, c.leg);
+  return text || null;
+}
+
 export interface BarMemberPartition {
-  /** Members with at least one off or near count in this 8-count (shown as photo rows). */
+  /** Members with at least one arm off/near or leg off count in this 8-count (shown as photo rows). */
   rows: string[];
-  /** Members with no off/near counts and at least one judged matching count. */
+  /** Members with no arm off/near or leg off counts and at least one judged matching count. */
   clean: string[];
   /** Members unseen on every count of this 8-count. */
   unseen: string[];
@@ -105,7 +128,11 @@ export function partitionBarMembers(sheet: KcSheetV1, bar: Bar, members: string[
   for (const m of members) {
     const cells = bar.idx.map((i) => sheet.counts[i]?.cells[m]);
     const marks = cells.map((c) => cellMark(c));
-    if (marks.some((mk) => mk === 'off' || mk === 'near')) {
+    const hasLegOff = bar.idx.some((i) => {
+      const cnt = sheet.counts[i];
+      return !cnt?.phase && cnt?.cells[m]?.legGrade === 'off';
+    });
+    if (marks.some((mk) => mk === 'off' || mk === 'near') || hasLegOff) {
       rows.push(m);
     } else if (bar.idx.length > 0 && marks.every((mk) => mk === 'unseen')) {
       unseen.push(m);
@@ -125,6 +152,8 @@ export interface ModelCell {
   badge: string | null;
   /** Move name shown under the cell, preserved even when `member` is `null`. */
   name: string;
+  /** Expected leg move label shown under the part row only when it is not plain standing. */
+  leg: string | null;
 }
 
 export interface ModelRow {
@@ -145,7 +174,8 @@ export function modelRowOfBar(sheet: KcSheetV1, bar: Bar, members: string[]): Mo
     const badge = member && exemplar && member !== exemplar ? `${member}번` : null;
     if (badge) hasOther = true;
     const name = member ? moveName(c?.cells[member]) : refMoveName(c?.cells ?? {}, members);
-    return { countIdx, member, badge, name };
+    const leg = refLegLabel(c?.cells ?? {}, members, c?.phase);
+    return { countIdx, member, badge, name, leg };
   });
   const label = exemplar ? (hasOther ? `주로 ${exemplar}번` : `${exemplar}번 사진`) : null;
   return { exemplar, label, cells };

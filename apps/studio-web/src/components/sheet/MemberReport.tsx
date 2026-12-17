@@ -5,7 +5,7 @@ import { GRADE_STEPS, instruction, memberReport } from '@/lib/sheet/grade';
 import { memberSlips, type FloorView } from '@/lib/sheet/formation';
 import type { CropsManifest } from '@/lib/sheet/overlay';
 import { exemplarAt, spriteStyle } from '@/lib/sheet/photos';
-import { rowsOfBar, shapeKo, type Bar } from '@/lib/sheet/shapes';
+import { legSlipText, rowsOfBar, shapeKo, type Bar } from '@/lib/sheet/shapes';
 import s from './sheet.module.css';
 
 const sideKo = (x: 'L' | 'R') => (x === 'L' ? '왼팔' : '오른팔');
@@ -34,6 +34,7 @@ export function MemberReport({
   const r = memberReport(sheet, member);
   const label = GRADE_STEPS.find((g) => g.grade === r.grade)?.label ?? '';
   const habits = r.habits.filter((h) => h.times >= 2).slice(0, 3);
+  const legHabits = r.legHabits.filter((h) => h.times >= 2).slice(0, 3);
   const slips = memberSlips(sheet, member, view);
   const firstCount = (bar: number) => Math.max(0, sheet.counts.findIndex((c) => c.bar === bar));
   return (
@@ -78,6 +79,34 @@ export function MemberReport({
                 </li>
               ))}
             </ol>
+          )}
+          {legHabits.length > 0 && (
+            <div className={s.reportForm}>
+              <p className={s.label}>다리</p>
+              <ol className={s.habits}>
+                {legHabits.map((h) => (
+                  <li key={`${h.ref}|${h.mine}`} className={s.habit}>
+                    <HabitPhotos clipId={clipId} crops={crops} sheet={sheet} member={member} at={h.at[0]} />
+                    <div>
+                      <p className={s.fixDo}>{legSlipText(h.ref, h.mine)}</p>
+                      <p className={s.more}>
+                        {h.times}회 반복 ({h.counts}카운트)
+                      </p>
+                      <p className={s.habitBars}>
+                        {h.bars.map((b) => {
+                          const target = h.at.find((idx) => sheet.counts[idx]?.bar === b) ?? h.at[0];
+                          return (
+                            <button key={b} type="button" className={s.chip} onClick={() => onSeek(target)}>
+                              {b}번째
+                            </button>
+                          );
+                        })}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
           )}
           {slips.length > 0 && (
             <div className={s.reportForm}>

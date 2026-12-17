@@ -35,6 +35,22 @@ export type SheetShape = (typeof SHEET_SHAPES)[number] | (string & {});
 export const SHEET_RELATIONS = ['match', 'near', 'off'] as const;
 export type SheetRelation = (typeof SHEET_RELATIONS)[number];
 
+export const SHEET_LEGS = [
+  'stand',
+  'kneel',
+  'squat',
+  'lunge',
+  'heel kick L',
+  'heel kick R',
+  'jump',
+  'moving',
+  'unknown',
+] as const;
+export type SheetLeg = (typeof SHEET_LEGS)[number];
+
+export const SHEET_LEG_GRADES = ['match', 'off', 'level', 'none'] as const;
+export type SheetLegGrade = (typeof SHEET_LEG_GRADES)[number];
+
 export const SHEET_COUNT_PHASES = ['entrance', 'exit'] as const;
 export type SheetCountPhase = (typeof SHEET_COUNT_PHASES)[number];
 
@@ -68,6 +84,12 @@ export interface SheetCell {
   inferL?: boolean;
   /** Present and `true` when `R` was filled from 2D keypoints because 3D was unobserved at this count. */
   inferR?: boolean;
+  /** Optional coarse leg class detected for this member at this count. */
+  leg?: SheetLeg | null;
+  /** Optional expected coarse leg class for this member's part at this count. */
+  refLeg?: SheetLeg | null;
+  /** Optional conservative leg grade (`'match'` | `'off'` | `'level'` | `'none'`) relative to `refLeg`. */
+  legGrade?: SheetLegGrade | null;
 }
 
 export interface SheetCount {
@@ -247,6 +269,9 @@ function parseCell(value: unknown, path: string): SheetCell {
   const inferR = optionalBool(o.inferR, `${path}.inferR`);
   if (inferL !== undefined) cell.inferL = inferL;
   if (inferR !== undefined) cell.inferR = inferR;
+  if (o.leg !== undefined) cell.leg = nullableOneOf(o.leg, SHEET_LEGS, `${path}.leg`);
+  if (o.refLeg !== undefined) cell.refLeg = nullableOneOf(o.refLeg, SHEET_LEGS, `${path}.refLeg`);
+  if (o.legGrade !== undefined) cell.legGrade = nullableOneOf(o.legGrade, SHEET_LEG_GRADES, `${path}.legGrade`);
   return cell;
 }
 
@@ -270,10 +295,12 @@ function parseCounts(value: unknown, memberIds: Set<string>): SheetCount[] {
     const entry: SheetCount = { t, bar, count, cells };
     if (c.phase !== undefined && c.phase !== null) {
       entry.phase = oneOf(c.phase, SHEET_COUNT_PHASES, `${p}.phase`);
-      // Entrance/exit counts are excluded from grading; drop any stray relation labels.
+      // Entrance/exit counts are excluded from grading; drop any stray relation or leg grade labels.
       for (const cell of Object.values(entry.cells)) {
         cell.relL = null;
         cell.relR = null;
+        if (cell.refLeg !== undefined) cell.refLeg = null;
+        if (cell.legGrade !== undefined) cell.legGrade = 'none';
       }
     }
     return entry;

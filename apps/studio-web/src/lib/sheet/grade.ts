@@ -1,4 +1,4 @@
-import type { KcSheetV1, SheetShape } from '@kc/shared-domain';
+import type { KcSheetV1, SheetLeg, SheetShape } from '@kc/shared-domain';
 import { barPhase, barsOf, fixesInBar, shapeKo, type Bar, type Fix } from './shapes.ts';
 
 /**
@@ -76,13 +76,29 @@ export interface Habit {
   at: number[];
 }
 
+/** One kind of coarse leg slip a member keeps making: doing `mine` where the part does `ref`. */
+export interface LegHabit {
+  ref: SheetLeg;
+  mine: SheetLeg;
+  /** how many separate times (runs of counts) it happened */
+  times: number;
+  /** total counts involved */
+  counts: number;
+  /** the 8-counts it happened in, in song order */
+  bars: number[];
+  /** first count index of each time, to jump to */
+  at: number[];
+}
+
 export interface MemberReport {
   member: string;
   score: number;
   grade: Grade;
   judged: number;
-  /** recurring slips, most frequent first (only clear differences, not "one step off") */
+  /** recurring arm slips, most frequent first (only clear differences, not "one step off") */
   habits: Habit[];
+  /** recurring coarse leg slips, most frequent first */
+  legHabits: LegHabit[];
   /** this member's weakest 8-counts, worst first (only ones with enough judged arms) */
   worst: { bar: Bar; score: number; off: number }[];
   /** 8-counts where the member could not be seen at all */
@@ -94,6 +110,7 @@ export function memberReport(sheet: KcSheetV1, member: string): MemberReport {
   const bars = barsOf(sheet);
   const sum = sheet.summary[member];
   const byKey = new Map<string, Habit>();
+  const legByKey = new Map<string, LegHabit>();
   const worst: MemberReport['worst'] = [];
   let unseenBars = 0;
   for (const bar of bars) {
@@ -108,11 +125,37 @@ export function memberReport(sheet: KcSheetV1, member: string): MemberReport {
       h.at.push(f.from);
       byKey.set(key, h);
     }
+    let k = 0;
+    while (k < bar.idx.length) {
+      const i = bar.idx[k];
+      const cnt = sheet.counts[i];
+      const cell = cnt?.phase ? undefined : cnt?.cells[member];
+      if (cell?.legGrade === 'off' && cell.refLeg && cell.leg) {
+        let e = k;
+        while (e + 1 < bar.idx.length) {
+          const nxt = sheet.counts[bar.idx[e + 1]];
+          const nc = nxt?.phase ? undefined : nxt?.cells[member];
+          if (nc?.legGrade === 'off' && nc.refLeg === cell.refLeg && nc.leg === cell.leg) e++;
+          else break;
+        }
+        const key = `${cell.refLeg}|${cell.leg}`;
+        const lh = legByKey.get(key) ?? { ref: cell.refLeg, mine: cell.leg, times: 0, counts: 0, bars: [], at: [] };
+        lh.times++;
+        lh.counts += e - k + 1;
+        if (!lh.bars.includes(bar.bar)) lh.bars.push(bar.bar);
+        lh.at.push(i);
+        legByKey.set(key, lh);
+        k = e + 1;
+      } else {
+        k++;
+      }
+    }
     const b = barScore(sheet, bar, member);
     if (b.judged >= 6 && b.score !== null && b.off > 0) worst.push({ bar, score: b.score, off: b.off });
     if (bar.idx.every((i) => !sheet.counts[i].cells[member]?.box)) unseenBars++;
   }
   const habits = [...byKey.values()].sort((a, b) => b.times - a.times || b.counts - a.counts);
+  const legHabits = [...legByKey.values()].sort((a, b) => b.times - a.times || b.counts - a.counts);
   worst.sort((a, b) => a.score - b.score || b.off - a.off);
   return {
     member,
@@ -120,6 +163,7 @@ export function memberReport(sheet: KcSheetV1, member: string): MemberReport {
     grade: gradeOf(sum ? sum.matchOrNear : null),
     judged: sum?.judged ?? 0,
     habits,
+    legHabits,
     worst: worst.slice(0, 3),
     unseenBars,
   };

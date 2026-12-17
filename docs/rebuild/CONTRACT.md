@@ -255,7 +255,10 @@ Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (
           "refL": "T side", "refR": "hand on hip",
           "relL": "match", "relR": "match",      // "match" | "near" | "off" | null
           "box": [0.12, 0.55, 0.24, 0.91],       // normalised 0..1, or null
-          "inferL": false, "inferR": false       // optional: arm read from the 2D silhouette (3D not usable)
+          "inferL": false, "inferR": false,      // optional: arm read from the 2D silhouette (3D not usable)
+          "leg": "stand",                        // optional: coarse leg class ("stand" | "kneel" | "squat" | "lunge" | "heel kick L" | "heel kick R" | "jump" | "moving" | "unknown" | null)
+          "refLeg": "stand",                     // optional: expected coarse leg class for this member's part (or null)
+          "legGrade": "match"                    // optional: conservative leg grade ("match" | "off" | "level" | "none" | null)
         }
       }
     }

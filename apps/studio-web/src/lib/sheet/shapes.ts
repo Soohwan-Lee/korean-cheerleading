@@ -1,4 +1,4 @@
-import type { KcSheetV1, SheetCell, SheetCount, SheetCountPhase, SheetShape } from '@kc/shared-domain';
+import type { KcSheetV1, SheetCell, SheetCount, SheetCountPhase, SheetLeg, SheetShape } from '@kc/shared-domain';
 import { symmetrize } from './grade.ts';
 
 /** Korean names of the arm shapes, as a coach would say them. */
@@ -25,6 +25,50 @@ export const SHAPE_KO: Record<string, string> = {
 };
 
 export const shapeKo = (s: SheetShape | null | undefined) => (s ? (SHAPE_KO[s] ?? s) : '-');
+
+/** Korean names of the coarse leg classes, for the part top row and member report. */
+export const LEG_KO: Record<string, string> = {
+  stand: '서기',
+  kneel: '무릎 꿇기',
+  squat: '앉기',
+  lunge: '런지',
+  'heel kick L': '왼발 차기',
+  'heel kick R': '오른발 차기',
+  jump: '점프',
+};
+
+export const legKo = (leg: SheetLeg | null | undefined): string => (leg ? (LEG_KO[leg] ?? '') : '');
+
+const LEG_REF_CLAUSE: Record<string, string> = {
+  stand: '다들 서 있는데',
+  kneel: '다들 무릎 꿇는데',
+  squat: '다들 앉는데',
+  lunge: '다들 런지하는데',
+  jump: '다들 점프하는데',
+  'heel kick L': '왼발 차기인데',
+  'heel kick R': '오른발 차기인데',
+};
+
+const LEG_MINE_CLAUSE: Record<string, string> = {
+  stand: '서 있어요',
+  kneel: '무릎 꿇고 있어요',
+  squat: '앉아 있어요',
+  lunge: '런지하고 있어요',
+  jump: '점프했어요',
+  'heel kick L': '왼발을 찼어요',
+  'heel kick R': '오른발을 찼어요',
+};
+
+/** One short Korean line describing a coarse leg slip against the part majority. */
+export function legSlipText(refLeg: SheetLeg | null | undefined, mine: SheetLeg | null | undefined): string {
+  if (!refLeg || !mine) return '';
+  const refClause = LEG_REF_CLAUSE[refLeg];
+  const mineClause = LEG_MINE_CLAUSE[mine];
+  if (refClause && mineClause) return `다리: ${refClause} ${mineClause}`;
+  const r = legKo(refLeg);
+  const m = legKo(mine);
+  return r && m ? `다리: ${r}인데 ${m}` : '';
+}
 
 /** Straight arms: [elevation deg, heading deg] (0 = out to the side, 90 = to the front, 180 = across the body). */
 const STRAIGHT: Record<string, [number, number]> = {

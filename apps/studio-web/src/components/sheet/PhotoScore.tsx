@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { KcSheetV1 } from '@kc/shared-domain';
 import type { CropsManifest } from '@/lib/sheet/overlay';
-import { cellNote, modelRowOfBar, partitionBarMembers, spriteStyle } from '@/lib/sheet/photos';
+import { cellLegNote, cellNote, modelRowOfBar, partitionBarMembers, spriteStyle } from '@/lib/sheet/photos';
 import { rowsOfBar, type Bar } from '@/lib/sheet/shapes';
 import s from './sheet.module.css';
 
@@ -80,12 +80,13 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
                     className={s.cell}
                     data-now={i === ci}
                     onClick={() => onPick(i)}
-                    aria-label={`${c.count}카운트 ${mc.name}${mc.badge && st ? ` (${mc.badge})` : ''}`}
+                    aria-label={`${c.count}카운트 ${mc.name}${mc.leg ? `, 다리 ${mc.leg}` : ''}${mc.badge && st ? ` (${mc.badge})` : ''}`}
                   >
                     <span className={s.photo} style={st ?? undefined} data-empty={!st}>
                       {mc.badge && st && <span className={s.photoTag}>{mc.badge}</span>}
                     </span>
-                    <span className={s.move}>{mc.name || ' '}</span>
+                    <span className={s.move}>{mc.name || '\u00A0'}</span>
+                    {mc.leg && <span className={s.moveLeg}>다리 · {mc.leg}</span>}
                   </button>
                 );
               })}
@@ -99,11 +100,19 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
                 {counts.map((c, k) => {
                   const i = bar.idx[k];
                   const note = cellNote(c.cells[m]);
+                  const legText = cellLegNote(c.cells[m], c.phase);
                   const st = note.mark === 'unseen' ? null : spriteStyle(crops, clipId, bar.bar, m, c.count);
+                  const aria = [note.text, legText].filter(Boolean).join(', ') || '맞음';
                   return (
-                    <button key={k} type="button" className={s.cell} data-now={i === ci} data-mark={note.mark} onClick={() => onPick(i)} aria-label={`${m}번 ${c.count}카운트 ${note.text || '맞음'}`}>
+                    <button key={k} type="button" className={s.cell} data-now={i === ci} data-mark={note.mark} data-leg={legText ? 'off' : undefined} onClick={() => onPick(i)} aria-label={`${m}번 ${c.count}카운트 ${aria}`}>
                       <span className={s.photo} style={st ?? undefined} data-empty={!st} />
-                      <span className={s.note}>{note.text || ' '}</span>
+                      {(note.text || !legText) && <span className={s.note}>{note.text || '\u00A0'}</span>}
+                      {legText && (
+                        <span className={s.legNote}>
+                          <b>다리</b>
+                          {legText.replace(/^다리:\s*/, '')}
+                        </span>
+                      )}
                     </button>
                   );
                 })}

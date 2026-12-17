@@ -80,3 +80,31 @@ test('scoring and fixes ignore entrance/exit phase counts even when relL/relR ar
   assert.deepEqual(barScore(sheet, bar, '2'), { score: null, judged: 0, off: 0 });
   assert.deepEqual(barScore(sheet, bar, null), { score: null, judged: 0, off: 0 });
 });
+
+test('memberReport collects recurring leg slips separately without changing arm score', () => {
+  const sheet = tiny();
+  // Two separate runs of standing while the part kneels (counts 1-2 and count 6), plus a single-time wrong kick (count 8)
+  sheet.counts[0].cells['2'].leg = 'stand';
+  sheet.counts[0].cells['2'].refLeg = 'kneel';
+  sheet.counts[0].cells['2'].legGrade = 'off';
+  sheet.counts[1].cells['2'].leg = 'stand';
+  sheet.counts[1].cells['2'].refLeg = 'kneel';
+  sheet.counts[1].cells['2'].legGrade = 'off';
+  sheet.counts[5].cells['2'].leg = 'stand';
+  sheet.counts[5].cells['2'].refLeg = 'kneel';
+  sheet.counts[5].cells['2'].legGrade = 'off';
+  sheet.counts[7].cells['2'].leg = 'heel kick L';
+  sheet.counts[7].cells['2'].refLeg = 'heel kick R';
+  sheet.counts[7].cells['2'].legGrade = 'off';
+
+  const r = memberReport(sheet, '2');
+  assert.equal(r.score, 14 / 16); // arm score unchanged
+  assert.equal(r.legHabits.length, 2);
+  assert.deepEqual([r.legHabits[0].ref, r.legHabits[0].mine, r.legHabits[0].times, r.legHabits[0].counts], ['kneel', 'stand', 2, 3]);
+  assert.deepEqual([r.legHabits[1].ref, r.legHabits[1].mine, r.legHabits[1].times, r.legHabits[1].counts], ['heel kick R', 'heel kick L', 1, 1]);
+
+  // Entrance/exit phase counts are excluded from legHabits
+  sheet.counts[5].phase = 'exit';
+  const r2 = memberReport(sheet, '2');
+  assert.equal(r2.legHabits.find((h) => h.ref === 'kneel')?.times, 1);
+});
