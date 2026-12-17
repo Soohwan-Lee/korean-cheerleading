@@ -290,7 +290,10 @@ def arm_track(routine_counts: list[dict], beat_t: np.ndarray, t_out: np.ndarray,
             ang_deg = max(float(_ang3d(A["u"], B["u"])), float(_ang3d(A["f"], B["f"])))
             big_t = float(np.clip((ang_deg - 90.0) / 90.0, 0.0, 1.0))
             min_trans = MIN_SNAP_S + (BIG_SNAP_S - MIN_SNAP_S) * big_t
-            trans_s = min(0.85 * dt, max((1.0 - HOLD_FRAC) * dt, min_trans))
+            hold_frac = HOLD_FRAC
+            if c.get("snap_hold_frac") is not None:
+                hold_frac = float(np.clip(float(c["snap_hold_frac"]), 0.48, 0.72))
+            trans_s = min(0.85 * dt, max((1.0 - hold_frac) * dt, min_trans))
             start = t1 - trans_s
         s = float(np.clip((t - start) / max(t1 - start, 1e-6), 0, 1))
         if s <= 0:
@@ -790,8 +793,16 @@ def lower_body_library(windows: list[str], ref_wid: str | None = None, include_t
             col_m = None
             if kp3d_base is not None:
                 col_m = np.full(len(kp3d_base), -1)
-                for cc in S["member_cols"][m]:
-                    col_m[~np.isnan(kp3d_base[:, cc, 0, 0])] = cc
+                pieces = S.get("member_pieces")
+                if pieces is not None and m < len(pieces):
+                    # Same per-frame track column as mhr_fit.member_params (respects swap cuts)
+                    for cc, fr in pieces[m]:
+                        idx = np.fromiter(fr, dtype=np.intp, count=len(fr)) if fr else np.zeros(0, np.intp)
+                        idx = idx[(idx >= 0) & (idx < len(kp3d_base))]
+                        col_m[idx[~np.isnan(kp3d_base[idx, cc, 0, 0])]] = cc
+                else:
+                    for cc in S["member_cols"][m]:
+                        col_m[~np.isnan(kp3d_base[:, cc, 0, 0])] = cc
             for i in range(1, len(bi)):
                 f0, f1 = int(bi[i - 1]), int(bi[i])
                 if f1 - f0 < 2:
@@ -1761,9 +1772,302 @@ def lower_body_from_clips(
     return J, G, B / W[:, None], air_out
 
 
-def _anchor_feet(verts: np.ndarray, kp: np.ndarray, air: np.ndarray, decay: float = 0.92, max_xz: float = 0.25) -> np.ndarray:
-    """Shift the body horizontally so the planted stance foot stays put instead of sliding under a fixed pelvis,
-    with a gentle spring back to the lane centre so dancers stay aligned in formation."""
+def _interp_isolated_mhr_gaps(
+    g: np.ndarray, b: np.ndarray, good_mask: np.ndarray, max_gap: int = 1,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fill contiguous interior gaps of length `<= max_gap` in `(g, b)` using quaternion slerp on `g` and linear interp on `b`."""
+    from scipy.spatial.transform import Rotation as Rot
+    from scipy.spatial.transform import Slerp
+
+    from avatar import GLOBAL_ROT_ORDER
+
+    g_out = g.astype(np.float32).copy()
+    b_out = b.astype(np.float32).copy()
+    if max_gap <= 0:
+        return g_out, b_out
+    good = np.asarray(good_mask, dtype=bool)
+    n = len(good)
+    f = 0
+    while f < n:
+        if good[f]:
+            f += 1
+            continue
+        hi = f
+        while hi < n and not good[hi]:
+            hi += 1
+        run_len = hi - f
+        if 0 < run_len <= max_gap and f > 0 and hi < n and good[f - 1] and good[hi]:
+            t_vals = (np.arange(f, hi, dtype=np.float64) - (f - 1)) / float(hi - (f - 1))
+            b_out[f:hi] = (
+                b_out[f - 1][None] * (1.0 - t_vals[:, None]) + b_out[hi][None] * t_vals[:, None]
+            ).astype(np.float32)
+            rots = Rot.from_euler(GLOBAL_ROT_ORDER, np.stack([g_out[f - 1], g_out[hi]], axis=0))
+            g_out[f:hi] = Slerp([0.0, 1.0], rots)(t_vals).as_euler(GLOBAL_ROT_ORDER).astype(np.float32)
+        f = hi
+    return g_out, b_out
+
+
+def _mirror_span_arrays(
+    k: np.ndarray, g: np.ndarray, b: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """L <-> R mirror an entire contiguous phrase span `(k, g, b)` in canonical front-facing coordinates."""
+    from scipy.spatial.transform import Rotation as Rot
+
+    from avatar import GLOBAL_ROT_ORDER
+    from generate import mirror_pose
+
+    k_m = mirror_pose(k)
+    R = Rot.from_euler(GLOBAL_ROT_ORDER, g).as_matrix()
+    R_m = np.einsum("ij,fjk,kl->fil", _REFLECT_X, R, _REFLECT_X)
+    g_m = Rot.from_matrix(R_m).as_euler(GLOBAL_ROT_ORDER).astype(np.float32)
+    b_m = b.copy()
+    b_m[:, list(_MHR_MIRROR_NEG)] *= -1.0
+    for i, j in _MHR_MIRROR_SWAPS:
+        b_m[:, i], b_m[:, j] = b[:, j].copy(), b[:, i].copy()
+    return k_m, g_m, b_m
+
+
+def _pick_filler_clip(
+    leg_clips: list[dict],
+    lg0: str,
+    lg1: str,
+    prev_end_feat: np.ndarray | None = None,
+    rng=None,
+) -> dict:
+    """Pick a clean 1-count static filler clip (subject to `check_real_stand`) matching `lg0 -> lg1`."""
+    pool = [c for c in leg_clips if c.get("stand_ok", True) and c["lg0"] == lg0 and c["lg1"] == lg1 and not c["has_flight"]]
+    if not pool:
+        pool = [c for c in leg_clips if c.get("stand_ok", True) and c["lg1"] == lg1 and not c["has_flight"]]
+    if not pool:
+        pool = [c for c in leg_clips if c["lg1"] == "stand" and not c["has_flight"]] or list(leg_clips)
+    if prev_end_feat is not None:
+        pool.sort(key=lambda c: float(np.linalg.norm(c["f_start"] - prev_end_feat)) - 0.1 * float(c.get("clarity", 0.0)))
+        return dict(pool[0], th_med=0.0)
+    idx = int(rng.integers(min(5, len(pool)))) if rng is not None else 0
+    pool.sort(key=lambda c: -float(c.get("clarity", 0.0)))
+    return dict(pool[idx], th_med=0.0)
+
+
+def lower_body_from_phrases(
+    routine: list[list[dict]],
+    leg_clips: list[dict],
+    beat_t: np.ndarray,
+    t_out: np.ndarray,
+    travel_mask: list[bool] | None = None,
+    rng=None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[dict]]:
+    """Load real contiguous 4-count whole-body phrases for in-place half-bars and assemble `(J, G0, B0, air_out, clip_plan)`.
+
+    - Inside each chosen 4-count phrase, loads the original contiguous frames `[f_prev..f4]` directly
+      WITHOUT `check_real_stand`, preserving wide steps, landing knee bends, weight shifts, torso lean/twist,
+      and pelvis turns.
+    - Applies ONE frontal offset per 4-count phrase (anchored to the source dancer's window frontal facing,
+      clamping only extreme >35 deg diagonal bias) instead of per-count `th_med`, so internal pelvis rotation
+      and torso lean survive intact.
+    - Crossfades ONLY at half-bar boundaries (zero internal crossfade inside each 4-count phrase), and keeps
+      `check_real_stand` static fillers + one-sided `travel_mask` seams for travel half-bars and the trailing hold.
+    """
+    import re
+
+    from scipy.spatial.transform import Rotation as Rot
+
+    import basics
+    import phrases as ph
+    from avatar import GLOBAL_ROT_ORDER
+    from generate2 import flight_frames
+    from mhr_fit import CAM_TO_MODEL, member_params
+    from motion_units import foot_tracks
+    from notation import smooth_track, source_row
+    from pilot_eval import load_session
+    from sheet_export import stitch_2d_keypoints
+
+    cam_up = np.array([0.0, -1.0, 0.0], dtype=float)
+    flat_routine = [c for bar in routine for c in bar]
+    n_counts = len(flat_routine)
+    assert len(beat_t) == n_counts + 1, f"beat_t ({len(beat_t)}) must equal routine counts + 1 ({n_counts + 1})"
+
+    # Session and member caches (each referenced window/member loads at most once)
+    sess_cache: dict[str, dict] = {}
+    mem_cache: dict[tuple[str, int], dict] = {}
+    vid2alias = ph._alias_by_vid() if (media_root() / "corpus" / "private" / "aliases.tsv").exists() else {}
+
+    def _get_session(wid: str, src_kind: str) -> dict:
+        if wid not in sess_cache:
+            if src_kind == "base":
+                row = source_row(wid)
+                model_name = row["model"]
+                audio_p = str(media_root() / row["audio"].replace("\\", os.sep))
+                n_mem = row["members"]
+            else:
+                vid = re.sub(r"_\d+-\d+(?:_f\d+(?:\.\d+)?)?$", "", wid)
+                al = vid2alias.get(vid)
+                doc = basics.analysis(al) if al else None
+                n_mem = doc.get("dancers") if (doc and isinstance(doc.get("dancers"), int)) else None
+                model_name = "sam3d-body-fast+stab"
+                audio_p = str(work_root() / "audio" / f"{vid}.json")
+            S = load_session(wid, model_name, audio_p, n_mem)
+            fps = float(S["fps"])
+            _, lvl_cam, lvl_mod = ph.level_session_rotations(S)
+            k2 = stitch_2d_keypoints(S, model_name)
+            feet_all = [foot_tracks(k2[:, mm], S["k3"][:, mm], fps) for mm in range(S["M"])]
+            air_all = [flight_frames(f, fps) for f in feet_all]
+            sess_cache[wid] = {
+                "S": S, "fps": fps, "model_name": model_name,
+                "lvl_cam": lvl_cam, "lvl_mod": lvl_mod, "air_all": air_all,
+            }
+        return sess_cache[wid]
+
+    def _get_member(wid: str, src_kind: str, m: int, max_gap: int = 1) -> dict:
+        key = (wid, m, max_gap)
+        if key not in mem_cache:
+            sc = _get_session(wid, src_kind)
+            S = sc["S"]
+            g, b, valid = member_params(S, m, sc["model_name"])
+            k_raw = S["k3"][:, m]
+            plaus_raw = _lower_plausible(k_raw)
+            good_raw = valid & plaus_raw & (~np.isnan(k_raw[:, 5:17]).any((1, 2)))
+            g_clean, b_clean = _interp_isolated_mhr_gaps(g, b, good_raw, max_gap=max_gap)
+            k_use = ph.fill_k3_gaps(k_raw, good_raw, max_gap=max_gap)
+            k_sm = smooth_track(k_use)
+            k_lvl = ph.level_keypoints(k_sm, sc["lvl_cam"])
+            # Window-wide circular-median frontal facing offset for this member (immune to turns/gaps)
+            th_win = ph.window_front_turn(k_lvl, good_raw, up=cam_up)
+            mem_cache[key] = {
+                "k_lvl": k_lvl, "g": g_clean, "b": b_clean,
+                "air": sc["air_all"][m], "th_win": th_win,
+                "fps": sc["fps"], "lvl_mod": sc["lvl_mod"],
+            }
+        return mem_cache[key]
+
+    clip_plan: list[dict] = []
+    for h0 in range(0, n_counts, 4):
+        half_c = flat_routine[h0 : h0 + 4]
+        prefs = [c.get("phrase_ref") for c in half_c]
+        is_tr_half = any(bool(c.get("travel", False)) for c in half_c)
+        same_phrase = (
+            len(half_c) == 4
+            and (not is_tr_half)
+            and all(pr is not None for pr in prefs)
+            and len({(pr["wid"], pr["member"], tuple(pr["frames"]), bool(pr["mirrored"])) for pr in prefs}) == 1
+        )
+        if same_phrase:
+            pr0 = prefs[0]
+            wid = pr0["wid"]
+            src_kind = pr0.get("source", "base")
+            m = int(pr0["member"]) - 1
+            frames = [int(f) for f in pr0["frames"]]  # [f_prev, f1, f2, f3, f4]
+            mirrored = bool(pr0.get("mirrored", False))
+            # Gap-filling setting used when the catalogue was extracted (longest run, not the total filled)
+            req_gap = max(1, int(pr0.get("max_gap", 1)))
+            mc = _get_member(wid, src_kind, m, max_gap=req_gap)
+
+            f_start_span, f_end_span = frames[0], frames[-1]
+            span = slice(f_start_span, f_end_span + 1)
+            k_span = mc["k_lvl"][span]
+            g_rot = mc["lvl_mod"] * Rot.from_euler(GLOBAL_ROT_ORDER, mc["g"][span])
+            b_span = mc["b"][span].astype(np.float32).copy()
+            air_span = mc["air"][span].astype(bool).copy()
+
+            # One frontal offset per 4-count phrase (anchored to circular-median window front, preserving diagonal <= 35 deg)
+            th_phrase = ph.circular_median_angle([facing_turn(k_span[j], cam_up) for j in range(len(k_span))])
+            th_win = float(mc["th_win"])
+            diff = (th_phrase - th_win + np.pi) % (2.0 * np.pi) - np.pi
+            max_diag = float(np.radians(35.0))
+            th_off = th_win + (diff - float(np.sign(diff)) * max_diag) if abs(diff) > max_diag else th_win
+            th_off = float((th_off + np.pi) % (2.0 * np.pi) - np.pi)
+
+            turn_c = Rot.from_rotvec(cam_up * th_off)
+            turn_m = Rot.from_rotvec((cam_up * CAM_TO_MODEL) * th_off)
+            k_al_span = turn_c.apply(k_span.reshape(-1, 3)).reshape(k_span.shape)
+            k_al_span = k_al_span - 0.5 * (k_al_span[:, L_HIP : L_HIP + 1] + k_al_span[:, R_HIP : R_HIP + 1])
+            g_al_span = (turn_m * g_rot).as_euler(GLOBAL_ROT_ORDER).astype(np.float32)
+
+            if mirrored:
+                k_al_span, g_al_span, b_span = _mirror_span_arrays(k_al_span, g_al_span, b_span)
+
+            # Slice into 4 contiguous 1-count clip entries sharing exact boundary frames (0 internal crossfade)
+            for k_i in range(4):
+                fa, fb = frames[k_i], frames[k_i + 1]
+                ra, rb = fa - f_start_span, fb - f_start_span
+                k_sub = k_al_span[ra : rb + 1].copy()
+                g_sub = g_al_span[ra : rb + 1].copy()
+                b_sub = b_span[ra : rb + 1].copy()
+                air_sub = air_span[ra : rb + 1].copy()
+                has_flight = bool(air_sub[1:-1].any()) if len(air_sub) > 2 else bool(air_sub.any())
+                c_rec = half_c[k_i]
+                prev_lg = half_c[k_i - 1].get("leg", "stand") if k_i > 0 else (clip_plan[-1]["lg1"] if clip_plan else "stand")
+                prev_sd = half_c[k_i - 1].get("leg_side") if k_i > 0 else (clip_plan[-1]["s1"] if clip_plan else None)
+                bkin = _clip_boundary_kinematics(k_sub, g_sub, air_sub, mc["fps"])
+                clip_plan.append({
+                    "wid": wid,
+                    "m": m,
+                    "f0": fa,
+                    "f1": fb,
+                    "fps": mc["fps"],
+                    "source": src_kind,
+                    "lg0": prev_lg,
+                    "s0": prev_sd,
+                    "lg1": c_rec.get("leg", "stand"),
+                    "s1": c_rec.get("leg_side"),
+                    "has_flight": has_flight,
+                    "mirrored": mirrored,
+                    "reversed": False,
+                    "stand_ok": True,
+                    "k": k_sub,
+                    "g": g_sub,
+                    "b": b_sub,
+                    "air": air_sub,
+                    "th_med": 0.0,
+                    "f_start": _lower_feat(k_sub, 0),
+                    "f_end": _lower_feat(k_sub, -1),
+                    **bkin,
+                    "clarity": 1.0,
+                })
+        else:
+            # Travel half-bar or static filler: keep `check_real_stand`-verified 1-count clips
+            for c_rec in half_c:
+                prev_end = clip_plan[-1]["f_end"] if clip_plan else None
+                prev_lg = clip_plan[-1]["lg1"] if clip_plan else "stand"
+                lg1 = c_rec.get("leg", "stand")
+                clip_plan.append(_pick_filler_clip(leg_clips, prev_lg, lg1, prev_end_feat=prev_end, rng=rng))
+
+    # Trailing hold clip (beat_t[-2] -> beat_t[-1]) matching final leg state cleanly
+    last_c = clip_plan[-1]
+    end_lg = last_c["lg1"] if last_c["lg1"] == "kneel" else "stand"
+    clip_plan.append(_pick_filler_clip(leg_clips, last_c["lg1"], end_lg, prev_end_feat=last_c["f_end"], rng=rng))
+
+    want_jumps = [bool(c.get("jump", False)) for c in flat_routine] + [False]
+    if travel_mask is None:
+        t_mask = [bool(c.get("travel", False)) for c in flat_routine] + [False]
+    else:
+        t_mask = list(travel_mask)
+    J, G0, B0, air_out = lower_body_from_clips(
+        clip_plan, want_jumps, beat_t, t_out,
+        travel_mask=t_mask, dth_override=np.zeros(len(clip_plan), dtype=float),
+    )
+    return J, G0, B0, air_out, clip_plan
+
+
+def _anchor_feet(
+    verts: np.ndarray,
+    kp: np.ndarray,
+    air: np.ndarray,
+    max_xz: float = 0.35,
+    ground_h: float = GROUND_H_M,
+    max_step: float = 0.06,
+    sym_step: float = 0.033,
+    recenter_step: float = 0.012,
+) -> np.ndarray:
+    """Shift the body horizontally so the more stationary planted foot stays pinned while grounded, keeping the
+    other foot's relative motion on wide steps/lunges.
+
+    - Symmetric splits (both feet planted and moving apart/together at similar speed, e.g. a Y step or a squat
+      jump landing) keep the pelvis centred instead of pinning one foot (which would double the other foot's speed).
+    - The pinned foot only switches with a 5 mm/frame hysteresis.
+    - Per-frame foot moves above `max_step` (~1.8 m/s at 30 fps) are treated as splice seams, not steps.
+    - While airborne, on seams, or with no foot planted, the offset relaxes towards 0 at a capped speed
+      (`recenter_step` m/frame), never with a proportional snap; the offset is clamped to `max_xz`.
+    """
     from scipy.ndimage import uniform_filter1d
 
     from run_pose import G_MAP
@@ -1771,25 +2075,43 @@ def _anchor_feet(verts: np.ndarray, kp: np.ndarray, air: np.ndarray, decay: floa
     slow = uniform_filter1d(hip, size=31, axis=0, mode="nearest")
     la = kp[:, G_MAP[15]] - slow
     ra = kp[:, G_MAP[16]] - slow
-    low_is_l = la[:, 1] <= ra[:, 1]
+    fy = np.minimum(la[:, 1], ra[:, 1])
+    gL = (~air) & ((la[:, 1] - fy) <= ground_h)
+    gR = (~air) & ((ra[:, 1] - fy) <= ground_h)
     off = np.zeros((len(verts), 2), np.float32)
+    pinned: str | None = None
+
+    def _relax(prev: np.ndarray) -> np.ndarray:
+        nrm = float(np.linalg.norm(prev))
+        return prev * max(0.0, 1.0 - recenter_step / nrm) if nrm > 1e-6 else prev
+
     for f in range(1, len(verts)):
-        if air[f] or air[f - 1]:
-            off[f] = off[f - 1] * decay
+        stay_L = bool(gL[f] and gL[f - 1])
+        stay_R = bool(gR[f] and gR[f - 1])
+        if air[f] or air[f - 1] or not (stay_L or stay_R):
+            off[f], pinned = _relax(off[f - 1]), None
             continue
-        # Only anchor when the same supporting foot stays down (or both feet are flat)
-        both_down = abs(float(la[f, 1] - ra[f, 1])) < 0.04 and abs(float(la[f - 1, 1] - ra[f - 1, 1])) < 0.04
-        if both_down:
-            d = 0.5 * ((la[f] + ra[f]) - (la[f - 1] + ra[f - 1]))
-        elif low_is_l[f] == low_is_l[f - 1]:
-            p0, p1 = (la[f - 1], la[f]) if low_is_l[f] else (ra[f - 1], ra[f])
-            d = p1 - p0
+        dL = np.array([la[f, 0] - la[f - 1, 0], la[f, 2] - la[f - 1, 2]], np.float32)
+        dR = np.array([ra[f, 0] - ra[f - 1, 0], ra[f, 2] - ra[f - 1, 2]], np.float32)
+        if stay_L and stay_R:
+            sL = float(np.linalg.norm(dL))
+            sR = float(np.linalg.norm(dR))
+            if min(sL, sR) > sym_step and float(np.dot(dL, dR)) < 0.0 and min(sL, sR) >= 0.60 * max(sL, sR):
+                dxz = 0.5 * (dL + dR)
+                if float(np.linalg.norm(dxz)) > max_step:
+                    off[f], pinned = _relax(off[f - 1]), None
+                    continue
+                off[f], pinned = np.clip(_relax(off[f - 1] - dxz), -max_xz, max_xz), None
+                continue
+            if not ((pinned == "L" and sL <= sR + 0.005) or (pinned == "R" and sR <= sL + 0.005)):
+                pinned = "L" if sL <= sR else "R"
+            dxz = dL if pinned == "L" else dR
         else:
-            off[f] = off[f - 1] * decay
+            pinned, dxz = ("L", dL) if stay_L else ("R", dR)
+        if float(np.linalg.norm(dxz)) > max_step:
+            off[f], pinned = _relax(off[f - 1]), None
             continue
-        # Cap per-frame foot delta to ignore non-contiguous splice snaps
-        dxz = np.clip(np.array([d[0], d[2]], np.float32), -0.06, 0.06)
-        off[f] = np.clip((off[f - 1] - dxz) * decay, -max_xz, max_xz)
+        off[f] = np.clip(off[f - 1] - dxz, -max_xz, max_xz)
     out = verts.copy()
     out[..., 0] += off[:, None, 0]
     out[..., 2] += off[:, None, 1]
@@ -2582,12 +2904,21 @@ def floor_frame(k3: np.ndarray, up: np.ndarray) -> np.ndarray:
     return np.stack([x, y, z], axis=-2)
 
 
-def compose(J: np.ndarray, arms: dict, ref: dict, up: np.ndarray | None = None) -> np.ndarray:
+def compose(
+    J: np.ndarray,
+    arms: dict,
+    ref: dict,
+    up: np.ndarray | None = None,
+    relax_floor: bool = False,
+    crouch_mask: np.ndarray | None = None,
+) -> np.ndarray:
     """Replace the arms of the leg/torso joints with the written arm motion (reference bone lengths).
 
     Straight arms (w_floor == 1) are placed in the floor-leveled facing frame `floor_frame(k, up)` so
     torso roll/pitch from the borrowed lower body does not tilt T or diagonals off the floor plane;
     folded arms (w_floor == 0) stay in `body_frame(k)` so hands remain anchored to the torso/head.
+    When `relax_floor=True` (phrase-first mode), straight-arm `w_floor` relaxes smoothly to ~0.65 when
+    the torso leans/twists (> 10 deg) or during lunge/squat so arms ride naturally with the torso.
     """
     from notation import ARM
     k = J.copy()
@@ -2595,6 +2926,25 @@ def compose(J: np.ndarray, arms: dict, ref: dict, up: np.ndarray | None = None) 
         up = unit(np.nanmedian((k[:, L_SHO] + k[:, R_SHO] - k[:, L_HIP] - k[:, R_HIP]) / 2, axis=0))
     Rt_body = np.transpose(body_frame(k), (0, 2, 1))
     Rt_floor = np.transpose(floor_frame(k, up), (0, 2, 1))
+
+    floor_scale = np.ones(len(k), dtype=float)
+    if relax_floor:
+        up_u = unit(np.asarray(up, float))
+        t_vec = unit(0.5 * (k[:, L_SHO] + k[:, R_SHO]) - 0.5 * (k[:, L_HIP] + k[:, R_HIP]))
+        lean_deg = np.degrees(np.arccos(np.clip(t_vec @ up_u, -1.0, 1.0)))
+        p_side = k[:, L_HIP] - k[:, R_HIP]
+        p_side = p_side - (p_side @ up_u)[:, None] * up_u[None, :]
+        px = unit(p_side)
+        s_side = k[:, L_SHO] - k[:, R_SHO]
+        s_side = s_side - (s_side @ up_u)[:, None] * up_u[None, :]
+        sx = unit(s_side)
+        twist_deg = np.abs(np.degrees(np.arctan2((np.cross(px, sx) @ up_u), (px * sx).sum(-1))))
+        ex_lean = np.clip((lean_deg - 10.0) / 20.0, 0.0, 1.0)
+        ex_twist = np.clip((twist_deg - 10.0) / 20.0, 0.0, 1.0)
+        ex_crouch = np.where(np.asarray(crouch_mask, bool), 0.70, 0.0) if crouch_mask is not None else np.zeros(len(k))
+        relax_amt = np.maximum(np.maximum(ex_lean, ex_twist), ex_crouch)
+        floor_scale = 1.0 - 0.35 * relax_amt
+
     raw = ref["clean"]
     for side, track in arms.items():
         if len(track) == 3:
@@ -2607,7 +2957,7 @@ def compose(J: np.ndarray, arms: dict, ref: dict, up: np.ndarray | None = None) 
         lf = float(np.nanmedian(np.linalg.norm(raw[:, w] - raw[:, e], axis=-1)))
         flip = OUTWARD if side == "R" else np.ones(3)
         old = k[:, w].copy()
-        wf = Wf[:, None]
+        wf = (Wf * floor_scale)[:, None]
         du = unit((1.0 - wf) * np.einsum("fij,fj->fi", Rt_body, U * flip)
                   + wf * np.einsum("fij,fj->fi", Rt_floor, U * flip))
         df = unit((1.0 - wf) * np.einsum("fij,fj->fi", Rt_body, F * flip)
@@ -2616,6 +2966,34 @@ def compose(J: np.ndarray, arms: dict, ref: dict, up: np.ndarray | None = None) 
         k[:, w] = k[:, e] + lf * df
         k[:, slice(17, 21) if side == "L" else slice(21, 25)] += (k[:, w] - old)[:, None]
     return k
+
+
+def check_composed_arm_clearance(K: np.ndarray, tol: float = 0.85) -> dict:
+    """Audit composed 3D skeleton `K` for arm-through-torso / arm-through-head penetrations in body frame."""
+    from notation import ARM, _arm_body_clearance
+
+    R_b = body_frame(K)
+    min_tr, min_hd = 999.0, 999.0
+    n_bad_tr, n_bad_hd = 0, 0
+    for side in "LR":
+        s, e, w = ARM[side]
+        flip = OUTWARD if side == "R" else np.ones(3)
+        u_b = unit(np.einsum("fij,fj->fi", R_b, K[:, e] - K[:, s])) * flip
+        f_b = unit(np.einsum("fij,fj->fi", R_b, K[:, w] - K[:, e])) * flip
+        for fi in range(len(K)):
+            tr_c, hd_c = _arm_body_clearance(u_b[fi], f_b[fi])
+            min_tr = min(min_tr, tr_c)
+            min_hd = min(min_hd, hd_c)
+            if tr_c < tol:
+                n_bad_tr += 1
+            if hd_c < tol:
+                n_bad_hd += 1
+    return {
+        "min_torso_clr": round(float(min_tr), 3),
+        "min_head_clr": round(float(min_hd), 3),
+        "torso_penetrations": n_bad_tr,
+        "head_penetrations": n_bad_hd,
+    }
 
 
 # ---------------------------------------------------------------- main
@@ -2663,6 +3041,10 @@ def main() -> None:
     ap.add_argument("--writer", choices=("rules", "learned"), default="rules",
                     help="rules: the hand-set templates above; learned: canon_grammar.py, the cheer vocabulary's "
                          "steps learned from the decoded squads, shapes as the reference dancer's canonical holds")
+    ap.add_argument("--phrase-first", action="store_true",
+                    help="With --writer learned, select in-place half-bars as real whole-body 4-count phrases "
+                         "from phrases.json (contiguous lower body + torso + wrist-peak snap timing)")
+    ap.add_argument("--phrases", default=None, help="Optional path to phrases.json (for --phrase-first)")
     ap.add_argument("--video", default=None)
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
@@ -2693,14 +3075,31 @@ def main() -> None:
     if a.writer == "learned":
         import canon_grammar
         model = canon_grammar.learn(base_windows())
-        routine = canon_grammar.write_routine(rng, model, bars, section_of)
+        table = canon_grammar.shape_table(ref["S"], ref["m"])
         dur_min = (by_bar[bars[-1] + 1][0] - by_bar[bars[0]][0]) / 60.0
-        formation = canon_grammar.plan_formation(
-            rng_form, model, routine, bars, section_of, n_members=a.members, dur_min=dur_min,
-        )
+        if a.phrase_first:
+            import phrases as _phrases
+            phrase_doc = _phrases.load_phrase_catalogue(a.phrases)
+            s_slot_pf = int(rng_form.integers(0, 2**32 - 1))
+            travel_slots = canon_grammar.plan_travel_slots(
+                np.random.default_rng(s_slot_pf), bars, section_of, n_members=a.members, dur_min=dur_min,
+            )
+            routine = canon_grammar.write_phrase_routine(
+                rng, phrase_doc, model, bars, section_of,
+                travel_slots=travel_slots, valid_shapes=set(table.keys()),
+            )
+            formation = canon_grammar.plan_formation(
+                rng_form, model, routine, bars, section_of,
+                n_members=a.members, dur_min=dur_min,
+                fixed_slots=travel_slots, simplify_arms=False,
+            )
+        else:
+            routine = canon_grammar.write_routine(rng, model, bars, section_of)
+            formation = canon_grammar.plan_formation(
+                rng_form, model, routine, bars, section_of, n_members=a.members, dur_min=dur_min,
+            )
         print("learned writer:", canon_grammar.check(model, routine))
         print("formation track:", canon_grammar.check_formation(formation, dur_min=dur_min))
-        table = canon_grammar.shape_table(ref["S"], ref["m"])
 
         def shape_fn(name, _vocab):
             u, f = table[name]
@@ -2726,10 +3125,20 @@ def main() -> None:
             f"lower-body library: {len(leg_clips)} clips ({n_clean_clips} clean stand/leg, "
             f"{n_tut_clips} tutorial, {n_tr_clips} travelling) across {len(base_windows())} base windows + tutorials"
         )
-        clip_plan = plan_lower_body(rng, leg_clips, routine, bars, section_of, stats=leg_plan_stats)
         want_jumps = [bool(c.get("jump", False)) for c in flat]
         travel_mask = [bool(c.get("travel", False)) for c in flat]
-        J, G0, B0, air_out = lower_body_from_clips(clip_plan, want_jumps, beat_t, t_out, travel_mask=travel_mask)
+        if a.phrase_first:
+            J, G0, B0, air_out, clip_plan = lower_body_from_phrases(
+                routine, leg_clips, beat_t, t_out, travel_mask=travel_mask, rng=rng,
+            )
+            leg_plan_stats = {
+                "mode": "phrase_first",
+                "phrase_counts": sum(c.get("phrase_ref") is not None for bar in routine for c in bar),
+                "travel_counts": sum(bool(c.get("travel", False)) for bar in routine for c in bar),
+            }
+        else:
+            clip_plan = plan_lower_body(rng, leg_clips, routine, bars, section_of, stats=leg_plan_stats)
+            J, G0, B0, air_out = lower_body_from_clips(clip_plan, want_jumps, beat_t, t_out, travel_mask=travel_mask)
         leg_sources = [{"wid": c["wid"], "member": c["m"] + 1, "f0": c["f0"], "f1": c["f1"],
                         "lg0": c["lg0"], "lg1": c["lg1"], "s1": c["s1"], "flight": c["has_flight"],
                         "mirrored": bool(c.get("mirrored", False)),
@@ -2757,7 +3166,14 @@ def main() -> None:
     signs = list(rng.choice([-1, 1], size=len(flat)))
     arms = {s: arm_track(flat, beat_t, t_out, vocab, s, signs, shape_fn) for s in "LR"}
     floor_up = np.array([0.0, -1.0, 0.0]) if a.writer == "learned" else None
-    K = compose(J, arms, ref, up=floor_up)
+    crouch_mask = None
+    if a.writer == "learned" and a.phrase_first:
+        crouch_mask = np.zeros(len(t_out), dtype=bool)
+        for fi, t_v in enumerate(t_out):
+            ci = min(int(np.searchsorted(beat_t, t_v, side="right")), len(flat) - 1)
+            if flat[ci].get("leg") in ("lunge", "squat"):
+                crouch_mask[fi] = True
+    K = compose(J, arms, ref, up=floor_up, relax_floor=bool(a.writer == "learned" and a.phrase_first), crouch_mask=crouch_mask)
     body = MHRBody()
     free = None
     if a.writer == "learned":

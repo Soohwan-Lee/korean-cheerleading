@@ -1253,10 +1253,488 @@ def test_gen_phrase_guards() -> None:
     print("  [PASS] gen-phrase guards (F1 cache/Gram, F3 R5/stand-guard, F4 bend_path/antipodal, F6 chorus s0/rungs, F7 swing)")
 
 
+def test_phrase_first_stage2():
+    """Stage 2 phrase-first generator guards: continuity inside half-bars, mirror A' correctness,
+    hard-filter joins (arm model + LEG_ALLOWED + run/bar caps), chorus reuse, real-squad tie-break,
+    wrist-peak snap timing [0.48, 0.72], and relaxed floor_frame arm clearance."""
+    import os
+
+    import canon_grammar as cg
+    import generate4 as gen4
+    import phrases as ph
+
+    print("\n=== TEST 2e: Phrase-first Stage 2 guards ===")
+
+    # Minimal closed-world arm model for deterministic synthetic tests
+    shapes = ["T side", "high diagonal out", "low diagonal out", "hand on hip", "over face", "up"]
+    allowed = {
+        "T side": {"T side", "high diagonal out", "low diagonal out", "hand on hip", "over face", "up"},
+        "high diagonal out": {"T side", "high diagonal out", "low diagonal out", "over face", "up"},
+        "low diagonal out": {"T side", "high diagonal out", "low diagonal out", "hand on hip", "over face"},
+        "hand on hip": {"T side", "low diagonal out", "hand on hip", "over face"},  # forbids hand on hip -> up
+        "over face": {"T side", "high diagonal out", "low diagonal out", "hand on hip", "over face"},
+        "up": {"T side", "high diagonal out", "up"},
+    }
+    step = {a: {b: 1.0 / len(bs) for b in bs} for a, bs in allowed.items()}
+    pairs = {
+        ("T side", "T side"): 40,
+        ("high diagonal out", "high diagonal out"): 35,
+        ("low diagonal out", "low diagonal out"): 35,
+        ("hand on hip", "hand on hip"): 25,
+        ("over face", "hand on hip"): 20,
+        ("hand on hip", "over face"): 20,
+        ("high diagonal out", "hand on hip"): 20,
+        ("hand on hip", "high diagonal out"): 20,
+        ("T side", "hand on hip"): 15,
+        ("hand on hip", "T side"): 15,
+    }
+    from collections import Counter
+    model = {"allowed": allowed, "step": step, "pairs": Counter(pairs)}
+    v_shapes = set(shapes)
+
+    def _mk_phrase(
+        pid: str,
+        arms4: list[tuple[str, str]],
+        legs4: list[str],
+        sides4: list[str | None],
+        jumps4: list[bool],
+        source: str = "base",
+        pt_vals: tuple[float, float, float, float] = (0.0, 12.0, -10.0, 4.0),
+        lean_vals: tuple[float, float, float, float] = (8.0, 12.0, 9.0, 6.0),
+    ) -> dict:
+        cts = []
+        for k in range(4):
+            cts.append({
+                "count_in_phrase": k + 1,
+                "bar": 1,
+                "count": k + 1,
+                "fi": 10 + (k + 1) * 6,
+                "arm_pair": [arms4[k][0], arms4[k][1]],
+                "leg": legs4[k],
+                "leg_side": sides4[k],
+                "step": "step",
+                "is_step": True,
+                "is_step_3d": True,
+                "is_jump": jumps4[k],
+                "is_landing": True,
+                "foot_lift_m": 0.08,
+                "kin_xz": [0.05, 0.01],
+                "stand_ok": True,
+                "knee_L_deg": 24.0,
+                "knee_R_deg": 26.0,
+                "knee_max_deg": 26.0,
+                "knee_min_deg": 24.0,
+                "pelvis_height_m": 0.82,
+                "pelvis_height_rel_m": -0.02,
+                "pelvis_turn_deg": pt_vals[k],
+                "pelvis_turn_rel_deg": pt_vals[k],
+                "torso_lean_deg": lean_vals[k],
+                "torso_pitch_deg": 4.0,
+                "torso_roll_deg": 3.0,
+                "torso_twist_deg": 8.0,
+                "arm_mag_deg": 55.0,
+                "wrist_peak_frac": 0.78,
+                "snap_hold_frac": 0.56,
+                "leg_mag": 50.0,
+            })
+        bp_s = {
+            "arm_pair": [arms4[0][0], arms4[0][1]], "leg": legs4[0], "leg_side": sides4[0],
+            "sup": "both", "fc": [True, True], "pelvis_height_m": 0.82, "pelvis_height_rel_m": 0.0,
+            "pelvis_turn_deg": pt_vals[0], "torso_lean_deg": lean_vals[0], "torso_twist_deg": 5.0,
+            "lower_feat": [0.1, 0.0, 0.0, -0.1, 0.0, 0.0, 0.12, 0.4, 0.05, -0.12, 0.4, 0.05, 0.14, 0.82, 0.0, -0.14, 0.82, 0.0],
+        }
+        bp_e = dict(bp_s, arm_pair=[arms4[-1][0], arms4[-1][1]], leg=legs4[-1], leg_side=sides4[-1], pelvis_turn_deg=pt_vals[-1])
+        rep = {
+            "wid": f"synth_{pid}", "alias": f"clip-syn-{pid}", "source": source, "fps": 30.0,
+            "member": 1, "bar": 1, "count_start": 1, "frames": [10, 16, 22, 28, 34],
+            "n_filled_frames": 0, "mirrored": False, "counts": cts,
+            "arm_signature": [[a, b] for a, b in arms4], "leg_pattern": list(legs4),
+            "accent_count": 2, "arm_accent_count": 2, "leg_accent_count": 2, "accent_reason": "arm+leg snap",
+            "start_pose": bp_s, "end_pose": bp_e, "has_step": True, "has_step_3d": True,
+            "has_jump": any(jumps4), "has_non_stand": any(lg != "stand" for lg in legs4),
+            "all_stand_ok": True, "n_arm_changes": 3, "net_kin_xz": [0.1, 0.0], "is_travel_like": False,
+        }
+        return {
+            "id": pid, "arm_signature": rep["arm_signature"], "leg_pattern": rep["leg_pattern"],
+            "count_total": 4, "count_squad": 4 if source == "base" else 0, "count_tutorial": 0 if source == "base" else 4,
+            "n_windows": 1, "representative": rep, "mirror": ph.mirror_phrase(rep),
+        }
+
+    # --- 1. Mirror A' involution on phrase dict & contiguous span arrays ---
+    p_asym = _mk_phrase(
+        "P01",
+        [("over face", "hand on hip"), ("high diagonal out", "hand on hip"), ("T side", "T side"), ("low diagonal out", "hand on hip")],
+        ["stand", "heel kick", "stand", "lunge"],
+        [None, "L", None, "R"],
+        [False, True, False, False],
+    )
+    rep_p = p_asym["representative"]
+    mir_p = ph.mirror_phrase(rep_p)
+    assert mir_p["mirrored"] is True
+    assert mir_p["counts"][0]["arm_pair"] == ["hand on hip", "over face"]
+    assert mir_p["counts"][1]["leg_side"] == "R" and mir_p["counts"][3]["leg_side"] == "L"
+    assert ph.mirror_phrase(mir_p) == rep_p, "mirror_phrase must be an exact involution"
+
+    # Span array mirror involution AND direct comparison against 3D mirror_pose
+    from generate import mirror_pose as _mirror_pose
+    rng_m = np.random.default_rng(11)
+    k_sp = rng_m.normal(0.0, 0.3, size=(12, 25, 3))
+    g_sp = rng_m.uniform(-0.3, 0.3, size=(12, 3)).astype(np.float32)
+    b_sp = rng_m.uniform(-0.4, 0.4, size=(12, 133)).astype(np.float32)
+    k_m1, g_m1, b_m1 = gen4._mirror_span_arrays(k_sp, g_sp, b_sp)
+    assert np.allclose(k_m1, _mirror_pose(k_sp), atol=1e-6), "_mirror_span_arrays must match 3D mirror_pose"
+    k_m2, g_m2, b_m2 = gen4._mirror_span_arrays(k_m1, g_m1, b_m1)
+    assert np.allclose(k_sp, k_m2, atol=1e-5)
+    assert np.allclose(g_sp, g_m2, atol=1e-4)
+    assert np.allclose(b_sp, b_m2, atol=1e-5)
+
+    # --- 2. Hard-filter candidate & join rejections (incl. one_step_apart and is_travel_like) ---
+    p_bad_arm = _mk_phrase(
+        "BAD_ARM",
+        [("hand on hip", "hand on hip"), ("up", "up"), ("T side", "T side"), ("T side", "T side")],
+        ["stand"] * 4, [None] * 4, [False] * 4,
+    )
+    assert not cg._phrase_candidate_ok(p_bad_arm["representative"], model, v_shapes)
+
+    p_one_step = _mk_phrase(
+        "ONE_STEP",
+        [("T side", "high diagonal out"), ("T side", "T side"), ("low diagonal out", "low diagonal out"), ("T side", "T side")],
+        ["stand"] * 4, [None] * 4, [False] * 4,
+    )
+    assert not cg._phrase_candidate_ok(p_one_step["representative"], model, v_shapes), "one_step_apart must be rejected"
+    chk_os = cg.check(model, [[
+        {"pair": ("T side", "high diagonal out"), "move": "snap"},
+        {"pair": ("T side", "T side"), "move": "snap"},
+        {"pair": ("low diagonal out", "low diagonal out"), "move": "snap"},
+        {"pair": ("high diagonal out", "high diagonal out"), "move": "snap"},
+    ] * 2])
+    assert chk_os["arm_rule_violations"] >= 2, f"check() must count one_step_apart violations: {chk_os}"
+
+    p_tr_like = _mk_phrase(
+        "TR_LIKE",
+        [("T side", "T side"), ("high diagonal out", "high diagonal out"), ("low diagonal out", "low diagonal out"), ("T side", "T side")],
+        ["stand"] * 4, [None] * 4, [False] * 4,
+    )
+    p_tr_like["representative"]["is_travel_like"] = True
+    assert not cg._phrase_candidate_ok(p_tr_like["representative"], model, v_shapes), "is_travel_like must be rejected"
+
+    p_kneel = _mk_phrase(
+        "KN",
+        [("low diagonal out", "low diagonal out"), ("T side", "T side"), ("low diagonal out", "low diagonal out"), ("T side", "T side")],
+        ["kneel"] * 4, ["L"] * 4, [False] * 4,
+    )
+    p_kick0 = _mk_phrase(
+        "KICK0",
+        [("T side", "T side"), ("low diagonal out", "low diagonal out"), ("high diagonal out", "high diagonal out"), ("T side", "T side")],
+        ["heel kick", "stand", "stand", "stand"], ["R", None, None, None], [False] * 4,
+    )
+    p_jump0 = _mk_phrase(
+        "JMP0",
+        [("T side", "T side"), ("low diagonal out", "low diagonal out"), ("high diagonal out", "high diagonal out"), ("T side", "T side")],
+        ["stand"] * 4, [None] * 4, [True, False, False, False],
+    )
+    p_sq_end = _mk_phrase(
+        "SQE",
+        [("T side", "T side"), ("low diagonal out", "low diagonal out"), ("high diagonal out", "high diagonal out"), ("T side", "T side")],
+        ["stand", "stand", "squat", "squat"], [None, None, "both", "both"], [False] * 4,
+    )
+    p_sq_start = _mk_phrase(
+        "SQS",
+        [("T side", "T side"), ("high diagonal out", "high diagonal out"), ("low diagonal out", "low diagonal out"), ("T side", "T side")],
+        ["squat", "stand", "stand", "stand"], ["both", None, None, None], [False] * 4,
+    )
+    p_hip_end = _mk_phrase(
+        "HIPE",
+        [("T side", "T side"), ("low diagonal out", "low diagonal out"), ("hand on hip", "hand on hip"), ("hand on hip", "hand on hip")],
+        ["stand"] * 4, [None] * 4, [False] * 4,
+    )
+    p_hip_start = _mk_phrase(
+        "HIPS",
+        [("hand on hip", "hand on hip"), ("low diagonal out", "low diagonal out"), ("T side", "T side"), ("low diagonal out", "low diagonal out")],
+        ["stand"] * 4, [None] * 4, [False] * 4,
+    )
+    p_few_pairs = _mk_phrase(
+        "FEW",
+        [("T side", "T side"), ("low diagonal out", "low diagonal out"), ("T side", "T side"), ("low diagonal out", "low diagonal out")],
+        ["stand"] * 4, [None] * 4, [False] * 4,
+    )
+    cands_chk = {c["group_id"]: c for c in cg._build_phrase_cands(
+        [p_kneel, p_kick0, p_jump0, p_sq_end, p_sq_start, p_hip_end, p_hip_start, p_few_pairs], model, v_shapes
+    ) if not c["raw"]["mirrored"]}
+    assert not cg._phrase_join_ok(cands_chk["KN"], cands_chk["KICK0"], model, same_bar=False), "kneel -> heel kick must fail"
+    assert not cg._phrase_join_ok(cands_chk["KN"], cands_chk["JMP0"], model, same_bar=False), "kneel -> jump must fail"
+    assert not cg._phrase_join_ok(cands_chk["SQE"], cands_chk["SQS"], model, same_bar=False), "squat run > MAX_SQUAT_RUN must fail"
+    assert not cg._phrase_join_ok(cands_chk["HIPE"], cands_chk["HIPS"], model, same_bar=False), "hip run > MAX_HIP_HOLD must fail"
+    assert not cg._phrase_join_ok(cands_chk["FEW"], cands_chk["FEW"], model, same_bar=True), "< MIN_BAR_PAIRS in same bar must fail"
+
+    # --- 3. Real-squad tie-breaking + chorus reuse + mirror A' bar + 0 hard violations ---
+    p_tut_tie = _mk_phrase(
+        "TUT1",
+        [("T side", "T side"), ("high diagonal out", "high diagonal out"), ("low diagonal out", "low diagonal out"), ("T side", "T side")],
+        ["stand", "heel kick", "stand", "stand"], [None, "L", None, None], [False, True, False, False], source="tutorial",
+    )
+    p_sq_tie = _mk_phrase(
+        "SQ1",
+        [("T side", "T side"), ("high diagonal out", "high diagonal out"), ("low diagonal out", "low diagonal out"), ("T side", "T side")],
+        ["stand", "heel kick", "stand", "stand"], [None, "L", None, None], [False, True, False, False], source="base",
+    )
+    p_var2 = _mk_phrase(
+        "SQ2",
+        [("low diagonal out", "low diagonal out"), ("over face", "hand on hip"), ("high diagonal out", "high diagonal out"), ("T side", "T side")],
+        ["stand", "lunge", "stand", "heel kick"], [None, "R", None, "L"], [False, False, False, False], source="base",
+    )
+    synth_cat = {"catalogue": [p_tut_tie, p_sq_tie, p_asym, p_var2], "core": []}
+    bars_syn = [1, 2, 3, 4, 5, 6]
+    sec_syn = {1: ("V", 0), 2: ("C", 0), 3: ("C", 1), 4: ("V", 1), 5: ("C", 0), 6: ("C", 1)}
+    rng_syn = np.random.default_rng(7)
+    tslots_syn = [(3, 0, 4)]  # bar 4 first half = travel
+    r_syn = cg.write_phrase_routine(rng_syn, synth_cat, model, bars_syn, sec_syn, travel_slots=tslots_syn, valid_shapes=v_shapes)
+    form_syn = cg.plan_formation(
+        np.random.default_rng(7), model, r_syn, bars_syn, sec_syn, n_members=6, fixed_slots=tslots_syn, simplify_arms=False,
+    )
+    chk_syn = cg.check(model, r_syn)
+    fchk_syn = cg.check_formation(form_syn)
+    assert chk_syn["disallowed_steps"] == 0 and chk_syn["arm_rule_violations"] == 0 and chk_syn["disallowed_leg_steps"] == 0, chk_syn
+    assert fchk_syn["mirrored_pair_violations"] == 0 and fchk_syn["collision_violations"] == 0 and fchk_syn["step_violations"] == 0, fchk_syn
+    # Chorus reuse: bars 5 & 6 (C,0)/(C,1) match bars 2 & 3 phrase_ref IDs
+    assert r_syn[4][0]["phrase_ref"]["id"] == r_syn[1][0]["phrase_ref"]["id"]
+    assert r_syn[4][4]["phrase_ref"]["id"] == r_syn[1][4]["phrase_ref"]["id"]
+    assert r_syn[5][0]["phrase_ref"]["id"] == r_syn[2][0]["phrase_ref"]["id"]
+    # Real-squad preference: on a fresh tie between identical squad and tutorial phrases, squad always wins
+    tie_cat = {"catalogue": [p_tut_tie, p_sq_tie, p_var2], "core": []}
+    for sd_t in range(1, 6):
+        r_tie = cg.write_phrase_routine(
+            np.random.default_rng(sd_t), tie_cat, model, [1], {}, travel_slots=[], valid_shapes=v_shapes,
+        )
+        assert r_tie[0][0]["phrase_ref"]["source"] == "base", "squad phrase must win tie over identical tutorial"
+    # Mirror A' correctness: assert >= 1 mirror bar is actually exercised (not vacuous!) and verify exact mirroring,
+    # including symmetric-arm + asymmetric-leg phrases (must be recognised as mirrorable).
+    n_mir_bars = 0
+    for sd_m in (1, 2, 3, 4, 5, 7, 11):
+        r_m = cg.write_phrase_routine(
+            np.random.default_rng(sd_m), synth_cat, model, bars_syn, sec_syn, travel_slots=tslots_syn, valid_shapes=v_shapes,
+        )
+        for bar in r_m:
+            if bar[4].get("second_half") == "mirror":
+                n_mir_bars += 1
+                pr1, pr2 = bar[0]["phrase_ref"], bar[4]["phrase_ref"]
+                assert pr1["group_id"] == pr2["group_id"] and pr1["mirrored"] != pr2["mirrored"]
+                for k in range(4):
+                    assert bar[4 + k]["pair"] == (bar[k]["pair"][1], bar[k]["pair"][0])
+                    assert bar[4 + k]["leg"] == bar[k]["leg"]
+                    if bar[k]["leg_side"] in ("L", "R"):
+                        assert bar[4 + k]["leg_side"] == ("R" if bar[k]["leg_side"] == "L" else "L")
+    assert n_mir_bars >= 1, "Mirror A' guard must exercise >= 1 mirror bar (non-vacuous)"
+
+    # Symmetric arms + asymmetric legs must be mirrorable (A+A')
+    sym_arm_asym_leg_cat = {"catalogue": [p_sq_tie], "core": []}
+    n_sym_mir = 0
+    for sd_sa in range(1, 15):
+        r_sa = cg.write_phrase_routine(
+            np.random.default_rng(sd_sa), sym_arm_asym_leg_cat, model, [1, 2, 3, 4], {}, travel_slots=[], valid_shapes=v_shapes,
+        )
+        for bar in r_sa:
+            if bar[4].get("second_half") == "mirror":
+                n_sym_mir += 1
+                assert bar[0]["phrase_ref"]["mirrored"] != bar[4]["phrase_ref"]["mirrored"]
+                assert bar[1]["leg_side"] != bar[5]["leg_side"]
+    assert n_sym_mir >= 1, "Symmetric-arm + asymmetric-leg phrase must produce >= 1 mirror bar"
+
+    # --- 3b. Viterbi / backward reachability avoids old greedy dead-end, and fallback prevents crash ---
+    m_dead = {
+        "allowed": {
+            "T side": {"T side", "high diagonal out", "low diagonal out", "hand on hip"},
+            "high diagonal out": {"T side", "high diagonal out", "low diagonal out"},
+            "low diagonal out": {"T side", "high diagonal out", "low diagonal out", "hand on hip"},
+            "hand on hip": {"hand on hip", "over face"},
+            "over face": {"over face"},
+        },
+        "step": {
+            "T side": {"T side": 0.25, "high diagonal out": 0.25, "low diagonal out": 0.25, "hand on hip": 0.25},
+            "high diagonal out": {"T side": 0.34, "high diagonal out": 0.33, "low diagonal out": 0.33},
+            "low diagonal out": {"T side": 0.25, "high diagonal out": 0.25, "low diagonal out": 0.25, "hand on hip": 0.25},
+            "hand on hip": {"hand on hip": 0.5, "over face": 0.5},
+            "over face": {"over face": 1.0},
+        },
+        "pairs": Counter({
+            ("T side", "T side"): 40, ("high diagonal out", "high diagonal out"): 35,
+            ("low diagonal out", "low diagonal out"): 35, ("hand on hip", "hand on hip"): 25,
+        }),
+    }
+    p_good_de = _mk_phrase(
+        "GOOD_DE",
+        [("T side", "T side"), ("high diagonal out", "high diagonal out"), ("low diagonal out", "low diagonal out"), ("T side", "T side")],
+        ["stand"] * 4, [None] * 4, [False] * 4, source="tutorial", lean_vals=(2.0, 2.0, 2.0, 2.0),
+    )
+    p_trap_de = _mk_phrase(
+        "TRAP_DE",
+        [("T side", "T side"), ("high diagonal out", "high diagonal out"), ("low diagonal out", "low diagonal out"), ("hand on hip", "hand on hip")],
+        ["stand"] * 4, [None] * 4, [False] * 4, source="base", lean_vals=(18.0, 18.0, 18.0, 18.0),
+    )
+    p_dead_de = _mk_phrase(
+        "DEAD_DE",
+        [("over face", "over face")] * 4, ["stand"] * 4, [None] * 4, [False] * 4, source="base",
+    )
+    r_de = cg.write_phrase_routine(
+        np.random.default_rng(1), {"catalogue": [p_good_de, p_trap_de, p_dead_de], "core": []},
+        m_dead, [1, 2], {}, travel_slots=[], valid_shapes=set(m_dead["allowed"]),
+    )
+    assert cg.check(m_dead, r_de)["disallowed_steps"] == 0 and cg.check(m_dead, r_de)["arm_rule_violations"] == 0
+    assert all(c["phrase_ref"] is not None for bar in r_de for c in bar), "backward reachability must find full phrase path"
+
+    # Fallback when no phrase fits (empty / dead-only catalogue) must not raise and must keep 0 violations
+    r_fb = cg.write_phrase_routine(
+        np.random.default_rng(2), {"catalogue": [p_dead_de], "core": []},
+        m_dead, [1, 2], {}, travel_slots=[], valid_shapes=set(m_dead["allowed"]),
+    )
+    chk_fb = cg.check(m_dead, r_fb)
+    assert len(r_fb) == 2 and all(len(bar) == 8 for bar in r_fb)
+    assert chk_fb["disallowed_steps"] == 0 and chk_fb["arm_rule_violations"] == 0 and chk_fb["disallowed_leg_steps"] == 0, chk_fb
+    assert all(c["phrase_ref"] is None for bar in r_fb for c in bar)
+
+    # --- 3c. Travel boundary & n_members invariance (fixed_slots disables 4->8 expansion) ---
+    import copy as _copy
+    tslot_hi0 = [(1, 0, 4)]  # bar 2 H1 = 4-count travel, H2 = in-place phrase (all stand)
+    r_inv_base = cg.write_phrase_routine(
+        np.random.default_rng(3), {"catalogue": [p_good_de, p_var2], "core": []},
+        model, [1, 2, 3], {}, travel_slots=tslot_hi0, valid_shapes=v_shapes,
+    )
+    seen_tr_counts = set()
+    for nm_t in (4, 6, 8, 10):
+        r_nm = _copy.deepcopy(r_inv_base)
+        f_nm = cg.plan_formation(
+            np.random.default_rng(9), model, r_nm, [1, 2, 3], {}, n_members=nm_t,
+            fixed_slots=tslot_hi0, simplify_arms=False,
+        )
+        fchk_nm = cg.check_formation(f_nm)
+        assert fchk_nm["collision_violations"] == 0 and fchk_nm["step_violations"] == 0 and fchk_nm["mirrored_pair_violations"] == 0, fchk_nm
+        # H2 of bar 2 (counts 4..7) must NEVER be overwritten by a 4->8 travel expansion
+        assert all(not r_nm[1][k]["travel"] and r_nm[1][k]["phrase_ref"] is not None for k in range(4, 8))
+        seen_tr_counts.add(tuple(f_nm["travel_counts"]))
+    assert len(seen_tr_counts) == 1, f"fixed_slots travel counts must be invariant across n_members: {seen_tr_counts}"
+
+    # --- 3d. Synthetic planted-foot slip (_anchor_feet) & circular front angle ---
+    from run_pose import G_MAP as _GMAP
+    T_sl = 60
+    kp_sl = np.zeros((T_sl, 70, 3), dtype=np.float32)
+    # Wide step / lunge: L foot planted at x=+0.12, R foot steps out from -0.12 to -0.47 while hip-centred
+    u_sl = np.linspace(0.0, 1.0, T_sl, dtype=np.float32)
+    step_x = 0.35 * (3 * u_sl**2 - 2 * u_sl**3)
+    # Hip stays at 0 (as after hip-centring): L shifts +0.175*u, R shifts -0.175*u -> relative R-L moves -0.35
+    kp_sl[:, 9, :] = [0.10, 0.90, 0.0]
+    kp_sl[:, 10, :] = [-0.10, 0.90, 0.0]
+    kp_sl[:, _GMAP[15], 0] = 0.12 + 0.12 * (step_x / 0.35)   # slower (planted L foot)
+    kp_sl[:, _GMAP[15], 1] = 0.05
+    kp_sl[:, _GMAP[16], 0] = -0.12 - 0.23 * (step_x / 0.35)  # faster (stepping R foot)
+    kp_sl[:, _GMAP[16], 1] = 0.05
+    from mhr_fit import place as _place
+    v_sl = _place(kp_sl.copy(), kp_sl.copy(), np.array([0.0, 1.0, 0.0]))
+    v_sl_anc = gen4._anchor_feet(v_sl, kp_sl, np.zeros(T_sl, dtype=bool))
+    l_pos = v_sl_anc[:, _GMAP[15], [0, 2]]
+    r_pos = v_sl_anc[:, _GMAP[16], [0, 2]]
+    l_slip = np.linalg.norm(np.diff(l_pos, axis=0), axis=1) * gen4.OUT_FPS
+    rel_disp = float(abs((r_pos[-1, 0] - l_pos[-1, 0]) - (r_pos[0, 0] - l_pos[0, 0])))
+    assert float(np.max(l_slip)) < 1e-3, f"Planted support foot must have ~0 slip, got max={np.max(l_slip):.4f} m/s"
+    assert abs(rel_disp - 0.35) < 1e-3, f"Stepping foot relative motion must be preserved (0.35 m), got {rel_disp:.4f}"
+
+    # Circular window front angle must stay immune to a 180-deg back-turn + gap
+    from scipy.spatial.transform import Rotation as _Rot
+    k_front_syn = np.zeros((40, 25, 3), dtype=np.float32)
+    # Facing front: L_SHO=(+0.2, -1.4, 0), R_SHO=(-0.2, -1.4, 0), L_HIP=(+0.1, -0.9, 0), R_HIP=(-0.1, -0.9, 0)
+    base_f = np.zeros((25, 3), dtype=np.float32)
+    base_f[5], base_f[6] = [0.2, -1.4, 0.0], [-0.2, -1.4, 0.0]
+    base_f[11], base_f[12] = [0.1, -0.9, 0.0], [-0.1, -0.9, 0.0]
+    for fi_c in range(40):
+        ang = np.radians(5.0) if fi_c < 30 else np.radians(180.0)
+        k_front_syn[fi_c] = _Rot.from_rotvec(ph.CAM_UP * ang).apply(base_f)
+    th_circ = ph.window_front_turn(k_front_syn, np.ones(40, dtype=bool), up=ph.CAM_UP)
+    assert abs(np.degrees(th_circ) + 5.0) < 1.0, f"circular window front failed: {np.degrees(th_circ):.2f} deg"
+
+    # --- 4. Wrist-peak snap timing [0.48, 0.72] in arm_track ---
+    from cheer_canon import STRAIGHT as _STR_TEST
+    from notation import from_el_az as _from_el_az
+
+    def _test_sfn(name, _v):
+        el, az = _STR_TEST[name]
+        g_v = _from_el_az(el, az)
+        return {"name": name, "kind": "straight", "u": g_v, "f": g_v}
+
+    flat_t = [
+        {"pair": ("T side", "T side"), "move": "hold"},
+        {"pair": ("high diagonal out", "high diagonal out"), "move": "snap", "snap_hold_frac": 0.48},
+        {"pair": ("T side", "T side"), "move": "snap", "snap_hold_frac": 0.72},
+    ]
+    bt_t = np.array([0.0, 0.6, 1.2])
+    tout_t = np.linspace(0.0, 1.2, 121)
+    u_a, _, _ = gen4.arm_track(flat_t, bt_t, tout_t, {}, "L", [1, 1, 1], shape_fn=_test_sfn)
+    # At frac=0.68 (t=0.41 vs t=1.01): snap_hold_frac=0.48 is well into motion, while 0.72 is still holding
+    t_mid1 = int(np.argmin(np.abs(tout_t - 0.41)))
+    t_mid2 = int(np.argmin(np.abs(tout_t - 1.01)))
+    assert np.linalg.norm(u_a[t_mid1] - u_a[0]) > 0.10, "snap_hold_frac=0.48 should be moving by frac=0.68"
+    assert np.linalg.norm(u_a[t_mid2] - u_a[int(np.argmin(np.abs(tout_t - 0.60)))]) < 1e-4, "snap_hold_frac=0.72 should still hold at frac=0.68"
+
+    # --- 5. Real-phrase continuity inside half-bars + relaxed floor_frame clearance (if phrases.json exists) ---
+    p_path = Path(os.environ.get("KC_MEDIA_ROOT", "")) / "library" / "phrases.json"
+    if p_path.exists():
+        bw = gen4.base_windows()
+        rmodel = cg.learn(bw)
+        ref = gen4.reference(gen4.default_ref())
+        rtable = cg.shape_table(ref["S"], ref["m"])
+        pdoc = ph.load_phrase_catalogue(p_path)
+        leg_clips = gen4.lower_body_library(bw, ref_wid=ref["wid"], include_tutorials=False)
+        r_real = cg.write_phrase_routine(
+            np.random.default_rng(1), pdoc, rmodel, [1, 2], {}, travel_slots=[], valid_shapes=set(rtable.keys()),
+        )
+        bt_r = np.arange(17, dtype=float) * 0.40
+        tout_r = np.arange(-0.2, bt_r[-1], 1.0 / gen4.OUT_FPS)
+        J_r, _, _, _, plan_r = gen4.lower_body_from_phrases(r_real, leg_clips, bt_r, tout_r, rng=np.random.default_rng(1))
+        # Every 4-count phrase half-bar must be 100% contiguous internally (zero internal seams)
+        for h0 in range(0, 16, 4):
+            for k in range(1, 4):
+                assert gen4._clips_contiguous(plan_r[h0 + k - 1], plan_r[h0 + k]), f"break inside phrase at {h0+k}"
+                assert np.allclose(plan_r[h0 + k - 1]["k"][-1], plan_r[h0 + k]["k"][0], atol=1e-5)
+        # Verify 3D mirror_pose match on a real A+A' mirrored bar via lower_body_from_phrases
+        p_mir_ref = next((g["representative"] for g in pdoc["catalogue"] if g["representative"].get("source") == "base"), None)
+        if p_mir_ref is not None:
+            r_mir_bar = [[]]
+            for mir_flag in (False, True):
+                src_p = ph.mirror_phrase(p_mir_ref) if mir_flag else p_mir_ref
+                for k_m in range(4):
+                    rc = src_p["counts"][k_m]
+                    r_mir_bar[0].append({
+                        "pair": tuple(rc["arm_pair"]), "move": "snap", "template": "phrase",
+                        "leg": rc["leg"], "leg_side": rc["leg_side"], "jump": bool(rc["is_jump"]),
+                        "phrase_ref": {
+                            "id": "MCHK", "group_id": "MCHK", "core_id": None,
+                            "wid": src_p["wid"], "alias": src_p.get("alias"), "source": src_p["source"],
+                            "member": int(src_p["member"]), "frames": [int(f) for f in src_p["frames"]],
+                            "mirrored": mir_flag, "count_in_phrase": k_m + 1,
+                            "accent_count": 1, "n_filled_frames": int(src_p.get("n_filled_frames", 0)),
+                        },
+                    })
+            bt_m = np.arange(9, dtype=float) * 0.40
+            tout_m = np.arange(0.0, bt_m[-1], 1.0 / gen4.OUT_FPS)
+            _, _, _, _, plan_m = gen4.lower_body_from_phrases(r_mir_bar, leg_clips, bt_m, tout_m, rng=np.random.default_rng(1))
+            for k_m in range(4):
+                assert np.allclose(plan_m[4 + k_m]["k"], _mirror_pose(plan_m[k_m]["k"]), atol=1e-5), "Mirrored half 3D k must match mirror_pose"
+        from cheer_canon import STRAIGHT as _STRAIGHT
+        flat_r = [c for bar in r_real for c in bar] + [dict(r_real[-1][-1], move="hold", jump=False)]
+        def _sfn(name, _v):
+            uu, ff = rtable[name]
+            return {"name": name, "kind": "straight" if name in _STRAIGHT else "bent", "u": uu, "f": ff}
+        arms_r = {s: gen4.arm_track(flat_r, bt_r, tout_r, {}, s, [1] * len(flat_r), shape_fn=_sfn) for s in "LR"}
+        K_r = gen4.compose(J_r, arms_r, ref, up=ph.CAM_UP, relax_floor=True)
+        clr = gen4.check_composed_arm_clearance(K_r)
+        assert clr["torso_penetrations"] == 0 and clr["head_penetrations"] == 0, clr
+
+    print("  [PASS] phrase-first Stage 2 guards (continuity, mirror A', hard-filter joins, chorus, snap timing, arm clearance)")
+
+
 if __name__ == "__main__":
     test_look_alike_is_near()
     test_unsure_arm_rule()
     test_gen_phrase_guards()
+    test_phrase_first_stage2()
     test_standard_synthetic()
     test_real_clip_invariance()
     test_kneel_jump_fix_across_corpus()

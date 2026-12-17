@@ -95,8 +95,19 @@ def member_params(S: dict, m: int, model: str) -> tuple[np.ndarray, np.ndarray, 
     z = np.load(S["d"] / f"pose_{model.replace('+stab', '')}.npz")
     G, B = z["mhr_global_rot"], z["mhr_body_pose_params"]
     col = np.full(len(G), -1)
-    for cc in S["member_cols"][m]:
-        col[~np.isnan(z["kp3d"][:, cc, 0, 0])] = cc
+    pieces = S.get("member_pieces")
+    if pieces is not None and m < len(pieces):
+        for cc, fr in pieces[m]:
+            if not fr:
+                continue
+            idx = np.fromiter(fr, dtype=np.intp, count=len(fr))
+            idx = idx[(idx >= 0) & (idx < len(G))]
+            if len(idx):
+                ok_c = ~np.isnan(z["kp3d"][idx, cc, 0, 0])
+                col[idx[ok_c]] = cc
+    else:
+        for cc in S["member_cols"][m]:
+            col[~np.isnan(z["kp3d"][:, cc, 0, 0])] = cc
     ok = col >= 0
     g = np.full((len(G), 3), np.nan, np.float32)
     b = np.full((len(G), B.shape[2]), np.nan, np.float32)

@@ -408,9 +408,9 @@ def _disallowed_count(model: dict, seq: list[tuple]) -> int:
 
 
 def _arm_bar_score(model: dict, bar: list[tuple], tail: list[tuple]) -> tuple[int, int, int, int]:
-    """(disallowed_steps, hold_or_hip_run_over, distinct_pair_shortfall, bar_hip_over) for a candidate 8-count."""
+    """(disallowed_steps + one_step_apart, hold_or_hip_run_over, distinct_pair_shortfall, bar_hip_over) for a candidate 8-count."""
     full = tail[-MAX_HOLD:] + bar
-    bad_n = _disallowed_count(model, full)
+    bad_n = _disallowed_count(model, full) + sum(1 for L, R in bar if one_step_apart(L, R))
     r_any, r_hip = _max_runs(full)
     run_over = max(0, r_any - MAX_HOLD) + max(0, r_hip - MAX_HIP_HOLD)
     pair_short = max(0, MIN_BAR_PAIRS - len(set(bar)))
@@ -742,6 +742,899 @@ def write_routine(rng, model: dict, bars: list[int], section_of: dict) -> list[l
     return attach_legs(rng, model, routine, bars, section_of)
 
 
+# ---------------------------------------------------------------- phrase-first routine writer (Stage 2)
+
+_VTH_PAIRS = frozenset({
+    ("low diagonal out", "low diagonal out"),
+    ("high diagonal out", "high diagonal out"),
+    ("T side", "T side"),
+    HIP_PAIR,
+})
+
+
+def _edge_runs(seq: list) -> tuple[int, int]:
+    """(leading run length, trailing run length) of identical items in a non-empty sequence."""
+    lead = 1
+    while lead < len(seq) and seq[lead] == seq[0]:
+        lead += 1
+    trail = 1
+    while trail < len(seq) and seq[-1 - trail] == seq[-1]:
+        trail += 1
+    return lead, trail
+
+
+def _phrase_candidate_ok(p: dict, model: dict, valid_shapes: set[str]) -> bool:
+    """Hard filter verifying an oriented 4-count phrase obeys arm, leg, jump, in-place, and shape_table rules."""
+    if p.get("is_travel_like", False):
+        return False
+    cts = p.get("counts", [])
+    if len(cts) != 4:
+        return False
+    arms = [tuple(c["arm_pair"]) for c in cts]
+    if any(a not in valid_shapes for pair in arms for a in pair):
+        return False
+    if any(one_step_apart(pair[0], pair[1]) for pair in arms):
+        return False
+    if _disallowed_count(model, arms) > 0:
+        return False
+    r_any, r_hip = _max_runs(arms)
+    if r_any > MAX_HOLD or r_hip > MAX_HIP_HOLD:
+        return False
+
+    legs = [c.get("leg", "stand") for c in cts]
+    sides = [c.get("leg_side") for c in cts]
+    jumps = [bool(c.get("is_jump", False)) for c in cts]
+    if any(lg not in LEG_STATES for lg in legs):
+        return False
+    if any(legs[i] in SINGLE_LEG_STATES and sides[i] not in ("L", "R") for i in range(4)):
+        return False
+    if any(lg == "kneel" for lg in legs):
+        if not all(lg == "kneel" for lg in legs):
+            return False
+        if any(a in KNEEL_BAD_ARMS for pair in arms for a in pair):
+            return False
+        if all(pair == HIP_PAIR for pair in arms):
+            return False
+    else:
+        if not _leg_seq_valid(legs, "stand", 0):
+            return False
+    for i in range(4):
+        if jumps[i]:
+            if legs[i] not in JUMP_ALLOWED_CUR:
+                return False
+            if i > 0 and legs[i - 1] not in JUMP_ALLOWED_PREV:
+                return False
+    return True
+
+
+def _build_travel_phrase_cands(model: dict, valid_shapes: set[str]) -> list[dict]:
+    """Generate legal 4-count simple-arm upright-stand candidates for travel half-bars."""
+    simple = [p for p in TRAVEL_SIMPLE_PAIRS if p in model["pairs"] and p[0] in valid_shapes and p[1] in valid_shapes and not one_step_apart(*p)]
+    if len(simple) < 2:
+        simple = [p for p, _ in model["pairs"].most_common(6) if p[0] in valid_shapes and p[1] in valid_shapes and not one_step_apart(*p)]
+
+    seqs: set[tuple[tuple[str, str], ...]] = set()
+    for a in simple:
+        for b in simple:
+            if a == b:
+                continue
+            seqs.add((a, a, b, b))
+            seqs.add((a, b, b, a))
+            seqs.add((a, b, a, b))
+            if a != HIP_PAIR:
+                seqs.add((a, a, a, b))
+            if b != HIP_PAIR:
+                seqs.add((a, b, b, b))
+            for c in simple:
+                if c != a and c != b:
+                    seqs.add((a, a, b, c))
+                    seqs.add((a, b, b, c))
+                    seqs.add((a, b, c, c))
+
+    # Also allow 1-count entry/exit bridges from common shapes into simple travel holds
+    common_end = [p for p, _ in model["pairs"].most_common(12) if p[0] in valid_shapes and p[1] in valid_shapes and not one_step_apart(*p)]
+    for a in simple:
+        for b in simple:
+            if a == b:
+                continue
+            for x in common_end:
+                if x != a and x != b:
+                    seqs.add((x, a, a, b))
+                    seqs.add((a, b, b, x))
+
+    z_feat = np.zeros(18, dtype=np.float32)
+    cands: list[dict] = []
+    for idx, sq in enumerate(sorted(seqs)):
+        arms = list(sq)
+        if _disallowed_count(model, arms) > 0:
+            continue
+        r_any, r_hip = _max_runs(arms)
+        if r_any > MAX_HOLD or r_hip > MAX_HIP_HOLD:
+            continue
+        lead_a, trail_a = _edge_runs(arms)
+        simple_share = sum(p in TRAVEL_SIMPLE_PAIRS for p in arms) / 4.0
+        cands.append({
+            "cid": -1 - idx,
+            "id": f"TR{idx:03d}",
+            "group_id": f"TR{idx:03d}",
+            "core_id": None,
+            "is_travel": True,
+            "is_squad": True,
+            "raw": None,
+            "arms": arms,
+            "legs": ["stand", "stand", "stand", "stand"],
+            "sides": [None, None, None, None],
+            "jumps": [False, False, False, False],
+            "lead_arm_run": lead_a,
+            "trail_arm_run": trail_a,
+            "lead_leg_run": 4,
+            "trail_leg_run": 4,
+            "start_feat": z_feat,
+            "end_feat": z_feat,
+            "start_sup": "both",
+            "end_sup": "both",
+            "start_h": 0.85,
+            "end_h": 0.85,
+            "start_pt": 0.0,
+            "end_pt": 0.0,
+            "start_lean": 0.0,
+            "end_lean": 0.0,
+            "mirror_idx": -1,
+            "n_jumps": 0,
+            "is_kneel": False,
+            "has_step": False,
+            "has_non_stand": False,
+            "mean_lean": 0.0,
+            "mean_twist": 0.0,
+            "pelvis_range4": 0.0,
+            "knee20_share": 0.0,
+            "arm_leg_aligned": False,
+            "vth_share": 1.0,
+            "simple_share": simple_share,
+            "count_squad": 0,
+            "count_total": 0,
+            "n_filled": 0,
+        })
+    return cands
+
+
+def _build_phrase_cands(phrase_catalog: dict | list[dict], model: dict, valid_shapes: set[str]) -> list[dict]:
+    """Filter oriented whole-body 4-count phrases from `phrases.json` and link mirror twins."""
+    if isinstance(phrase_catalog, dict):
+        entries = list(phrase_catalog.get("catalogue", []))
+        core_map = {c["id"]: c.get("core_id") for c in phrase_catalog.get("core", []) if "id" in c}
+    else:
+        entries = list(phrase_catalog)
+        core_map = {}
+
+    cands: list[dict] = []
+    # Keep track of (entry_id, mirrored_bool) -> candidate index for exact mirror lookup
+    id_mir_to_idx: dict[tuple[str, bool], int] = {}
+
+    for g in entries:
+        gid = g.get("id", f"P{len(cands):03d}")
+        core_id = g.get("core_id") or core_map.get(gid)
+        variants = []
+        if "representative" in g:
+            variants.append((g["representative"], False))
+            if "mirror" in g:
+                variants.append((g["mirror"], True))
+        else:
+            variants.append((g, bool(g.get("mirrored", False))))
+
+        for p, is_mir in variants:
+            if not _phrase_candidate_ok(p, model, valid_shapes):
+                continue
+            cts = p["counts"]
+            arms = [tuple(c["arm_pair"]) for c in cts]
+            legs = [c.get("leg", "stand") for c in cts]
+            sides = [c.get("leg_side") for c in cts]
+            jumps = [bool(c.get("is_jump", False)) for c in cts]
+            lead_a, trail_a = _edge_runs(arms)
+            lead_l, trail_l = _edge_runs(legs)
+            sp = p["start_pose"]
+            ep = p["end_pose"]
+            pts = [float(c.get("pelvis_turn_deg", 0.0)) for c in cts]
+            leans = [float(c.get("torso_lean_deg", 0.0)) for c in cts]
+            twists = [abs(float(c.get("torso_twist_deg", 0.0))) for c in cts]
+            k20 = [float(c.get("knee_max_deg", 0.0)) > 20.0 for c in cts]
+            land_cts = [c for c in cts if c.get("is_landing", False)] or cts
+            land_stances = [float(c["foot_spacing_m"]) for c in land_cts if "foot_spacing_m" in c]
+            if not land_stances:
+                ep_f = np.asarray(ep.get("lower_feat", np.zeros(18)), dtype=float).reshape(6, 3)
+                land_stances = [float(np.hypot(ep_f[4, 0] - ep_f[5, 0], ep_f[4, 2] - ep_f[5, 2]))]
+            land_knees = [float(c.get("knee_max_deg", 0.0)) for c in land_cts]
+            a_acc = p.get("arm_accent_count")
+            l_acc = p.get("leg_accent_count")
+            am_arr = np.array([float(c.get("arm_mag_deg", 0.0)) for c in cts], dtype=float)
+            lm_arr = np.array([float(c.get("leg_mag", 0.0)) for c in cts], dtype=float)
+            # True playback arm-leg coupling: canonical arm change (0 on holds, real snap mag on changes) vs leg_mag
+            sp_arm = tuple(sp.get("arm_pair", [None, None]))
+            canon_chg = np.array(
+                [
+                    0.0 if (arms[k] == (sp_arm if k == 0 else arms[k - 1]))
+                    else max(am_arr[k], 45.0 if (arms[k][0] != (sp_arm[0] if k == 0 else arms[k - 1][0]) and arms[k][1] != (sp_arm[1] if k == 0 else arms[k - 1][1])) else 30.0)
+                    for k in range(4)
+                ],
+                dtype=float,
+            )
+            if float(np.std(am_arr)) > 1e-3 and float(np.std(lm_arr)) > 1e-3:
+                raw_r = float(np.corrcoef(am_arr, lm_arr)[0, 1])
+            else:
+                raw_r = 0.0
+            if float(np.std(canon_chg)) > 1e-3 and float(np.std(lm_arr)) > 1e-3:
+                can_r = float(np.corrcoef(canon_chg, lm_arr)[0, 1])
+            else:
+                can_r = raw_r
+            arm_leg_r = 0.35 * raw_r + 0.65 * can_r
+            # Penalise canonical arm holds during active kicks/jumps/lunges (arm=0 while leg spikes)
+            hold_active_mismatch = sum(
+                1 for k in range(1, 4)
+                if arms[k] == arms[k - 1] and (jumps[k] or legs[k] in ("heel kick", "lunge", "squat"))
+            )
+            # Also check global scale harmony (avoid extreme arm-only or leg-only imbalance)
+            scale_gap = abs(float(np.mean(canon_chg)) / 70.0 - float(np.mean(lm_arr)) / 120.0)
+            idx = len(cands)
+            cands.append({
+                "cid": idx,
+                "id": f"{gid}{'_M' if is_mir else ''}",
+                "group_id": gid,
+                "core_id": core_id,
+                "is_travel": False,
+                "is_squad": p.get("source") == "base",
+                "raw": p,
+                "arms": arms,
+                "legs": legs,
+                "sides": sides,
+                "jumps": jumps,
+                "lead_arm_run": lead_a,
+                "trail_arm_run": trail_a,
+                "lead_leg_run": lead_l,
+                "trail_leg_run": trail_l,
+                "start_feat": np.asarray(sp.get("lower_feat", np.zeros(18)), dtype=np.float32),
+                "end_feat": np.asarray(ep.get("lower_feat", np.zeros(18)), dtype=np.float32),
+                "start_arm_prev": sp_arm,
+                "first_leg_mag": float(lm_arr[0]),
+                "start_sup": sp.get("sup", "both"),
+                "end_sup": ep.get("sup", "both"),
+                "start_h": float(sp.get("pelvis_height_m", 0.85)),
+                "end_h": float(ep.get("pelvis_height_m", 0.85)),
+                "start_pt": float(sp.get("pelvis_turn_deg", 0.0)),
+                "end_pt": float(ep.get("pelvis_turn_deg", 0.0)),
+                "start_lean": float(sp.get("torso_lean_deg", 0.0)),
+                "end_lean": float(ep.get("torso_lean_deg", 0.0)),
+                "mirror_idx": -1,
+                "n_jumps": sum(jumps),
+                "is_kneel": all(lg == "kneel" for lg in legs),
+                "has_step": bool(p.get("has_step", False)),
+                "has_non_stand": bool(p.get("has_non_stand", False)),
+                "mean_lean": float(np.mean(leans)),
+                "mean_twist": float(np.mean(twists)),
+                "pelvis_range4": float(max(pts) - min(pts)),
+                "knee20_share": float(np.mean(k20)),
+                "land_stance_m": float(np.median(land_stances)),
+                "land_knee_deg": float(np.median(land_knees)),
+                "arm_leg_aligned": (a_acc is not None and l_acc is not None and a_acc == l_acc),
+                "arm_leg_r": arm_leg_r,
+                "hold_active_mismatch": hold_active_mismatch,
+                "scale_gap": scale_gap,
+                "vth_share": sum(pair in _VTH_PAIRS for pair in arms) / 4.0,
+                "simple_share": 0.0,
+                "count_squad": int(g.get("count_squad", 1 if p.get("source") == "base" else 0)),
+                "count_total": int(g.get("count_total", 1)),
+                "n_filled": int(p.get("n_filled_frames", 0)),
+            })
+            id_mir_to_idx[(gid, is_mir)] = idx
+
+    for (gid, is_mir), idx in id_mir_to_idx.items():
+        twin = id_mir_to_idx.get((gid, not is_mir))
+        if twin is not None:
+            cands[idx]["mirror_idx"] = twin
+    return cands
+
+
+def _phrase_join_ok(u: dict, v: dict, model: dict, same_bar: bool) -> bool:
+    """Hard rule check for placing 4-count candidate `v` directly after `u`."""
+    allowed = model["allowed"]
+    ua, va = u["arms"][-1], v["arms"][0]
+    if va[0] not in allowed.get(ua[0], ()) or va[1] not in allowed.get(ua[1], ()):
+        return False
+    if ua == va:
+        run_a = u["trail_arm_run"] + v["lead_arm_run"]
+        if run_a > MAX_HOLD:
+            return False
+        if ua == HIP_PAIR and run_a > MAX_HIP_HOLD:
+            return False
+    if same_bar:
+        bar_arms = u["arms"] + v["arms"]
+        if len(set(bar_arms)) < MIN_BAR_PAIRS:
+            return False
+        if sum(p == HIP_PAIR for p in bar_arms) > MAX_BAR_HIP:
+            return False
+    ul, vl = u["legs"][-1], v["legs"][0]
+    if vl not in LEG_ALLOWED.get(ul, set()):
+        return False
+    if ul == vl == "squat" and (u["trail_leg_run"] + v["lead_leg_run"]) > MAX_SQUAT_RUN:
+        return False
+    if ul == vl == "lunge" and (u["trail_leg_run"] + v["lead_leg_run"]) > MAX_LUNGE_RUN:
+        return False
+    return not (v["jumps"][0] and ul not in JUMP_ALLOWED_PREV)
+
+
+def _phrase_join_cost(u: dict, v: dict, model: dict) -> float:
+    """Smooth boundary join cost from `u.end_pose` to `v.start_pose` (lower is better)."""
+    ua, va = u["arms"][-1], v["arms"][0]
+    pL = max(float(model["step"].get(ua[0], {}).get(va[0], 1e-4)), 1e-4)
+    pR = max(float(model["step"].get(ua[1], {}).get(va[1], 1e-4)), 1e-4)
+    arm_c = -0.12 * (float(np.log(pL)) + float(np.log(pR)))
+    if u["is_travel"] or v["is_travel"]:
+        lean_c = 0.02 * (u["end_lean"] + v["start_lean"])
+        return arm_c + lean_c
+
+    # Reward exact same-dancer contiguous 4-count -> 4-count continuation
+    ru, rv = u["raw"], v["raw"]
+    if (
+        ru is not None
+        and rv is not None
+        and ru["wid"] == rv["wid"]
+        and ru["member"] == rv["member"]
+        and bool(ru.get("mirrored", False)) == bool(rv.get("mirrored", False))
+        and ru["frames"][-1] == rv["frames"][0]
+    ):
+        return arm_c - 1.50
+
+    d_feat = float(np.linalg.norm(v["start_feat"] - u["end_feat"]))
+    su, sv = u["end_sup"], v["start_sup"]
+    d_sup = 0.0 if su == sv else (0.25 if "both" in (su, sv) else 0.55)
+    d_h = 2.0 * abs(v["start_h"] - u["end_h"])
+    d_ang = 0.015 * abs(v["start_pt"] - u["end_pt"]) + 0.020 * abs(v["start_lean"] - u["end_lean"])
+    # Preserve original arm-leg accent relation across the join: reward matching v's original incoming arm
+    # and penalise injecting a big arm snap onto a quiet count-1 leg (or an arm hold onto a count-1 jump).
+    ctx_c = 0.0
+    if ua == v.get("start_arm_prev"):
+        ctx_c -= 0.40
+    if ua != va and v.get("start_arm_prev") == va and v.get("first_leg_mag", 50.0) < 35.0:
+        ctx_c += 0.45
+    if ua == va and v["jumps"][0]:
+        ctx_c += 0.60
+    return d_feat + d_sup + d_h + d_ang + arm_c + ctx_c
+
+
+def _can_join_from_recs(prev_recs: list[dict], v: dict, model: dict) -> bool:
+    """Hard rule check for placing 4-count candidate `v` directly after a materialized bar `prev_recs`."""
+    if not prev_recs:
+        return True
+    allowed = model["allowed"]
+    ua = tuple(prev_recs[-1]["pair"])
+    va = v["arms"][0]
+    if va[0] not in allowed.get(ua[0], ()) or va[1] not in allowed.get(ua[1], ()):
+        return False
+    if ua == va:
+        trail_a = _trailing_run([tuple(c["pair"]) for c in prev_recs])
+        run_a = trail_a + v["lead_arm_run"]
+        if run_a > MAX_HOLD:
+            return False
+        if ua == HIP_PAIR and run_a > MAX_HIP_HOLD:
+            return False
+    ul = prev_recs[-1].get("leg", "stand")
+    vl = v["legs"][0]
+    if vl not in LEG_ALLOWED.get(ul, set()):
+        return False
+    trail_l = 1
+    while trail_l < len(prev_recs) and prev_recs[-1 - trail_l].get("leg", "stand") == ul:
+        trail_l += 1
+    if ul == vl == "squat" and (trail_l + v["lead_leg_run"]) > MAX_SQUAT_RUN:
+        return False
+    if ul == vl == "lunge" and (trail_l + v["lead_leg_run"]) > MAX_LUNGE_RUN:
+        return False
+    return not (v["jumps"][0] and ul not in JUMP_ALLOWED_PREV)
+
+
+def _fallback_phrase_bar(
+    rng,
+    model: dict,
+    routine_so_far: list[list[dict]],
+    tr0: bool,
+    tr1: bool,
+    valid_shapes: set[str],
+    next_cands: list[dict] | None = None,
+    beam_width: int = 64,
+) -> list[dict]:
+    """Build a legal 8-count fallback bar (phrase_ref=None) when no whole-body phrase fits a bar."""
+    prev_tail = [tuple(c["pair"]) for bar in routine_so_far for c in bar]
+    cur = prev_tail[-1] if prev_tail else None
+    hist_prefix = prev_tail[-MAX_HOLD:]
+    allowed = model["allowed"]
+
+    pairs_sorted = [
+        p for p, _ in model["pairs"].most_common()
+        if p[0] in valid_shapes and p[1] in valid_shapes and not one_step_apart(p[0], p[1])
+    ]
+    if not pairs_sorted:
+        pairs_sorted = [(s, s) for s in sorted(valid_shapes) if s in allowed]
+
+    # Target arm pairs that can transition into at least one candidate of the next bar
+    next_arm_starts = {c["arms"][0] for c in (next_cands or [])}
+
+    beam: list[list[tuple[str, str]]] = [[]]
+    for step_i in range(8):
+        is_tr = tr0 if step_i < 4 else tr1
+        nxt_beam: list[tuple[tuple[int, int, int, int, int], list[tuple[str, str]]]] = []
+        seen_states: set[tuple] = set()
+        for seq in beam:
+            prev = seq[-1] if seq else cur
+            hist = hist_prefix + seq
+            hip_n = sum(p == HIP_PAIR for p in seq)
+            for rank, p in enumerate(pairs_sorted):
+                if prev is not None and (p[0] not in allowed.get(prev[0], ()) or p[1] not in allowed.get(prev[1], ())):
+                    continue
+                if p == HIP_PAIR and hip_n >= MAX_BAR_HIP:
+                    continue
+                r_any, r_hip = _max_runs(hist + [p])
+                if r_any > MAX_HOLD or r_hip > MAX_HIP_HOLD:
+                    continue
+                cand = seq + [p]
+                sig = (p, _trailing_run(hist + [p]), min(len(set(cand)), MIN_BAR_PAIRS), sum(x == HIP_PAIR for x in cand))
+                if sig in seen_states:
+                    continue
+                seen_states.add(sig)
+                can_exit = 0
+                if step_i == 7 and next_arm_starts:
+                    ok_ex = any(
+                        na[0] in allowed.get(p[0], ()) and na[1] in allowed.get(p[1], ())
+                        for na in next_arm_starts
+                    )
+                    can_exit = 0 if ok_ex else 1
+                elif step_i == 7:
+                    # Prefer ending on a non-sink pair that can reach >= 2 pairs on the next bar
+                    out_deg = sum(
+                        1 for q in pairs_sorted
+                        if q[0] in allowed.get(p[0], ()) and q[1] in allowed.get(p[1], ())
+                    )
+                    can_exit = 0 if out_deg >= 2 else 1
+                tr_pref = 0 if (not is_tr or p in TRAVEL_SIMPLE_PAIRS) else 1
+                prio = (can_exit, -min(len(set(cand)), MIN_BAR_PAIRS), tr_pref, sum(x == HIP_PAIR for x in cand), rank)
+                nxt_beam.append((prio, cand))
+        if not nxt_beam:
+            break
+        nxt_beam.sort(key=lambda x: x[0])
+        beam = [cand for _, cand in nxt_beam[:beam_width]]
+
+    bar_arms: list[tuple[str, str]] | None = None
+    for cand in beam:
+        if len(cand) == 8 and _arm_bar_score(model, cand, prev_tail) == (0, 0, 0, 0):
+            bar_arms = cand
+            break
+    if bar_arms is None:
+        # Last-resort fallback via _fallback_arm_bar on filtered model
+        fb_m = dict(model, pairs=Counter({p: model["pairs"].get(p, 1) for p in pairs_sorted}))
+        bar_arms = _fallback_arm_bar(fb_m, cur, prev_tail)
+    if bar_arms is None:
+        # Degenerate graph: hold current or first valid pair (only reachable on broken toy models)
+        p0 = cur if cur is not None else pairs_sorted[0]
+        bar_arms = [p0] * 8
+
+    # Legs: plain standing on every count (see below)
+
+    bar_out: list[dict] = []
+    prev_p = cur
+    for k, pair in enumerate(bar_arms):
+        is_tr = tr0 if k < 4 else tr1
+        move = "hold" if pair == prev_p else "snap"
+        # Fallback bars have no real phrase behind them; the lower body comes from a static filler clip,
+        # so only plain standing is written (a kick/lunge/jump here could not be realised faithfully).
+        rec: dict = {
+            "pair": pair,
+            "move": move,
+            "template": "travel" if is_tr else "fallback",
+            "leg": "stand",
+            "leg_side": None,
+            "jump": False,
+            "phrase_ref": None,
+        }
+        if k >= 4:
+            rec["second_half"] = "travel" if tr1 else "fallback"
+        bar_out.append(rec)
+        prev_p = pair
+    return bar_out
+
+
+def write_phrase_routine(
+    rng,
+    phrase_catalog: dict | list[dict],
+    model: dict,
+    bars: list[int],
+    section_of: dict,
+    travel_slots: list[tuple[int, int, int]] | None = None,
+    valid_shapes: set[str] | None = None,
+) -> list[list[dict]]:
+    """Write an 8-count routine phrase-first from real whole-body 4-count phrases.
+
+    - In-place half-bars are chosen as contiguous real 4-count phrases (arms + legs + torso + timing).
+    - Travel half-bars (from `travel_slots`) keep simple upright travel holds so the existing travel
+      path (`plan_formation` + `plan_travel_clips` + `_solve_travel_legs`) stays intact.
+    - Uses full backward reachability + discounted Viterbi lookahead over all half-bars so a greedy
+      bar choice never dead-ends when a legal full-routine phrase path exists; if no phrase fits a
+      bar at all, falls back cleanly to a rule-checked generated bar (`phrase_ref=None`) instead of crashing.
+    """
+    v_shapes = set(valid_shapes) if valid_shapes is not None else set(model["allowed"].keys())
+    phrase_cands = _build_phrase_cands(phrase_catalog, model, v_shapes)
+    travel_cands = _build_travel_phrase_cands(model, v_shapes)
+
+    all_cands = phrase_cands + travel_cands
+    n_ph = len(phrase_cands)
+    n_all = len(all_cands)
+    ph_ids = list(range(n_ph))
+    tr_ids = list(range(n_ph, n_all))
+
+    # Build half-bar travel mask from pre-scheduled travel_slots [(bar_idx, half_idx, n_counts)]
+    n_bars = len(bars)
+    n_halves = 2 * n_bars
+    travel_halves: set[tuple[int, int]] = set()
+    for bi, hi, n_cnt in (travel_slots or []):
+        for h_off in range(max(1, int(n_cnt) // 4)):
+            hh = hi + h_off
+            travel_halves.add((bi + hh // 2, hh % 2))
+
+    # Precompute hard-filter adjacency lists and join-cost lookup across all candidates
+    adj_bar: list[list[int]] = [[] for _ in range(n_all)]
+    adj_cross: list[list[int]] = [[] for _ in range(n_all)]
+    join_cache: dict[tuple[int, int], float] = {}
+    for i in range(n_all):
+        ci = all_cands[i]
+        for j in range(n_all):
+            cj = all_cands[j]
+            if _phrase_join_ok(ci, cj, model, same_bar=False):
+                adj_cross[i].append(j)
+                if _phrase_join_ok(ci, cj, model, same_bar=True):
+                    adj_bar[i].append(j)
+                join_cache[(i, j)] = _phrase_join_cost(ci, cj, model)
+
+    adj_cross_set = [set(x) for x in adj_cross]
+
+    # Full backward reachability + discounted Viterbi future join cost across all half-bars (0 .. 2*n_bars-1)
+    half_pools: list[list[int]] = [
+        tr_ids if (h // 2, h % 2) in travel_halves else ph_ids
+        for h in range(n_halves)
+    ]
+    reach_ok: list[set[int]] = [set() for _ in range(n_halves)]
+    bwd_cost: list[dict[int, float]] = [{} for _ in range(n_halves)]
+    if n_halves > 0:
+        reach_ok[n_halves - 1] = set(half_pools[n_halves - 1])
+        bwd_cost[n_halves - 1] = {u: 0.0 for u in reach_ok[n_halves - 1]}
+        for h in range(n_halves - 2, -1, -1):
+            edges = adj_bar if (h % 2 == 0) else adj_cross
+            nxt_ok = reach_ok[h + 1]
+            nxt_c = bwd_cost[h + 1]
+            for u in half_pools[h]:
+                best_vc = float("inf")
+                for v in edges[u]:
+                    if v in nxt_ok:
+                        best_vc = min(best_vc, join_cache[(u, v)] + 0.25 * nxt_c[v])
+                if np.isfinite(best_vc):
+                    reach_ok[h].add(u)
+                    bwd_cost[h][u] = best_vc
+
+    # Pre-sample per-bar arrangement modes for in-place bars (target ~25-50% repeat+mirror, like real 30.1%)
+    bar_modes: list[str] = ["new"] * n_bars
+    in_place_bars = [
+        bi for bi in range(n_bars)
+        if (bi, 0) not in travel_halves and (bi, 1) not in travel_halves
+    ]
+    for bi in in_place_bars:
+        r_u = float(rng.random())
+        if r_u < 0.16:
+            bar_modes[bi] = "repeat"
+        elif r_u < 0.36:
+            bar_modes[bi] = "mirror"
+        else:
+            bar_modes[bi] = "new"
+    # Keep repeat/mirror count within realistic squad bounds (25%..50% of bars) when >= 4 in-place bars exist
+    if len(in_place_bars) >= 4:
+        lo_rm = max(1, int(np.ceil(0.25 * n_bars)))
+        hi_rm = max(lo_rm, int(np.floor(0.50 * n_bars)))
+        cur_rm = [bi for bi in in_place_bars if bar_modes[bi] != "new"]
+        if len(cur_rm) < lo_rm:
+            avail = [bi for bi in in_place_bars if bar_modes[bi] == "new"]
+            rng.shuffle(avail)
+            for bi in avail[: lo_rm - len(cur_rm)]:
+                bar_modes[bi] = "mirror" if float(rng.random()) < 0.55 else "repeat"
+        elif len(cur_rm) > hi_rm:
+            rng.shuffle(cur_rm)
+            for bi in cur_rm[hi_rm:]:
+                bar_modes[bi] = "new"
+
+    used_group: Counter = Counter()
+    used_cand: Counter = Counter()
+    written_sec: dict[object, tuple[int, int, tuple[bool, bool], str]] = {}
+    routine: list[list[dict]] = []
+    prev_id: int | None = None
+    prev_pair: tuple[str, str] | None = None
+    jumps_so_far = 0
+    kneel_halves_used = 0
+
+    def _emit_cost(cid: int, bars_done: int, half_in_bar: int, jit_val: float) -> float:
+        c = all_cands[cid]
+        if c["is_travel"]:
+            return -1.4 * c["simple_share"] + 0.15 * used_cand[cid] + jit_val
+        cost = 0.0
+        # Lead Decision #2: prefer real squad footage over tutorials (no tutorial bonus; real squad wins ties)
+        if c["is_squad"]:
+            cost -= 1.15
+        # Whole-body dynamism grounded in real squad kinematics (torso lean/twist, pelvis turn, knee bend, accent)
+        if not c["is_kneel"]:
+            cost -= 0.032 * min(c["mean_lean"], 20.0)
+            cost -= 0.040 * min(c["mean_twist"], 18.0)
+            cost -= 0.016 * min(c["pelvis_range4"], 55.0)
+            if c["is_squad"]:
+                # Small selection bonus for real squad phrases with wider stance & deeper knee on landings (no pose scaling)
+                cost -= 0.65 * min(max(c.get("land_stance_m", 0.0) - 0.35, 0.0), 0.35)
+                cost -= 0.012 * min(max(c.get("land_knee_deg", 0.0) - 25.0, 0.0), 40.0)
+        cost -= 0.30 * c["knee20_share"]
+        if c["arm_leg_aligned"]:
+            cost -= 0.45
+        cost -= 1.25 * c.get("arm_leg_r", 0.0)
+        cost += 0.65 * c.get("hold_active_mismatch", 0)
+        cost += 0.35 * c.get("scale_gap", 0.0)
+        if c["has_step"] or c["has_non_stand"]:
+            cost -= 0.25
+        cost += 0.25 * c["vth_share"]
+        cost += 0.05 * c["n_filled"]
+        # Jump rate calibration (~0.9..1.6 jumps per 8-count, matching real 1.17/8-count)
+        target_jumps = 1.25 * (bars_done + 0.5 * (half_in_bar + 1))
+        if c["n_jumps"] > 0:
+            if jumps_so_far < target_jumps:
+                cost -= 1.05 * min(c["n_jumps"], 2)
+            elif jumps_so_far > target_jumps + 1.0:
+                cost += 0.90 * c["n_jumps"]
+        # Keep kneeling as an occasional accent (<= 2 halves per 8-bar routine)
+        if c["is_kneel"]:
+            cost += 1.25 if kneel_halves_used < 2 else 3.50
+        # Freshness across bars
+        cost += 1.60 * used_group[c["group_id"]] + 0.55 * used_cand[cid]
+        return cost + jit_val
+
+    def _materialize_pair(u_idx: int, v_idx: int, rel: str, p_prev: tuple[str, str] | None) -> tuple[list[dict], tuple[str, str]]:
+        bar_out: list[dict] = []
+        cur_p = p_prev
+        for half_i, cid in enumerate((u_idx, v_idx)):
+            c_obj = all_cands[cid]
+            raw = c_obj["raw"]
+            for k in range(4):
+                pair = c_obj["arms"][k]
+                rec: dict = {
+                    "pair": pair,
+                    "move": "hold" if pair == cur_p else "snap",
+                    "template": "travel" if c_obj["is_travel"] else "phrase",
+                    "leg": c_obj["legs"][k],
+                    "leg_side": c_obj["sides"][k],
+                    "jump": bool(c_obj["jumps"][k]),
+                    "phrase_ref": None,
+                }
+                if half_i == 1:
+                    rec["second_half"] = rel
+                if not c_obj["is_travel"] and raw is not None:
+                    rc = raw["counts"][k]
+                    rec["phrase_ref"] = {
+                        "id": c_obj["id"],
+                        "group_id": c_obj["group_id"],
+                        "core_id": c_obj["core_id"],
+                        "wid": raw["wid"],
+                        "alias": raw.get("alias"),
+                        "source": raw["source"],
+                        "member": int(raw["member"]),
+                        "frames": [int(f) for f in raw["frames"]],
+                        "mirrored": bool(raw.get("mirrored", False)),
+                        "count_in_phrase": k + 1,
+                        "accent_count": int(raw.get("accent_count", 1)),
+                        "n_filled_frames": int(raw.get("n_filled_frames", 0)),
+                        "max_gap": int(raw.get("max_gap", 1)),
+                    }
+                    if "snap_hold_frac" in rc:
+                        rec["snap_hold_frac"] = float(rc["snap_hold_frac"])
+                bar_out.append(rec)
+                cur_p = pair
+        return bar_out, cur_p if cur_p is not None else bar_out[-1]["pair"]
+
+    for bi, b in enumerate(bars):
+        h0 = 2 * bi
+        h1 = h0 + 1
+        tr0 = (bi, 0) in travel_halves
+        tr1 = (bi, 1) in travel_halves
+        key = section_of.get(b)
+        prev_recs = routine[-1] if routine else None
+
+        # Next bar's reachable first-half pool (prefer chorus pin only if it stays globally reachable)
+        chorus_pin_next: set[int] = set()
+        if bi + 1 < n_bars:
+            nxt_tr0 = (bi + 1, 0) in travel_halves
+            nxt_key = section_of.get(bars[bi + 1])
+            if (
+                nxt_key is not None
+                and nxt_key in written_sec
+                and written_sec[nxt_key][2] == (nxt_tr0, (bi + 1, 1) in travel_halves)
+            ):
+                pin_u = written_sec[nxt_key][0]
+                if not reach_ok[h1 + 1] or pin_u in reach_ok[h1 + 1]:
+                    chorus_pin_next = {pin_u}
+            nxt_reach = reach_ok[h1 + 1] if reach_ok[h1 + 1] else set(half_pools[h1 + 1])
+        else:
+            nxt_reach = set()
+
+        # 1. Exact chorus / section reuse if feasible from previous bar and globally reachable
+        reused = False
+        if key is not None and key in written_sec:
+            su, sv, saved_tr, saved_mode = written_sec[key]
+            if saved_tr == (tr0, tr1):
+                if prev_id is not None:
+                    ok_in = su in adj_cross_set[prev_id]
+                elif prev_recs is not None:
+                    ok_in = _can_join_from_recs(prev_recs, all_cands[su], model)
+                else:
+                    ok_in = True
+                ok_reach = (not reach_ok[h1]) or (sv in reach_ok[h1])
+                ok_out = (not nxt_reach) or bool(adj_cross_set[sv] & nxt_reach)
+                if ok_in and ok_reach and ok_out:
+                    bar_out, prev_pair = _materialize_pair(su, sv, saved_mode, prev_pair)
+                    routine.append(bar_out)
+                    prev_id = sv
+                    jumps_so_far += all_cands[su]["n_jumps"] + all_cands[sv]["n_jumps"]
+                    kneel_halves_used += int(all_cands[su]["is_kneel"]) + int(all_cands[sv]["is_kneel"])
+                    reused = True
+        if reused:
+            continue
+
+        # 2. Globally reachability-guarded Viterbi DP over (H1, H2) for bar `bi`
+        pool1 = list(half_pools[h0])
+        pool2 = list(half_pools[h1])
+        if prev_id is not None:
+            pool1 = [u for u in pool1 if u in adj_cross_set[prev_id]]
+        elif prev_recs is not None:
+            pool1 = [u for u in pool1 if _can_join_from_recs(prev_recs, all_cands[u], model)]
+        # Restrict to globally reachable states whenever a full remaining phrase path exists
+        if reach_ok[h0]:
+            p1_r = [u for u in pool1 if u in reach_ok[h0]]
+            if p1_r:
+                pool1 = p1_r
+        if reach_ok[h1]:
+            p2_r = [v for v in pool2 if v in reach_ok[h1]]
+            if p2_r:
+                pool2 = p2_r
+        if prev_id is None and prev_recs is None:
+            # Start upright on bar 1 without an opening kneel or mid-air jump on count 1 (only if still reachable)
+            calm_open = [
+                u for u in pool1
+                if not all_cands[u]["is_kneel"] and all_cands[u]["legs"][0] == "stand" and not all_cands[u]["jumps"][0]
+            ]
+            if calm_open:
+                pool1 = calm_open
+            else:
+                no_kn = [u for u in pool1 if not all_cands[u]["is_kneel"]]
+                if no_kn:
+                    pool1 = no_kn
+
+        # Prefer chorus pin on next bar only when at least one valid (u, v) pair exists with it
+        if chorus_pin_next:
+            p2_pin = {v for v in pool2 if bool(adj_cross_set[v] & chorus_pin_next)}
+            if any(v in p2_pin for u in pool1 for v in adj_bar[u]):
+                pool2 = [v for v in pool2 if v in p2_pin]
+        pool2_set = set(pool2)
+
+        jit1 = {u: float(rng.uniform(0.0, 0.30)) for u in pool1}
+        jit2 = {v: float(rng.uniform(0.0, 0.30)) for v in pool2}
+        emit1 = {u: _emit_cost(u, bi, 0, jit1[u]) for u in pool1}
+        emit2 = {v: _emit_cost(v, bi, 1, jit2[v]) for v in pool2}
+
+        # Step 0: cost to enter u from previous bar
+        c1: dict[int, float] = {}
+        for u in pool1:
+            jc = 0.0 if prev_id is None else join_cache[(prev_id, u)]
+            c1[u] = jc + emit1[u]
+
+        # Step 1: joint optimization over (u, v) with bar arrangement mode & full-horizon Viterbi lookahead
+        mode = "travel" if (tr0 or tr1) else bar_modes[bi]
+        best_pair: tuple[int, int] | None = None
+        best_cost = float("inf")
+        best_rel = mode
+
+        look_cost: dict[int, float] = {}
+        for v in pool2:
+            if v in bwd_cost[h1]:
+                look_cost[v] = 0.25 * bwd_cost[h1][v]
+            elif nxt_reach:
+                nxts = adj_cross_set[v] & nxt_reach
+                look_cost[v] = 0.25 * min((join_cache[(v, w)] for w in nxts), default=0.0)
+            else:
+                look_cost[v] = 0.0
+
+        for u, cu in c1.items():
+            cand_u = all_cands[u]
+            mir_u = cand_u["mirror_idx"]
+            for v in adj_bar[u]:
+                if v not in pool2_set:
+                    continue
+                cand_v = all_cands[v]
+                is_rep = (u == v)
+                is_mir = (v == mir_u) and (v != u) and (
+                    cand_v["arms"] != cand_u["arms"] or cand_v["sides"] != cand_u["sides"]
+                )
+                arr_c = 0.0
+                rel = "new"
+                if mode == "repeat":
+                    if is_rep:
+                        arr_c = -4.5
+                        rel = "repeat"
+                    else:
+                        arr_c = 1.5
+                elif mode == "mirror":
+                    if is_mir:
+                        arr_c = -4.5
+                        rel = "mirror"
+                    else:
+                        arr_c = 1.5
+                elif mode == "new":
+                    if (
+                        is_rep
+                        or is_mir
+                        or (cand_u["group_id"] == cand_v["group_id"])
+                        or (cand_u["arms"] == cand_v["arms"] and cand_u["legs"] == cand_v["legs"])
+                    ):
+                        arr_c = 2.5
+                    elif (
+                        not cand_u["is_travel"]
+                        and not cand_v["is_travel"]
+                        and cand_u["n_jumps"] == 0
+                        and (cand_v["n_jumps"] > 0 or cand_v["has_non_stand"])
+                    ):
+                        # A+B contrast: if H1 is calm/prep, gently boost H2 accent/jump/non-stand
+                        arr_c = -0.35
+                else:
+                    rel = "travel"
+
+                # Do not double-penalize deliberate repeat/mirror inside the same bar
+                e2 = emit2[v]
+                if rel in ("repeat", "mirror"):
+                    e2 = emit1[u] + (jit2[v] - jit1[u])
+
+                tot = cu + join_cache[(u, v)] + arr_c + e2 + look_cost[v]
+                if tot < best_cost:
+                    best_cost = tot
+                    best_pair = (u, v)
+                    best_rel = rel
+
+        if best_pair is None:
+            # No phrase pair can satisfy this bar: fall back cleanly to a rule-checked generated bar.
+            # Only steer toward the next bar's phrases when a genuinely reachable phrase path exists there.
+            nxt_cand_objs = (
+                [all_cands[w] for w in reach_ok[h1 + 1]]
+                if (bi + 1 < n_bars and reach_ok[h1 + 1])
+                else None
+            )
+            bar_out = _fallback_phrase_bar(rng, model, routine, tr0, tr1, v_shapes, next_cands=nxt_cand_objs)
+            routine.append(bar_out)
+            prev_id = None
+            prev_pair = tuple(bar_out[-1]["pair"])
+            jumps_so_far += sum(bool(c.get("jump", False)) for c in bar_out)
+            continue
+
+        u_star, v_star = best_pair
+        bar_out, prev_pair = _materialize_pair(u_star, v_star, best_rel, prev_pair)
+        routine.append(bar_out)
+        for cid in (u_star, v_star):
+            c_obj = all_cands[cid]
+            used_cand[cid] += 1
+            if not c_obj["is_travel"]:
+                used_group[c_obj["group_id"]] += 1
+                jumps_so_far += c_obj["n_jumps"]
+                if c_obj["is_kneel"]:
+                    kneel_halves_used += 1
+        if key is not None and key not in written_sec:
+            written_sec[key] = (u_star, v_star, (tr0, tr1), best_rel)
+        prev_id = v_star
+
+    return routine
+
+
 def shape_table(S: dict, m: int) -> dict:
     """Outward-frame (upper arm, forearm) direction of every shape as the reference dancer holds it in the
     canonical playback: straight shapes exactly on the grid, folds by two-bone IK on the dancer's own body
@@ -960,6 +1853,77 @@ def _travel_step_labels(kind: str, deltas: list[tuple[float, float]], ev_cnt: in
     return [f"step out ({axis})" if j % 2 == 0 else f"close ({axis})" for j in range(ev_cnt)]
 
 
+def plan_travel_slots(
+    rng,
+    bars: list[int],
+    section_of: dict,
+    n_members: int = 8,
+    dur_min: float | None = None,
+    kneel_halves: set[tuple[int, int]] | None = None,
+) -> list[tuple[int, int, int]]:
+    """Schedule 4- or 8-count travel slots `(bar_idx, half_idx, n_counts)` at musical/section boundaries.
+
+    Member-count invariant for all `n_members >= 2`, calibrated to real squads' ~3.45 group travels/min.
+    """
+    n_bars = len(bars)
+    n_counts = n_bars * 8
+    est_dur_min = float(dur_min) if (dur_min is not None and dur_min > 0) else (n_counts * 0.383 / 60.0)
+    kn_set = kneel_halves or set()
+
+    sec_change_bars = {
+        bi for bi in range(1, n_bars)
+        if section_of.get(bars[bi], (None,))[0] != section_of.get(bars[bi - 1], (None,))[0]
+    }
+    cand_slots: list[tuple[float, int, int]] = []
+    for bi in range(1, n_bars):
+        for hi in (0, 1):
+            if (bi, hi) in kn_set:
+                continue
+            if bi == 1 and hi == 0:
+                continue
+            prio = 1.0
+            if bi in sec_change_bars and hi == 0:
+                prio += 2.5  # section boundary downbeat
+            elif (bi + 1) in sec_change_bars and hi == 1:
+                prio += 1.8  # lead-in half-bar into new section
+            if bi % 4 == 0 and hi == 0:
+                prio += 2.0  # 4-bar phrase boundary (e.g. bar 5 count 1)
+            elif bi % 2 == 0 and hi == 0:
+                prio += 1.2  # 2-bar boundary
+            elif bi % 2 == 1 and hi == 1:
+                prio += 1.0  # half-bar lead-in (count 5)
+            if bi == n_bars - 1 and hi == 1:
+                prio *= 0.3  # prefer finishing settled in the final formation
+            cand_slots.append((prio, bi, hi))
+
+    target_events = 0
+    if n_members >= 2 and cand_slots:
+        expected = max(0.0, 3.45 * est_dur_min)
+        lo = int(np.floor(expected))
+        hi_n = int(np.ceil(expected))
+        target_events = hi_n if (hi_n > lo and rng.random() < (expected - lo)) else lo
+        target_events = max(1, target_events) if est_dur_min >= 0.25 else target_events
+
+    chosen_slots: list[tuple[int, int, int]] = []
+    pool = list(cand_slots)
+    while len(chosen_slots) < target_events and pool:
+        ws = np.array([x[0] for x in pool], float)
+        pick = int(rng.choice(len(pool), p=ws / ws.sum()))
+        _, bi, hi = pool.pop(pick)
+        c_idx = bi * 8 + hi * 4
+        n_cnt = 4
+        if hi == 0 and rng.random() < 0.40 and (bi, 1) not in kn_set:
+            n_cnt = 8
+        if any(
+            not (c_idx + n_cnt + 8 <= ob * 8 + oh * 4 or ob * 8 + oh * 4 + on + 8 <= c_idx)
+            for ob, oh, on in chosen_slots
+        ):
+            continue
+        chosen_slots.append((bi, hi, n_cnt))
+    chosen_slots.sort()
+    return chosen_slots
+
+
 def plan_formation(
     rng,
     model: dict,
@@ -968,6 +1932,8 @@ def plan_formation(
     section_of: dict,
     n_members: int = 8,
     dur_min: float | None = None,
+    fixed_slots: list[tuple[int, int, int]] | None = None,
+    simplify_arms: bool = True,
 ) -> dict:
     """Attach a squad formation & travel track to a written routine.
 
@@ -987,65 +1953,20 @@ def plan_formation(
 
     n_bars = len(routine)
     n_counts = n_bars * 8
-    est_dur_min = float(dur_min) if (dur_min is not None and dur_min > 0) else (n_counts * 0.383 / 60.0)
 
     # 1. Choose travel slots & simplify travel arms BEFORE n_members-dependent geometry selection
-    sec_change_bars = {
-        bi for bi in range(1, n_bars)
-        if section_of.get(bars[bi], (None,))[0] != section_of.get(bars[bi - 1], (None,))[0]
-    }
-    cand_slots: list[tuple[float, int, int]] = []
-    for bi in range(1, n_bars):
-        for hi in (0, 1):
-            c0 = hi * 4
-            half = routine[bi][c0 : c0 + 4]
-            if any(c.get("leg") == "kneel" for c in half):
-                continue
-            if bi == 1 and hi == 0:
-                continue
-            prio = 1.0
-            if bi in sec_change_bars and hi == 0:
-                prio += 2.5  # section boundary downbeat
-            elif (bi + 1) in sec_change_bars and hi == 1:
-                prio += 1.8  # lead-in half-bar into new section
-            if bi % 4 == 0 and hi == 0:
-                prio += 2.0  # 4-bar phrase boundary (e.g. bar 5 count 1)
-            elif bi % 2 == 0 and hi == 0:
-                prio += 1.2  # 2-bar boundary
-            elif bi % 2 == 1 and hi == 1:
-                prio += 1.0  # half-bar lead-in (count 5)
-            if bi == n_bars - 1 and hi == 1:
-                prio *= 0.3  # prefer finishing settled in the final formation
-            cand_slots.append((prio, bi, hi))
-
-    # Calibrate total group travels to ~3.45/min (real unique-5 homog 3.36/min, 6-homog 3.54/min, all-11 3.91/min)
-    target_events = 0
-    if n_members >= 2 and cand_slots:
-        expected = max(0.0, 3.45 * est_dur_min)
-        lo = int(np.floor(expected))
-        hi = int(np.ceil(expected))
-        target_events = hi if (hi > lo and rng_slot.random() < (expected - lo)) else lo
-        target_events = max(1, target_events) if est_dur_min >= 0.25 else target_events
-
-    chosen_slots: list[tuple[int, int, int]] = []  # (bar_idx, half_idx, n_counts)
-    pool = list(cand_slots)
-    while len(chosen_slots) < target_events and pool:
-        ws = np.array([x[0] for x in pool], float)
-        pick = int(rng_slot.choice(len(pool), p=ws / ws.sum()))
-        _, bi, hi = pool.pop(pick)
-        c_idx = bi * 8 + hi * 4
-        # Allow 8-count full-bar travels (~40%) on count-1 starts when kneel-free so wider transitions stay natural
-        n_cnt = 4
-        if hi == 0 and rng_slot.random() < 0.40 and not any(c.get("leg") == "kneel" for c in routine[bi][4:8]):
-            n_cnt = 8
-        # Keep at least 8 counts (1 full bar) settled between two travel windows
-        if any(
-            not (c_idx + n_cnt + 8 <= ob * 8 + oh * 4 or ob * 8 + oh * 4 + on + 8 <= c_idx)
-            for ob, oh, on in chosen_slots
-        ):
-            continue
-        chosen_slots.append((bi, hi, n_cnt))
-    chosen_slots.sort()
+    if fixed_slots is not None:
+        chosen_slots = sorted(fixed_slots)
+    else:
+        kneel_halves = {
+            (bi, hi)
+            for bi in range(n_bars)
+            for hi in (0, 1)
+            if any(c.get("leg") == "kneel" for c in routine[bi][hi * 4 : hi * 4 + 4])
+        }
+        chosen_slots = plan_travel_slots(
+            rng_slot, bars, section_of, n_members=n_members, dur_min=dur_min, kneel_halves=kneel_halves,
+        )
 
     # Apply upright legs and simplified travel arms on chosen slots (member-count-invariant for all n_members >= 2)
     for bi, hi, ev_cnt in chosen_slots:
@@ -1061,7 +1982,7 @@ def plan_formation(
         if check_legs(routine)["disallowed_leg_steps"] > 0:
             for j, (lg, sd, jp) in enumerate(saved_legs):
                 routine[bi][c0_bar + j]["leg"], routine[bi][c0_bar + j]["leg_side"], routine[bi][c0_bar + j]["jump"] = lg, sd, jp
-        else:
+        elif simplify_arms:
             for h_off in range(ev_cnt // 4):
                 _simplify_travel_half_arms(rng_slot, model, routine, bi, hi + h_off)
 
@@ -1102,6 +2023,8 @@ def plan_formation(
         )
 
     def _can_expand_to_8(bi_: int, hi_: int, ci_: int, ev_cnt_: int) -> bool:
+        if fixed_slots is not None:
+            return False
         if ev_cnt_ != 4 or hi_ != 0:
             return False
         if not all(c.get("leg") == "stand" and not c.get("jump") for c in routine[bi_][4:8]):
@@ -1243,6 +2166,8 @@ def plan_formation(
             c["formation"] = count_form_label[idx]
             if count_step_label[idx] is not None:
                 c["travel_step"] = count_step_label[idx]
+                c.pop("phrase_ref", None)
+                c.pop("snap_hold_frac", None)
             else:
                 c.pop("travel_step", None)
 
@@ -1359,7 +2284,7 @@ def check(model: dict, routine: list[list[dict]]) -> dict:
     """How the written counts sit in the data: steps never allowed, arm rule violations, holds, legs."""
     flat = [c["pair"] for bar in routine for c in bar]
     bad = _disallowed_count(model, flat)
-    arm_viol = 0
+    arm_viol = sum(1 for L, R in flat if one_step_apart(L, R))
     cur_p, run = None, 0
     for p in flat + [None]:
         if p == cur_p:
