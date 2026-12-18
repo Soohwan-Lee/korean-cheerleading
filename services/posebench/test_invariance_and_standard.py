@@ -1943,12 +1943,16 @@ def test_phrase_first_stage2():
     for nm_ac in (6, 7, 8, 9, 10):
         assert not cg.single_line_fits_arm_clear(nm_ac)
         assert cg.formation_coords("single_line", nm_ac, arm_clear=True) == cg.formation_coords("two_rows", nm_ac)
-    # Even-n v_shape / inv_v / three_rows widen only their same-row centre pair to >= 1.80 m; two_rows unchanged
+    # Even-n v_shape / inv_v (when it fits) / three_rows widen their same-row centre pair to >= 1.80 m;
+    # inv_v delegates to two_rows when it does not fit (same as single_line); two_rows unchanged.
     for nm_ac in (4, 6, 8, 10):
         for fn_v in ("v_shape", "inv_v", "three_rows"):
             vc = cg.formation_coords(fn_v, nm_ac, arm_clear=True)
-            mid_gap = vc[nm_ac // 2][0] - vc[nm_ac // 2 - 1][0]
-            assert mid_gap >= 2.0 * cg.V_ARM_CLEAR_INNER_M - 1e-6, (fn_v, nm_ac, mid_gap)
+            if fn_v == "inv_v" and not cg.inv_v_fits_arm_clear(nm_ac):
+                assert vc == cg.formation_coords("two_rows", nm_ac, arm_clear=True), (fn_v, nm_ac)
+            else:
+                mid_gap = vc[nm_ac // 2][0] - vc[nm_ac // 2 - 1][0]
+                assert mid_gap >= 2.0 * cg.V_ARM_CLEAR_INNER_M - 1e-6, (fn_v, nm_ac, mid_gap)
     assert cg.formation_coords("two_rows", 8, arm_clear=True) == cg.formation_coords("two_rows", 8)
     # three_rows keeps every member except the front-row centre pair, so the stage width does not grow
     tr_ac, tr_def = cg.formation_coords("three_rows", 8, arm_clear=True), cg.formation_coords("three_rows", 8)

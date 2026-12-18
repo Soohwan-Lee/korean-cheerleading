@@ -26,6 +26,7 @@ usage: python canon_grammar.py      (prints the learned model and a sample 8-cou
 
 from __future__ import annotations
 
+import copy
 import heapq
 import itertools
 import json
@@ -88,7 +89,17 @@ PLAN_MIN_PAIR_DIST_M = 0.55  # planning safety margin above MIN_PAIR_DIST_M for 
 LINE_ARM_CLEAR_STEP_M = 1.80
 LINE_MAX_WIDTH_M = 8.0
 V_ARM_CLEAR_INNER_M = 0.90  # even-n v_shape/inv_v center pair gap = 1.80 m (vs 1.56 m < 1.70 m span)
+INV_V_ARM_CLEAR_STEP_M = 1.08  # arm_clear inv_v wing step (fixes backwards persp compression; min pair 1.026 -> 1.147 m)
+INV_V_ARM_CLEAR_ODD_INNER_M = 1.12  # odd n >= 7 arm_clear inv_v apex-wing gap >= 1.14 m (1.185 m at n=7)
+INV_V_ARM_CLEAR_MIN_GAP_M = 1.14  # minimum adjacent dancer gap required for arm_clear inv_v
+INV_V_MAX_WIDTH_M = 8.30  # arm_clear inv_v width cap (n <= 7 within 8.0 m; n=8 is 8.28 m; n >= 9 delegates to two_rows)
 THREE_ROWS_ARM_CLEAR_INNER_M = 0.90  # even-n three_rows front-row center pair gap = 1.80 m (vs 1.624 m < 1.70 m)
+TRAVEL_NATURAL_NARROW_PAIRS = frozenset({
+    HIP_PAIR,
+    ("fist at chest", "fist at chest"),
+    ("hand on hip", "fist at chest"),
+    ("fist at chest", "hand on hip"),
+})
 TRAVEL_NARROW_SHAPES = (
     "hand on hip",
     "fist at chest",
@@ -1223,6 +1234,8 @@ def _phrase_join_ok(
         if sum(p == HIP_PAIR for p in bar_arms) > MAX_BAR_HIP:
             return False
     ul, vl = u["legs"][-1], v["legs"][0]
+    if ul == "kneel" and v.get("is_travel"):
+        return False
     if vl not in LEG_ALLOWED.get(ul, set()):
         return False
     if ul == vl == "squat" and (u["trail_leg_run"] + v["lead_leg_run"]) > MAX_SQUAT_RUN:
@@ -1283,6 +1296,8 @@ def _can_join_from_recs(prev_recs: list[dict], v: dict, model: dict) -> bool:
         if ua == HIP_PAIR and run_a > MAX_HIP_HOLD:
             return False
     ul = prev_recs[-1].get("leg", "stand")
+    if ul == "kneel" and v.get("is_travel"):
+        return False
     vl = v["legs"][0]
     if vl not in LEG_ALLOWED.get(ul, set()):
         return False
@@ -1918,6 +1933,49 @@ def single_line_fits_arm_clear(n_members: int) -> bool:
     return (max(int(n_members), 1) - 1) * LINE_ARM_CLEAR_STEP_M <= LINE_MAX_WIDTH_M + 1e-9
 
 
+def _inv_v_arm_clear_coords(n: int, x_shift: float = 0.0) -> list[tuple[float, float]]:
+    """Candidate `inv_v` coordinates at arm-clear spacing (before checking fit/delegation)."""
+    if n <= 1:
+        return [(round(x_shift, 3), 0.0)]
+    half = n // 2
+    has_center = n % 2 == 1
+    inner = V_ARM_CLEAR_INNER_M if not has_center else (INV_V_ARM_CLEAR_ODD_INNER_M if n >= 7 else 1.02)
+    step = INV_V_ARM_CLEAR_STEP_M
+    # Match two_rows depth (±0.55 m) for n <= 6 so 4-count two_rows <-> inv_v stays <= 1.12 m
+    # while keeping every adjacent gap >= 1.14 m (1.159..1.542 m).
+    z_half = 0.55 if n <= 6 else 0.58
+    max_k = max(half - 1, 1)
+    xs = [0.0] * n
+    zs = [0.0] * n
+    if has_center:
+        zs[half] = -z_half
+    for k in range(half):
+        frac = (k + (1 if has_center else 0)) / (max_k + (1 if has_center else 0))
+        z = -(z_half - 2.0 * z_half * frac)
+        mag = inner + k * step
+        r_idx = half + (1 if has_center else 0) + k
+        l_idx = half - 1 - k
+        xs[r_idx], zs[r_idx] = mag, z
+        xs[l_idx], zs[l_idx] = -mag, z
+    return [(round(x + x_shift, 3), round(z, 3)) for x, z in zip(xs, zs)]
+
+
+def inv_v_fits_arm_clear(n_members: int) -> bool:
+    """Whether `n_members` fit in `inv_v` with every adjacent gap >= 1.14 m and width <= `INV_V_MAX_WIDTH_M`."""
+    n = max(int(n_members), 1)
+    if n <= 1:
+        return True
+    pts = _inv_v_arm_clear_coords(n, 0.0)
+    width = float(pts[-1][0] - pts[0][0])
+    if width > INV_V_MAX_WIDTH_M + 1e-9:
+        return False
+    min_gap = min(
+        float(np.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]))
+        for i in range(n - 1)
+    )
+    return min_gap >= INV_V_ARM_CLEAR_MIN_GAP_M - 1e-9
+
+
 def formation_coords(
     name: str,
     n_members: int,
@@ -1929,9 +1987,9 @@ def formation_coords(
 
     Always preserves left-to-right ordering `x_0 < ... < x_{n-1}` (no crossing paths) and exact
     mirrored pairs `(m, n - 1 - m)` with `(x[m] - x_shift) == -(x[n - 1 - m] - x_shift)` and `z[m] == z[n - 1 - m]`.
-    When `arm_clear=True` (opt-in for `--phrase-first`), `single_line` uses arm-clear spacing when the squad fits
-    within `LINE_MAX_WIDTH_M` (else delegates to staggered `two_rows`), and even-`n` `v_shape`/`inv_v`/`three_rows`
-    widen only their same-row centre pair to `1.80 m`. Other formations stay unchanged.
+    When `arm_clear=True` (opt-in for `--phrase-first`), `single_line` and `inv_v` use arm-clear spacing when the squad
+    fits within their width/gap bounds (else delegate to staggered `two_rows`), and even-`n` `v_shape`/`inv_v`/
+    `three_rows` widen only their same-row centre pair to `1.80 m`. Other formations stay unchanged.
     """
     n = int(n_members)
     if n <= 1:
@@ -1971,6 +2029,10 @@ def formation_coords(
             xs[r_idx], zs[r_idx] = mag, z
             xs[l_idx], zs[l_idx] = -mag, z
     elif name in ("v_shape", "inv_v"):
+        if name == "inv_v" and arm_clear:
+            if not inv_v_fits_arm_clear(n):
+                return formation_coords("two_rows", n, x_shift=x_shift, arm_clear=True)
+            return _inv_v_arm_clear_coords(n, x_shift=x_shift)
         sign = 1.0 if name == "v_shape" else -1.0
         inner = (V_ARM_CLEAR_INNER_M if arm_clear else 0.78) if not has_center else 1.02
         step = 0.98 if n >= 7 else 1.08
@@ -2316,6 +2378,35 @@ def travel_pair_arm_clear(
     return len(travel_clashing_pairs(from_coords, to_coords, pair, margin_m=margin_m, n_samples=n_samples, yaws_deg=yaws_deg)) == 0
 
 
+def travel_onset_arm_clear(
+    from_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    to_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    prev_pair: tuple[str, str] | None,
+    *,
+    onset_frac: float = 0.50,
+    margin_m: float = ARM_CAP_MARGIN_M + 0.04,
+    n_samples: int = 9,
+    yaws_deg: tuple[float, ...] = (-45.0, -25.0, 0.0, 25.0, 45.0),
+) -> bool:
+    """Whether incoming arm `prev_pair` (held during the onset beat [count_starts[c0], beat_t[c0])) is clear.
+
+    Uses a wider yaw envelope (+-45 deg) and onset margin to cover rotated/leaning in-place entry poses
+    (e.g. heel kicks) while bodies begin closing in during the first half of the travel window. Also flags
+    any non-narrow incoming arm when onset pair spacing drops below 1.15 m (lean + outstretched arm reach).
+    """
+    if prev_pair is None:
+        return True
+    a = np.asarray(from_coords, dtype=np.float64)
+    b = np.asarray(to_coords, dtype=np.float64)
+    b_onset = a + float(np.clip(onset_frac, 0.0, 1.0)) * (b - a)
+    if (
+        (prev_pair[0] not in TRAVEL_NARROW_SHAPES or prev_pair[1] not in TRAVEL_NARROW_SHAPES)
+        and min_travel_pair_dist(a, b_onset) < 1.15
+    ):
+        return False
+    return travel_pair_arm_clear(a, b_onset, prev_pair, margin_m=margin_m, n_samples=n_samples, yaws_deg=yaws_deg)
+
+
 def travel_seq_arm_clear(
     from_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
     to_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
@@ -2323,13 +2414,24 @@ def travel_seq_arm_clear(
     *,
     prev_pair: tuple[str, str] | None = None,
     next_pair: tuple[str, str] | None = None,
+    early_fold: bool = False,
     margin_m: float = ARM_CAP_MARGIN_M,
     n_samples: int = 17,
     yaws_deg: tuple[float, ...] = TRAVEL_CAP_YAWS_DEG,
 ) -> bool:
-    """Whether every held pair in `seq` AND every lateral sign-changing snap sweep (`prev->seq[0]..seq[-1]->next`) is clean."""
+    """Whether every held pair in `seq`, the onset beat `[fi0, beat_t[c0])` (unless `early_fold=True` folds
+    `prev_pair` at onset before motion), and every lateral sign-changing snap sweep is capsule-clean."""
     if not seq:
         return True
+    if (
+        prev_pair is not None
+        and not early_fold
+        and not travel_onset_arm_clear(
+            from_coords, to_coords, prev_pair,
+            margin_m=margin_m + (0.04 if margin_m > 0.0 else 0.0),
+        )
+    ):
+        return False
     needed: set[tuple[str, str]] = set(seq)
     chain: list[tuple[str, str]] = []
     if prev_pair is not None:
@@ -2345,6 +2447,37 @@ def travel_seq_arm_clear(
     )
 
 
+def _travel_event_arm_clear_ok(
+    routine: list[list[dict]],
+    c0: int,
+    c1: int,
+    from_coords: list[tuple[float, float]] | list[list[float]],
+    to_coords: list[tuple[float, float]] | list[list[float]],
+) -> bool:
+    """Whether travel counts `[c0, c1)` are arm-clear across body, sweeps, and onset (with early fold when needed)."""
+    flat_pairs = [tuple(c["pair"]) for bar in routine for c in bar]
+    n_counts = len(flat_pairs)
+    if c1 <= c0 or c0 < 0 or c1 > n_counts:
+        return True
+    cur_seq = flat_pairs[c0:c1]
+    prev_p = flat_pairs[c0 - 1] if c0 > 0 else None
+    next_p = flat_pairs[c1] if c1 < n_counts else None
+    c0_move = routine[c0 // 8][c0 % 8].get("move")
+    onset_clean = travel_onset_arm_clear(from_coords, to_coords, prev_p)
+    cur_onset_ok = onset_clean or (
+        prev_p is not None
+        and cur_seq[0] != prev_p
+        and travel_onset_arm_clear(from_coords, to_coords, cur_seq[0])
+        and c0_move not in ("circle", "swing")
+    )
+    return bool(
+        cur_onset_ok
+        and travel_seq_arm_clear(
+            from_coords, to_coords, cur_seq, prev_pair=prev_p, next_pair=next_p, early_fold=True,
+        )
+    )
+
+
 def _fix_travel_event_arms_arm_clear(
     rng,
     model: dict,
@@ -2354,13 +2487,16 @@ def _fix_travel_event_arms_arm_clear(
     from_coords: list[tuple[float, float]] | list[list[float]],
     to_coords: list[tuple[float, float]] | list[list[float]],
 ) -> bool:
-    """Replace a travel event's arm sequence ONLY when a member pair clashes along `from_coords -> to_coords`.
+    """Replace a travel event's arm sequence when any member pair clashes across `[fi0, fi1)` (including the onset beat).
 
-    Evaluates 3D arm/torso capsule clearance per member pair `(i, j)` across the travel yaw envelope and
-    sign-changing snap sweeps (`prev -> seq[0] ... seq[-1] -> next`). If the event's existing arms and sweeps
-    are already capsule-clean across all pairs, returns False without touching `routine`. Otherwise picks a legal
-    `(0, 0, 0, 0)` arm sequence from capsule-clean pairs (preferring real-squad narrow body-width shapes such as
-    hand on hip, fist at chest, up, front low) while preserving all non-travel counts unchanged.
+    Evaluates 3D arm/torso capsule clearance per member pair `(i, j)` across the travel yaw envelope, the onset
+    beat `[count_starts[c0], beat_t[c0])`, and sign-changing snap sweeps (`prev -> seq[0] ... seq[-1] -> next`).
+    - When `prev_pair` clashes on the onset beat, marks `routine[c0]` with `travel_early_fold = True` so `arm_track`
+      folds the wide incoming arm right at `beat_t[c0 - 1]` before the bodies close in.
+    - When `seq` or its sweeps clash (or `seq[0]` is still wide on a clashing onset), replaces `seq` with a legal
+      `(0, 0, 0, 0)` narrow sequence, preferring natural folded travel arms (hand on hip, fist at chest) and keeping
+      straight overhead `up/up` only as a last resort when nothing narrower/non-`up` is legal.
+    - Leaves already-clean travel events (and all non-travel counts) untouched.
     """
     allowed = model.get("allowed")
     pair_counts = model.get("pairs")
@@ -2376,8 +2512,26 @@ def _fix_travel_event_arms_arm_clear(
     cur_seq = flat_pairs[c0:c1]
     prev_p = flat_pairs[c0 - 1] if c0 > 0 else None
     next_p = flat_pairs[c1] if c1 < n_counts else None
-    # Fast per-member-pair check on already-chosen holds AND snap sweeps: keep untouched if already clean
-    if travel_seq_arm_clear(from_coords, to_coords, cur_seq, prev_pair=prev_p, next_pair=next_p):
+    c0_move = routine[c0 // 8][c0 % 8].get("move")
+    onset_clean = travel_onset_arm_clear(from_coords, to_coords, prev_p)
+    cur_onset_ok = onset_clean or (
+        prev_p is not None
+        and cur_seq[0] != prev_p
+        and travel_onset_arm_clear(from_coords, to_coords, cur_seq[0])
+        and c0_move not in ("circle", "swing")
+    )
+    seq_body_clean = (
+        travel_seq_arm_clear(
+            from_coords, to_coords, cur_seq, prev_pair=prev_p, next_pair=next_p, early_fold=True,
+        )
+        and cur_onset_ok
+    )
+    # If the incoming arm clashes at onset while the travel counts (and onset fold target) are already clean, fold at onset only.
+    if seq_body_clean:
+        if not onset_clean and prev_p is not None:
+            routine[c0 // 8][c0 % 8]["travel_early_fold"] = True
+        else:
+            routine[c0 // 8][c0 % 8].pop("travel_early_fold", None)
         return False
 
     from cheer_canon import STRAIGHT
@@ -2385,15 +2539,7 @@ def _fix_travel_event_arms_arm_clear(
     # Restrict to shapes guaranteed to exist in shape_table() (STRAIGHT + COACH_FOLDS + shapes already in routine)
     safe_shapes = set(STRAIGHT) | set(COACH_FOLDS) | {s for p in flat_pairs for s in p}
     narrow_set = set(TRAVEL_NARROW_SHAPES)
-    pref_narrow = {
-        HIP_PAIR,
-        ("fist at chest", "fist at chest"),
-        ("up", "up"),
-        ("front low", "front low"),
-        ("down", "down"),
-        ("hand on hip", "fist at chest"),
-        ("fist at chest", "hand on hip"),
-    }
+    natural_narrow = TRAVEL_NATURAL_NARROW_PAIRS
 
     bar0 = c0 // 8
     bar1 = (c1 - 1) // 8
@@ -2405,7 +2551,7 @@ def _fix_travel_event_arms_arm_clear(
     hist_before_c0 = flat_pairs[max(0, c0 - MAX_HOLD) : c0]
     tail_after_c1 = flat_pairs[c1 : c1 + MAX_HOLD]
 
-    # Candidate pairs sorted by real-squad preference: narrow body-width shapes first, then capsule-clean travel holds
+    # Candidate pairs sorted by real-squad preference: natural folded travel holds first, straight overhead `up` last
     all_valid_pairs = [
         p for p, _ in pair_counts.most_common()
         if p[0] in safe_shapes and p[1] in safe_shapes and not one_step_apart(p[0], p[1])
@@ -2431,15 +2577,39 @@ def _fix_travel_event_arms_arm_clear(
         clean_pairs = [p for p in all_valid_pairs if _is_clear(p)]
         if not clean_pairs:
             continue
+        onset_margin = margin_try + (0.04 if margin_try > 0.0 else 0.0)
+        onset_clear_pairs = (
+            None
+            if onset_clean
+            else {
+                p for p in clean_pairs
+                if (prev_p is None or p != prev_p)
+                and travel_onset_arm_clear(from_coords, to_coords, p, margin_m=onset_margin)
+            }
+        )
         cur_holds_clean = all(_is_clear(p) for p in set(cur_seq))
         cur_chain = ([prev_p] if prev_p is not None else []) + cur_seq + ([next_p] if next_p is not None else [])
         cur_sweep_bad = sum(1 for pa_, pb_ in itertools.pairwise(cur_chain) if _sweep_clashes(pa_, pb_))
 
-        # Rank pairs so folded/body-width travel holds win ties cleanly while preserving variety via small RNG jitter
+        def _pair_tier(p_: tuple[str, str]) -> int:
+            has_up = ("up" in p_)
+            if p_ in natural_narrow:
+                return 0
+            if not has_up and p_[0] in narrow_set and p_[1] in narrow_set:
+                return 1
+            if not has_up and p_ in TRAVEL_SIMPLE_PAIRS:
+                return 2
+            if not has_up:
+                return 3
+            if p_ == ("up", "up"):
+                return 5
+            return 4
+
+        # Rank pairs so natural folded travel holds (hand on hip, fist at chest) win cleanly and `up/up` is last resort
         jitter = {p: float(rng.uniform(0.0, 0.40)) for p in clean_pairs}
         clean_pairs.sort(
             key=lambda p: (
-                0 if p in pref_narrow else (1 if (p[0] in narrow_set and p[1] in narrow_set) else (2 if p in TRAVEL_SIMPLE_PAIRS else 3)),
+                _pair_tier(p),
                 -float(np.log1p(pair_counts.get(p, 1))) + jitter[p],
             )
         )
@@ -2447,7 +2617,7 @@ def _fix_travel_event_arms_arm_clear(
 
         for allow_boundary_sweep in (False, True):
             beam: list[tuple[float, list[tuple[str, str]]]] = [(0.0, [])]
-            beam_w = 64
+            beam_w = 96
             for step_i in range(ev_len):
                 abs_i = c0 + step_i
                 bi_cur = abs_i // 8
@@ -2465,6 +2635,8 @@ def _fix_travel_event_arms_arm_clear(
                     )
                     hip_in_bar = sum(x == HIP_PAIR for x in cur_bar_so_far) + (bar1_suffix_hip if bi_cur == bar1 else 0)
                     for p in clean_pairs:
+                        if step_i == 0 and onset_clear_pairs is not None and p not in onset_clear_pairs:
+                            continue
                         if prev is not None and (p[0] not in allowed.get(prev[0], ()) or p[1] not in allowed.get(prev[1], ())):
                             continue
                         if p == HIP_PAIR and hip_in_bar >= MAX_BAR_HIP:
@@ -2491,15 +2663,19 @@ def _fix_travel_event_arms_arm_clear(
                         cand = seq + [p]
                         tr_run = _trailing_run(hist + [p])
                         sig = (p, tr_run, bar_shapes, hip_in_bar + int(p == HIP_PAIR))
-                        # Smooth natural travel phrasing: slight reward for 2-count holds (avoid 1-count flicker), narrow preference
+                        # Prefer natural folded travel holds (hand on hip, fist at chest); keep straight `up/up` as fallback only
                         step_cost = sweep_pen
-                        if p in pref_narrow:
-                            step_cost -= 1.2
-                        elif p[0] in narrow_set and p[1] in narrow_set:
-                            step_cost -= 0.7
-                        elif p in TRAVEL_SIMPLE_PAIRS:
-                            step_cost -= 0.3
-                        if prev == p and tr_run == 2:
+                        if p in natural_narrow:
+                            step_cost -= 1.8
+                        elif ("up" not in p) and p[0] in narrow_set and p[1] in narrow_set:
+                            step_cost -= 1.0
+                        elif ("up" not in p) and p in TRAVEL_SIMPLE_PAIRS:
+                            step_cost -= 0.35
+                        elif p == ("up", "up"):
+                            step_cost += 3.0
+                        elif "up" in p:
+                            step_cost += 1.4
+                        if prev == p and tr_run == 2 and ("up" not in p):
                             step_cost -= 0.35
                         elif prev != p:
                             step_cost += 0.15
@@ -2523,7 +2699,7 @@ def _fix_travel_event_arms_arm_clear(
             for _, seq in beam:
                 if len(seq) != ev_len:
                     continue
-                if cur_holds_clean:
+                if cur_holds_clean and cur_onset_ok:
                     new_chain = ([prev_p] if prev_p is not None else []) + seq + ([next_p] if next_p is not None else [])
                     new_sweep_bad = sum(1 for pa_, pb_ in itertools.pairwise(new_chain) if _sweep_clashes(pa_, pb_))
                     if new_sweep_bad >= cur_sweep_bad:
@@ -2547,11 +2723,17 @@ def _fix_travel_event_arms_arm_clear(
                     pp_k = trial_flat[idx_k - 1] if idx_k > 0 else None
                     routine[bi_k][j_k]["pair"] = p_k
                     routine[bi_k][j_k]["move"] = "hold" if p_k == pp_k else "snap"
+                if not onset_clean and prev_p is not None and trial_flat[c0] != prev_p:
+                    routine[c0 // 8][c0 % 8]["travel_early_fold"] = True
+                else:
+                    routine[c0 // 8][c0 % 8].pop("travel_early_fold", None)
                 if c1 < n_counts:
                     bi_n, j_n = c1 // 8, c1 % 8
                     if routine[bi_n][j_n].get("move") not in ("circle", "swing"):
                         routine[bi_n][j_n]["move"] = "hold" if trial_flat[c1] == trial_flat[c1 - 1] else "snap"
                 return True
+    if onset_clean or prev_p is None or cur_seq[0] == prev_p or c0_move in ("circle", "swing"):
+        routine[c0 // 8][c0 % 8].pop("travel_early_fold", None)
     return False
 
 
@@ -3287,6 +3469,15 @@ def plan_wave(
                     )
                     summary = f"{phrase_txt}, {label}"
 
+                    # Snapshot touched bars before mutating when a next-bar travel event follows,
+                    # so a failed post-wave travel arm re-fix rolls the wave back cleanly.
+                    ev_after_wave = event_by_start.get((bi + 1) * 8)
+                    saved_bars: dict[int, list[dict]] | None = None
+                    if ev_after_wave is not None:
+                        ec0, ec1 = int(ev_after_wave["count_start"]), int(ev_after_wave["count_end"])
+                        last_touched = min(n_bars - 1, max(bi + 1, ec1 // 8))
+                        saved_bars = {idx_b: copy.deepcopy(routine[idx_b]) for idx_b in range(bi, last_touched + 1)}
+
                     # Commit legal 8-count bar arms, mark wave metadata, and clear stale phrase refs/timing
                     for k in range(8):
                         pk = bar_pairs[k]
@@ -3315,22 +3506,22 @@ def plan_wave(
                             "hold" if tuple(routine[bi + 1][0]["pair"]) == bar_pairs[-1] else "snap"
                         )
 
-                    # Re-check next-bar count-1 travel clearance against the new wave exit bar[7]
-                    ev_after_wave = event_by_start.get((bi + 1) * 8)
+                    # Re-check next-bar count-1 travel clearance & travel_early_fold against the new wave exit bar[7];
+                    # if the re-fix fails to leave the travel event arm-clear, roll back and try another bar/spec.
                     if ev_after_wave is not None:
                         ec0, ec1 = int(ev_after_wave["count_start"]), int(ev_after_wave["count_end"])
-                        flat_now = [tuple(c["pair"]) for b_ in routine for c in b_]
-                        ev_seq = flat_now[ec0:ec1]
-                        ev_prev = flat_now[ec0 - 1] if ec0 > 0 else None
-                        ev_nxt = flat_now[ec1] if ec1 < len(flat_now) else None
-                        if not travel_seq_arm_clear(
-                            ev_after_wave["from_coords"], ev_after_wave["to_coords"], ev_seq,
-                            prev_pair=ev_prev, next_pair=ev_nxt,
+                        _fix_travel_event_arms_arm_clear(
+                            rng, model, routine, ec0, ec1,
+                            ev_after_wave["from_coords"], ev_after_wave["to_coords"],
+                        )
+                        if not _travel_event_arm_clear_ok(
+                            routine, ec0, ec1,
+                            ev_after_wave["from_coords"], ev_after_wave["to_coords"],
                         ):
-                            _fix_travel_event_arms_arm_clear(
-                                rng, model, routine, ec0, ec1,
-                                ev_after_wave["from_coords"], ev_after_wave["to_coords"],
-                            )
+                            assert saved_bars is not None
+                            for idx_b, orig_bar_data in saved_bars.items():
+                                routine[idx_b] = orig_bar_data
+                            continue
 
                     wave_spec = {
                         "bar": int(bars[bi]),
@@ -3488,12 +3679,22 @@ def plan_formation(
             for hi in (0, 1)
             if any(c.get("leg") == "kneel" for c in routine[bi][hi * 4 : hi * 4 + 4])
         }
+        blocked_halves = set(kneel_halves)
+        if arm_clear:
+            # Avoid starting a travel slot immediately out of a kneel half (bent knees at t_ev0)
+            for k_bi, k_hi in kneel_halves:
+                nxt_h = k_bi * 2 + k_hi + 1
+                if nxt_h < n_bars * 2:
+                    blocked_halves.add((nxt_h // 2, nxt_h % 2))
         chosen_slots = plan_travel_slots(
-            rng_slot, bars, section_of, n_members=n_members, dur_min=dur_min, kneel_halves=kneel_halves,
+            rng_slot, bars, section_of, n_members=n_members, dur_min=dur_min, kneel_halves=blocked_halves,
         )
 
     # Apply upright legs and simplified travel arms on chosen slots (member-count-invariant for all n_members >= 2)
     for bi, hi, ev_cnt in chosen_slots:
+        ci_slot = bi * 8 + hi * 4
+        if arm_clear and ci_slot > 0 and routine[(ci_slot - 1) // 8][(ci_slot - 1) % 8].get("leg") == "kneel":
+            continue
         c0_bar = hi * 4
         saved_legs = [
             (routine[bi][c0_bar + j].get("leg"), routine[bi][c0_bar + j].get("leg_side"), routine[bi][c0_bar + j].get("jump"))
@@ -3515,6 +3716,7 @@ def plan_formation(
         f for f in FORMATION_TYPES
         if (f != "three_rows" or n_members >= 7)
         and (not arm_clear or f != "single_line" or single_line_fits_arm_clear(n_members))
+        and (not arm_clear or f != "inv_v" or inv_v_fits_arm_clear(n_members))
     ]
     start_weights = {
         "two_rows": 0.40,
@@ -3580,8 +3782,11 @@ def plan_formation(
     ci = 0
     while ci < n_counts:
         if ci in slot_idx_map:
-            # Guard against back-to-back travel with 0 rest when hand-written fixed_slots are adjacent
-            if ci < min_next_ci:
+            # Guard against back-to-back travel with 0 rest when hand-written fixed_slots are adjacent,
+            # and (when arm_clear=True) avoid starting travel immediately out of a kneeling pose.
+            if ci < min_next_ci or (
+                arm_clear and ci > 0 and routine[(ci - 1) // 8][(ci - 1) % 8].get("leg") == "kneel"
+            ):
                 count_form_label[ci] = cur_form
                 per_count_coords[ci + 1] = list(cur_coords)
                 ci += 1
