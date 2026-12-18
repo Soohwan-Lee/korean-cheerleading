@@ -114,7 +114,7 @@ Done and pushed (details and numbers in LOG.md, newest at the bottom):
 
 ## 6. Next tasks
 
-User's own wishes come first; current priorities (2026-12-18):
+User's own wishes come first; current priorities (2026-12-19):
 
 1. **Human checks first (before adding new features):**
    - Pre-release checks on the local kits: verify offline playback/resume/save on participant devices, keep answer keys
@@ -123,15 +123,14 @@ User's own wishes come first; current priorities (2026-12-18):
    - Track A rating: 2+ experienced members independently rate the stratified sample (in 40–50 item chunks; third
      reviewer resolves disagreements).
    - Track A usability: 5–8 first-time juniors try the feedback page (same photo/wording with vs without the green line)
-     to measure fix-direction accuracy, decision time, and misleading-correction rate.
+     to measure fix-direction accuracy, decision time, and misleading-correction rate. A local first-time-junior
+     usability kit is being built privately (`KC-local/agy-tasks/usability-kit/`).
    - Track B blind A/B: choreographer + 2 juniors compare `기본` vs `실제 동작 기반` on the 6 local blind pairs.
-2. **Keep improving formations, travel and waves (user request, 2026-12-18), without touching the A/B kit:** the kit's
-   renders are fixed files made after the arm-clash fix (`3d7b0d6`), so later generator changes do not change what
-   participants see; record which commit any new render comes from. A formation/travel/wave audit (private
-   `formation-audit`) found: a hidden member turned 18 broken-symmetry bars of clip-75 into a green "symmetric" note;
-   `wave.py` finds both known waves with no false alarms but is not exported to the sheet; the phrase-first generator
-   rarely changes formation (4 of 20 seeds), only walks straight lines, and never makes a wave. After A/B: test
-   non-catalogue songs and a video-level hold-out.
+2. **Track B generator code is frozen until the human pilot (2026-12-19, lead decision after the Strategic Reviewer; the user asked on 2026-12-18 to keep improving formations, travel and waves and may lift the freeze):** Do not edit generator code or the fixed A/B
+   kit renders (`3d7b0d6`, 6 pairs) before the human pilot runs. In-place mesh foot slip (`p90 0.31–0.42 m/s` vs CPU
+   proxy `0.00`, LOG 2026-12-18 `render-check`) is a known limit, left as is unless pilot feedback calls for a fix.
+   After A/B: decide whether to revisit generator items (non-catalogue songs, video-level hold-out, `three_rows` /
+   `clip-100` GPU re-renders).
 3. **Hold Track A guardrails:** Do not loosen the 30° green-arm threshold and do not expand 2D overlays to folded shapes
    yet (test highlighting the reference photo first for folded moves like hand on hip or beside ear).
 4. **Older items parked for later:** travel turns/toe runs, tighter crops in crowded footage, UI toggle for role-exempt

@@ -155,14 +155,15 @@ the fully visible pairs is not done yet.*
 **Caption.** Share of frames where neighbours' arms interpenetrate in generated 8-member routines (phrase-first,
 `arm_clear` on), before and after the travel fix, with tip-bounded and full arm capsules. During travel the clashes almost
 vanish (clip-75, 20 seeds: 8.93 % → 0.10 % tip-bounded, 18.58 % → 0.16 % full); in place they stay about the same
-(2.81 % → 2.78 %). *CPU capsule proxy before rendering, not a rendered or human-judged result; clip-80 and clip-100 use
-only 2 seeds; the fix swaps all clashing travel arms for narrow legal shapes (a trade-off), and nobody has looked at a
-rendered video yet. Note: Fig. 5's post-fix baseline (3.56 % overall / 8.8 % travel) and Fig. 9's pre-fix baseline
-(3.60 % overall / 8.93 % travel) differ slightly because they were measured in different runs (at different stages:
-`gen-armclash` vs `gen-formation`).*
+(2.81 % → 2.78 %). *CPU capsule proxy before rendering (the plotted values are not rendered or human-judged); clip-80
+and clip-100 use only 2 seeds; the fix swaps all clashing travel arms for narrow legal shapes (a trade-off). Later, 5
+GPU renders + 2 re-renders were checked on the final mesh and by AI (Gemini) still-frame review, with no human or squad
+review of any rendered video yet (LOG 2026-12-18/19). Note: Fig. 5's post-fix baseline (3.56 % overall / 8.8 % travel)
+and Fig. 9's pre-fix baseline (3.60 % overall / 8.93 % travel) differ slightly because they were measured in different
+runs (at different stages: `gen-armclash` vs `gen-formation`).*
 
 - **무엇을 보여 주나요:** 자동으로 만든 안무에서 자리를 옮길 때 옆 사람과 팔이 겹치는 장면의 비율이에요. 고친 뒤에 거의 0이 됐지만, **이동 구간의 팔 동작을 모두 좁은 모양으로 바꾼 맞바꿈(트레이드오프)** 결과예요.
-- **왜 중요한가요:** 실제로는 부딪힐 동작을 만들지 않아야 따라 할 수 있는 안무가 돼요. 다만 **렌더링 전 CPU 캡슐 근사**로 잰 숫자이고 **아직 렌더링된 영상을 눈으로 확인한 사람이 없어요**(제자리 동작의 겹침 약 2.8 %는 그대로예요). *(참고: Fig. 5의 수정 후 기준값 3.56 %/8.8 %와 Fig. 9의 수정 전 기준값 3.60 %/8.93 %의 작은 차이는 서로 다른 실행에서 잰 값이기 때문이에요.)*
+- **왜 중요한가요:** 실제로는 부딪힐 동작을 만들지 않아야 따라 할 수 있는 안무가 돼요. 다만 그래프 숫자는 **렌더링 전 CPU 캡슐 근사**로 잰 값이에요(제자리 동작의 겹침 약 2.8 %는 그대로예요). 이후 GPU 렌더 5편 + 재렌더 2편을 최종 메시와 AI(Gemini) 정지 화면으로 점검했지만, **사람이나 응원단원이 렌더링된 영상을 검토한 적은 아직 없어요**(LOG 2026-12-18/19). *(참고: Fig. 5의 수정 후 기준값 3.56 %/8.8 %와 Fig. 9의 수정 전 기준값 3.60 %/8.93 %의 작은 차이는 서로 다른 실행에서 잰 값이기 때문이에요.)*
 
 ---
 
