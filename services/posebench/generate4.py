@@ -320,6 +320,117 @@ def arm_track(routine_counts: list[dict], beat_t: np.ndarray, t_out: np.ndarray,
     return unit(U), unit(Fm), Wf
 
 
+WAVE_BLEND_FRAMES = 3  # boundary hold-blend frames for smooth MHR wave-override seams
+
+
+def wave_member_arm_tracks(
+    flat: list[dict],
+    beat_t: np.ndarray,
+    t_out: np.ndarray,
+    vocab: dict,
+    shape_fn,
+    wave_spec: dict,
+) -> tuple[int, int, dict[int, dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]]]:
+    """Build per-member outward-frame arm tracks `(U, F, Wf)` ONLY over the wave 8-count's frame slice `[fi0, fi1)`.
+
+    Every member plays the same wave arm phrase (`wave_spec["phrase_pairs"]` at `wave_spec["phrase_beats"]`)
+    delayed by `rank * abs_step_beats`, holding `phrase_pairs[0]` before their turn and rejoining in exact unison
+    by count 1 of the next bar (`flat[c0 + 8]["pair"]`). Outside `[fi0, fi1)`, all members remain on the shared track.
+    Raises `ValueError` if the wave overflows the 8-count bar (`max_u_end > 8.0`).
+    """
+    bi = int(wave_spec["bar_idx"])
+    c0 = bi * 8
+    c1 = c0 + 8
+    phrase_pairs = [tuple(p) for p in wave_spec["phrase_pairs"]]
+    phrase_beats = [float(u) for u in wave_spec["phrase_beats"]]
+    abs_step = float(wave_spec["abs_step_beats"])
+    order = [int(m1) - 1 for m1 in wave_spec["order"]]
+    if not order or abs_step <= 0.0:
+        raise ValueError(f"invalid wave order/step: M={len(order)}, abs_step={abs_step}")
+    if len(phrase_pairs) < 2 or len(phrase_pairs) != len(phrase_beats):
+        raise ValueError(f"invalid wave phrase length: pairs={len(phrase_pairs)}, beats={len(phrase_beats)}")
+    if any(phrase_beats[k] <= phrase_beats[k - 1] for k in range(1, len(phrase_beats))):
+        raise ValueError(f"wave phrase_beats must be strictly increasing: {phrase_beats}")
+    rank_of = {m: r for r, m in enumerate(order)}
+
+    bt_bar = np.asarray(beat_t[c0 : c1 + 1], dtype=float)
+    u_grid = np.arange(len(bt_bar), dtype=float)
+
+    def _u2t(u: float) -> float:
+        return float(np.interp(u, u_grid, bt_bar))
+
+    max_u_end = (len(order) - 1) * abs_step + phrase_beats[-1]
+    if max_u_end > 8.0 + 1e-6:
+        raise ValueError(
+            f"wave spec overflows 8-count bar: max_u_end={max_u_end:.3f} > 8.0 "
+            f"(M={len(order)}, step={abs_step}, phrase_end={phrase_beats[-1]})"
+        )
+    finish_at_c8 = max_u_end <= 7.0 + 1e-6
+    t_b0 = float(bt_bar[0])
+    t_b1 = float(bt_bar[7] if finish_at_c8 else bt_bar[8])
+    fi0 = max(0, min(int(np.searchsorted(t_out, t_b0, side="left")), len(t_out)))
+    fi1 = max(fi0, min(int(np.searchsorted(t_out, t_b1, side="left")), len(t_out)))
+    if not finish_at_c8 and fi1 < len(t_out) and t_out[fi1] <= t_b1 + 1e-9:
+        fi1 += 1
+
+    # Extend fi1 by up to WAVE_BLEND_FRAMES frames into the post-wave stationary hold so both keypoints and MHR
+    # boundary blending finish after every member has settled — never overlapping next-bar travel or circle/swing.
+    next_c1 = flat[c1] if c1 < len(flat) else None
+    next_is_travel = bool(next_c1 and next_c1.get("travel", False))
+    if not next_is_travel and fi1 < len(t_out):
+        if finish_at_c8:
+            next_is_circle = bool(next_c1 and next_c1.get("move") in ("circle", "swing"))
+            if not next_is_circle:
+                t_lim = min(float(bt_bar[7]) + 0.30 * float(bt_bar[8] - bt_bar[7]), float(bt_bar[8]) - 1e-4)
+                pad = 0
+                while pad < WAVE_BLEND_FRAMES and fi1 < len(t_out) and float(t_out[fi1]) < t_lim:
+                    fi1 += 1
+                    pad += 1
+        elif c1 + 1 < len(beat_t):
+            next_c2 = flat[c1 + 1] if (c1 + 1) < len(flat) else None
+            if not (next_c2 and (next_c2.get("move") in ("circle", "swing") or next_c2.get("travel", False))):
+                t_lim = min(float(bt_bar[8]) + 0.30 * float(beat_t[c1 + 1] - bt_bar[8]), float(beat_t[c1 + 1]) - 1e-4)
+                pad = 0
+                while pad < WAVE_BLEND_FRAMES and fi1 < len(t_out) and float(t_out[fi1]) < t_lim:
+                    fi1 += 1
+                    pad += 1
+
+    t_seg = t_out[fi0:fi1]
+
+    nxt_p = tuple(flat[min(c1, len(flat) - 1)]["pair"])
+    per_member: dict[int, dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]]] = {}
+    for m in order:
+        delay = rank_of[m] * abs_step
+        events_u: list[tuple[float, tuple[str, str], str]] = [(0.0, phrase_pairs[0], "hold")]
+        # Explicit hold waypoint at `delay` ensures identical snap duration `dt` across every rank
+        if delay > 1e-4:
+            events_u.append((delay, phrase_pairs[0], "hold"))
+        for k in range(1, len(phrase_pairs)):
+            uk = delay + phrase_beats[k]
+            if uk > events_u[-1][0] + 1e-4:
+                events_u.append((uk, phrase_pairs[k], "snap"))
+        if finish_at_c8:
+            if events_u[-1][0] < 7.0 - 1e-4:
+                events_u.append((7.0, phrase_pairs[-1], "hold"))
+        else:
+            if events_u[-1][0] < 8.0 - 1e-4:
+                hold_u = max(events_u[-1][0], 7.0)
+                if hold_u > events_u[-1][0] + 1e-4 and hold_u < 8.0 - 1e-4:
+                    events_u.append((hold_u, phrase_pairs[-1], "hold"))
+                events_u.append((8.0, nxt_p, "hold" if nxt_p == phrase_pairs[-1] else "snap"))
+            else:
+                events_u[-1] = (8.0, nxt_p, "hold" if nxt_p == events_u[-2][1] else "snap")
+
+        mini_bt = np.array([_u2t(u) for u, _, _ in events_u], dtype=float)
+        mini_flat = [{"pair": p, "move": mv} for _, p, mv in events_u]
+        mini_signs = [1] * len(mini_flat)
+        per_member[m] = {
+            s: arm_track(mini_flat, mini_bt, t_seg, vocab, s, mini_signs, shape_fn)
+            for s in "LR"
+        }
+    return fi0, fi1, per_member
+
+
 # ---------------------------------------------------------------- legs and torso from the reference dancer
 
 
@@ -3048,6 +3159,116 @@ def compose(
     return k
 
 
+def compose_wave_keypoints(
+    J: np.ndarray,
+    flat: list[dict],
+    beat_t: np.ndarray,
+    t_out: np.ndarray,
+    vocab: dict,
+    shape_fn,
+    ref: dict,
+    wave_spec: dict,
+    *,
+    up: np.ndarray | None = None,
+    relax_floor: bool = True,
+    crouch_mask: np.ndarray | None = None,
+) -> tuple[int, int, dict[int, np.ndarray]]:
+    """Compose per-member 3D keypoints `(L_seg, 25, 3)` over the wave bar slice `[fi0, fi1)` (CPU-only)."""
+    fi0, fi1, per_member_arms = wave_member_arm_tracks(flat, beat_t, t_out, vocab, shape_fn, wave_spec)
+    J_seg = J[fi0:fi1]
+    cm_seg = crouch_mask[fi0:fi1] if crouch_mask is not None else None
+    per_member_K: dict[int, np.ndarray] = {}
+    for m, m_arms in per_member_arms.items():
+        per_member_K[m] = compose(J_seg, m_arms, ref, up=up, relax_floor=relax_floor, crouch_mask=cm_seg)
+    return fi0, fi1, per_member_K
+
+
+def blend_wave_boundary_params(
+    b_m: np.ndarray,
+    b_static_seg: np.ndarray,
+    free: list[int] | None,
+    *,
+    blend_frames: int = WAVE_BLEND_FRAMES,
+    pin_start: bool = True,
+    pin_end: bool = True,
+) -> np.ndarray:
+    """Pin and cosine-blend MHR arm parameters at `[0..k0)` and `[L-k1..L)` into `b_static_seg` to prevent seam pops."""
+    out = np.asarray(b_m, dtype=np.float32).copy()
+    ref_b = np.asarray(b_static_seg, dtype=np.float32)
+    L = len(out)
+    if L < 2 or blend_frames <= 0:
+        return out
+    cols = list(free) if free is not None else list(range(out.shape[1]))
+    k = min(int(blend_frames), max(1, L // 4))
+    if pin_start:
+        for idx in range(k):
+            w = 0.5 * (1.0 - float(np.cos(np.pi * idx / float(k))))
+            out[idx, cols] = (1.0 - w) * ref_b[idx, cols] + w * out[idx, cols]
+    if pin_end:
+        for d in range(k):
+            idx = L - 1 - d
+            w = 0.5 * (1.0 - float(np.cos(np.pi * d / float(k))))
+            out[idx, cols] = (1.0 - w) * ref_b[idx, cols] + w * out[idx, cols]
+    return out
+
+
+def realise_wave_overrides(
+    body,
+    J: np.ndarray,
+    G0: np.ndarray,
+    B0: np.ndarray,
+    flat: list[dict],
+    beat_t: np.ndarray,
+    t_out: np.ndarray,
+    vocab: dict,
+    shape_fn,
+    ref: dict,
+    shift_static: np.ndarray,
+    wave_spec: dict,
+    free: list[int] | None,
+    *,
+    g_static: np.ndarray | None = None,
+    b_static: np.ndarray | None = None,
+    blend_frames: int = WAVE_BLEND_FRAMES,
+    floor_up: np.ndarray | None = None,
+    relax_floor: bool = True,
+    crouch_mask: np.ndarray | None = None,
+) -> dict[int, tuple[int, int, np.ndarray]]:
+    """Fit MHR arm-only overrides over `[fi0, fi1)` with pinned/cosine-blended boundaries into `b_static`."""
+    from mhr_fit import CAM_TO_MODEL, fit_sequence
+
+    fi0, fi1, per_member_K = compose_wave_keypoints(
+        J, flat, beat_t, t_out, vocab, shape_fn, ref, wave_spec,
+        up=floor_up, relax_floor=relax_floor, crouch_mask=crouch_mask,
+    )
+    if fi1 <= fi0:
+        return {}
+    g_seg = (g_static[fi0:fi1] if g_static is not None else G0[fi0:fi1]).astype(np.float32)
+    b_init = B0[fi0:fi1].astype(np.float32).copy()
+    b_st_seg = b_static[fi0:fi1].astype(np.float32) if b_static is not None else None
+    if b_st_seg is not None:
+        cols = list(free) if free is not None else list(range(b_init.shape[1]))
+        if fi0 > 0:
+            b_init[0, cols] = b_st_seg[0, cols]
+        if fi1 < len(t_out):
+            b_init[-1, cols] = b_st_seg[-1, cols]
+    sh_seg = shift_static[fi0:fi1]
+    out: dict[int, tuple[int, int, np.ndarray]] = {}
+    for m, K_m in per_member_K.items():
+        g_m, b_m = fit_sequence(body, K_m[:, :17] * CAM_TO_MODEL, g_seg, b_init, free=free)
+        if b_st_seg is not None:
+            b_m = blend_wave_boundary_params(
+                b_m, b_st_seg, free,
+                blend_frames=blend_frames,
+                pin_start=(fi0 > 0),
+                pin_end=(fi1 < len(t_out)),
+            )
+        v_raw, _ = body.posed(g_m, b_m)
+        v_m = (v_raw + sh_seg[:, None, :]).astype(np.float32)
+        out[m] = (fi0, fi1, v_m)
+    return out
+
+
 def check_composed_arm_clearance(K: np.ndarray, tol: float = 0.85) -> dict:
     """Audit composed 3D skeleton `K` for arm-through-torso / arm-through-head penetrations in body frame."""
     from notation import ARM, _arm_body_clearance
@@ -3079,10 +3300,46 @@ def check_composed_arm_clearance(K: np.ndarray, tol: float = 0.85) -> dict:
 # ---------------------------------------------------------------- main
 
 
+def _serialize_routine_notation(routine: list[list[dict]], formation: dict | None = None) -> list[list[dict]]:
+    """Serialize `routine` for `routine.json`, replacing wave-bar internal filler shapes with the actual wave phrase."""
+    wspec = formation.get("wave") if isinstance(formation, dict) else None
+    w_bi = int(wspec["bar_idx"]) if wspec is not None else -1
+    w_phrase = [list(p) for p in wspec["phrase_pairs"]] if wspec is not None else []
+    out_bars: list[list[dict]] = []
+    for bi, bar in enumerate(routine):
+        out_bar: list[dict] = []
+        for k, c in enumerate(bar):
+            rec = {key: (list(val) if isinstance(val, tuple) else val) for key, val in c.items()}
+            if bi == w_bi and w_phrase:
+                if k < len(w_phrase):
+                    rec["pair"] = list(w_phrase[k])
+                    rec["move"] = "hold" if (k > 0 and w_phrase[k] == w_phrase[k - 1]) else ("hold" if k == 0 and c.get("move") == "hold" else "snap")
+                else:
+                    rec["pair"] = list(w_phrase[-1])
+                    rec["move"] = "hold"
+            out_bar.append(rec)
+        out_bars.append(out_bar)
+    return out_bars
+
+
 def sheet(routine: list[list[dict]], bars: list[int]) -> str:
     lines = []
     for b, bar in zip(bars, routine):
-        lines.append(f"bar {b}  ({bar[0].get('template', '-')} / second half: {bar[4].get('second_half', '-')})")
+        is_wave = bool(bar and bar[0].get("wave"))
+        wave_hdr = f"  [{bar[0]['wave']}]" if is_wave else ""
+        lines.append(f"bar {b}  ({bar[0].get('template', '-')} / second half: {bar[4].get('second_half', '-')}){wave_hdr}")
+        if is_wave:
+            w_sum = bar[0].get("wave_summary") or bar[0]["wave"]
+            legs_u = list(dict.fromkeys(
+                f"{c.get('leg', 'stand')}"
+                + (f" ({c['leg_side']})" if c.get("leg_side") in ("L", "R") else "")
+                + (" + jump" if c.get("jump") else "")
+                for c in bar
+            ))
+            leg_txt = f"   | legs: {', '.join(legs_u)}" if any("leg" in c for c in bar) else ""
+            form_txt = f"   | {bar[0]['formation']}" if bar[0].get("formation") else ""
+            lines.append(f"  1-8  wave: {w_sum}{leg_txt}{form_txt}")
+            continue
         for i, c in enumerate(bar):
             L, R = c["pair"]
             how = {"hold": "hold", "snap": "snap", "circle": "arm circle", "swing": "arm swing"}.get(c["move"], c["move"])
@@ -3125,6 +3382,8 @@ def main() -> None:
                     help="With --writer learned, select in-place half-bars as real whole-body 4-count phrases "
                          "from phrases.json (contiguous lower body + torso + wrist-peak snap timing)")
     ap.add_argument("--phrases", default=None, help="Optional path to phrases.json (for --phrase-first)")
+    ap.add_argument("--wave", choices=("auto", "on", "off"), default="auto",
+                    help="With --phrase-first, optional wave (파도타기) 8-count: auto (length-scaled ~1.2%%/bar), on, or off")
     ap.add_argument("--video", default=None)
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
@@ -3172,7 +3431,10 @@ def main() -> None:
                 rng_form, model, routine, bars, section_of,
                 n_members=a.members, dur_min=dur_min,
                 fixed_slots=travel_slots, simplify_arms=False, arm_clear=True,
+                wave=a.wave, valid_shapes=set(table.keys()),
             )
+            if formation.get("wave") is not None:
+                print("wave:", formation["wave"]["label"], f"(bar {formation['wave']['bar']})")
         else:
             routine = canon_grammar.write_routine(rng, model, bars, section_of)
             formation = canon_grammar.plan_formation(
@@ -3310,6 +3572,14 @@ def main() -> None:
             g_static=g1, b_static=b1, shift_static=shift_static,
         )
         print("travel final-vertex foot slip:", travel_slip)
+        if a.phrase_first and formation.get("wave") is not None and shift_static is not None:
+            wave_ov = realise_wave_overrides(
+                body, J, G0, B0, flat, beat_t, t_out, vocab, shape_fn, ref, shift_static,
+                formation["wave"], free, g_static=g1, b_static=b1,
+                floor_up=floor_up, relax_floor=True, crouch_mask=crouch_mask,
+            )
+            for m_w, seg_w in wave_ov.items():
+                member_overrides[m_w].append(seg_w)
     else:
         xs = (np.arange(n) - (n - 1) / 2) * 1.45
         member_pos = np.zeros((len(t_out), n, 2), np.float32)
@@ -3336,10 +3606,12 @@ def main() -> None:
         "seed": a.seed,
         "grammar": {k: v for k, v in grammar.items()},
         "reference": ref_doc,
-        "notation": [[{k: (list(v) if isinstance(v, tuple) else v) for k, v in c.items()} for c in bar] for bar in routine],
+        "notation": _serialize_routine_notation(routine, formation),
     }
     if formation is not None:
         doc["formation"] = {k: v for k, v in formation.items() if k != "per_count_coords"}
+        if formation.get("wave") is not None:
+            doc["wave"] = formation["wave"]
     (out / "routine.json").write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
     (out / "sheet.txt").write_text(sheet(routine, bars), encoding="utf-8")
     np.savez_compressed(
@@ -3383,7 +3655,12 @@ def main() -> None:
                 jp = "+jump" if c.get("jump") else ""
                 leg_lbl = f"  |  {c['leg']}{sd}{jp}"
             form_lbl = f"  |  {c['formation']}" + (" [TRAVEL]" if c.get("travel") else "") if c.get("formation") else ""
-            cv2.putText(img, f"L {c['pair'][0]}  /  R {c['pair'][1]} ({c['move']}){leg_lbl}{form_lbl}", (28, r.H - 32),
+            if c.get("wave"):
+                w_txt = str(c.get("wave_summary") or c["wave"]).replace("→", "->")
+                cap_txt = f"WAVE: {w_txt}{leg_lbl}{form_lbl}"
+            else:
+                cap_txt = f"L {c['pair'][0]}  /  R {c['pair'][1]} ({c['move']}){leg_lbl}{form_lbl}"
+            cv2.putText(img, cap_txt, (28, r.H - 32),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.58, (80, 80, 80), 1, cv2.LINE_AA)
         vw.write(img)
     vw.release()

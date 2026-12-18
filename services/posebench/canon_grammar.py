@@ -108,8 +108,16 @@ ARM_CAP_RADIUS_M = 0.045
 TORSO_CAP_RADIUS_M = 0.140
 ARM_CAP_MARGIN_M = 0.045  # clearance buffer for step-plan lateral sway (3-6 cm) and torso yaw during travel
 TRAVEL_CAP_YAWS_DEG = (-25.0, 0.0, 25.0)  # torso/pelvis yaw envelope on travel clips (measured 19.5-24.2 deg)
+# Phrase-first optional wave (파도타기) 8-count constants
+WAVE_P_BAR = 0.012  # per-8-count real-squad rate (~3 waves in ~300 eight-counts)
+WAVE_MAX_PROB = 0.35  # cap for long routines (at most one wave per routine)
+WAVE_STEPS_BEATS = (0.5, 0.75, 1.0)
+WAVE_MIN_MEMBERS = 3  # matches wave.MIN_MEMBERS
 _ARM_UF_CACHE: dict[str, tuple[np.ndarray, np.ndarray]] | None = None
 _ARM_CAP_CACHE: dict[tuple[str, str], np.ndarray] = {}
+_ARM_TRANS_CAP_CACHE: dict[tuple[tuple[str, str], tuple[str, str]], np.ndarray] = {}
+_STATIC_CROSS_CLEAR_CACHE: dict[tuple, bool] = {}
+_STATIC_CAP_COMBO_CACHE: dict[tuple, bool] = {}
 _VOCAB_CACHE: dict | None = None
 # folds as a coach teaches them (generate4.BENT_CANON, blind-reviewed before): the reference dancer's own IK folds
 # put the fist inside the belly once the arm is placed on another torso (AI review of the first learned routine)
@@ -2547,6 +2555,803 @@ def _fix_travel_event_arms_arm_clear(
     return False
 
 
+def _pair_arm_angle_deg(pa: tuple[str, str], pb: tuple[str, str]) -> float:
+    """Mean 3D angle (deg) over the 4 arm segments (L/R upper arm and forearm) between two canonical arm pairs."""
+    angs: list[float] = []
+    for s in (0, 1):
+        ua, fa = _canonical_arm_uf(pa[s])
+        ub, fb = _canonical_arm_uf(pb[s])
+        angs.append(float(np.degrees(np.arccos(np.clip(float(ua @ ub), -1.0, 1.0)))))
+        angs.append(float(np.degrees(np.arccos(np.clip(float(fa @ fb), -1.0, 1.0)))))
+    return float(np.mean(angs))
+
+
+def wave_auto_prob(n_bars: int, p_bar: float = WAVE_P_BAR, max_prob: float = WAVE_MAX_PROB) -> float:
+    """Length-scaled routine-level wave probability: `min(max_prob, 1 - (1 - p_bar)^n_bars)`."""
+    if n_bars <= 0 or p_bar <= 0.0:
+        return 0.0
+    return min(float(max_prob), 1.0 - (1.0 - float(p_bar)) ** int(n_bars))
+
+
+def _uf_pair_to_capsules(
+    u_l: np.ndarray,
+    f_l: np.ndarray,
+    u_r: np.ndarray,
+    f_r: np.ndarray,
+) -> np.ndarray:
+    """Build `(6, 2, 3)` local MHR arm capsules from outward-frame `(u, f)` unit vectors for L and R."""
+    segs = np.zeros((6, 2, 3), dtype=np.float64)
+    for si, (u_out, f_out, sign_x) in enumerate(((u_l, f_l, 1.0), (u_r, f_r, -1.0))):
+        u_m = np.array([sign_x * float(u_out[0]), float(u_out[1]), float(u_out[2])], dtype=np.float64)
+        f_m = np.array([sign_x * float(f_out[0]), float(f_out[1]), float(f_out[2])], dtype=np.float64)
+        sho = np.array([sign_x * ARM_CAP_SHO_HALF_M, 1.40, 0.0], dtype=np.float64)
+        elb = sho + ARM_CAP_UPPER_M * u_m
+        wri = elb + ARM_CAP_FOREARM_M * f_m
+        tip = wri + ARM_CAP_HAND_M * f_m
+        base = si * 3
+        segs[base + 0] = (sho, elb)
+        segs[base + 1] = (elb, wri)
+        segs[base + 2] = (wri, tip)
+    return segs
+
+
+def _canonical_transition_capsules(pa: tuple[str, str], pb: tuple[str, str]) -> np.ndarray:
+    """Cached `(K, 6, 2, 3)` mid-snap MHR arm capsules sampled along real `bend_path` at `s = 0.25, 0.50, 0.75`."""
+    if pa == pb:
+        return np.zeros((0, 6, 2, 3), dtype=np.float64)
+    key = (pa, pb)
+    cached = _ARM_TRANS_CAP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    from notation import bend_path
+
+    prof = np.array([0.0, 0.25, 0.5, 0.75, 1.0], dtype=np.float64)
+    sides_uf: list[tuple[np.ndarray, np.ndarray]] = []
+    for s in (0, 1):
+        sa, sb = pa[s], pb[s]
+        ua, fa = _canonical_arm_uf(sa)
+        if sa == sb:
+            sides_uf.append((np.broadcast_to(ua[None, :], (3, 3)), np.broadcast_to(fa[None, :], (3, 3))))
+        else:
+            ub, fb = _canonical_arm_uf(sb)
+            pu, pf = bend_path(ua, fa, ub, fb, 5, prof=prof)
+            sides_uf.append((pu[1:4], pf[1:4]))
+    caps = np.stack(
+        [
+            _uf_pair_to_capsules(sides_uf[0][0][k], sides_uf[0][1][k], sides_uf[1][0][k], sides_uf[1][1][k])
+            for k in range(3)
+        ],
+        axis=0,
+    )
+    if len(_ARM_TRANS_CAP_CACHE) > 2048:
+        _ARM_TRANS_CAP_CACHE.clear()
+    _ARM_TRANS_CAP_CACHE[key] = caps
+    return caps
+
+
+def _static_caps_combo_clear(
+    rel_coords_key: tuple[tuple[float, float], ...],
+    a: np.ndarray,
+    cap_a: np.ndarray,
+    cap_b: np.ndarray,
+    tag_a: tuple,
+    tag_b: tuple,
+    margin_m: float,
+    yaws_deg: tuple[float, ...],
+) -> bool:
+    """Cached 3D arm/torso capsule clearance on stationary `a` for arbitrary `(6, 2, 3)` arm capsule states."""
+    key = (rel_coords_key, (tag_a, tag_b) if tag_a <= tag_b else (tag_b, tag_a), round(float(margin_m), 4), yaws_deg)
+    hit = _STATIC_CAP_COMBO_CACHE.get(key)
+    if hit is not None:
+        return hit
+    n = len(a)
+    ca = np.stack([_rotate_capsules_y(cap_a, float(y)) for y in yaws_deg], axis=0)
+    cb = ca if tag_a == tag_b else np.stack([_rotate_capsules_y(cap_b, float(y)) for y in yaws_deg], axis=0)
+    torso_loc = np.array([[0.0, 0.90, 0.0], [0.0, 1.40, 0.0]], dtype=np.float64)
+    aa_thresh = 2.0 * ARM_CAP_RADIUS_M + float(margin_m)
+    at_thresh = ARM_CAP_RADIUS_M + TORSO_CAP_RADIUS_M + float(margin_m)
+    bound_2d = 2.0 + float(margin_m)
+    combos = ((ca, cb),) if tag_a == tag_b else ((ca, cb), (cb, ca))
+
+    ok = True
+    for i in range(n):
+        if not ok:
+            break
+        for j in range(i + 1, n):
+            diff_xz = a[j] - a[i]
+            if float(np.hypot(diff_xz[0], diff_xz[1])) > bound_2d:
+                continue
+            off = np.array([diff_xz[0], 0.0, diff_xz[1]], dtype=np.float64)
+            tj0, tj1 = torso_loc[0] + off, torso_loc[1] + off
+            ti0, ti1 = torso_loc[0], torso_loc[1]
+            for ci, cj in combos:
+                aj0 = cj[:, :, 0, :] + off[None, None, :]
+                aj1 = cj[:, :, 1, :] + off[None, None, :]
+                d_aa = _seg_seg_dist_3d(
+                    ci[:, :, None, 0, :], ci[:, :, None, 1, :],
+                    aj0[:, None, :, :], aj1[:, None, :, :],
+                )
+                if float(d_aa.min()) < aa_thresh:
+                    ok = False
+                    break
+                d_at1 = _seg_seg_dist_3d(ci[:, :, 0, :], ci[:, :, 1, :], tj0[None, None, :], tj1[None, None, :])
+                if float(d_at1.min()) < at_thresh:
+                    ok = False
+                    break
+                d_at2 = _seg_seg_dist_3d(aj0, aj1, ti0[None, None, :], ti1[None, None, :])
+                if float(d_at2.min()) < at_thresh:
+                    ok = False
+                    break
+            if not ok:
+                break
+    if len(_STATIC_CAP_COMBO_CACHE) > 8192:
+        _STATIC_CAP_COMBO_CACHE.clear()
+    _STATIC_CAP_COMBO_CACHE[key] = ok
+    return ok
+
+
+def _static_pair_combo_clear(
+    rel_coords_key: tuple[tuple[float, float], ...],
+    a: np.ndarray,
+    pa: tuple[str, str],
+    pb: tuple[str, str],
+    margin_m: float,
+    yaws_deg: tuple[float, ...],
+) -> bool:
+    """Cached 3D arm/torso capsule clearance on stationary `a` for member i in `pa` and member j in `pb`."""
+    key = (rel_coords_key, (pa, pb) if pa <= pb else (pb, pa), round(float(margin_m), 4), yaws_deg)
+    hit = _STATIC_CROSS_CLEAR_CACHE.get(key)
+    if hit is not None:
+        return hit
+    ok = _static_caps_combo_clear(
+        rel_coords_key,
+        a,
+        _canonical_arm_capsules(pa),
+        _canonical_arm_capsules(pb),
+        ("hold", pa),
+        ("hold", pb),
+        margin_m,
+        yaws_deg,
+    )
+    if len(_STATIC_CROSS_CLEAR_CACHE) > 4096:
+        _STATIC_CROSS_CLEAR_CACHE.clear()
+    _STATIC_CROSS_CLEAR_CACHE[key] = ok
+    return ok
+
+
+def _unison_snap_clash_count(
+    coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    pa: tuple[str, str],
+    pb: tuple[str, str],
+    *,
+    margin_m: float = ARM_CAP_MARGIN_M,
+    yaws_deg: tuple[float, ...] = TRAVEL_CAP_YAWS_DEG,
+) -> int:
+    """Count how many mid-beat samples (`s = 0.25, 0.50, 0.75`) clash during unison `pa -> pb` (or a clashing hold)."""
+    a = np.asarray(coords, dtype=np.float64)
+    if len(a) < 2:
+        return 0
+    rel_key = tuple((round(float(x - a[0, 0]), 3), round(float(z - a[0, 1]), 3)) for x, z in a)
+    if pa == pb:
+        return 0 if _static_pair_combo_clear(rel_key, a, pa, pa, margin_m, yaws_deg) else 3
+    trans_caps = _canonical_transition_capsules(pa, pb)
+    bad = 0
+    for k in range(len(trans_caps)):
+        tag = ("mid", pa, pb, k)
+        if not _static_caps_combo_clear(rel_key, a, trans_caps[k], trans_caps[k], tag, tag, margin_m, yaws_deg):
+            bad += 1
+    return bad
+
+
+def wave_phrase_arm_clear(
+    coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    phrase_pairs: list[tuple[str, str]],
+    *,
+    prev_pair: tuple[str, str] | None = None,
+    next_pair: tuple[str, str] | None = None,
+    max_entry_clashes: int = 0,
+    max_exit_clashes: int = 0,
+    margin_m: float = ARM_CAP_MARGIN_M,
+    yaws_deg: tuple[float, ...] = TRAVEL_CAP_YAWS_DEG,
+) -> bool:
+    """Whether a wave phrase is free of 3D arm/torso capsule clashes on stationary `coords` across ALL phase pairs.
+
+    Checks every ordered combination `(state_a, state_b)` of held poses AND real `bend_path` mid-poses
+    (`s = 0.25, 0.50, 0.75`) of internal transitions across `yaws_deg`. When `prev_pair` / `next_pair` are
+    supplied, also hard-filters the unison entry/exit snaps against `max_entry_clashes` / `max_exit_clashes`.
+    """
+    a = np.asarray(coords, dtype=np.float64)
+    if len(a) < 2 or not phrase_pairs:
+        return True
+    rel_key = tuple((round(float(x - a[0, 0]), 3), round(float(z - a[0, 1]), 3)) for x, z in a)
+
+    states: list[tuple[tuple, np.ndarray]] = []
+    seen_tags: set[tuple] = set()
+    for p in phrase_pairs:
+        tag = ("hold", p)
+        if tag not in seen_tags:
+            seen_tags.add(tag)
+            states.append((tag, _canonical_arm_capsules(p)))
+    for p0, p1 in itertools.pairwise(phrase_pairs):
+        if p0 == p1:
+            continue
+        tc = _canonical_transition_capsules(p0, p1)
+        for k in range(len(tc)):
+            tag = ("mid", p0, p1, k)
+            if tag not in seen_tags:
+                seen_tags.add(tag)
+                states.append((tag, tc[k]))
+
+    for idx_a, (ta, ca) in enumerate(states):
+        for tb, cb in states[idx_a:]:
+            if not _static_caps_combo_clear(rel_key, a, ca, cb, ta, tb, margin_m, yaws_deg):
+                return False
+
+    if (
+        prev_pair is not None
+        and _unison_snap_clash_count(a, prev_pair, phrase_pairs[0], margin_m=margin_m, yaws_deg=yaws_deg) > max_entry_clashes
+    ):
+        return False
+    return not (
+        next_pair is not None
+        and _unison_snap_clash_count(a, phrase_pairs[-1], next_pair, margin_m=margin_m, yaws_deg=yaws_deg) > max_exit_clashes
+    )
+
+
+def _wave_phrase_specs(n_members: int, abs_step: float) -> list[tuple[list[float], bool]]:
+    """Return candidate `(phrase_beats, needs_free_next_c1)` layouts fitting an 8-count wave for `(n_members, abs_step)`.
+
+    Every returned layout satisfies `(n_members - 1) * abs_step + phrase_beats[-1] <= 8.0`.
+    """
+    if n_members < WAVE_MIN_MEMBERS or abs_step <= 0.0:
+        return []
+    span = (n_members - 1) * float(abs_step)
+    out: list[tuple[list[float], bool]] = []
+    if span <= 3.5 + 1e-9:
+        out.append(([0.0, 1.0, 2.0, 3.0], False))
+        out.append(([0.0, 0.75, 1.5, 2.5, 3.5], False))
+    elif span <= 4.0 + 1e-9:
+        out.append(([0.0, 1.0, 2.0, 3.0], False))
+    elif span <= 4.5 + 1e-9:
+        out.append(([0.0, 0.85, 1.7, 2.5], False))
+        out.append(([0.0, 1.0, 2.0], False))
+    elif span <= 5.0 + 1e-9:
+        out.append(([0.0, 1.0, 2.0], False))
+    elif span <= 5.30 + 1e-9:
+        out.append(([0.0, 0.75, 1.5, 2.5], True))
+        out.append(([0.0, 0.6, 1.2, 1.85, 2.5], True))
+        out.append(([0.0, 0.85, 1.7], False))
+        out.append(([0.0, 1.0, 2.0], True))
+    elif span <= 6.0 + 1e-9:
+        out.append(([0.0, 1.0, 2.0], True))
+    elif span <= 7.0 + 1e-9:
+        out.append(([0.0, 1.0], True))
+    return out
+
+
+def _build_legal_wave_bar(
+    model: dict,
+    clean_pairs: list[tuple[str, str]],
+    phrase_pairs: list[tuple[str, str]],
+    prev_tail: list[tuple[str, str]],
+    next_bar: list[tuple[str, str]],
+) -> list[tuple[str, str]] | None:
+    """Build a legal 8-count bar (`_arm_bar_score == (0, 0, 0, 0)` on bar & next bar) anchoring the wave phrase.
+
+    Guarantees `bar[0] == phrase_pairs[0]` (entry shape) and `bar[7] == phrase_pairs[-1]` (exit shape); when
+    `len(phrase_pairs) >= 3`, `bar[:len(phrase_pairs)] == phrase_pairs` directly.
+    """
+    allowed = model["allowed"]
+    n_ph = len(phrase_pairs)
+    p_exit = phrase_pairs[-1]
+    next_p = next_bar[0] if next_bar else None
+    prefix = list(phrase_pairs) if n_ph >= 3 else [phrase_pairs[0]]
+    need_fill = 7 - len(prefix)  # positions len(prefix) .. 6 (position 7 is fixed to p_exit)
+
+    hist_init = prev_tail[-MAX_HOLD:] if prev_tail else []
+    # Quick prefix legality check
+    if prev_tail:
+        pp = prev_tail[-1]
+        if prefix[0][0] not in allowed.get(pp[0], ()) or prefix[0][1] not in allowed.get(pp[1], ()):
+            return None
+    for a, b in itertools.pairwise(prefix):
+        if b[0] not in allowed.get(a[0], ()) or b[1] not in allowed.get(a[1], ()):
+            return None
+    r_any, r_hip = _max_runs(hist_init + prefix)
+    if r_any > MAX_HOLD or r_hip > MAX_HIP_HOLD:
+        return None
+    if sum(x == HIP_PAIR for x in prefix) > MAX_BAR_HIP:
+        return None
+
+    # Beam search positions len(prefix) .. 6, preferring holding p_exit smoothly where legal
+    beam: list[tuple[float, list[tuple[str, str]]]] = [(0.0, list(prefix))]
+    beam_w = 32
+    for step_i in range(need_fill):
+        is_last_fill = step_i == need_fill - 1
+        raw: list[tuple[float, tuple, list[tuple[str, str]]]] = []
+        for sc, seq in beam:
+            prev = seq[-1]
+            hip_cnt = sum(x == HIP_PAIR for x in seq)
+            for p in clean_pairs:
+                if p[0] not in allowed.get(prev[0], ()) or p[1] not in allowed.get(prev[1], ()):
+                    continue
+                if is_last_fill and (p_exit[0] not in allowed.get(p[0], ()) or p_exit[1] not in allowed.get(p[1], ())):
+                    continue
+                if p == HIP_PAIR and hip_cnt + int(p_exit == HIP_PAIR) >= MAX_BAR_HIP:
+                    continue
+                cand = seq + [p]
+                check_seq = hist_init + cand + ([p_exit] + next_bar[:MAX_HOLD] if is_last_fill else [])
+                ra, rh = _max_runs(check_seq)
+                if ra > MAX_HOLD or rh > MAX_HIP_HOLD:
+                    continue
+                bar_set = frozenset(cand) | ({p_exit} if is_last_fill else frozenset())
+                if is_last_fill and len(bar_set) < MIN_BAR_PAIRS:
+                    continue
+                cost = 0.0 if p == p_exit else (0.15 if p in phrase_pairs else 0.45)
+                if p == prev:
+                    cost -= 0.10
+                sig = (p, _trailing_run(hist_init + cand), bar_set, hip_cnt + int(p == HIP_PAIR))
+                raw.append((sc + cost, sig, cand))
+        if not raw:
+            return None
+        raw.sort(key=lambda x: x[0])
+        seen: set[tuple] = set()
+        beam = []
+        for tot_sc, sig, cand in raw:
+            if sig in seen:
+                continue
+            seen.add(sig)
+            beam.append((tot_sc, cand))
+            if len(beam) >= beam_w:
+                break
+
+    for _, seq in beam:
+        bar_pairs = seq + [p_exit]
+        if len(bar_pairs) != 8:
+            continue
+        if next_p is not None and (next_p[0] not in allowed.get(p_exit[0], ()) or next_p[1] not in allowed.get(p_exit[1], ())):
+            continue
+        if _arm_bar_score(model, bar_pairs, prev_tail) != (0, 0, 0, 0):
+            continue
+        if next_bar and _arm_bar_score(model, next_bar, prev_tail + bar_pairs) != (0, 0, 0, 0):
+            continue
+        return bar_pairs
+    return None
+
+
+def _find_wave_phrase_and_bar(
+    rng,
+    model: dict,
+    routine: list[list[dict]],
+    bi: int,
+    coords: list[tuple[float, float]] | list[list[float]],
+    phrase_beats: list[float],
+    *,
+    abs_step: float,
+    direction: str = "left to right",
+    require_match_next: bool,
+    bridge_next_c1: bool = False,
+    next_travel_event: dict | None = None,
+    valid_shapes: set[str] | None = None,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]] | None:
+    """Find a high-contrast, cross-pair capsule-clean, rule-legal wave arm phrase and 8-count bar for `routine[bi]`."""
+    allowed = model.get("allowed")
+    pair_counts = model.get("pairs")
+    if not allowed or not pair_counts:
+        return None
+
+    from cheer_canon import STRAIGHT
+
+    flat_pairs = [tuple(c["pair"]) for bar in routine for c in bar]
+    orig_bar = flat_pairs[bi * 8 : (bi + 1) * 8]
+    prev_tail = flat_pairs[: bi * 8]
+    prev_p = prev_tail[-1] if prev_tail else None
+    next_bar = flat_pairs[(bi + 1) * 8 : (bi + 2) * 8] if bi + 1 < len(routine) else []
+    next_p = next_bar[0] if next_bar else None
+
+    if valid_shapes is not None:
+        safe_shapes = set(valid_shapes)
+    else:
+        safe_shapes = set(STRAIGHT) | set(COACH_FOLDS) | {s for p in flat_pairs for s in p}
+    # Keep wave shapes strictly inside body-width narrow cheer shapes (zero arm clashes even under real torso twist,
+    # and no hand-beside-ear -> down torso penetrations).
+    wave_shapes = safe_shapes & set(TRAVEL_NARROW_SHAPES)
+    a_coords = np.asarray(coords, dtype=np.float64)
+    rel_key = tuple((round(float(x - a_coords[0, 0]), 3), round(float(z - a_coords[0, 1]), 3)) for x, z in a_coords)
+
+    def _pair_clear_static(p_: tuple[str, str]) -> bool:
+        return _static_pair_combo_clear(rel_key, a_coords, p_, p_, ARM_CAP_MARGIN_M, TRAVEL_CAP_YAWS_DEG)
+
+    # Symmetric narrow capsule-clean pairs form crisp, unambiguous squad waves without cross-phase clashes
+    clean_pairs = [
+        p for p, _ in pair_counts.most_common()
+        if p[0] == p[1]
+        and p[0] in wave_shapes
+        and not one_step_apart(p[0], p[1])
+        and _pair_clear_static(p)
+    ]
+    if len(clean_pairs) < 2:
+        return None
+
+    n_shapes = len(phrase_beats)
+    # Require enough cumulative arm travel so `wave.find_waves` clears GAIN_DEG (8 deg) even with
+    # next-bar boundary bleed and real torso lean/twist (`d0 ~ (abs_step / 8) * tot_ang`).
+    if abs_step <= 0.6:
+        min_tot_ang = {5: 320.0, 4: 335.0, 3: 240.0}.get(n_shapes, 300.0)
+        min_step_ang = {5: 35.0, 4: 45.0, 3: 80.0}.get(n_shapes, 45.0)
+    else:
+        min_tot_ang = {5: 320.0, 4: 310.0, 3: 240.0, 2: 115.0}.get(n_shapes, 240.0)
+        min_step_ang = {5: 35.0, 4: 45.0, 3: 85.0, 2: 115.0}.get(n_shapes, 45.0)
+
+    def _step_ok(pa: tuple[str, str], pb: tuple[str, str]) -> bool:
+        return pb[0] in allowed.get(pa[0], ()) and pb[1] in allowed.get(pa[1], ())
+
+    # Original bar boundary unison snap clash baselines: wave entry/exit snaps must not clash MORE than the original bar
+    orig_entry_clashes = _unison_snap_clash_count(a_coords, prev_p, orig_bar[0]) if prev_p is not None else 0
+    orig_exit_clashes = _unison_snap_clash_count(a_coords, orig_bar[7], next_p) if next_p is not None else 0
+    orig_next_c1_c2_clashes = (
+        _unison_snap_clash_count(a_coords, next_bar[0], next_bar[1]) if len(next_bar) >= 2 else 0
+    )
+
+    # Pre-filter entry candidates (including hard filter on entry unison snap)
+    entry_cands = [
+        p for p in clean_pairs
+        if prev_p is None
+        or (_step_ok(prev_p, p) and _unison_snap_clash_count(a_coords, prev_p, p) <= orig_entry_clashes)
+    ]
+    if n_shapes == 2 and direction == "right to left" and prev_p is not None:
+        # For a 1-step R->L wave (L=-1 beat), wave.best_lag peeks 1 beat backward into prev_bar[-1]:
+        # keep prev_p close to entry (<= 45 deg) so backward bleed cannot erase the 1-beat gain.
+        entry_cands = [p for p in entry_cands if _pair_arm_angle_deg(prev_p, p) <= 45.0]
+
+    # Pre-filter exit candidates (including hard filter on exit unison snap and next-bar travel entry clearance)
+    next_ev_clear_orig = False
+    ev_seq: list[tuple[str, str]] = []
+    ev_after: tuple[str, str] | None = None
+    if next_travel_event is not None:
+        ec0, ec1 = int(next_travel_event["count_start"]), int(next_travel_event["count_end"])
+        ev_seq = flat_pairs[ec0:ec1]
+        ev_after = flat_pairs[ec1] if ec1 < len(flat_pairs) else None
+        next_ev_clear_orig = travel_seq_arm_clear(
+            next_travel_event["from_coords"], next_travel_event["to_coords"], ev_seq,
+            prev_pair=orig_bar[7], next_pair=ev_after,
+        )
+
+    if require_match_next and next_p is not None:
+        if bridge_next_c1:
+            exit_set = {
+                p for p in clean_pairs
+                if p != next_p
+                and (
+                    len(next_bar) < 2
+                    or (
+                        _step_ok(p, next_bar[1])
+                        and _unison_snap_clash_count(a_coords, p, next_bar[1]) <= orig_next_c1_c2_clashes
+                    )
+                )
+            }
+        else:
+            exit_set = {next_p} if next_p in clean_pairs else set()
+    else:
+        exit_set = {
+            p for p in clean_pairs
+            if (
+                next_p is None
+                or (_step_ok(p, next_p) and _unison_snap_clash_count(a_coords, p, next_p) <= orig_exit_clashes)
+            )
+            and (
+                not (direction == "left to right" and abs_step > 0.6 and n_shapes == 3 and next_p is not None)
+                or _pair_arm_angle_deg(p, next_p) <= 75.0
+            )
+            and (
+                not next_ev_clear_orig
+                or travel_seq_arm_clear(
+                    next_travel_event["from_coords"], next_travel_event["to_coords"], ev_seq,
+                    prev_pair=p, next_pair=ev_after,
+                )
+            )
+        }
+    if not entry_cands or not exit_set:
+        return None
+
+    # Precompute pairwise angles and bend_path-clean, cross-pair-clean allowed adjacency among clean_pairs
+    adj: dict[tuple[str, str], list[tuple[tuple[str, str], float]]] = {}
+    for pa in clean_pairs:
+        nbrs = []
+        for pb in clean_pairs:
+            if pb != pa and _step_ok(pa, pb):
+                ang = _pair_arm_angle_deg(pa, pb)
+                if (
+                    ang >= min_step_ang
+                    and _static_pair_combo_clear(rel_key, a_coords, pa, pb, ARM_CAP_MARGIN_M, TRAVEL_CAP_YAWS_DEG)
+                    and _unison_snap_clash_count(a_coords, pa, pb) == 0
+                ):
+                    nbrs.append((pb, ang))
+        nbrs.sort(key=lambda x: -x[1])
+        adj[pa] = nbrs
+
+    # Enumerate high-contrast legal wave phrases (small branching factor over ~10 clean symmetric pairs)
+    cands: list[tuple[float, list[tuple[str, str]]]] = []
+    exit_zero_clash = (
+        {p: (_unison_snap_clash_count(a_coords, p, next_p) == 0) for p in exit_set}
+        if (next_p is not None and not require_match_next)
+        else {}
+    )
+    next_p_is_wide = bool(next_p is not None and not require_match_next and not _pair_clear_static(next_p))
+
+    def _dfs(path: list[tuple[str, str]], tot_ang: float) -> None:
+        if len(path) == n_shapes:
+            if path[-1] not in exit_set or tot_ang < min_tot_ang:
+                return
+            if n_shapes >= 3 and max(_pair_arm_angle_deg(a, b) for a, b in itertools.pairwise(path)) < 85.0:
+                return
+            # For L->R waves finishing before next bar's C1 snap, guard against forward lag bleed into a distant next_p
+            if (
+                direction == "left to right"
+                and not require_match_next
+                and next_p is not None
+                and n_shapes == 4
+                and abs_step <= 0.6
+                and _pair_arm_angle_deg(path[-1], next_p) > 80.0
+                and tot_ang < 360.0
+            ):
+                return
+            # Score: high angular contrast + small bonus if entry matches existing bar[0] + RNG jitter for variety
+            sc = tot_ang + (12.0 if path[0] == flat_pairs[bi * 8] else 0.0) + float(rng.uniform(0.0, 28.0))
+            if exit_zero_clash.get(path[-1], False):
+                sc += 15.0
+            if next_p_is_wide and path[-1][0] not in STRAIGHT:
+                sc += 45.0
+            cands.append((sc, list(path)))
+            return
+        cur = path[-1]
+        for nxt, ang in adj.get(cur, ()):
+            if len(path) == n_shapes - 1 and nxt not in exit_set:
+                continue
+            path.append(nxt)
+            _dfs(path, tot_ang + ang)
+            path.pop()
+
+    for p0 in entry_cands:
+        _dfs([p0], 0.0)
+    if not cands:
+        return None
+    cands.sort(key=lambda x: -x[0])
+
+    # Verify full cross-pair bend_path 3D capsule clearance, entry/exit snaps, and legal 8-count bar construction
+    for _, phrase in cands[:60]:
+        if bridge_next_c1 and next_bar:
+            eff_next_bar = [phrase[-1]] + next_bar[1:]
+            chk_next_p = next_bar[1] if len(next_bar) >= 2 else None
+            chk_max_exit = orig_next_c1_c2_clashes
+        else:
+            eff_next_bar = next_bar
+            chk_next_p = None if require_match_next else next_p
+            chk_max_exit = orig_exit_clashes
+        if not wave_phrase_arm_clear(
+            coords, phrase,
+            prev_pair=prev_p, next_pair=chk_next_p,
+            max_entry_clashes=orig_entry_clashes, max_exit_clashes=chk_max_exit,
+        ):
+            continue
+        bar_pairs = _build_legal_wave_bar(model, clean_pairs, phrase, prev_tail, eff_next_bar)
+        if bar_pairs is not None:
+            return phrase, bar_pairs
+    return None
+
+
+def plan_wave(
+    rng,
+    model: dict,
+    routine: list[list[dict]],
+    formation: dict,
+    bars: list[int],
+    *,
+    mode: str = "auto",
+    prob: float | None = None,
+    step_beats: float | None = None,
+    direction: str | None = None,
+    valid_shapes: set[str] | None = None,
+    section_of: dict | None = None,
+) -> dict | None:
+    """Optionally assign at most ONE wave (파도타기) 8-count on a stationary, non-kneel, non-jump, non-repeated bar.
+
+    Intended for `--phrase-first` (`arm_clear=True`) only. Updates the chosen bar's arms in `routine` to a
+    cross-pair capsule-clean, rule-legal sequence (`bar[0] == entry_pair`, `bar[7] == exit_pair`), marks
+    `template`/`second_half` as `'wave'`, clears stale `phrase_ref`/`snap_hold_frac`, annotates each count
+    with `wave` / `wave_summary`, and attaches `formation["wave"]`. Returns the wave spec or None.
+    """
+    if mode not in ("auto", "on", "off"):
+        raise ValueError(f"invalid wave mode: {mode!r} (expected 'auto', 'on', or 'off')")
+    if mode == "off" or not routine or not model.get("allowed") or not model.get("pairs"):
+        return None
+    n_bars = len(routine)
+    eff_prob = wave_auto_prob(n_bars) if prob is None else float(prob)
+    if mode == "auto" and float(rng.random()) >= eff_prob:
+        return None
+
+    n_members = int(formation.get("n_members", 0))
+    if n_members < WAVE_MIN_MEMBERS:
+        return None
+    per_cnt_coords = formation.get("per_count_coords")
+    if not per_cnt_coords:
+        return None
+    travel_counts = set(formation.get("travel_counts", []))
+    events = formation.get("events", [])
+    event_by_start = {int(ev["count_start"]): ev for ev in events}
+
+    # Never place a wave on a bar belonging to a repeated musical section (keep chorus repeats identical)
+    repeated_sec_bars: set[int] = set()
+    if section_of:
+        sec_keys_by_bar = [section_of.get(b) for b in bars[:n_bars]]
+        sec_key_counts = Counter(k for k in sec_keys_by_bar if k is not None)
+        repeated_sec_bars = {
+            bi_s for bi_s, k_s in enumerate(sec_keys_by_bar) if k_s is not None and sec_key_counts[k_s] > 1
+        }
+
+    eligible: list[int] = []
+    for bi in range(n_bars):
+        if bi in repeated_sec_bars:
+            continue
+        c0, c1 = bi * 8, (bi + 1) * 8
+        if any(idx in travel_counts for idx in range(c0, c1)):
+            continue
+        if any(not (int(ev["count_end"]) <= c0 or int(ev["count_start"]) >= c1) for ev in events):
+            continue
+        bar = routine[bi]
+        if any(c.get("travel") or c.get("leg") == "kneel" or c.get("jump") for c in bar):
+            continue
+        coords = per_cnt_coords[c0]
+        if len(coords) != n_members or len({round(float(p[0]), 4) for p in coords}) != n_members:
+            continue
+        eligible.append(bi)
+    if not eligible:
+        return None
+
+    if direction is not None:
+        if direction not in ("left to right", "right to left"):
+            raise ValueError(f"invalid wave direction: {direction!r}")
+        chosen_dir = direction
+    else:
+        chosen_dir = "left to right" if float(rng.random()) < 0.5 else "right to left"
+
+    if step_beats is not None:
+        step_order = [abs(float(step_beats))]
+    else:
+        step_orders = (
+            [1.0, 0.75, 0.5],
+            [1.0, 0.75, 0.5],
+            [0.75, 1.0, 0.5],
+            [0.5, 0.75, 1.0],
+        )
+        step_order = list(step_orders[int(rng.integers(len(step_orders)))])
+
+    # Weighted random order over eligible bars: prefer interior bars over bar 0 / final bar
+    bar_order: list[int] = []
+    pool = list(eligible)
+    while pool:
+        ws = np.array([2.0 if (0 < bi < n_bars - 1) else 1.0 for bi in pool], dtype=float)
+        pick = int(rng.choice(len(pool), p=ws / ws.sum()))
+        bar_order.append(pool.pop(pick))
+
+    for abs_step in step_order:
+        specs = _wave_phrase_specs(n_members, abs_step)
+        if not specs:
+            continue
+        span = (n_members - 1) * float(abs_step)
+        for phrase_beats, needs_free_next_c1 in specs:
+            require_match_next = needs_free_next_c1 and (span + phrase_beats[-1] > 7.4 + 1e-6)
+            bridge_modes = (False, True) if require_match_next else (False,)
+            for bridge_next_c1 in bridge_modes:
+                for bi in bar_order:
+                    if len(phrase_beats) == 2 and chosen_dir == "right to left" and bi == 0:
+                        continue
+                    if needs_free_next_c1 and bi + 1 < n_bars:
+                        if ((bi + 1) * 8) in travel_counts:
+                            continue
+                        if routine[bi + 1][0].get("move") in ("circle", "swing"):
+                            continue
+                    if bridge_next_c1:
+                        if bi + 1 >= n_bars or (bi + 1) in repeated_sec_bars:
+                            continue
+                        if ((bi + 1) * 8) in travel_counts:
+                            continue
+                        if any(c.get("travel") for c in routine[bi + 1][:4]):
+                            continue
+                        if routine[bi + 1][0].get("move") in ("circle", "swing"):
+                            continue
+                        if len(routine[bi + 1]) >= 2 and routine[bi + 1][1].get("move") in ("circle", "swing"):
+                            continue
+                    coords = per_cnt_coords[bi * 8]
+                    next_ev = None if needs_free_next_c1 else event_by_start.get((bi + 1) * 8)
+                    solved = _find_wave_phrase_and_bar(
+                        rng, model, routine, bi, coords, phrase_beats,
+                        abs_step=abs_step, direction=chosen_dir,
+                        require_match_next=require_match_next,
+                        bridge_next_c1=bridge_next_c1,
+                        next_travel_event=next_ev,
+                        valid_shapes=valid_shapes,
+                    )
+                    if solved is None:
+                        continue
+                    phrase_pairs, bar_pairs = solved
+                    prev_p = tuple(routine[bi - 1][-1]["pair"]) if bi > 0 else None
+                    order_lr = sorted(range(n_members), key=lambda m: (float(coords[m][0]), m))
+                    order = order_lr if chosen_dir == "left to right" else list(reversed(order_lr))
+                    signed_step = float(abs_step) if chosen_dir == "left to right" else -float(abs_step)
+                    arrow = "L→R" if chosen_dir == "left to right" else "R→L"
+                    step_txt = "1 beat" if abs(abs_step - 1.0) < 1e-6 else f"{abs_step:g} beat"
+                    label = f"wave {arrow} {step_txt}"
+                    phrase_txt = " -> ".join(
+                        p[0] if p[0] == p[1] else f"L {p[0]}/R {p[1]}" for p in phrase_pairs
+                    )
+                    summary = f"{phrase_txt}, {label}"
+
+                    # Commit legal 8-count bar arms, mark wave metadata, and clear stale phrase refs/timing
+                    for k in range(8):
+                        pk = bar_pairs[k]
+                        pp = bar_pairs[k - 1] if k > 0 else prev_p
+                        routine[bi][k]["pair"] = pk
+                        routine[bi][k]["move"] = "hold" if pk == pp else "snap"
+                        routine[bi][k]["template"] = "wave"
+                        routine[bi][k]["wave"] = label
+                        routine[bi][k]["wave_summary"] = summary
+                        routine[bi][k].pop("phrase_ref", None)
+                        routine[bi][k].pop("snap_hold_frac", None)
+                        if k >= 4:
+                            routine[bi][k]["second_half"] = "wave"
+
+                    if bridge_next_c1 and bi + 1 < n_bars:
+                        p_ex = phrase_pairs[-1]
+                        routine[bi + 1][0]["pair"] = p_ex
+                        routine[bi + 1][0]["move"] = "hold"
+                        routine[bi + 1][0].pop("snap_hold_frac", None)
+                        if len(routine[bi + 1]) >= 2 and routine[bi + 1][1].get("move") not in ("circle", "swing"):
+                            routine[bi + 1][1]["move"] = (
+                                "hold" if tuple(routine[bi + 1][1]["pair"]) == p_ex else "snap"
+                            )
+                    elif bi + 1 < n_bars and routine[bi + 1][0].get("move") not in ("circle", "swing"):
+                        routine[bi + 1][0]["move"] = (
+                            "hold" if tuple(routine[bi + 1][0]["pair"]) == bar_pairs[-1] else "snap"
+                        )
+
+                    # Re-check next-bar count-1 travel clearance against the new wave exit bar[7]
+                    ev_after_wave = event_by_start.get((bi + 1) * 8)
+                    if ev_after_wave is not None:
+                        ec0, ec1 = int(ev_after_wave["count_start"]), int(ev_after_wave["count_end"])
+                        flat_now = [tuple(c["pair"]) for b_ in routine for c in b_]
+                        ev_seq = flat_now[ec0:ec1]
+                        ev_prev = flat_now[ec0 - 1] if ec0 > 0 else None
+                        ev_nxt = flat_now[ec1] if ec1 < len(flat_now) else None
+                        if not travel_seq_arm_clear(
+                            ev_after_wave["from_coords"], ev_after_wave["to_coords"], ev_seq,
+                            prev_pair=ev_prev, next_pair=ev_nxt,
+                        ):
+                            _fix_travel_event_arms_arm_clear(
+                                rng, model, routine, ec0, ec1,
+                                ev_after_wave["from_coords"], ev_after_wave["to_coords"],
+                            )
+
+                    wave_spec = {
+                        "bar": int(bars[bi]),
+                        "bar_idx": int(bi),
+                        "direction": chosen_dir,
+                        "step_beats": signed_step,
+                        "abs_step_beats": float(abs_step),
+                        "order": [m + 1 for m in order],
+                        "entry_pair": list(phrase_pairs[0]),
+                        "exit_pair": list(phrase_pairs[-1]),
+                        "phrase_pairs": [list(p) for p in phrase_pairs],
+                        "phrase_beats": [float(u) for u in phrase_beats],
+                        "label": label,
+                        "summary": summary,
+                        "bridged_next_c1": bool(bridge_next_c1),
+                    }
+                    formation["wave"] = wave_spec
+                    return wave_spec
+    return None
+
+
 def _travel_step_labels(kind: str, deltas: list[tuple[float, float]], ev_cnt: int, nxt_xshift: float, cur_xshift: float) -> list[str]:
     """Human-readable per-count travel step labels for routine.json and sheet.txt (e.g. 'step R (side)')."""
     if kind == "unison_shift":
@@ -2651,6 +3456,8 @@ def plan_formation(
     fixed_slots: list[tuple[int, int, int]] | None = None,
     simplify_arms: bool = True,
     arm_clear: bool = False,
+    wave: str = "auto",
+    valid_shapes: set[str] | None = None,
 ) -> dict:
     """Attach a squad formation & travel track to a written routine.
 
@@ -2932,7 +3739,7 @@ def plan_formation(
             else:
                 c.pop("travel_step", None)
 
-    return {
+    result = {
         "n_members": n_members,
         "mirrored_pairs": [[m + 1, n_members - m] for m in range(n_members // 2)],
         "center_member": (n_members // 2 + 1) if n_members % 2 == 1 else None,
@@ -2943,6 +3750,13 @@ def plan_formation(
         "omitted_travel_types": ["turn", "run on the toes"],
         "per_count_coords": [[list(p) for p in row] for row in per_count_coords],
     }
+    if arm_clear and wave != "off":
+        s_wave = int(rng_coord.integers(0, 2**32 - 1))
+        plan_wave(
+            np.random.default_rng(s_wave), model, routine, result, bars,
+            mode=wave, valid_shapes=valid_shapes, section_of=section_of,
+        )
+    return result
 
 
 def check_formation(formation: dict, dur_min: float | None = None) -> dict:
