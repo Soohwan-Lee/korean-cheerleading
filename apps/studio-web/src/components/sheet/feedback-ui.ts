@@ -1,5 +1,6 @@
 import type { KcSheetV1 } from '@kc/shared-domain';
 import type { SlipTiming } from '../../lib/sheet/feedback.ts';
+import type { OverlayReason } from '../../lib/sheet/ghost-arm.ts';
 import { shapeKo } from '../../lib/sheet/shapes.ts';
 import type { StillCropMode, StillSide } from '../../lib/sheet/still.ts';
 
@@ -97,6 +98,28 @@ export const GREEN_LEGEND_TEXT = '초록 선: 같은 카운트의 참고 자세 
 /** Team cards show several members, so the green line is re-drawn at each one's own proportions. */
 export const GREEN_LEGEND_TEXT_TEAM = '초록 선: 같은 카운트의 참고 자세 (각자 몸 비율로 다시 그림)';
 export const WHITE_ARROW_LEGEND_TEXT = '흰 화살표: 손을 옮길 곳';
+export const UNSURE_LEGEND_TEXT = '회색 선: 사진만으로는 확실하지 않아요 · ▶ 반복 영상으로 확인';
+
+export type OverlayLookKind = 'me' | 'timing' | 'unsure';
+
+export interface OverlayLook {
+  tone: OverlayLookKind;
+  arm: OverlayLookKind;
+}
+
+/**
+ * Maps an overlay confidence decision (`OverlayReason`) and timing flag to the visual treatment
+ * (frame ring tone and own-arm colour). Timing always wins (orange); doubtful own-arm readings
+ * (`own-label-contradicts`, `own-on-target`) use the neutral `'unsure'` look; everything else
+ * keeps the red `'me'` look.
+ */
+export function overlayLook(reason: OverlayReason | null, timing: boolean): OverlayLook {
+  if (timing) return { tone: 'timing', arm: 'timing' };
+  if (reason === 'own-label-contradicts' || reason === 'own-on-target') {
+    return { tone: 'unsure', arm: 'unsure' };
+  }
+  return { tone: 'me', arm: 'me' };
+}
 
 export interface RefPoseToggleState {
   shown: boolean;
@@ -120,6 +143,7 @@ export interface OverlayLegendPhoto {
   timing: boolean;
   kind: 'none' | 'own' | 'shape';
   arrow: boolean;
+  unsure: boolean;
 }
 
 export interface OverlayLegendFlags {
@@ -127,17 +151,21 @@ export interface OverlayLegendFlags {
   showRed: boolean;
   showArrow: boolean;
   showTiming: boolean;
+  showUnsure: boolean;
 }
 
 /**
  * Decides which overlay legend entries a card should display from its photos' settled statuses.
  * The green reference-pose item (and white arrow) appear only when at least one photo actually
- * draws a green arm.
+ * draws a green arm; the red item appears only when a non-timing, non-unsure photo draws the
+ * member's arm.
  */
 export function overlayLegendFlags(photos: readonly OverlayLegendPhoto[]): OverlayLegendFlags {
-  const showGreen = photos.some((p) => !p.timing && p.kind === 'shape');
-  const showRed = photos.some((p) => !p.timing && (p.kind === 'shape' || p.kind === 'own'));
-  const showArrow = photos.some((p) => !p.timing && p.kind === 'shape' && p.arrow);
+  const showGreen = photos.some((p) => !p.timing && !p.unsure && p.kind === 'shape');
+  const showRed = photos.some((p) => !p.timing && !p.unsure && (p.kind === 'shape' || p.kind === 'own'));
+  const showArrow = photos.some((p) => !p.timing && !p.unsure && p.kind === 'shape' && p.arrow);
   const showTiming = photos.some((p) => p.timing);
-  return { showGreen, showRed, showArrow, showTiming };
+  // The grey legend item explains a grey line, so it needs a photo that actually draws one (the badge covers the rest).
+  const showUnsure = photos.some((p) => !p.timing && p.unsure && p.kind !== 'none');
+  return { showGreen, showRed, showArrow, showTiming, showUnsure };
 }

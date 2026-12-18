@@ -21,7 +21,7 @@ import {
 } from '@/lib/sheet/ghost-arm';
 import type { OverlayPoint } from '@/lib/sheet/overlay';
 import type { PixelCrop, StillCropMode } from '@/lib/sheet/still';
-import { nextRefPoseShown, refPoseToggleState, stillMetaUrl, stillUrl } from './feedback-ui';
+import { nextRefPoseShown, overlayLook, refPoseToggleState, stillMetaUrl, stillUrl } from './feedback-ui';
 import { Still, type StillSize, type StillTone } from './Still';
 import f from './feedback.module.css';
 
@@ -72,6 +72,7 @@ interface ResolvedOverlay {
 const COLOR_RIGHT = '#1f9d55';
 const COLOR_ME = '#d64545';
 const COLOR_TIMING = '#e8820c';
+const COLOR_UNSURE = '#c9ced6';
 const COLOR_OUTLINE = 'rgba(10, 14, 22, 0.85)';
 
 const LINE_WIDTH = 4;
@@ -258,7 +259,6 @@ export function OverlayStill({
   side,
   crop = 'full',
   caption,
-  tone,
   timing = false,
   size = 'md',
   h = 480,
@@ -280,7 +280,6 @@ export function OverlayStill({
   side: 'L' | 'R';
   crop?: StillCropMode;
   caption: string;
-  tone?: StillTone;
   timing?: boolean;
   size?: StillSize;
   h?: number;
@@ -322,14 +321,18 @@ export function OverlayStill({
     if (timing || refRejectedProp || !judgeable || candidates.length === 0) {
       fetchStillMeta(meMetaUrl).then((meMeta) => {
         if (cancelled) return;
-        const meArm = meMeta && meMeta.joints.length > 0 ? extractArm(meMeta.points, side, meMeta.joints, meMeta.video) : null;
+        const meValid = Boolean(meMeta && meMeta.joints.length > 0);
+        const meArm = meValid ? extractArm(meMeta!.points, side, meMeta!.joints, meMeta!.video) : null;
         const hasRef = !timing && !refRejectedProp && candidates.length > 0;
+        // Own-photo doubts do not depend on the reference, so check them here too.
+        const checkOwn = !timing && meValid;
         const conf = overlayConfidence({
           timing,
           target,
           hasRef,
           refCheck: null,
-          ownCheck: null,
+          ownCheck: checkOwn ? armAgreesWithShape(meMeta!.points, meMeta!.joints, meMeta!.video, side, ownShape) : null,
+          ownTargetCheck: checkOwn ? armAgreesWithShape(meMeta!.points, meMeta!.joints, meMeta!.video, side, target) : null,
         });
         setResolved({
           key: reqKey,
@@ -427,9 +430,11 @@ export function OverlayStill({
 
   const active = resolved && resolved.key === reqKey ? resolved : null;
   const settled = (timing || !refPending) && (!reqKey || active !== null);
-  const meColor = timing ? COLOR_TIMING : COLOR_ME;
+  const look = overlayLook(active?.reason ?? null, timing);
+  const stillTone: StillTone = timing ? 'timing' : settled ? look.tone : 'pending';
+  const meColor = look.arm === 'timing' ? COLOR_TIMING : look.arm === 'unsure' ? COLOR_UNSURE : COLOR_ME;
   const meArm = active?.me ?? null;
-  const rightArm = !timing && active ? active.right : null;
+  const rightArm = !timing && look.arm !== 'unsure' && active ? active.right : null;
   const arrow = active && meArm && rightArm ? wristArrow(meArm, rightArm, active.out) : null;
 
   const refShown = hiddenKey !== reqKey;
@@ -501,7 +506,7 @@ export function OverlayStill({
     <Still
       src={src}
       caption={caption}
-      tone={tone ?? (timing ? 'timing' : 'me')}
+      tone={stillTone}
       size={size}
       overlay={svg}
       overlayReason={active?.reason ?? null}

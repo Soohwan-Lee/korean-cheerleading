@@ -7,10 +7,12 @@ import { isJudgeableShape } from '@/lib/sheet/ghost-arm';
 import { shapeKo } from '@/lib/sheet/shapes';
 import {
   GREEN_LEGEND_TEXT_TEAM,
+  UNSURE_LEGEND_TEXT,
   WHITE_ARROW_LEGEND_TEXT,
   clock,
   countIndex,
   overlayLegendFlags,
+  overlayLook,
   practiceSpan,
   stillUrl,
 } from './feedback-ui';
@@ -210,7 +212,9 @@ function MomentCard({
     rows.flatMap(({ g, shown }) =>
       shown.map((d) => {
         const st = statuses[`${g.count}|${d.member}`];
-        return { timing: d.timing !== null, kind: st?.kind ?? 'none', arrow: Boolean(st?.arrow) };
+        const isTiming = d.timing !== null;
+        const unsure = Boolean(st) && overlayLook(st.reason, isTiming).tone === 'unsure';
+        return { timing: isTiming, kind: st?.kind ?? 'none', arrow: Boolean(st?.arrow), unsure };
       }),
     ),
   );
@@ -226,7 +230,7 @@ function MomentCard({
   });
   const hasNonTimingCard = rows.some(({ shown }) => shown.some((d) => d.timing === null));
   const expectsOverlayFooter = hasTiming || hasNonTimingCard;
-  const showLegend = legend.showGreen || legend.showRed || legend.showTiming;
+  const showLegend = legend.showGreen || legend.showRed || legend.showTiming || legend.showUnsure;
 
   return (
     <li className={f.card}>
@@ -294,7 +298,6 @@ function MomentCard({
                     crop="upper"
                     timing={isTiming}
                     caption={`${m}번 ›`}
-                    tone={isTiming ? 'timing' : 'off'}
                     onOpen={() => onWho(m)}
                     openLabel={openLabel}
                     onStatus={(st) => handleStatus(photoKey, st)}
@@ -331,9 +334,18 @@ function MomentCard({
                   <span className={f.legendItem}>{WHITE_ARROW_LEGEND_TEXT}</span>
                 </>
               )}
-              {legend.showTiming && (
+              {legend.showUnsure && (
                 <>
                   {(legend.showGreen || legend.showRed) && <span className={f.legendSep} aria-hidden="true">·</span>}
+                  <span className={f.legendItem}>
+                    <i className={f.swatch} data-kind="unsure" aria-hidden="true" />
+                    {UNSURE_LEGEND_TEXT}
+                  </span>
+                </>
+              )}
+              {legend.showTiming && (
+                <>
+                  {(legend.showGreen || legend.showRed || legend.showUnsure) && <span className={f.legendSep} aria-hidden="true">·</span>}
                   <span className={f.legendItem}>
                     <ClockIcon size={12} className={f.legendClock} />
                     주황: 한 카운트 늦거나 빠른 것 같아요 (틀림으로 셉니다)

@@ -404,7 +404,7 @@ export function armAgreesWithShape(
  * Decides whether a feedback photo is confident enough to draw the transferred green reference arm.
  *
  * Reference photo selection stays permissive (`pickReference`: first non-`'disagree'` candidate),
- * while drawing the green arm requires all of:
+ * while drawing the green arm requires all of (own-photo doubts are reported before the others):
  * - non-timing slip;
  * - target shape is one of the five straight, in-plane shapes verifiable in 2D;
  * - a usable reference exists whose 2D check is `'agree'` with `diffDeg <= GREEN_ARM_MAX_DIFF_DEG` (30°);
@@ -415,6 +415,18 @@ export function armAgreesWithShape(
 export function overlayConfidence(input: OverlayConfidenceInput): OverlayConfidenceResult {
   if (input.timing) {
     return { drawGreen: false, reason: 'timing' };
+  }
+  // Doubts about our own reading of the member's photo come first: they hold whatever the
+  // reference or the target shape is (the photo then gets the neutral "check the video" look).
+  if (input.ownCheck?.verdict === 'disagree') {
+    return { drawGreen: false, reason: 'own-label-contradicts' };
+  }
+  if (
+    input.ownTargetCheck?.verdict === 'agree' &&
+    input.ownTargetCheck.diffDeg !== null &&
+    input.ownTargetCheck.diffDeg <= GREEN_ARM_MAX_DIFF_DEG
+  ) {
+    return { drawGreen: false, reason: 'own-on-target' };
   }
   if (!isJudgeableShape(input.target)) {
     return { drawGreen: false, reason: 'not-judgeable' };
@@ -430,16 +442,6 @@ export function overlayConfidence(input: OverlayConfidenceInput): OverlayConfide
     input.refCheck.diffDeg > GREEN_ARM_MAX_DIFF_DEG
   ) {
     return { drawGreen: false, reason: 'ref-weak' };
-  }
-  if (input.ownCheck?.verdict === 'disagree') {
-    return { drawGreen: false, reason: 'own-label-contradicts' };
-  }
-  if (
-    input.ownTargetCheck?.verdict === 'agree' &&
-    input.ownTargetCheck.diffDeg !== null &&
-    input.ownTargetCheck.diffDeg <= GREEN_ARM_MAX_DIFF_DEG
-  ) {
-    return { drawGreen: false, reason: 'own-on-target' };
   }
   if (input.transferOk === false) {
     return { drawGreen: false, reason: 'transfer-failed' };

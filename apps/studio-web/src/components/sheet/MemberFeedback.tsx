@@ -7,10 +7,12 @@ import { isJudgeableShape } from '@/lib/sheet/ghost-arm';
 import { shapeKo } from '@/lib/sheet/shapes';
 import {
   GREEN_LEGEND_TEXT,
+  UNSURE_LEGEND_TEXT,
   WHITE_ARROW_LEGEND_TEXT,
   clock,
   countIndex,
   overlayLegendFlags,
+  overlayLook,
   practiceSpan,
   stillUrl,
   timingWords,
@@ -169,8 +171,10 @@ function HabitCard({
       : awaitingVerdict
         ? null
         : (settledStatus?.refMember ?? (settledStatus?.refRejected ? null : (refCandidates[0] ?? null)));
+  const isTiming = spotTiming !== null;
+  const unsure = Boolean(settledStatus) && overlayLook(settledStatus.reason, isTiming).tone === 'unsure';
   const legend = overlayLegendFlags([
-    { timing: spotTiming !== null, kind: overlayStatus.kind, arrow: overlayStatus.arrow },
+    { timing: isTiming, kind: overlayStatus.kind, arrow: overlayStatus.arrow, unsure },
   ]);
   const expectsOverlayFooter = true;
 
@@ -197,8 +201,7 @@ function HabitCard({
           ownShape={ownShape}
           side={h.side}
           crop="upper"
-          timing={spotTiming !== null}
-          tone={spotTiming !== null ? 'timing' : 'me'}
+          timing={isTiming}
           size="lg"
           caption={`나 · ${member}번`}
           onStatus={(st) => handleStatus(spotKey, st)}
@@ -227,7 +230,7 @@ function HabitCard({
               {overlayStatus.refRejected && !legend.showGreen && (
                 <p className={f.overlayNote}>기준 사진의 팔 모양이 확실하지 않아 초록 선을 그리지 않았어요.</p>
               )}
-              {(legend.showGreen || legend.showRed) && (
+              {(legend.showGreen || legend.showRed || legend.showUnsure) && (
                 <p className={f.overlayLegend}>
                   {legend.showGreen && (
                     <span className={f.legendItem}>
@@ -246,6 +249,15 @@ function HabitCard({
                     <>
                       <span className={f.legendSep} aria-hidden="true">·</span>
                       <span className={f.legendItem}>{WHITE_ARROW_LEGEND_TEXT}</span>
+                    </>
+                  )}
+                  {legend.showUnsure && (
+                    <>
+                      {(legend.showGreen || legend.showRed) && <span className={f.legendSep} aria-hidden="true">·</span>}
+                      <span className={f.legendItem}>
+                        <i className={f.swatch} data-kind="unsure" aria-hidden="true" />
+                        {UNSURE_LEGEND_TEXT}
+                      </span>
                     </>
                   )}
                 </p>

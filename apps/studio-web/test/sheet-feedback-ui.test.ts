@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { KcSheetV1, SheetCount } from '@kc/shared-domain';
+import type { OverlayReason } from '../src/lib/sheet/ghost-arm.ts';
 import {
   GREEN_LEGEND_TEXT,
   GREEN_LEGEND_TEXT_TEAM,
+  UNSURE_LEGEND_TEXT,
   WHITE_ARROW_LEGEND_TEXT,
   clock,
   localCountLength,
   nextRefPoseShown,
   overlayLegendFlags,
+  overlayLook,
   practiceSpan,
   refPoseToggleState,
   stillMetaUrl,
@@ -79,52 +82,125 @@ test('refPoseToggleState defaults shown and toggles cleanly with an action label
   assert.deepEqual(afterSecondClick, { shown: true, label: '참고 자세 숨기기' });
 });
 
+test('overlayLook maps every OverlayReason x timing cleanly with timing winning over unsure', () => {
+  const allReasons: readonly (OverlayReason | null)[] = [
+    null,
+    'drawn',
+    'timing',
+    'not-judgeable',
+    'ref-weak',
+    'own-label-contradicts',
+    'own-on-target',
+    'no-ref',
+    'transfer-failed',
+  ];
+
+  // Timing always wins (orange), regardless of reason.
+  for (const reason of allReasons) {
+    assert.deepEqual(overlayLook(reason, true), { tone: 'timing', arm: 'timing' }, `timing=true, reason=${String(reason)}`);
+  }
+
+  // Non-timing: only own-label-contradicts and own-on-target become neutral 'unsure'.
+  const unsureReasons = new Set<OverlayReason | null>(['own-label-contradicts', 'own-on-target']);
+  for (const reason of allReasons) {
+    const expected = unsureReasons.has(reason) ? { tone: 'unsure', arm: 'unsure' } : { tone: 'me', arm: 'me' };
+    assert.deepEqual(overlayLook(reason, false), expected, `timing=false, reason=${String(reason)}`);
+  }
+});
+
 test('overlayLegendFlags shows the green item only when at least one green arm is drawn and uses reference-pose wording', () => {
   assert.equal(GREEN_LEGEND_TEXT, '초록 선: 같은 카운트의 참고 자세 (내 몸 비율로 다시 그림)');
   assert.doesNotMatch(GREEN_LEGEND_TEXT, /정답|기준 동작/);
   assert.equal(GREEN_LEGEND_TEXT_TEAM, '초록 선: 같은 카운트의 참고 자세 (각자 몸 비율로 다시 그림)');
   assert.doesNotMatch(GREEN_LEGEND_TEXT_TEAM, /정답|기준 동작|내 몸/);
   assert.equal(WHITE_ARROW_LEGEND_TEXT, '흰 화살표: 손을 옮길 곳');
+  assert.equal(UNSURE_LEGEND_TEXT, '회색 선: 사진만으로는 확실하지 않아요 · ▶ 반복 영상으로 확인');
 
-  // Own red arm only (e.g. not-judgeable / ref-weak / own-label-contradicts / no-ref) -> no green item, no arrow
+  // Own red arm only (e.g. not-judgeable / ref-weak / no-ref) -> no green item, no arrow, no unsure
   assert.deepEqual(
-    overlayLegendFlags([{ timing: false, kind: 'own', arrow: false }]),
-    { showGreen: false, showRed: true, showArrow: false, showTiming: false },
+    overlayLegendFlags([{ timing: false, kind: 'own', arrow: false, unsure: false }]),
+    { showGreen: false, showRed: true, showArrow: false, showTiming: false, showUnsure: false },
   );
 
   // Mixed timing + own red arm (no green arm drawn) -> red + timing, no green item
   assert.deepEqual(
     overlayLegendFlags([
-      { timing: true, kind: 'own', arrow: false },
-      { timing: false, kind: 'own', arrow: false },
+      { timing: true, kind: 'own', arrow: false, unsure: false },
+      { timing: false, kind: 'own', arrow: false, unsure: false },
     ]),
-    { showGreen: false, showRed: true, showArrow: false, showTiming: true },
+    { showGreen: false, showRed: true, showArrow: false, showTiming: true, showUnsure: false },
   );
 
   // At least one non-timing photo with green arm drawn -> green item appears
   assert.deepEqual(
     overlayLegendFlags([
-      { timing: false, kind: 'own', arrow: false },
-      { timing: false, kind: 'shape', arrow: true },
+      { timing: false, kind: 'own', arrow: false, unsure: false },
+      { timing: false, kind: 'shape', arrow: true, unsure: false },
     ]),
-    { showGreen: true, showRed: true, showArrow: true, showTiming: false },
+    { showGreen: true, showRed: true, showArrow: true, showTiming: false, showUnsure: false },
   );
 
   // Green arm drawn without arrow (wrists too close) -> green + red, no arrow
   assert.deepEqual(
-    overlayLegendFlags([{ timing: false, kind: 'shape', arrow: false }]),
-    { showGreen: true, showRed: true, showArrow: false, showTiming: false },
+    overlayLegendFlags([{ timing: false, kind: 'shape', arrow: false, unsure: false }]),
+    { showGreen: true, showRed: true, showArrow: false, showTiming: false, showUnsure: false },
   );
 
   // Timing only -> timing only
   assert.deepEqual(
-    overlayLegendFlags([{ timing: true, kind: 'own', arrow: false }]),
-    { showGreen: false, showRed: false, showArrow: false, showTiming: true },
+    overlayLegendFlags([{ timing: true, kind: 'own', arrow: false, unsure: false }]),
+    { showGreen: false, showRed: false, showArrow: false, showTiming: true, showUnsure: false },
   );
 
   // Missing keypoints (kind: 'none') -> nothing shown
   assert.deepEqual(
-    overlayLegendFlags([{ timing: false, kind: 'none', arrow: false }]),
-    { showGreen: false, showRed: false, showArrow: false, showTiming: false },
+    overlayLegendFlags([{ timing: false, kind: 'none', arrow: false, unsure: false }]),
+    { showGreen: false, showRed: false, showArrow: false, showTiming: false, showUnsure: false },
   );
+});
+
+test('overlayLegendFlags handles unsure-only, unsure+red, unsure+green, and timing+unsure photos', () => {
+  // Unsure-only -> grey legend only, no red
+  assert.deepEqual(
+    overlayLegendFlags([{ timing: false, kind: 'own', arrow: false, unsure: true }]),
+    { showGreen: false, showRed: false, showArrow: false, showTiming: false, showUnsure: true },
+  );
+
+  // Unsure + red -> both grey and red
+  assert.deepEqual(
+    overlayLegendFlags([
+      { timing: false, kind: 'own', arrow: false, unsure: true },
+      { timing: false, kind: 'own', arrow: false, unsure: false },
+    ]),
+    { showGreen: false, showRed: true, showArrow: false, showTiming: false, showUnsure: true },
+  );
+
+  // Unsure + green (green photo also draws red own arm) -> green + red + arrow + unsure
+  assert.deepEqual(
+    overlayLegendFlags([
+      { timing: false, kind: 'own', arrow: false, unsure: true },
+      { timing: false, kind: 'shape', arrow: true, unsure: false },
+    ]),
+    { showGreen: true, showRed: true, showArrow: true, showTiming: false, showUnsure: true },
+  );
+
+  // Timing + unsure (separate photos) -> timing + unsure, no red
+  assert.deepEqual(
+    overlayLegendFlags([
+      { timing: true, kind: 'own', arrow: false, unsure: false },
+      { timing: false, kind: 'own', arrow: false, unsure: true },
+    ]),
+    { showGreen: false, showRed: false, showArrow: false, showTiming: true, showUnsure: true },
+  );
+
+  // Timing wins when both flags are set on one photo -> timing only
+  assert.deepEqual(
+    overlayLegendFlags([{ timing: true, kind: 'own', arrow: false, unsure: true }]),
+    { showGreen: false, showRed: false, showArrow: false, showTiming: true, showUnsure: false },
+  );
+});
+
+test('overlayLegendFlags shows the grey item only when an unsure photo actually draws a grey line', () => {
+  assert.equal(overlayLegendFlags([{ timing: false, kind: 'none', arrow: false, unsure: true }]).showUnsure, false);
+  assert.equal(overlayLegendFlags([{ timing: false, kind: 'own', arrow: false, unsure: true }]).showUnsure, true);
 });

@@ -5,7 +5,7 @@ import type { OverlayReason } from '@/lib/sheet/ghost-arm';
 import { ClockIcon } from './ClockIcon';
 import f from './feedback.module.css';
 
-export type StillTone = 'ref' | 'me' | 'off' | 'timing';
+export type StillTone = 'ref' | 'me' | 'off' | 'timing' | 'unsure' | 'pending';
 export type StillSize = 'sm' | 'md' | 'lg';
 
 /**
@@ -103,8 +103,14 @@ function StillBox({
       if (ok) onReadyRef.current?.();
     }
   }, []);
+  const title =
+    tone === 'timing'
+      ? '한 카운트 늦거나 빠른 것 같아요'
+      : tone === 'unsure'
+        ? '사진만으로는 확실하지 않아요. 반복 영상으로 확인해 주세요.'
+        : undefined;
   return (
-    <span className={f.stillBox} data-state={state} title={tone === 'timing' ? '한 카운트 늦거나 빠른 것 같아요' : undefined}>
+    <span className={f.stillBox} data-state={state} title={title}>
       {state !== 'fail' ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -125,6 +131,11 @@ function StillBox({
       {state === 'ok' && tone === 'timing' && (
         <span className={f.timingBadge} aria-hidden="true">
           <ClockIcon size={12} />
+        </span>
+      )}
+      {state === 'ok' && tone === 'unsure' && (
+        <span className={f.unsureBadge}>
+          영상 확인
         </span>
       )}
     </span>

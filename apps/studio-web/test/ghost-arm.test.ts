@@ -811,3 +811,34 @@ test('wristArrow uses photo-height minimum threshold and clamps arrowhead barbs 
   assert.equal(wristArrow(mkArm(100, 200), mkArm(145, 200), { width: 600, height: 900 }), null);
   assert.ok(wristArrow(mkArm(100, 200), mkArm(160, 200), { width: 600, height: 900 }));
 });
+
+test('overlayConfidence reports own-photo doubts before reference or target problems', () => {
+  const disagree = { verdict: 'disagree' as const, diffDeg: 90 };
+  const onTarget = { verdict: 'agree' as const, diffDeg: 5 };
+  const weakRef = { verdict: 'agree' as const, diffDeg: 34 };
+  // ref-weak would win before; the member's own doubt now comes first
+  assert.equal(
+    overlayConfidence({ timing: false, target: 'T side', hasRef: true, refCheck: weakRef, ownCheck: null, ownTargetCheck: onTarget }).reason,
+    'own-on-target',
+  );
+  // no reference at all
+  assert.equal(
+    overlayConfidence({ timing: false, target: 'T side', hasRef: false, refCheck: null, ownCheck: disagree }).reason,
+    'own-label-contradicts',
+  );
+  // folded target (not judgeable in 2D) but the member's own straight label is contradicted
+  assert.equal(
+    overlayConfidence({ timing: false, target: 'hand on hip', hasRef: true, refCheck: null, ownCheck: disagree }).reason,
+    'own-label-contradicts',
+  );
+  // without own doubts the old order holds
+  assert.equal(
+    overlayConfidence({ timing: false, target: 'hand on hip', hasRef: true, refCheck: null, ownCheck: null }).reason,
+    'not-judgeable',
+  );
+  // timing still wins
+  assert.equal(
+    overlayConfidence({ timing: true, target: 'T side', hasRef: true, refCheck: null, ownCheck: disagree }).reason,
+    'timing',
+  );
+});
