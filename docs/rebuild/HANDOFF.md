@@ -1,4 +1,4 @@
-# Handoff — start here (2026-12-17)
+# Handoff — start here (2026-12-18)
 
 This is the entry point for the next coding agent (Claude Code on another platform, or any other agent). Read this
 file, then [AGENTS.md](../../AGENTS.md), then the newest entries at the bottom of [LOG.md](LOG.md). The older
@@ -84,29 +84,39 @@ Imports inside `apps/studio-web/src/lib` use explicit `.ts` extensions so the no
 
 ## 5. State at this handoff
 
-Done and pushed today (details and numbers in LOG.md, newest at the bottom):
+Done and pushed (details and numbers in LOG.md, newest at the bottom):
 
-- Evaluation: photo count sheet (real crops per count, no drawn figures), joint lines on the video coloured by
-  match/near/off, automatic entrance/exit trimming, tracking fixes, lenient leg judgement (coarse classes only, level
-  parts not counted as slips; leg slips 109 -> 36 on the 5 windows, AI spot check 19/20; 12 after marking two role-exempt members), role-exempt
-  members (clip-37 member 3, clip-76 member 5).
-- Generation: `/create` runs the learned 3D generator as a one-at-a-time GPU job; song upload and beat finding on the
-  page; formation changes with real stepping travel (per-foot slip p90 0.048 m/s, 0 collisions on 50 seeds), named
-  steps on the count sheet, sheet highlight follows the real beat times.
-- Every big task up to c1012e9 was reviewed by Codex (AI, static read) and every finding was reproduced before being
-  fixed. **Not yet reviewed:** the role-exempt commit 2d9763f; review it first.
+- Evaluation: photo count sheet, joint lines on the video, lenient leg judgement, role-exempt members (2026-12-17).
+  2026-12-17/18: look-alike arm pairs grade as near; arms whose own evidence also supports the team shape grade as
+  unsure (grey), not off (pooled off cells 2,408 -> 799 on the five standard windows; AI photo checks only).
+- Feedback-first analysis page (`/analyze/<clip>`): pick a member by photo or the team; at most three team moments
+  with an instruction, a reference photo and the members who slipped at the same instant (one photo row per count),
+  "2카운트 전부터 천천히 반복"; member view with one strength and up to three habits. One-count timing slips are
+  worded as a guess ("앞 카운트 동작이 남아 있는 것 같아요"), still graded off.
+- Generation: `generate4.py` default path picks contiguous real lower-body clips and real standing. Opt-in
+  `--phrase-first` (studio `/create` step 4 "실제 동작 기반 (시험 중)") writes in-place half-bars as whole real 4-count
+  phrases (private catalogue built by `phrases.py`), with a support-foot join filter and root alignment so planted
+  feet move less at joins (smoother, not free of discontinuities). Measured on one song section only.
+- Reviews: every big task got a Gemini carbon code review (AI) and, for visuals, a Codex Astra 6.3 check (AI opinion);
+  findings were reproduced before fixing. No human (club member) check of anything yet.
 
-## 6. Next tasks (in the user's order)
+## 6. Next tasks
 
-0. Codex-style review of 2d9763f (role-exempt), fix what is real.
-1. **Generator: turns and toe runs.** Real squads travel with turns in 46 % of travel counts and toe runs in 11 %; the
-   travel clip library has neither and only 4 back-step clips. Mine them from the corpus like the existing stepping clips.
-2. **Tighter photo crops** in crowded or distant footage (neighbours leak into a member's crop, clip-75).
-3. **Role-exempt from the UI**: today role-exempt members of the posebench sheet are set in a private file (see LOG,
-   2026-12-17 role-exempt entry). Add a toggle on the member card so a club user can mark them.
-4. clip-75 bars 11-12 member 9 sits outside the fixed floor check range for 124 frames; not frame-checked.
-5. Optional fine-tuned arm-shape judgement model if rule decoding plateaus.
-6. **User testing with club members** (no human validation exists yet), then README/screenshots refresh.
+Strategic Reviewer (Codex, AI) priorities after 1776f9a; the user's own wishes come first:
+
+0. Waiting on the user: (a) one-count timing slips in orange with a clock icon (still graded off)? (b) build a local
+   blind A/B kit (old vs phrase-first, 3 songs x 2 seeds; a choreographer + 2 juniors; never uploaded)?
+1. **Generator arm clashes**: pelvis spacing in a 7+ single line is ~1.05 m vs a ~1.6 m side-arm span. Measure arm
+   capsule distances first (Gemini task `gen-armclash`, private), then widen only the affected formation or pick a
+   staggered 2-row; constrain arms only during short travel moments. Do not forbid T arms or shorten arms.
+2. **Track A with people**: stratified sample (off / timing candidate / unsure / near / match) from the five windows,
+   judged by experienced members on the original video; first-time junior test of the feedback page (find yourself,
+   the thing to fix, the practice loop). Do not optimise for fewer red cells.
+3. Generator expressiveness, measured before tuning: landing dip/recovery, weight shift over the support foot, arm
+   fold->extend distance and peak speed, arm-stop vs landing timing. Then a video-level hold-out and more songs.
+   Do not add random timing/joint noise or force knee bend everywhere.
+4. Older items still open: travel turns/toe runs in the clip library, tighter crops in crowded footage, a UI toggle
+   for role-exempt members, user testing, README/screenshot refresh.
 
 ## 7. How work was organised (optional to keep)
 
