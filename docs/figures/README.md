@@ -132,9 +132,58 @@ circular.*
 
 ---
 
+## Fig. 8 — Formation verdicts, before → after
+
+![Formation verdicts](fig8-formation-verdicts.svg)
+
+**Caption.** Formation verdicts per 8-count bar on the five standard windows, before and after the formation fixes.
+Bars with a hidden member, an unpaired visible member or a moving squad are now `unknown` instead of `symmetric`
+(clip-75: 36 → 0 symmetric, 0 → 36 unknown). On kneel bars the floor point now comes from 2D knees and ankles; a few
+false `broken` bars on clip-76, clip-37 and clip-36 become `symmetric`. All 164 standing (non-kneel) bars are
+unchanged. *CPU re-export; no human check. On clip-75, 36 of 42 formation bars are now not judged at all; judging only
+the fully visible pairs is not done yet.*
+
+- **무엇을 보여 주나요:** 대형(줄 맞춤)을 "대칭 / 깨짐 / 일부러 비대칭 / 판단 안 함" 중 무엇으로 봤는지, 고치기 전과 후를 영상별로 비교했어요.
+- **왜 중요한가요:** 사람이 가려졌거나 이동 중일 때 "대칭이에요(잘했어요)"라고 잘못 말하던 것을 멈췄어요. 대신 clip-75는 대부분 "판단 안 함"이 됐어요.
+
+---
+
+## Fig. 9 — Generated arm clashes during travel, before → after
+
+![Travel arm clashes](fig9-travel-arm-clash.svg)
+
+**Caption.** Share of frames where neighbours' arms interpenetrate in generated 8-member routines (phrase-first,
+`arm_clear` on), before and after the travel fix, with tip-bounded and full arm capsules. During travel the clashes almost
+vanish (clip-75, 20 seeds: 8.93 % → 0.10 % tip-bounded, 18.58 % → 0.16 % full); in place they stay about the same
+(2.81 % → 2.78 %). *CPU capsule proxy, not a rendered or human-judged result; clip-80 and clip-100 use only 2 seeds; the
+fix swaps wide travel arms for narrow legal shapes, and no GPU render or visual check has been done yet.*
+
+- **무엇을 보여 주나요:** 자동으로 만든 안무에서 자리를 옮길 때 옆 사람과 팔이 겹치는 장면의 비율이에요. 고친 뒤에 거의 0이 됐어요.
+- **왜 중요한가요:** 실제로는 부딪힐 동작을 만들지 않아야 따라 할 수 있는 안무가 돼요. 다만 계산용 간이 모델로 잰 숫자이고, 제자리 동작의 겹침(약 2.8 %)은 그대로예요.
+
+---
+
+## Fig. 10 — Wave bars are no longer graded as unison
+
+![Waves](fig10-waves.svg)
+
+**Caption.** (a, b) Schematic, no data: in unison everyone makes the move on the same count; in a wave the same move
+passes along the line one member after another. (c) Arm cells graded `off` in the detected wave bar, before and after wave
+detection: clip-36 bar 19 11 → 0, clip-100 bar 32 21 → 0, clip-37 bar 15 22 → 0. *The drop to 0 means the whole wave
+bar is no longer graded against unison (a v1 trade-off: both arms are neutral for the full bar), not that every member
+was right. Non-wave windows are byte-identical. No human or club-member validation.*
+
+- **무엇을 보여 주나요:** 파도타기(한 사람씩 차례로 같은 동작을 하는 것)를 찾아내서, 그 마디를 "다 같이 동시에" 기준으로 채점하지 않게 했어요. 그래서 빨간 칸이 0이 됐어요.
+- **왜 중요한가요:** 일부러 늦게 하는 파도타기를 "틀렸다"고 하면 후배에게 잘못된 지적이 돼요. 대신 그 마디는 아직 아무것도 채점하지 않아요.
+
+---
+
 ## What the LOG does not support (left out on purpose)
 
 - **Fig. 2 per-reason breakdown** (drawn / not-judgeable / timing / transfer-failed / no-ref): LOG lists the reason
   names but not the counts, so only 18 → 5 of 29 is plotted.
 - **Fig. 6 per-clip values after the unsure fixes (v3)**: LOG gives only the pooled 903 → 799.
+- **Fig. 9 longest clash runs, formation-type counts and per-seed values**: in LOG but left out to keep the figure
+  simple (all in the same LOG entry).
+- **Fig. 10 leg cells** (clip-36 0 → 0, clip-100 1 → 0, clip-37 1 → 0): kept in `data.json` notes, not plotted.
 - **Human validation** of any number: none has been run yet (LOG, HANDOFF).

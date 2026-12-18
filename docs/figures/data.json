@@ -423,5 +423,264 @@
       }
     ],
     "not_plotted": "The '+stab' rows are not plotted: LOG says swaps/blinks after the stabiliser are partly circular."
+  },
+  "fig8": {
+    "title": "Formation verdicts per bar, before -> after the formation fixes (five standard windows, CPU)",
+    "categories": [
+      "symmetric",
+      "broken",
+      "asymmetric",
+      "unknown"
+    ],
+    "clips": [
+      {
+        "clip": "clip-54",
+        "kneel_bars": 5,
+        "before": [
+          23,
+          7,
+          0,
+          0
+        ],
+        "after": [
+          23,
+          7,
+          0,
+          0
+        ],
+        "quote": "`clip-54` (5 kneel bars): `sym/brk/asym/unk` `23/7/0/0 -> 23/7/0/0`",
+        "entry": "2026-12-18 — formation evaluation: `\"unknown\"` verdict for occluded/moving bars and 2D knee/ankle floor points for kneeling (Gemini formfix, formfix2; code review)"
+      },
+      {
+        "clip": "clip-75",
+        "kneel_bars": 0,
+        "before": [
+          36,
+          2,
+          4,
+          0
+        ],
+        "after": [
+          0,
+          2,
+          4,
+          36
+        ],
+        "quote": "`clip-75` (0 kneel bars): `36/2/4/0 -> 0/2/4/36`",
+        "entry": "2026-12-18 — formation evaluation: `\"unknown\"` verdict for occluded/moving bars and 2D knee/ankle floor points for kneeling (Gemini formfix, formfix2; code review)"
+      },
+      {
+        "clip": "clip-76",
+        "kneel_bars": 6,
+        "before": [
+          24,
+          4,
+          0,
+          0
+        ],
+        "after": [
+          25,
+          3,
+          0,
+          0
+        ],
+        "quote": "`clip-76` (6 kneel bars): `24/4/0/0 -> 25/3/0/0`",
+        "entry": "2026-12-18 — formation evaluation: `\"unknown\"` verdict for occluded/moving bars and 2D knee/ankle floor points for kneeling (Gemini formfix, formfix2; code review)"
+      },
+      {
+        "clip": "clip-37",
+        "kneel_bars": 3,
+        "before": [
+          37,
+          3,
+          3,
+          0
+        ],
+        "after": [
+          34,
+          2,
+          3,
+          4
+        ],
+        "quote": "`clip-37` (3 kneel bars): `37/3/3/0 -> 34/2/3/4`",
+        "entry": "2026-12-18 — formation evaluation: `\"unknown\"` verdict for occluded/moving bars and 2D knee/ankle floor points for kneeling (Gemini formfix, formfix2; code review)"
+      },
+      {
+        "clip": "clip-36",
+        "kneel_bars": 4,
+        "before": [
+          37,
+          1,
+          1,
+          0
+        ],
+        "after": [
+          38,
+          0,
+          1,
+          0
+        ],
+        "quote": "`clip-36` (4 kneel bars): `37/1/1/0 -> 38/0/1/0`",
+        "entry": "2026-12-18 — formation evaluation: `\"unknown\"` verdict for occluded/moving bars and 2D knee/ankle floor points for kneeling (Gemini formfix, formfix2; code review)"
+      }
+    ],
+    "non_kneel_unchanged": "164/164",
+    "sources": [
+      {
+        "entry": "2026-12-18 — formation evaluation: `\"unknown\"` verdict for occluded/moving bars and 2D knee/ankle floor points for kneeling (Gemini formfix, formfix2; code review)",
+        "quote": "keeping all non-kneel bars bit-identical (`164/164` non-kneel bars unchanged across the five standard windows)"
+      },
+      {
+        "entry": "2026-12-18 — formation evaluation: `\"unknown\"` verdict for occluded/moving bars and 2D knee/ankle floor points for kneeling (Gemini formfix, formfix2; code review)",
+        "quote": "Re-exported `sheet.json` for all five standard windows (CPU; pre-formfix -> final)"
+      },
+      {
+        "entry": "2026-12-18 — formation evaluation: `\"unknown\"` verdict for occluded/moving bars and 2D knee/ankle floor points for kneeling (Gemini formfix, formfix2; code review)",
+        "quote": "so 36 of 42 formation bars now say \"not judged\" instead of a green or red verdict; judging the fully visible pairs alone is not done yet"
+      }
+    ]
+  },
+  "fig9": {
+    "title": "Generated arm clashes between neighbours, before -> after (CPU capsule proxy, 8 members)",
+    "panels": [
+      {
+        "name": "Tip-bounded capsules",
+        "rows": [
+          {
+            "label": "clip-75, travel (20 seeds)",
+            "before": 8.93,
+            "after": 0.1,
+            "decimals": 2,
+            "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+            "quote": "**travel 8.93 % -> 0.10 %**"
+          },
+          {
+            "label": "clip-80, travel (2 seeds)",
+            "before": 4.17,
+            "after": 0.0,
+            "decimals": 2,
+            "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+            "quote": "**travel 4.17 % -> 0.00 %**"
+          },
+          {
+            "label": "clip-100, travel (2 seeds)",
+            "before": 3.94,
+            "after": 0.0,
+            "decimals": 2,
+            "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+            "quote": "**travel 3.94 % -> 0.00 %**"
+          },
+          {
+            "label": "clip-75, in place (20 seeds)",
+            "before": 2.81,
+            "after": 2.78,
+            "decimals": 2,
+            "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+            "quote": "static 2.81 % -> 2.78 %"
+          }
+        ]
+      },
+      {
+        "name": "Full capsules",
+        "rows": [
+          {
+            "label": "clip-75, travel (20 seeds)",
+            "before": 18.58,
+            "after": 0.16,
+            "decimals": 2,
+            "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+            "quote": "**travel 18.58 % -> 0.16 %**"
+          },
+          {
+            "label": "clip-80, travel (2 seeds)",
+            "before": 27.08,
+            "after": 0.0,
+            "decimals": 2,
+            "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+            "quote": "**travel 27.08 % -> 0.00 %**"
+          },
+          {
+            "label": "clip-100, travel (2 seeds)",
+            "before": 25.98,
+            "after": 0.0,
+            "decimals": 2,
+            "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+            "quote": "**travel 25.98 % -> 0.00 %**"
+          },
+          {
+            "label": "clip-75, in place (20 seeds)",
+            "before": 3.67,
+            "after": 3.45,
+            "decimals": 2,
+            "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+            "quote": "static 3.67 % -> 3.45 %"
+          }
+        ]
+      }
+    ],
+    "sources": [
+      {
+        "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+        "quote": "CPU proxy (same MHR-scaled capsule measurement as `gen-armclash` and the audit, no GPU renders)"
+      },
+      {
+        "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+        "quote": "`clip-75` bars 3–10, 8 members, 20 seeds (14,880 frames)"
+      },
+      {
+        "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+        "quote": "`clip-80` bars 18–25, 8 members, seeds 1–2 (1,554 frames)"
+      },
+      {
+        "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+        "quote": "`clip-100` bars 6–13, 8 members, seeds 1–2 (1,400 frames)"
+      },
+      {
+        "entry": "2026-12-18 — phrase-first formations: fewer travel arm clashes, even `three_rows` spacing, and `inv_v` variety (Gemini gen-formation, gen-formation2; code review)",
+        "quote": "Not done: GPU render and a visual check of the new travel arms; static (in-place) clashes stay at about 2.8 % tip-bounded."
+      }
+    ]
+  },
+  "fig10": {
+    "title": "Wave bars are no longer graded as unison (arm off cells in the wave bar)",
+    "schematic_note": "Panel a is a schematic (no data): unison = everyone on the same count; wave = the same move passed along the line one member after another.",
+    "clips": [
+      {
+        "label": "clip-36, bar 19",
+        "arm_before": 11,
+        "arm_after": 0,
+        "entry": "2026-12-18 — waves (파도타기) exported into `kc-sheet-v1` and shown in Studio (eval side only; Gemini waves-eval + waves-eval2)",
+        "quote": "arm `off` cells **11 → 0** (`bar_judged` `58 → 0`"
+      },
+      {
+        "label": "clip-100, bar 32",
+        "arm_before": 21,
+        "arm_after": 0,
+        "entry": "2026-12-18 — waves (파도타기) exported into `kc-sheet-v1` and shown in Studio (eval side only; Gemini waves-eval + waves-eval2)",
+        "quote": "arm `off` cells **21 → 0** (`bar_judged` `83 → 0`)"
+      },
+      {
+        "label": "clip-37, bar 15",
+        "arm_before": 22,
+        "arm_after": 0,
+        "entry": "2026-12-18 — waves (파도타기) exported into `kc-sheet-v1` and shown in Studio (eval side only; Gemini waves-eval + waves-eval2)",
+        "quote": "bar 15 arm `off` `22 → 0`"
+      }
+    ],
+    "sources": [
+      {
+        "entry": "2026-12-18 — waves (파도타기) exported into `kc-sheet-v1` and shown in Studio (eval side only; Gemini waves-eval + waves-eval2)",
+        "quote": "as a known v1 trade-off, both arms are neutralised for the full 8-count wave bar"
+      },
+      {
+        "entry": "2026-12-18 — waves (파도타기) exported into `kc-sheet-v1` and shown in Studio (eval side only; Gemini waves-eval + waves-eval2)",
+        "quote": "Non-wave standard windows: `clip-54` (`389,152` bytes), `clip-75` (`810,540` bytes), and `clip-76` (`475,551` bytes) omit `waves` and stay **100% byte-identical**"
+      },
+      {
+        "entry": "2026-12-18 — waves (파도타기) exported into `kc-sheet-v1` and shown in Studio (eval side only; Gemini waves-eval + waves-eval2)",
+        "quote": "Not done: generator wave support (Part 2, separate task), and human/club-member validation."
+      }
+    ],
+    "not_plotted": "Leg off cells (clip-36 0 -> 0, clip-100 1 -> 0, clip-37 1 -> 0) are mentioned in the caption only."
   }
 }

@@ -348,6 +348,148 @@ def fig7(d: dict) -> None:
     save(fig, "fig7-pose-models")
 
 
+def must_quote(quote: str, *parts: str) -> None:
+    """Second guard: every plotted value must also appear inside its own quoted LOG phrase."""
+    for p in parts:
+        if p not in quote:
+            sys.exit(f"value {p!r} not found in its quote: {quote!r}")
+
+
+# ---- F8 formation verdicts -------------------------------------------------
+UNKNOWN = "#c9ced6"
+ASYM = "#4a5361"
+
+
+def fig8(d: dict) -> None:
+    f = d["fig8"]
+    cats = f["categories"]
+    colors = [GREEN, RED, ASYM, UNKNOWN]
+    clips = f["clips"]
+    fig, ax = plt.subplots(figsize=(DOUBLE, 2.35))
+    h = 0.3
+    for i, c in enumerate(clips):
+        must_quote(c["quote"], "/".join(map(str, c["before"])) + " -> " + "/".join(map(str, c["after"])))
+        base = -i * 1.05
+        for j, (tag, vals) in enumerate((("before", c["before"]), ("after", c["after"]))):
+            y = base + (0.19 if j == 0 else -0.19)
+            x = 0
+            for v, col, cat in zip(vals, colors, cats):
+                if v:
+                    ax.add_patch(Rectangle((x, y - h / 2), v, h, lw=0.6, edgecolor="white", facecolor=col,
+                                           hatch="////" if cat == "unknown" else None))
+                    if v >= 2:
+                        ax.text(x + v / 2, y, str(v), ha="center", va="center", fontsize=5.6,
+                                color=INK if cat == "unknown" else "white", fontweight="bold")
+                x += v
+            ax.text(-0.8, y, tag, ha="right", va="center", fontsize=5.6, color=MUTED)
+        ax.text(-9.6, base, c["clip"], ha="left", va="center", fontsize=6.8, fontweight="bold")
+        ax.text(sum(c["after"]) + 0.8, base, f"{c['kneel_bars']} kneel bars", ha="left", va="center",
+                fontsize=5.6, color=MUTED)
+    # direct legend
+    lx = 0
+    for cat, col in zip(cats, colors):
+        ax.add_patch(Rectangle((lx, 0.62), 1.3, 0.22, lw=0, facecolor=col, edgecolor="white",
+                               hatch="////" if cat == "unknown" else None))
+        ax.text(lx + 1.8, 0.73, cat, va="center", fontsize=6.0, color=MUTED)
+        lx += 10.5
+    ax.text(lx + 1, 0.73, f"standing (non-kneel) bars unchanged: {f['non_kneel_unchanged']}", va="center",
+            fontsize=6.0, color=MUTED)
+    ax.set_xlim(-9.8, 52)
+    ax.set_ylim(-len(clips) * 1.05 + 0.55, 1.0)
+    ax.set_xlabel("formation bars", fontsize=6.2)
+    ax.spines["left"].set_visible(False)
+    ax.set_yticks([])
+    ax.set_xticks([0, 10, 20, 30, 40])
+    ax.tick_params(axis="x", labelsize=5.8)
+    ax.spines["bottom"].set_bounds(0, 40)
+    save(fig, "fig8-formation-verdicts")
+
+
+# ---- F9 generated travel arm clashes -----------------------------------------
+def fig9(d: dict) -> None:
+    panels = d["fig9"]["panels"]
+    fig, axes = plt.subplots(1, 2, figsize=(DOUBLE, 1.75), sharey=True)
+    for ax, p in zip(axes, panels):
+        rows = p["rows"]
+        for r, row in enumerate(rows):
+            b, a, dec = row["before"], row["after"], row["decimals"]
+            must_quote(row["quote"], f"{b:.{dec}f} % -> {a:.{dec}f} %")
+            y = -r - (0.35 if "in place" in row["label"] else 0)
+            ax.plot([0, 30], [y, y], color=TRACK, lw=0.6, zorder=0)
+            ax.annotate("", xy=(a, y), xytext=(b, y),
+                        arrowprops=dict(arrowstyle="-|>", color=AXIS, lw=0.9, shrinkA=3.5, shrinkB=3.5,
+                                        mutation_scale=6))
+            ax.scatter([b], [y], s=22, facecolor="white", edgecolor=RED, lw=1.1, zorder=3)
+            ax.scatter([a], [y], s=22, color=GREEN, zorder=3)
+            ax.text(34.0, y, f"{b:.{dec}f}", ha="right", va="center", fontsize=6.0, color=RED, fontweight="bold",
+                    transform=ax.transData)
+            ax.text(34.5, y, "\u2192", ha="left", va="center", fontsize=6.0, color=MUTED)
+            ax.text(41.5, y, f"{a:.{dec}f} %", ha="right", va="center", fontsize=6.0, color=GREEN,
+                    fontweight="bold")
+        ax.set_title(p["name"], fontsize=6.8)
+        ax.set_xlim(-1.2, 42)
+        ax.spines["bottom"].set_bounds(0, 30)
+        ax.set_xticks([0, 10, 20, 30])
+        ax.tick_params(axis="x", labelsize=5.8)
+        ax.set_xlabel("frames with an arm clash (%)", fontsize=6.2)
+        ax.spines["left"].set_visible(False)
+        ax.tick_params(axis="y", length=0)
+    ys = [-r - (0.35 if "in place" in row["label"] else 0) for r, row in enumerate(panels[0]["rows"])]
+    axes[0].set_yticks(ys, [row["label"] for row in panels[0]["rows"]], fontsize=6.3)
+    axes[0].get_yticklabels()[-1].set_color(MUTED)
+    axes[0].set_ylim(min(ys) - 0.55, 0.55)
+    fig.tight_layout(w_pad=2.0)
+    save(fig, "fig9-travel-arm-clash")
+
+
+# ---- F10 waves ----------------------------------------------------------------
+def fig10(d: dict) -> None:
+    f = d["fig10"]
+    fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(DOUBLE, 1.6), gridspec_kw={"width_ratios": [1, 1, 1.35]})
+    # (a, b) schematic: 4 members x 8 counts; which count each member hits the move
+    for ax, title, hits in ((a1, "a  Unison (schematic)", [5, 5, 5, 5]), (a2, "b  Wave (schematic)", [3, 4, 5, 6])):
+        for m in range(4):
+            for c in range(1, 9):
+                ax.scatter([c], [-m], s=14, color=TRACK, lw=0, zorder=1)
+            ax.scatter([hits[m]], [-m], s=34, color=INK, zorder=3)
+        if hits[0] != hits[-1]:
+            ax.annotate("", xy=(hits[-1] + 0.15, -3.15), xytext=(hits[0] - 0.15, 0.15),
+                        arrowprops=dict(arrowstyle="-|>", color=SLATE, lw=0.8, mutation_scale=6, ls=(0, (2, 1.5))))
+        ax.set_xlim(0.4, 8.6)
+        ax.set_ylim(-3.6, 0.6)
+        ax.set_xticks(range(1, 9))
+        ax.set_yticks([0, -1, -2, -3], ["1", "2", "3", "4"])
+        ax.tick_params(labelsize=5.6, length=0)
+        ax.set_xlabel("count", fontsize=5.8)
+        ax.set_ylabel("member (left \u2192 right)", fontsize=5.6)
+        ax.spines["left"].set_visible(False)
+        ax.spines["bottom"].set_visible(False)
+        ax.set_title(title, fontsize=6.8)
+    # (c) arm off cells in the wave bar, before -> after
+    for r, c in enumerate(f["clips"]):
+        b, a = c["arm_before"], c["arm_after"]
+        must_quote(c["quote"], f"{b} \u2192 {a}")
+        y = -r
+        a3.plot([0, 25], [y, y], color=TRACK, lw=0.6, zorder=0)
+        a3.annotate("", xy=(a, y), xytext=(b, y),
+                    arrowprops=dict(arrowstyle="-|>", color=AXIS, lw=0.9, shrinkA=3.5, shrinkB=3.5, mutation_scale=6))
+        a3.scatter([b], [y], s=22, facecolor="white", edgecolor=RED, lw=1.1, zorder=3)
+        a3.scatter([a], [y], s=22, color=SLATE, zorder=3)
+        a3.text(b + 0.9, y, str(b), va="center", fontsize=6.0, color=RED, fontweight="bold")
+    a3.text(0.6, 0.55, "0 = bar not graded as unison", fontsize=5.6, color=SLATE, va="center")
+    a3.set_yticks([-r for r in range(len(f["clips"]))], [c["label"] for c in f["clips"]], fontsize=6.2)
+    a3.tick_params(axis="y", length=0)
+    a3.spines["left"].set_visible(False)
+    a3.set_xlim(-1.0, 26)
+    a3.set_ylim(-len(f["clips"]) + 0.5, 0.85)
+    a3.set_xticks([0, 10, 20])
+    a3.tick_params(axis="x", labelsize=5.8)
+    a3.set_xlabel("arm cells graded off in the wave bar", fontsize=6.0)
+    a3.set_title("c  Wave bars, before \u2192 after", fontsize=6.8)
+    fig.tight_layout(w_pad=1.6)
+    save(fig, "fig10-waves")
+
+
 # ---- colour-blind check -------------------------------------------------------
 def check_palette() -> None:
     """Simulate protan/deutan/tritan (Machado et al. 2009, severity 1) and print CIELAB L* and
@@ -401,7 +543,7 @@ def main() -> None:
         return
     data = json.loads((HERE / "data.json").read_text(encoding="utf-8"))
     check_sources(data, LOG.read_text(encoding="utf-8"))
-    for fn in (fig1, fig2, fig3, fig4, fig5, fig6, fig7):
+    for fn in (fig1, fig2, fig3, fig4, fig5, fig6, fig7, fig8, fig9, fig10):
         fn(data)
 
 
