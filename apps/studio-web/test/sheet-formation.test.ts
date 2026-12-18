@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { KcSheetV1, SheetBarFormation } from '@kc/shared-domain';
-import { floorExtent, formationNote, idealSpot, isSlip, memberSlips } from '../src/lib/sheet/formation.ts';
+import { clipFormationNote, floorExtent, formationNote, idealSpot, isSlip, memberSlips } from '../src/lib/sheet/formation.ts';
 
 const line = (over: Partial<SheetBarFormation> = {}): SheetBarFormation => ({
   verdict: 'symmetric',
@@ -92,4 +92,52 @@ test('memberSlips lists the bars where that member was off', () => {
   assert.equal(memberSlips(sheet, '3', 'dancer')[0].short, '오른쪽 0.6 m');
   assert.deepEqual(memberSlips(sheet, '1'), []);
   assert.deepEqual(memberSlips({ ...sheet, roleExempt: ['3'] } as unknown as KcSheetV1, '3'), []);
+});
+
+test('clipFormationNote triggers at >= 50% unknown bars with neutral tone and counts', () => {
+  const unk = line({ verdict: 'unknown' });
+  const sym = line({ verdict: 'symmetric' });
+
+  // exact 50% boundary (2 of 4)
+  const half = clipFormationNote({ formation: { '1': unk, '2': unk, '3': sym, '4': sym } } as unknown as KcSheetV1);
+  assert.ok(half);
+  assert.equal(half.tone, 'neutral');
+  assert.equal(half.unknown, 2);
+  assert.equal(half.total, 4);
+  assert.match(half.text, /4마디 중 2마디/);
+
+  // clip-75 shape (36 of 42 unknown, including moving unknown)
+  const bars: Record<string, SheetBarFormation> = {};
+  for (let i = 1; i <= 33; i++) bars[String(i)] = unk;
+  for (let i = 34; i <= 36; i++) bars[String(i)] = line({ verdict: 'unknown', moving: true });
+  for (let i = 37; i <= 42; i++) bars[String(i)] = line({ verdict: 'asymmetric' });
+  const clip75 = clipFormationNote({ formation: bars } as unknown as KcSheetV1);
+  assert.ok(clip75);
+  assert.equal(clip75.tone, 'neutral');
+  assert.equal(clip75.unknown, 36);
+  assert.equal(clip75.total, 42);
+  assert.equal(
+    clip75.text,
+    '가려진 단원이 많아 42마디 중 36마디는 대형을 판정하지 않았어요. 정면에서 조금 높게 찍으면 더 많이 볼 수 있어요.',
+  );
+
+  // 100% unknown (1 of 1)
+  const one = clipFormationNote({ formation: { '1': unk } } as unknown as KcSheetV1);
+  assert.ok(one);
+  assert.equal(one.unknown, 1);
+  assert.equal(one.total, 1);
+});
+
+test('clipFormationNote returns null below 50% unknown or when formation is absent', () => {
+  const unk = line({ verdict: 'unknown' });
+  const sym = line({ verdict: 'symmetric' });
+
+  assert.equal(clipFormationNote({ formation: { '1': unk, '2': sym, '3': sym } } as unknown as KcSheetV1), null);
+  assert.equal(
+    clipFormationNote({ formation: { '1': unk, '2': unk, '3': sym, '4': sym, '5': sym } } as unknown as KcSheetV1),
+    null,
+  );
+  assert.equal(clipFormationNote({ formation: { '1': sym, '2': sym } } as unknown as KcSheetV1), null);
+  assert.equal(clipFormationNote({ formation: {} } as unknown as KcSheetV1), null);
+  assert.equal(clipFormationNote({} as KcSheetV1), null);
 });

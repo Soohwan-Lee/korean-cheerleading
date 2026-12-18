@@ -25,6 +25,31 @@ export interface FormationNote {
   off?: { member: string; partner: string | null; ideal: [number, number] | null; ambiguous: boolean };
 }
 
+export interface ClipFormationNote {
+  tone: 'neutral';
+  text: string;
+  unknown: number;
+  total: number;
+}
+
+/**
+ * One clip-level neutral notice when half or more of the clip's formation bars are `unknown` (for instance a crowded
+ * multi-row handheld shot where dancers are frequently hidden), shown at the top of the formation card.
+ */
+export function clipFormationNote(sheet: KcSheetV1): ClipFormationNote | null {
+  const bars = Object.values(sheet.formation ?? {});
+  const total = bars.length;
+  if (total === 0) return null;
+  const unknown = bars.filter((f) => f.verdict === 'unknown').length;
+  if (unknown * 2 < total) return null;
+  return {
+    tone: 'neutral',
+    unknown,
+    total,
+    text: `가려진 단원이 많아 ${total}마디 중 ${unknown}마디는 대형을 판정하지 않았어요. 정면에서 조금 높게 찍으면 더 많이 볼 수 있어요.`,
+  };
+}
+
 const DIR_KO = { left: '왼쪽', right: '오른쪽', front: '앞', back: '뒤' } as const;
 const metres = (m: number) => `${m.toFixed(1)} m`;
 

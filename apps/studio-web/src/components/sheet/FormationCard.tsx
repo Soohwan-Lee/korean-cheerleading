@@ -1,7 +1,7 @@
 'use client';
 
 import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
-import { floorExtent, formationNote, formationOf, type FloorView } from '@/lib/sheet/formation';
+import { clipFormationNote, floorExtent, formationNote, formationOf, type FloorView } from '@/lib/sheet/formation';
 import s from './sheet.module.css';
 
 const W = 320;
@@ -50,6 +50,7 @@ export function FormationCard({
   const f = formationOf(sheet, bar);
   const ext = floorExtent(sheet);
   const note = formationNote(f, view);
+  const clipNote = clipFormationNote(sheet);
   if (!f || !ext || !note) return null;
 
   const scale = Math.min((W - 2 * R) / (ext.x1 - ext.x0), 150 / (ext.y1 - ext.y0));
@@ -79,6 +80,11 @@ export function FormationCard({
           ))}
         </span>
       </div>
+      {clipNote && (
+        <p className={s.formClipNote} data-tone={clipNote.tone}>
+          {clipNote.text}
+        </p>
+      )}
       <p className={s.formNote} data-tone={note.tone}>
         {note.text}
       </p>
