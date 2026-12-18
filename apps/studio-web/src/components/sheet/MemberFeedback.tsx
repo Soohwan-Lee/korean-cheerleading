@@ -1,14 +1,19 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
-import { armSlipTiming, memberDoneWell, memberHabits, scoreWords, type MemberArmHabit } from '@/lib/sheet/feedback';
+import { singleCountArmTiming, memberDoneWell, memberHabits, scoreWords, type MemberArmHabit } from '@/lib/sheet/feedback';
+import { isJudgeableShape } from '@/lib/sheet/ghost-arm';
 import { shapeKo } from '@/lib/sheet/shapes';
 import { clock, countIndex, practiceSpan, stillUrl, timingWords } from './feedback-ui';
-import { Still } from './Still';
+import { ClockIcon } from './ClockIcon';
+import { OverlayStill, type OverlayStatus } from './OverlayStill';
+import { Still, StillPlaceholder } from './Still';
+import { memberRefCandidates } from './team-card';
 import f from './feedback.module.css';
 
 const NUM = ['①', '②', '③'];
+const EMPTY_STATUS: OverlayStatus = { kind: 'none', arrow: false, refMember: null, refRejected: false };
 
 /**
  * Feedback for one member: one thing done well, then at most three habits to fix. Each habit is an instruction,
@@ -108,28 +113,52 @@ function HabitCard({
     return [ex, ...rest];
   }, [h]);
   const [at, setAt] = useState(0);
+  const [statusBySpot, setStatusBySpot] = useState<Record<string, OverlayStatus>>({});
   const spot = spots[at] ?? spots[0];
+  const spotKey = `${clipId}|${member}|${spot.bar}|${spot.count}|${h.side}`;
+  const settledStatus = statusBySpot[spotKey];
+  const overlayStatus = settledStatus ?? EMPTY_STATUS;
+  const handleStatus = useCallback((key: string, next: OverlayStatus) => {
+    setStatusBySpot((prev) => {
+      const cur = prev[key];
+      // Do not overwrite a previously known spot status with an empty status while revisiting/loading.
+      const curKnown = Boolean(cur && (cur.kind !== 'none' || cur.refMember !== null || cur.refRejected));
+      const nextEmpty = next.kind === 'none' && next.refMember === null && !next.refRejected;
+      if (curKnown && nextEmpty) {
+        return prev;
+      }
+      if (
+        cur &&
+        cur.kind === next.kind &&
+        cur.arrow === next.arrow &&
+        cur.refMember === next.refMember &&
+        cur.refRejected === next.refRejected
+      ) {
+        return prev;
+      }
+      return { ...prev, [key]: next };
+    });
+  }, []);
   const i = countIndex(sheet, spot.bar, spot.count);
   const span = i >= 0 ? practiceSpan(sheet, i, i) : null;
-  // timing is told for this spot only: another spot of the same habit may be a plain wrong shape
-  const spotTiming = i >= 0 ? armSlipTiming(sheet, i, member, h.side) : null;
-  // the comparison person must hold the right shape at this very count: keep the suggested one if they do,
-  // otherwise the first graded teammate who does
-  const ref = useMemo(() => {
-    const cells = i >= 0 ? sheet.counts[i].cells : {};
-    // same part as me (when the squad splits), the right shape on this arm, both arms matching, visible
-    const part = i >= 0 ? sheet.parts?.[String(sheet.counts[i].bar)]?.parts.find((p) => p.includes(member)) : undefined;
-    // 2: both arms match; 1: this arm matches and the other one is at least not wrong; 0: this arm matches
-    const other = h.side === 'L' ? 'relR' : 'relL';
-    const holds = (m: string, strict: number) => {
-      const c = cells[m];
-      if (m === member || isRoleExemptMember(sheet, m) || (part && !part.includes(m)) || !c?.box) return false;
-      if (c[h.side] !== h.to || c[h.side === 'L' ? 'relL' : 'relR'] !== 'match') return false;
-      return strict === 2 ? c[other] === 'match' : strict === 1 ? c[other] !== 'off' : true;
-    };
-    const pick = (strict: number) => (h.refMember && holds(h.refMember, strict) ? h.refMember : sheet.members.find((m) => holds(m, strict)));
-    return pick(2) ?? pick(1) ?? pick(0) ?? null;
-  }, [i, sheet, member, h]);
+  // timing is told for this spot only (single-count runs only): another spot of the same habit may be a plain wrong shape
+  const spotTiming = i >= 0 ? singleCountArmTiming(sheet, i, member, h.side) : null;
+  const cell = i >= 0 ? sheet.counts[i].cells[member] : undefined;
+  const target = (h.side === 'L' ? cell?.refL : cell?.refR) ?? h.to;
+  // ordered comparison teammates (same part, holding the target shape at this count, max 4)
+  const refCandidates = useMemo(
+    () => memberRefCandidates(sheet, i, member, h.side, target, h.refMember, 4),
+    [i, sheet, member, h.side, h.refMember, target],
+  );
+  const judgeable = isJudgeableShape(target);
+  const awaitingVerdict = spotTiming === null && refCandidates.length > 0 && judgeable && !settledStatus;
+  const shownRef =
+    spotTiming !== null
+      ? (refCandidates[0] ?? null)
+      : awaitingVerdict
+        ? null
+        : (settledStatus?.refMember ?? (settledStatus?.refRejected ? null : (refCandidates[0] ?? null)));
+  const expectsOverlayFooter = spotTiming !== null || refCandidates.length > 0;
 
   return (
     <li className={f.card}>
@@ -145,13 +174,64 @@ function HabitCard({
         {spotTiming ? timingWords(spotTiming, h.from) : <>지금은 &lsquo;{shapeKo(h.from)}&rsquo;(으)로 보여요</>} · {spot.bar}번째 8카운트 {spot.count}카운트 · 영상 {clock(spot.t)}
       </p>
       <div className={f.pair}>
-        {ref ? (
-          <Still src={stillUrl(clipId, spot.t, ref)} caption={`비교 기준 · ${ref}번`} tone="ref" />
-        ) : (
-          <p className={f.noRef}>이 장면에서는 비교하기 좋은 사진을 찾지 못했어요. 영상으로 확인해 보세요.</p>
-        )}
-        <Still src={stillUrl(clipId, spot.t, member)} caption={`나 · ${member}번`} tone="me" />
+        <OverlayStill
+          clipId={clipId}
+          t={spot.t}
+          member={member}
+          refCandidates={refCandidates}
+          target={target}
+          side={h.side}
+          crop="upper"
+          timing={spotTiming !== null}
+          tone={spotTiming !== null ? 'timing' : 'me'}
+          size="lg"
+          caption={`나 · ${member}번`}
+          onStatus={(st) => handleStatus(spotKey, st)}
+        />
+        <div className={f.pairRef}>
+          {awaitingVerdict ? (
+            <StillPlaceholder tone="ref" size="sm" />
+          ) : shownRef ? (
+            <Still src={stillUrl(clipId, spot.t, shownRef, 480, 'upper', h.side)} caption={`비교 기준 · ${shownRef}번`} tone="ref" size="sm" />
+          ) : (
+            <p className={f.noRef}>이 장면에서는 비교하기 좋은 사진을 찾지 못했어요. 영상으로 확인해 보세요.</p>
+          )}
+        </div>
       </div>
+      {expectsOverlayFooter && (
+        <div className={f.overlayFooter}>
+          {spotTiming !== null ? (
+            <p className={f.overlayLegend}>
+              <span className={f.legendItem}>
+                <ClockIcon size={12} className={f.legendClock} />
+                주황: 한 카운트 늦거나 빠른 것 같아요 (틀림으로 셉니다). 앞뒤 카운트를 영상으로 확인해 보세요
+              </span>
+            </p>
+          ) : overlayStatus.kind === 'shape' ? (
+            <p className={f.overlayLegend}>
+              <span className={f.legendItem}>
+                <i className={f.swatch} data-kind="right" aria-hidden="true" />
+                초록 선: 기준 동작을 내 몸 비율에 맞춘 팔
+              </span>
+              <span className={f.legendSep} aria-hidden="true">·</span>
+              <span className={f.legendItem}>
+                <i className={f.swatch} data-kind="me" aria-hidden="true" />
+                빨간 선: 지금 내 팔
+              </span>
+              {overlayStatus.arrow && (
+                <>
+                  <span className={f.legendSep} aria-hidden="true">·</span>
+                  <span className={f.legendItem}>흰 화살표: 손을 옮길 곳</span>
+                </>
+              )}
+            </p>
+          ) : (
+            overlayStatus.refRejected && (
+              <p className={f.overlayNote}>기준 사진의 팔 모양이 확실하지 않아 초록 선을 그리지 않았어요.</p>
+            )
+          )}
+        </div>
+      )}
       <div className={f.actions}>
         {span && (
           <button type="button" className={f.practise} onClick={() => onPractise(span)}>

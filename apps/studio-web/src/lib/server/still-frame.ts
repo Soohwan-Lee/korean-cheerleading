@@ -2,19 +2,25 @@ import { execFile } from 'node:child_process';
 import { mkdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { parseKcSheetV1, type KcSheetV1 } from '@kc/shared-domain';
-import { clipDir, findVideoFile, isValidClipId } from '@/lib/server/media';
-import { decodeOverlay, parseOverlayHeader, type DecodedOverlay } from '@/lib/sheet/overlay';
+import { clipDir, findVideoFile, isValidClipId } from './media.ts';
+import { armBoneRatios, type BodyBones } from '../sheet/ghost-arm.ts';
+import { decodeOverlay, parseOverlayHeader, type DecodedOverlay, type OverlayPoint } from '../sheet/overlay.ts';
 import {
   choosePortraitCandidate,
   chooseSharpestFrame,
   computePortraitCrop,
   ffmpegSeekArgs,
   isSafeStillMemberId,
+  parseStillCrop,
   parseStillHeight,
+  parseStillSide,
   portraitCacheFilename,
   stillCacheFilename,
+  stillOutputSize,
   type PixelCrop,
-} from '@/lib/sheet/still';
+  type StillCropMode,
+  type StillSide,
+} from '../sheet/still.ts';
 
 /**
  * Server-side sharp portrait still extraction for `/api/library/[clipId]/still` and
@@ -28,6 +34,45 @@ import {
 
 export type StillResult =
   | { ok: true; file: string; cached: boolean }
+  | { ok: false; status: number; error: string };
+
+export interface StillMeta {
+  t: number;
+  crop: PixelCrop;
+  video: { width: number; height: number };
+  out: { width: number; height: number };
+  joints: string[];
+  points: OverlayPoint[];
+  /** The member's typical arm proportions over the whole clip (`null` without overlay keypoints). */
+  bones: BodyBones | null;
+}
+
+export type StillMetaResult =
+  | { ok: true; meta: StillMeta }
+  | { ok: false; status: number; error: string };
+
+export interface ResolvedMemberStill {
+  extractT: number;
+  fi: number | null;
+  crop: PixelCrop;
+  video: { width: number; height: number };
+  out: { width: number; height: number };
+  joints: string[];
+  points: OverlayPoint[];
+  t: number;
+  member: string;
+  height: number;
+  cropMode: StillCropMode;
+  side: StillSide | undefined;
+  dir: string;
+  videoFile: string;
+  sourceMtimeMs: number;
+  overlay: DecodedOverlay | null;
+  bones: BodyBones | null;
+}
+
+export type ResolveStillResult =
+  | { ok: true; data: ResolvedMemberStill }
   | { ok: false; status: number; error: string };
 
 interface CachedSheet {
@@ -46,10 +91,46 @@ interface CachedDuration {
   duration: number;
 }
 
+const MAX_SHEET_CACHE = 12;
+const MAX_OVERLAY_CACHE = 4;
+const MAX_DURATION_CACHE = 32;
+
 const sheetCache = new Map<string, CachedSheet>();
+const sheetInflight = new Map<string, Promise<{ sheet: KcSheetV1; mtimeMs: number } | null>>();
 const overlayCache = new Map<string, CachedOverlay>();
+const overlayInflight = new Map<string, Promise<{ overlay: DecodedOverlay; mtimeMs: number } | null>>();
 const durationCache = new Map<string, CachedDuration>();
+const durationInflight = new Map<string, Promise<number | null>>();
 const inflight = new Map<string, Promise<StillResult>>();
+const bonesCache = new WeakMap<DecodedOverlay, Map<string, BodyBones>>();
+
+function setBounded<K, V>(cache: Map<K, V>, key: K, value: V, max: number): void {
+  cache.delete(key);
+  if (cache.size >= max) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+}
+
+/** Clip-wide arm bone ratios for one member, cached per decoded overlay. */
+function memberBones(overlay: DecodedOverlay, member: string): BodyBones | null {
+  const mIdx = overlay.memberIndex(member);
+  if (mIdx < 0) return null;
+  let perMember = bonesCache.get(overlay);
+  if (!perMember) {
+    perMember = new Map();
+    bonesCache.set(overlay, perMember);
+  }
+  const hit = perMember.get(member);
+  if (hit) return hit;
+  function* frames() {
+    for (let fi = 0; fi < overlay.frames; fi++) yield overlay.memberFrame(fi, mIdx);
+  }
+  const bones = armBoneRatios(frames(), overlay.joints, overlay.header.video);
+  perMember.set(member, bones);
+  return bones;
+}
 
 const MAX_FFMPEG_JOBS = 4;
 let runningJobs = 0;
@@ -110,15 +191,29 @@ async function loadSheet(dir: string): Promise<{ sheet: KcSheetV1; mtimeMs: numb
   const mtimeMs = await mtimeOf(file);
   if (mtimeMs === null) return null;
   const hit = sheetCache.get(dir);
-  if (hit && hit.mtimeMs === mtimeMs) return hit;
-  try {
-    const sheet = parseKcSheetV1(JSON.parse(await readFile(/*turbopackIgnore: true*/ file, 'utf8')));
-    const entry = { mtimeMs, sheet };
-    sheetCache.set(dir, entry);
-    return entry;
-  } catch {
-    return null;
+  if (hit && hit.mtimeMs === mtimeMs) {
+    setBounded(sheetCache, dir, hit, MAX_SHEET_CACHE);
+    return hit;
   }
+  const inflightKey = `${dir}|${mtimeMs}`;
+  const pending = sheetInflight.get(inflightKey);
+  if (pending) return pending;
+
+  const task = (async () => {
+    try {
+      const sheet = parseKcSheetV1(JSON.parse(await readFile(/*turbopackIgnore: true*/ file, 'utf8')));
+      const entry = { mtimeMs, sheet };
+      setBounded(sheetCache, dir, entry, MAX_SHEET_CACHE);
+      return entry;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    sheetInflight.delete(inflightKey);
+  });
+
+  sheetInflight.set(inflightKey, task);
+  return task;
 }
 
 async function loadOverlay(dir: string): Promise<{ overlay: DecodedOverlay; mtimeMs: number } | null> {
@@ -128,63 +223,101 @@ async function loadOverlay(dir: string): Promise<{ overlay: DecodedOverlay; mtim
   if (headerMtimeMs === null || binMtimeMs === null) return null;
   const hit = overlayCache.get(dir);
   if (hit && hit.headerMtimeMs === headerMtimeMs && hit.binMtimeMs === binMtimeMs) {
+    setBounded(overlayCache, dir, hit, MAX_OVERLAY_CACHE);
     return { overlay: hit.overlay, mtimeMs: Math.max(headerMtimeMs, binMtimeMs) };
   }
-  try {
-    const [headerText, binBuf] = await Promise.all([
-      readFile(/*turbopackIgnore: true*/ headerFile, 'utf8'),
-      readFile(/*turbopackIgnore: true*/ binFile),
-    ]);
-    const header = parseOverlayHeader(JSON.parse(headerText));
-    const overlay = decodeOverlay(binBuf, header);
-    overlayCache.set(dir, { headerMtimeMs, binMtimeMs, overlay });
-    return { overlay, mtimeMs: Math.max(headerMtimeMs, binMtimeMs) };
-  } catch {
-    return null;
-  }
+  const inflightKey = `${dir}|${headerMtimeMs}|${binMtimeMs}`;
+  const pending = overlayInflight.get(inflightKey);
+  if (pending) return pending;
+
+  const task = (async () => {
+    try {
+      const [headerText, binBuf] = await Promise.all([
+        readFile(/*turbopackIgnore: true*/ headerFile, 'utf8'),
+        readFile(/*turbopackIgnore: true*/ binFile),
+      ]);
+      const header = parseOverlayHeader(JSON.parse(headerText));
+      const overlay = decodeOverlay(binBuf, header);
+      setBounded(overlayCache, dir, { headerMtimeMs, binMtimeMs, overlay }, MAX_OVERLAY_CACHE);
+      return { overlay, mtimeMs: Math.max(headerMtimeMs, binMtimeMs) };
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    overlayInflight.delete(inflightKey);
+  });
+
+  overlayInflight.set(inflightKey, task);
+  return task;
 }
 
 async function videoDurationSec(dir: string, videoFile: string, sheet: KcSheetV1, overlay: DecodedOverlay | null): Promise<number | null> {
-  // 1) Fast path: `analysis.json` `source.duration`
   const analysisFile = path.join(/*turbopackIgnore: true*/ dir, 'analysis.json');
-  const aMtime = await mtimeOf(analysisFile);
+  const [aMtime, vMtime] = await Promise.all([mtimeOf(analysisFile), mtimeOf(videoFile)]);
+
   if (aMtime !== null) {
     const hit = durationCache.get(analysisFile);
-    if (hit && hit.mtimeMs === aMtime) return hit.duration;
-    try {
-      const raw = JSON.parse(await readFile(/*turbopackIgnore: true*/ analysisFile, 'utf8')) as {
-        source?: { duration?: unknown };
-      };
-      const dur = raw.source?.duration;
-      if (typeof dur === 'number' && Number.isFinite(dur) && dur > 0) {
-        durationCache.set(analysisFile, { mtimeMs: aMtime, duration: dur });
-        return dur;
-      }
-    } catch {
-      // fall through to ffprobe
+    if (hit && hit.mtimeMs === aMtime) {
+      setBounded(durationCache, analysisFile, hit, MAX_DURATION_CACHE);
+      return hit.duration;
+    }
+  }
+  if (vMtime !== null) {
+    const hit = durationCache.get(videoFile);
+    if (hit && hit.mtimeMs === vMtime) {
+      setBounded(durationCache, videoFile, hit, MAX_DURATION_CACHE);
+      return hit.duration;
     }
   }
 
-  // 2) Probe the video file directly (cached by file mtime)
-  const vMtime = await mtimeOf(videoFile);
-  if (vMtime !== null) {
-    const hit = durationCache.get(videoFile);
-    if (hit && hit.mtimeMs === vMtime) return hit.duration;
-    try {
-      const out = await runExec(
-        ffprobeBin(),
-        ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', videoFile],
-        10_000,
-      );
-      const dur = Number.parseFloat(out.trim());
-      if (Number.isFinite(dur) && dur > 0) {
-        durationCache.set(videoFile, { mtimeMs: vMtime, duration: dur });
-        return dur;
-      }
-    } catch {
-      // fall through to metadata estimate
+  let probed: number | null = null;
+  if (aMtime !== null || vMtime !== null) {
+    const inflightKey = `${dir}|${aMtime ?? 'none'}|${videoFile}|${vMtime ?? 'none'}`;
+    let task = durationInflight.get(inflightKey);
+    if (!task) {
+      task = (async (): Promise<number | null> => {
+        // 1) Fast path: `analysis.json` `source.duration`
+        if (aMtime !== null) {
+          try {
+            const raw = JSON.parse(await readFile(/*turbopackIgnore: true*/ analysisFile, 'utf8')) as {
+              source?: { duration?: unknown };
+            };
+            const dur = raw.source?.duration;
+            if (typeof dur === 'number' && Number.isFinite(dur) && dur > 0) {
+              setBounded(durationCache, analysisFile, { mtimeMs: aMtime, duration: dur }, MAX_DURATION_CACHE);
+              return dur;
+            }
+          } catch {
+            // fall through to ffprobe
+          }
+        }
+        // 2) Probe the video file directly (cached by file mtime)
+        if (vMtime !== null) {
+          try {
+            const out = await runExec(
+              ffprobeBin(),
+              ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', videoFile],
+              10_000,
+            );
+            const dur = Number.parseFloat(out.trim());
+            if (Number.isFinite(dur) && dur > 0) {
+              setBounded(durationCache, videoFile, { mtimeMs: vMtime, duration: dur }, MAX_DURATION_CACHE);
+              return dur;
+            }
+          } catch {
+            // fall through to metadata estimate
+          }
+        }
+        return null;
+      })().finally(() => {
+        durationInflight.delete(inflightKey);
+      });
+      durationInflight.set(inflightKey, task);
     }
+    probed = await task;
   }
+
+  if (probed !== null) return probed;
 
   // 3) Fallback to overlay/sheet span
   const ovEnd = overlay ? overlay.header.t0 + overlay.frames / overlay.header.fps : 0;
@@ -266,14 +399,17 @@ async function renderStillToCache(
 }
 
 /**
- * Extracts (or serves from disk cache) a sharp portrait JPEG for `member` around time `t`.
+ * Shared validation, sharpest-frame selection, portrait-crop calculation, and keypoint lookup
+ * used by both the JPEG still route and the JSON still-meta route.
  */
-export async function getMemberStill(
+export async function resolveMemberStill(
   clipId: string,
   tRaw: string | null,
   member: string | null,
   hRaw: string | null,
-): Promise<StillResult> {
+  cropRaw?: string | null,
+  sideRaw?: string | null,
+): Promise<ResolveStillResult> {
   if (!isValidClipId(clipId)) return { ok: false, status: 400, error: 'invalid clip id' };
   if (!member || !isSafeStillMemberId(member)) return { ok: false, status: 400, error: 'invalid member id' };
   if (tRaw === null || tRaw.trim() === '') return { ok: false, status: 400, error: 'missing t parameter' };
@@ -281,6 +417,10 @@ export async function getMemberStill(
   if (!Number.isFinite(t) || t < 0) return { ok: false, status: 400, error: 'invalid t parameter' };
   const height = parseStillHeight(hRaw);
   if (height === null) return { ok: false, status: 400, error: 'invalid h parameter' };
+  const cropMode = parseStillCrop(cropRaw);
+  if (cropMode === null) return { ok: false, status: 400, error: 'invalid crop parameter' };
+  const side = parseStillSide(sideRaw);
+  if (side === null) return { ok: false, status: 400, error: 'invalid side parameter' };
 
   const dir = clipDir(clipId);
   const loadedSheet = await loadSheet(dir);
@@ -300,17 +440,9 @@ export async function getMemberStill(
     return { ok: false, status: 400, error: `t (${t}) exceeds video duration (${duration.toFixed(2)}s)` };
   }
 
-  const stillsDir = path.resolve(dir, 'stills');
-  const outFile = path.resolve(stillsDir, stillCacheFilename(t, member, height));
-  if (path.dirname(outFile) !== stillsDir) return { ok: false, status: 400, error: 'invalid cache path' };
-
-  const sourceMtimeMs = Math.max(loadedSheet.mtimeMs, loadedOverlay?.mtimeMs ?? 0);
-  if (await isCacheFresh(outFile, sourceMtimeMs)) {
-    return { ok: true, file: outFile, cached: true };
-  }
-
   let extractT = t;
-  let points = null;
+  let fi: number | null = null;
+  let points: OverlayPoint[] | null = null;
   const videoDims = overlay?.header.video ?? sheet.video;
   if (overlay) {
     const pick = chooseSharpestFrame(overlay, member, t, 2);
@@ -319,6 +451,7 @@ export async function getMemberStill(
       const framePts = mIdx >= 0 ? overlay.memberFrame(pick.fi, mIdx) : null;
       if (framePts && framePts.filter((p) => p !== null).length >= 2) {
         extractT = pick.t;
+        fi = pick.fi;
         points = framePts;
       }
     }
@@ -327,13 +460,98 @@ export async function getMemberStill(
     extractT = Math.min(Math.max(0, extractT), Math.max(0, duration - 0.02));
   }
 
+  const bones = overlay ? memberBones(overlay, member) : null;
   const fallbackBox = points ? null : nearestSheetBox(sheet, member, t);
-  const crop = computePortraitCrop(points, overlay?.joints ?? [], videoDims, fallbackBox);
+  const crop = computePortraitCrop(points, overlay?.joints ?? [], videoDims, fallbackBox, {
+    mode: cropMode,
+    side: side ?? null,
+    bones,
+  });
   if (!crop) {
     return { ok: false, status: 404, error: 'member keypoints not visible at this time' };
   }
 
+  const out = stillOutputSize(crop, height);
+  const sourceMtimeMs = Math.max(loadedSheet.mtimeMs, loadedOverlay?.mtimeMs ?? 0);
+
+  return {
+    ok: true,
+    data: {
+      extractT,
+      fi,
+      crop,
+      video: { width: videoDims.width, height: videoDims.height },
+      out,
+      joints: overlay ? [...overlay.joints] : [],
+      points: points ? [...points] : [],
+      t,
+      member,
+      height,
+      cropMode,
+      side,
+      dir,
+      videoFile,
+      sourceMtimeMs,
+      overlay,
+      bones,
+    },
+  };
+}
+
+/**
+ * Extracts (or serves from disk cache) a sharp portrait JPEG for `member` around time `t`.
+ */
+export async function getMemberStill(
+  clipId: string,
+  tRaw: string | null,
+  member: string | null,
+  hRaw: string | null,
+  cropRaw?: string | null,
+  sideRaw?: string | null,
+): Promise<StillResult> {
+  const resolved = await resolveMemberStill(clipId, tRaw, member, hRaw, cropRaw, sideRaw);
+  if (!resolved.ok) return resolved;
+
+  const { dir, t, member: safeMember, height, cropMode, side, sourceMtimeMs, videoFile, extractT, crop } = resolved.data;
+  const stillsDir = path.resolve(dir, 'stills');
+  const outFile = path.resolve(stillsDir, stillCacheFilename(t, safeMember, height, cropMode, side));
+  if (path.dirname(outFile) !== stillsDir) return { ok: false, status: 400, error: 'invalid cache path' };
+
+  if (await isCacheFresh(outFile, sourceMtimeMs)) {
+    return { ok: true, file: outFile, cached: true };
+  }
+
   return renderStillToCache(videoFile, extractT, crop, height, outFile);
+}
+
+/**
+ * Returns exact frame, crop, output dimensions, and normalised keypoints for a member still
+ * (cheap, in-memory cached sheet/overlay only; writes nothing to disk).
+ */
+export async function getMemberStillMeta(
+  clipId: string,
+  tRaw: string | null,
+  member: string | null,
+  hRaw: string | null,
+  cropRaw?: string | null,
+  sideRaw?: string | null,
+): Promise<StillMetaResult> {
+  const resolved = await resolveMemberStill(clipId, tRaw, member, hRaw, cropRaw, sideRaw);
+  if (!resolved.ok) return resolved;
+
+  const { extractT, crop, video, out, joints, points, bones } = resolved.data;
+  return {
+    ok: true,
+    meta: {
+      t: extractT,
+      crop,
+      video,
+      out,
+      joints,
+      points,
+      bones,
+    },
+  };
 }
 
 /**

@@ -174,32 +174,91 @@ export async function readAnalysis(clipId: string): Promise<AnalysisV3 | null> {
 
 const VIDEO_FALLBACKS = ['video.mp4', 'video.mov', 'video.webm', 'video.mkv', 'video.m4v'];
 
-/** Absolute path of the clip's video file, or null (the demo has none). */
+interface CachedVideoFile {
+  analysisMtimeMs: number | null;
+  file: string;
+}
+const MAX_VIDEO_FILE_CACHE = 32;
+const videoFileCache = new Map<string, CachedVideoFile>();
+const videoFileInflight = new Map<string, Promise<string | null>>();
+
+async function mtimeOrNull(file: string): Promise<number | null> {
+  try {
+    return (await stat(file)).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+/** Absolute path of the clip's video file, or null (the demo has none). Cached by `analysis.json` mtime. */
 export async function findVideoFile(clipId: string): Promise<string | null> {
   if (!isValidClipId(clipId)) return null;
   const dir = clipDir(clipId);
-  const candidates: string[] = [];
-  try {
-    const raw = JSON.parse(await readFile(path.join(dir, 'analysis.json'), 'utf8')) as { source?: { videoFile?: unknown } };
-    const name = raw.source?.videoFile;
-    if (typeof name === 'string' && name) candidates.push(path.basename(name.replace(/\\/g, '/')));
-  } catch {
-    // fall through to defaults
+  const analysisFile = path.join(dir, 'analysis.json');
+  const analysisMtimeMs = await mtimeOrNull(analysisFile);
+
+  const hit = videoFileCache.get(dir);
+  if (hit && hit.analysisMtimeMs === analysisMtimeMs && (await exists(hit.file))) {
+    // Refresh insertion order for LRU eviction.
+    videoFileCache.delete(dir);
+    videoFileCache.set(dir, hit);
+    return hit.file;
   }
-  const named = candidates[0];
-  candidates.push(...VIDEO_FALLBACKS);
-  for (const name of candidates) {
-    const file = path.join(dir, name);
-    if (path.dirname(file) === dir && (await exists(file))) return file;
-  }
-  // analysed elsewhere: the source video may still sit in `$KC_MEDIA_ROOT/corpus` under its own name
-  const corpus = path.join(mediaRoot(), 'corpus');
-  for (const name of [named, ...['.mp4', '.mov', '.webm', '.mkv', '.m4v'].map((ext) => `${clipId}${ext}`)]) {
-    if (!name) continue;
-    const file = path.join(corpus, name);
-    if (path.dirname(file) === corpus && (await exists(file))) return file;
-  }
-  return null;
+
+  const inflightKey = `${dir}|${analysisMtimeMs ?? 'none'}`;
+  const pending = videoFileInflight.get(inflightKey);
+  if (pending) return pending;
+
+  const task = (async (): Promise<string | null> => {
+    const candidates: string[] = [];
+    if (analysisMtimeMs !== null) {
+      try {
+        const raw = JSON.parse(await readFile(analysisFile, 'utf8')) as { source?: { videoFile?: unknown } };
+        const name = raw.source?.videoFile;
+        if (typeof name === 'string' && name) candidates.push(path.basename(name.replace(/\\/g, '/')));
+      } catch {
+        // fall through to defaults
+      }
+    }
+    const named = candidates[0];
+    candidates.push(...VIDEO_FALLBACKS);
+    let found: string | null = null;
+    for (const name of candidates) {
+      const file = path.join(dir, name);
+      if (path.dirname(file) === dir && (await exists(file))) {
+        found = file;
+        break;
+      }
+    }
+    if (!found) {
+      // analysed elsewhere: the source video may still sit in `$KC_MEDIA_ROOT/corpus` under its own name
+      const corpus = path.join(mediaRoot(), 'corpus');
+      for (const name of [named, ...['.mp4', '.mov', '.webm', '.mkv', '.m4v'].map((ext) => `${clipId}${ext}`)]) {
+        if (!name) continue;
+        const file = path.join(corpus, name);
+        if (path.dirname(file) === corpus && (await exists(file))) {
+          found = file;
+          break;
+        }
+      }
+    }
+    if (found) {
+      videoFileCache.delete(dir);
+      if (videoFileCache.size >= MAX_VIDEO_FILE_CACHE) {
+        const oldest = videoFileCache.keys().next().value;
+        if (oldest !== undefined) videoFileCache.delete(oldest);
+      }
+      videoFileCache.set(dir, { analysisMtimeMs, file: found });
+    } else {
+      videoFileCache.delete(dir);
+    }
+    return found;
+  })().finally(() => {
+    videoFileInflight.delete(inflightKey);
+  });
+
+  videoFileInflight.set(inflightKey, task);
+  return task;
 }
 
 export async function findThumbFile(clipId: string): Promise<string | null> {

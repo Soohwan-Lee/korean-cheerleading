@@ -4,12 +4,18 @@ import type { KcSheetV1, SheetBarFormation, SheetCell, SheetCount } from '@kc/sh
 import {
   armInstruction,
   armSlipTiming,
+  cellTimingSlip,
+  fixTiming,
+  habitMajorityTiming,
   memberDoneWell,
   memberHabits,
+  mergeFixes,
   scoreWords,
+  singleCountArmTiming,
   teamHabits,
   teamMoments,
 } from '../src/lib/sheet/feedback.ts';
+import { barsOf, fixesInBar } from '../src/lib/sheet/shapes.ts';
 
 const BOX_AT = (cx: number, cy = 0.75): [number, number, number, number] => [cx - 0.05, cy - 0.15, cx + 0.05, cy + 0.15];
 
@@ -433,4 +439,132 @@ test('armSlipTiming: A -> B -> A with the arm staying at A is not called late or
   const sheet = makeSheet(ms, counts);
   assert.equal(armSlipTiming(sheet, 3, '2', 'R'), null);
   assert.equal(memberHabits(sheet, '2', 3).arms[0]!.timing, null);
+});
+
+test('cellTimingSlip marks a cell only when every off arm is a one-count timing slip', () => {
+  const ms = ['1', '2', '3'];
+  // R goes up (count 3) -> T side (count 4) -> down (count 5); L stays hand on hip
+  const refR = (c: number) => (c === 3 ? 'up' : c === 4 ? 'T side' : c === 5 ? 'down' : 'T side');
+  const counts = makeBarCounts(1, 0, ms, {}, (c, m) => {
+    const ref = refR(c);
+    if (m === '2' && c === 4) {
+      // R is late, L matches -> cell is timing slip
+      return { R: 'up', refR: ref, relR: 'off' };
+    }
+    if (m === '3' && c === 4) {
+      // R is early, BUT L is also a non-timing wrong shape -> cell must stay plain off (null)
+      return { R: 'down', refR: ref, relR: 'off', L: 'over face', refL: 'hand on hip', relL: 'off' };
+    }
+    return { R: ref, refR: ref, relR: 'match' };
+  });
+  const sheet = makeSheet(ms, counts);
+  assert.equal(cellTimingSlip(sheet, 3, '2'), 'late');
+  assert.equal(cellTimingSlip(sheet, 3, '3'), null);
+  assert.equal(cellTimingSlip(sheet, 3, '1'), null);
+});
+
+test('multi-count runs are never marked as timing candidates and mergeFixes separates different timing states', () => {
+  const ms = ['1', '2', '3'];
+  // Member 1 holds 'up' on count 3 (match), then keeps 'up' for TWO consecutive counts (4 and 5) while ref is 'T side'.
+  // Member 2 slips on count 4 ONLY ('up', ref 'T side') with prev count 3 ref 'up' -> single-count 'late'.
+  // Member 3 slips on count 4 ONLY ('up', ref 'T side'), in another part where count 3 ref was 'down' -> NOT timing (null).
+  const counts = makeBarCounts(1, 0, ms, {}, (c, m) => {
+    if (m === '1') {
+      if (c === 3) return { R: 'up', refR: 'up', relR: 'match' };
+      if (c === 4 || c === 5) return { R: 'up', refR: 'T side', relR: 'off' };
+    }
+    if (m === '2') {
+      if (c === 3) return { R: 'up', refR: 'up', relR: 'match' };
+      if (c === 4) return { R: 'up', refR: 'T side', relR: 'off' };
+    }
+    if (m === '3') {
+      if (c === 3) return { R: 'down', refR: 'down', relR: 'match' };
+      if (c === 4) return { R: 'up', refR: 'T side', relR: 'off' };
+    }
+    return undefined;
+  });
+  const sheet = makeSheet(ms, counts);
+
+  // Member 1's 2-count run (indices 3..4) is NOT a timing candidate
+  assert.equal(singleCountArmTiming(sheet, 3, '1', 'R'), null);
+  assert.equal(singleCountArmTiming(sheet, 4, '1', 'R'), null);
+  assert.equal(memberHabits(sheet, '1', 3).arms[0]?.timing, null);
+
+  // Member 2's 1-count run (index 3) IS 'late'
+  assert.equal(singleCountArmTiming(sheet, 3, '2', 'R'), 'late');
+  assert.equal(memberHabits(sheet, '2', 3).arms[0]?.timing, 'late');
+
+  // FixList fixes + mergeFixes
+  const bar = barsOf(sheet)[0]!;
+  const fixes = fixesInBar(sheet, bar);
+  const f1 = fixes.find((f) => f.member === '1')!;
+  const f2 = fixes.find((f) => f.member === '2')!;
+  const f3 = fixes.find((f) => f.member === '3')!;
+  assert.equal(f1.from, 3);
+  assert.equal(f1.to, 4);
+  assert.equal(fixTiming(sheet, f1), null);
+  assert.equal(fixTiming(sheet, f2), 'late');
+  assert.equal(fixTiming(sheet, f3), null);
+
+  // mergeFixes must NOT merge f2 ('late') with f3 (null) even though both have same from/to/side/ref/mine/near
+  const merged = mergeFixes(sheet, [f2, f3]);
+  assert.equal(merged.length, 2);
+  assert.deepEqual(merged.map((x) => [x.members, x.timing]), [
+    [['2'], 'late'],
+    [['3'], null],
+  ]);
+
+  // Two members with identical timing state DO merge
+  const f2Copy = { ...f2, member: '2b' };
+  sheet.counts.forEach((c) => {
+    c.cells['2b'] = { ...c.cells['2']! };
+  });
+  const mergedSame = mergeFixes(sheet, [f2, f2Copy]);
+  assert.equal(mergedSame.length, 1);
+  assert.deepEqual(mergedSame[0]!.members, ['2', '2b']);
+  assert.equal(mergedSame[0]!.timing, 'late');
+});
+
+test('M3: singleCountArmTiming treats bar boundaries (count 8 -> next bar count 1) as contiguous and unifies cellTimingSlip/teamMoments/habitMajorityTiming', () => {
+  const ms = ['1', '2'];
+  // Bar 1 count 7: refR='up'; bar 1 count 8 AND bar 2 count 1: refR='T side'.
+  // Member 1 holds 'up' across the bar boundary (bar 1 count 8 AND bar 2 count 1) -> 2-count run, NOT timing!
+  // Member 2 holds 'up' ONLY at bar 2 count 4 (with bar 2 count 3 ref='up', count 4 ref='T side') -> single-count 'late'.
+  const bar1 = makeBarCounts(1, 0, ms, {}, (c, m) => {
+    if (c === 7) return { R: 'up', refR: 'up', relR: 'match' };
+    if (c === 8 && m === '1') return { R: 'up', refR: 'T side', relR: 'off' };
+    return undefined;
+  });
+  const bar2 = makeBarCounts(2, 4.0, ms, {}, (c, m) => {
+    if (c === 1 && m === '1') return { R: 'up', refR: 'T side', relR: 'off' };
+    if (c === 3) return { R: 'up', refR: 'up', relR: 'match' };
+    if (c === 4 && m === '2') return { R: 'up', refR: 'T side', relR: 'off' };
+    return undefined;
+  });
+  const sheet = makeSheet(ms, [...bar1, ...bar2]);
+
+  // Index 7 = bar 1 count 8; index 8 = bar 2 count 1 (same off run across bar boundary!)
+  assert.equal(singleCountArmTiming(sheet, 7, '1', 'R'), null);
+  assert.equal(singleCountArmTiming(sheet, 8, '1', 'R'), null);
+  assert.equal(cellTimingSlip(sheet, 7, '1'), null);
+  assert.equal(cellTimingSlip(sheet, 8, '1'), null);
+  const bar1Fixes = fixesInBar(sheet, barsOf(sheet)[0]!);
+  assert.equal(fixTiming(sheet, bar1Fixes[0]!), null);
+  // teamMoments for bar 1 must also be null (not 'late')
+  const mo1 = teamMoments(sheet, 5).find((m) => m.bar === 1);
+  assert.ok(mo1);
+  assert.equal(mo1.timing, null);
+
+  // Member 2's single-count slip at index 11 (bar 2 count 4) IS 'late'
+  assert.equal(singleCountArmTiming(sheet, 11, '2', 'R'), 'late');
+  assert.equal(cellTimingSlip(sheet, 11, '2'), 'late');
+
+  // habitMajorityTiming: requires strictly > 50% of occurrences to be single-count timing candidates
+  // Add a plain wrong slip for member 2 at bar 2 count 7 (index 14) and another late slip at bar 1 count 8? No, test with indices directly:
+  sheet.counts[14]!.cells['2'] = okCell({ R: 'up', refR: 'T side', relR: 'off' }); // bar 2 count 7 (prev/next refR='T side') -> NOT timing
+  assert.equal(singleCountArmTiming(sheet, 14, '2', 'R'), null);
+  assert.equal(habitMajorityTiming(sheet, '2', 'R', [11, 14], [11, 14]), false); // 1/2 -> not majority
+  assert.equal(habitMajorityTiming(sheet, '2', 'R', [11, 11, 14], [11, 11, 14]), true); // 2/3 -> majority
+  assert.equal(habitMajorityTiming(sheet, '2', 'R', [11, 14], [12, 14]), false); // first is multi-count (at !== to)
+  assert.equal(habitMajorityTiming(sheet, '2', 'R', [], []), false);
 });

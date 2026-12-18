@@ -1,6 +1,8 @@
-import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
-import { armSlipTiming, type SlipTiming, type TeamMoment } from '../../lib/sheet/feedback.ts';
+import { isRoleExemptMember, type KcSheetV1, type SheetShape } from '@kc/shared-domain';
+import { singleCountArmTiming, type ArmSide, type SlipTiming, type TeamMoment } from '../../lib/sheet/feedback.ts';
 import { timingWords } from './feedback-ui.ts';
+
+export const MAX_REF_CANDIDATES = 4;
 
 /**
  * Pure helpers behind the team feedback card (`TeamFeedback.tsx`): who made the moment's slip at which count, and
@@ -20,6 +22,8 @@ export interface Group {
   count: number;
   t: number;
   ref: string | null;
+  /** ordered reference candidates at this count (same part, same filtering/order, max 4) */
+  refCandidates: string[];
   doers: Doer[];
 }
 
@@ -55,7 +59,7 @@ export function describeMoment(sheet: KcSheetV1, mo: TeamMoment): Moment {
       whatCounts.add(c.count);
       if (!best || (!best.main && c.count === mo.mainCount)) best = { t: c.t, main: c.count === mo.mainCount, count: c.count, idx };
     }
-    if (best) doers.push({ member: m, t: best.main ? mo.t : best.t, count: best.count, timing: armSlipTiming(sheet, best.idx, m, side) });
+    if (best) doers.push({ member: m, t: best.main ? mo.t : best.t, count: best.count, timing: singleCountArmTiming(sheet, best.idx, m, side) });
   }
   doers.sort((a, b) => Number(b.count === mo.mainCount) - Number(a.count === mo.mainCount));
   const doerSet = new Set(doers.map((d) => d.member));
@@ -65,9 +69,9 @@ export function describeMoment(sheet: KcSheetV1, mo: TeamMoment): Moment {
   // who never made this slip in the 8-count, then (so a card never loses its photo) one who made it at another
   // count; within that, the moment's own reference, the sheet's reference dancer, then the nearest on screen.
   // Strictness: 2 = both arms match; 1 = this arm matches and the other is not wrong; 0 = this arm matches.
-  const refAt = (count: number, ds: Doer[]): string | null => {
+  const refsAt = (count: number, ds: Doer[]): string[] => {
     const at = sheet.counts.find((c) => c.bar === mo.bar && c.count === count && !c.phase);
-    if (!at) return null;
+    if (!at) return [];
     const ownPart = part(ds[0].member);
     const near = centre(at.cells[ds[0].member]?.box);
     const ok = (m: string, strict: number) => {
@@ -88,21 +92,73 @@ export function describeMoment(sheet: KcSheetV1, mo: TeamMoment): Moment {
     };
     const clean = order(sheet.members.filter((m) => !doerSet.has(m)));
     const elsewhere = order(sheet.members.filter((m) => doerSet.has(m)));
+    const seen = new Set<string>();
+    const out: string[] = [];
     for (const pool of [clean, elsewhere]) {
       for (const strict of [2, 1, 0]) {
-        const hit = pool.find((m) => ok(m, strict));
-        if (hit) return hit;
+        for (const m of pool) {
+          if (seen.has(m) || !ok(m, strict)) continue;
+          seen.add(m);
+          out.push(m);
+          if (out.length >= MAX_REF_CANDIDATES) return out;
+        }
       }
     }
-    return null;
+    return out;
   };
 
   const byCount = new Map<number, Doer[]>();
   for (const d of doers) byCount.set(d.count, [...(byCount.get(d.count) ?? []), d]);
   const groups: Group[] = [...byCount.entries()]
     .sort((a, b) => Number(b[0] === mo.mainCount) - Number(a[0] === mo.mainCount) || b[1].length - a[1].length || a[0] - b[0])
-    .map(([count, ds]) => ({ count, t: ds[0].t, ref: refAt(count, ds), doers: ds }));
+    .map(([count, ds]) => {
+      const refCandidates = refsAt(count, ds);
+      return { count, t: ds[0].t, ref: refCandidates[0] ?? null, refCandidates, doers: ds };
+    });
   return { mo, doers, groups, whatCounts: [...whatCounts].sort((a, b) => a - b), others: mo.members.length - doers.length };
+}
+
+/**
+ * Ordered comparison-teammate candidates for one member at count `countIdx`: same part, visible,
+ * holding `target` on `side` (`match`), preferring `preferredRef` then sheet order across strictness
+ * tiers (2: both arms match; 1: other arm not off; 0: this arm matches), capped at `max` (default 4).
+ */
+export function memberRefCandidates(
+  sheet: KcSheetV1,
+  countIdx: number,
+  member: string,
+  side: ArmSide,
+  target: SheetShape,
+  preferredRef: string | null,
+  max = MAX_REF_CANDIDATES,
+): string[] {
+  const cnt = countIdx >= 0 ? sheet.counts[countIdx] : undefined;
+  if (!cnt || max <= 0) return [];
+  const cells = cnt.cells;
+  const part = sheet.parts?.[String(cnt.bar)]?.parts.find((p) => p.includes(member));
+  const rel = side === 'L' ? 'relL' : 'relR';
+  const other = side === 'L' ? 'relR' : 'relL';
+  const holds = (m: string, strict: number) => {
+    const c = cells[m];
+    if (m === member || isRoleExemptMember(sheet, m) || (part && !part.includes(m)) || !c?.box) return false;
+    if (c[side] !== target || c[rel] !== 'match') return false;
+    return strict === 2 ? c[other] === 'match' : strict === 1 ? c[other] !== 'off' : true;
+  };
+  const pool =
+    preferredRef && sheet.members.includes(preferredRef)
+      ? [preferredRef, ...sheet.members.filter((m) => m !== preferredRef)]
+      : sheet.members;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const strict of [2, 1, 0]) {
+    for (const m of pool) {
+      if (seen.has(m) || !holds(m, strict)) continue;
+      seen.add(m);
+      out.push(m);
+      if (out.length >= max) return out;
+    }
+  }
+  return out;
 }
 
 /**

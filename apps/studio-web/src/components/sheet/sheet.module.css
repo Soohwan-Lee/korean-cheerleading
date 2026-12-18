@@ -1168,8 +1168,26 @@
 .pair figure[data-mark='off'] .photo {
   box-shadow: 0 0 0 2px var(--g-bad);
 }
+.pair figure[data-mark='off'][data-timing] .photo {
+  box-shadow: 0 0 0 2px #c96a00;
+}
 .pair figure[data-mark='near'] .photo {
   box-shadow: 0 0 0 2px var(--g-fair);
+}
+.timingBadge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #c96a00;
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(10, 14, 22, 0.4);
+  pointer-events: none;
 }
 .habit .pair figure {
   width: 64px;
@@ -1274,6 +1292,9 @@
 .cell[data-mark='off'] .photo {
   box-shadow: 0 0 0 3px var(--g-bad);
 }
+.cell[data-mark='off'][data-timing]:not([data-leg='off']) .photo {
+  box-shadow: 0 0 0 3px #c96a00;
+}
 .cell[data-mark='near'] .photo {
   box-shadow: 0 0 0 3px var(--g-fair);
 }
@@ -1331,6 +1352,9 @@
 .cell[data-leg='off']:not([data-mark='off']) .photo {
   box-shadow: 0 0 0 3px var(--g-bad);
 }
+.cell[data-mark='off'][data-timing]:not([data-leg='off']) .note {
+  color: #a85500;
+}
 .cell[data-mark='near'] .note {
   color: #946b00;
 }
@@ -1366,6 +1390,16 @@
 }
 .scoreKey span[data-mark='off'] {
   box-shadow: inset 0 0 0 3px var(--g-bad);
+}
+.scoreKey span.scoreKeyClock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #c96a00;
+  color: #fff;
 }
 .scoreKey span[data-mark='near'] {
   box-shadow: inset 0 0 0 3px var(--g-fair);

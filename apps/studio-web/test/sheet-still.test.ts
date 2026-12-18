@@ -10,6 +10,7 @@ import {
   type DecodedOverlay,
   type OverlayPoint,
 } from '../src/lib/sheet/overlay.ts';
+import { toPhoto } from '../src/lib/sheet/ghost-arm.ts';
 import {
   STILL_HEIGHT_DEFAULT,
   STILL_HEIGHT_MAX,
@@ -19,9 +20,12 @@ import {
   computePortraitCrop,
   ffmpegSeekArgs,
   isSafeStillMemberId,
+  parseStillCrop,
   parseStillHeight,
+  parseStillSide,
   portraitCacheFilename,
   stillCacheFilename,
+  stillOutputSize,
 } from '../src/lib/sheet/still.ts';
 
 const TEST_JOINTS = [
@@ -127,7 +131,23 @@ test('cache filenames, member id validation, and ffmpeg two-stage seek args', ()
   assert.equal(isSafeStillMemberId('../1'), false);
   assert.equal(isSafeStillMemberId('1/2'), false);
   assert.equal(stillCacheFilename(12.5674, '4', 480), '12.567_4_480.jpg');
+  assert.equal(stillCacheFilename(12.5674, '4', 480, 'upper'), '12.567_4_480_upper.jpg');
+  assert.equal(stillCacheFilename(12.5674, '4', 480, 'upper', 'R'), '12.567_4_480_upper_R.jpg');
+  assert.equal(stillCacheFilename(12.5674, '4', 480, 'full', 'L'), '12.567_4_480_L.jpg');
   assert.equal(portraitCacheFilename('4', 480), 'portrait_4_480.jpg');
+
+  assert.equal(parseStillCrop(null), 'full');
+  assert.equal(parseStillCrop(''), 'full');
+  assert.equal(parseStillCrop('full'), 'full');
+  assert.equal(parseStillCrop('upper'), 'upper');
+  assert.equal(parseStillCrop('UPPER'), null);
+  assert.equal(parseStillCrop('head'), null);
+
+  assert.equal(parseStillSide(null), undefined);
+  assert.equal(parseStillSide(''), undefined);
+  assert.equal(parseStillSide('L'), 'L');
+  assert.equal(parseStillSide('R'), 'R');
+  assert.equal(parseStillSide('left'), null);
 
   assert.deepEqual(ffmpegSeekArgs(28.333), {
     preInput: ['-ss', '26.333'],
@@ -137,6 +157,12 @@ test('cache filenames, member id validation, and ffmpeg two-stage seek args', ()
     preInput: ['-ss', '0.000'],
     postInput: ['-ss', '0.750'],
   });
+
+  // crop + scale=-2:<h> aligns odd crop dimensions down to even on YUV420p and rounds width to even
+  assert.deepEqual(stillOutputSize({ width: 150, height: 200 }, 480), { width: 360, height: 480 });
+  assert.deepEqual(stillOutputSize({ width: 189, height: 428 }, 480), { width: 210, height: 480 });
+  assert.deepEqual(stillOutputSize({ width: 149, height: 251 }, 480), { width: 284, height: 480 });
+  assert.deepEqual(stillOutputSize({ width: 213, height: 301 }, 480), { width: 340, height: 480 });
 });
 
 test('chooseSharpestFrame selects lowest mean wrist+elbow speed within +-2 frames', () => {
@@ -278,4 +304,100 @@ test('choosePortraitCandidate picks held frontal unoccluded count with all arm k
   sheet.counts[0].cells['1'].leg = 'stand';
   const standPick = choosePortraitCandidate(sheet, ov, '1');
   assert.equal(standPick?.count, 1);
+});
+
+test('computePortraitCrop returns even x/y/width/height on odd video and odd keypoint inputs', () => {
+  const oddVideos = [
+    { width: 641, height: 481 },
+    { width: 1281, height: 721 },
+    { width: 1919, height: 1079 },
+  ];
+  const toPoints = (rec: Record<string, [number, number] | null>): OverlayPoint[] =>
+    TEST_JOINTS.map((j) => rec[j] ?? null);
+
+  for (const video of oddVideos) {
+    const pose = standingPose(0.503, 0.617, { shoulderHalf: 0.021, handSpread: 0.043 });
+    for (const opts of [
+      undefined,
+      { mode: 'upper' as const, side: 'R' as const },
+      { mode: 'upper' as const },
+      { mode: 'full' as const, side: 'L' as const },
+    ]) {
+      const crop = computePortraitCrop(toPoints(pose), TEST_JOINTS, video, null, opts);
+      assert.ok(crop);
+      assert.equal(crop.x % 2, 0, `x=${crop.x} must be even`);
+      assert.equal(crop.y % 2, 0, `y=${crop.y} must be even`);
+      assert.equal(crop.width % 2, 0, `width=${crop.width} must be even`);
+      assert.equal(crop.height % 2, 0, `height=${crop.height} must be even`);
+      assert.ok(crop.x >= 0 && crop.y >= 0);
+      assert.ok(crop.width >= 2 && crop.height >= 2);
+      assert.ok(crop.x + crop.width <= video.width);
+      assert.ok(crop.y + crop.height <= video.height);
+      assert.ok(crop.height >= crop.width);
+    }
+
+    // Odd fallback box also yields even crop coordinates
+    const fb = computePortraitCrop(null, TEST_JOINTS, video, [0.333, 0.211, 0.517, 0.789], { mode: 'upper' });
+    assert.ok(fb);
+    assert.equal(fb.x % 2, 0);
+    assert.equal(fb.y % 2, 0);
+    assert.equal(fb.width % 2, 0);
+    assert.equal(fb.height % 2, 0);
+    assert.ok(fb.x + fb.width <= video.width && fb.y + fb.height <= video.height);
+  }
+});
+
+test('upper crop excludes legs, includes full arm reach around shoulder, and stays consistent between still and still-meta', () => {
+  const video = { width: 1920, height: 1080 };
+  // Arms tucked tightly against the body (like hand on hip), legs extending far down
+  const tucked = standingPose(0.5, 0.6, { shoulderHalf: 0.02, handSpread: 0.025 });
+  tucked.l_ankle = [0.51, 0.85];
+  tucked.r_ankle = [0.49, 0.85];
+  const pts: OverlayPoint[] = TEST_JOINTS.map((j) => tucked[j] ?? null);
+
+  const fullCrop = computePortraitCrop(pts, TEST_JOINTS, video);
+  const upperCrop = computePortraitCrop(pts, TEST_JOINTS, video, null, { mode: 'upper', side: 'R' });
+  assert.ok(fullCrop && upperCrop);
+
+  // Upper crop is tighter vertically (excludes lower legs) and remains portrait & even
+  assert.ok(upperCrop.height < fullCrop.height, `upper height ${upperCrop.height} should be < full ${fullCrop.height}`);
+  assert.ok(upperCrop.height >= upperCrop.width);
+  assert.equal(upperCrop.x % 2, 0);
+  assert.equal(upperCrop.y % 2, 0);
+  assert.equal(upperCrop.width % 2, 0);
+  assert.equal(upperCrop.height % 2, 0);
+
+  // Full arm reach (>= 1.25 * torso) around right shoulder is contained in all 4 directions
+  const torsoPx = (tucked.l_hip![1] - tucked.l_shoulder![1]) * video.height;
+  const rShX = tucked.r_shoulder![0] * video.width;
+  const rShY = tucked.r_shoulder![1] * video.height;
+  const minReach = 1.25 * torsoPx;
+  assert.ok(upperCrop.x <= rShX - minReach, 'left reach included');
+  assert.ok(upperCrop.x + upperCrop.width >= rShX + minReach, 'right reach included');
+  assert.ok(upperCrop.y <= rShY - minReach, 'top reach included');
+  assert.ok(upperCrop.y + upperCrop.height >= rShY + minReach, 'bottom reach included');
+
+  // Longer clip-wide bones expand reach further (0.8 + 0.7 + 0.25 = 1.75 * torso)
+  const longBonesCrop = computePortraitCrop(pts, TEST_JOINTS, video, null, {
+    mode: 'upper',
+    side: 'R',
+    bones: { L: null, R: { upper: 0.8, fore: 0.7 } },
+  });
+  assert.ok(longBonesCrop);
+  const longReach = 1.75 * torsoPx;
+  assert.ok(longBonesCrop.x <= rShX - longReach);
+  assert.ok(longBonesCrop.x + longBonesCrop.width >= rShX + longReach);
+  assert.ok(longBonesCrop.y <= rShY - longReach);
+  assert.ok(longBonesCrop.y + longBonesCrop.height >= rShY + longReach);
+
+  // Pure still <-> still-meta consistency: even crop -> stillOutputSize has zero odd truncation, toPhoto maps corners & shoulder cleanly
+  const out = stillOutputSize(upperCrop, 480);
+  assert.equal(out.height, 480);
+  assert.equal(out.width % 2, 0);
+  const [tlX, tlY] = toPhoto([upperCrop.x, upperCrop.y], upperCrop, out);
+  const [brX, brY] = toPhoto([upperCrop.x + upperCrop.width, upperCrop.y + upperCrop.height], upperCrop, out);
+  assert.ok(Math.abs(tlX) < 1e-9 && Math.abs(tlY) < 1e-9);
+  assert.ok(Math.abs(brX - out.width) < 1e-9 && Math.abs(brY - out.height) < 1e-9);
+  const [shPx, shPy] = toPhoto([rShX, rShY], upperCrop, out);
+  assert.ok(shPx > 0 && shPx < out.width && shPy > 0 && shPy < out.height);
 });

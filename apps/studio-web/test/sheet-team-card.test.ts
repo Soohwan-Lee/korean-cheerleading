@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { KcSheetV1 } from '@kc/shared-domain';
 import type { TeamMoment } from '../src/lib/sheet/feedback.ts';
-import { countLabel, describeMoment, whyLine, type Doer } from '../src/components/sheet/team-card.ts';
+import { countLabel, describeMoment, memberRefCandidates, whyLine, type Doer } from '../src/components/sheet/team-card.ts';
 
 const HIP = 'hand on hip';
 const T = 'T side';
@@ -98,4 +98,35 @@ test('countLabel', () => {
   assert.equal(countLabel([3]), '3카운트');
   assert.equal(countLabel([2, 3, 4]), '2~4카운트');
   assert.equal(countLabel([2, 6]), '2·6카운트');
+});
+
+test('refCandidates exposes ordered same-part candidates capped at 4 for both team cards and member cards', () => {
+  const s = sheetOf(
+    {
+      '1': with_(3, HIP),
+      '2': all(T),
+      '3': all(T),
+      '4': all(T),
+      '5': all(T),
+      '6': all(T),
+    },
+    { '1': 0.1, '2': 0.2, '3': 0.3, '4': 0.4, '5': 0.5, '6': 0.6 },
+  );
+  // Make '2' have other arm (R) 'near' -> strict=1 (ranks after strict=2 members '3','4','5','6')
+  s.counts[2].cells['2'].relR = 'near';
+  const m = describeMoment(s, moment(['1'], '5'));
+  // '5' preferred (mo.refMember), then nearest strict=2 ('3', '4', '6'), capped at 4
+  assert.deepEqual(m.groups[0].refCandidates, ['5', '3', '4', '6']);
+  assert.equal(m.groups[0].ref, '5');
+
+  // memberRefCandidates keeps preferredRef first, then strict=2 members, then strict=1, capped at 4
+  const cands = memberRefCandidates(s, 2, '1', 'L', T, '4', 4);
+  assert.deepEqual(cands, ['4', '3', '5', '6']);
+  // When only 3 teammates exist, strict=1 ('2') appears after strict=2 ('4','3')
+  const small = sheetOf(
+    { '1': with_(3, HIP), '2': all(T), '3': all(T), '4': all(T) },
+    { '1': 0.1, '2': 0.2, '3': 0.3, '4': 0.4 },
+  );
+  small.counts[2].cells['2'].relR = 'near';
+  assert.deepEqual(memberRefCandidates(small, 2, '1', 'L', T, '4', 4), ['4', '3', '2']);
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { KcSheetV1, SheetCount } from '@kc/shared-domain';
-import { clock, localCountLength, practiceSpan } from '../src/components/sheet/feedback-ui.ts';
+import { clock, localCountLength, practiceSpan, stillMetaUrl, stillUrl } from '../src/components/sheet/feedback-ui.ts';
 
 /** A sheet with only count times: `times[i]` is count i (bars of 8). */
 function sheetAt(times: number[]): KcSheetV1 {
@@ -37,4 +37,21 @@ test('clock writes m:ss', () => {
   assert.equal(clock(0), '0:00');
   assert.equal(clock(73.6), '1:14');
   assert.equal(clock(-2), '0:00');
+});
+
+test('stillUrl and stillMetaUrl pass crop and side query parameters consistently', () => {
+  assert.equal(stillUrl('clip-01', 12.5, '2'), '/api/library/clip-01/still?t=12.500&m=2&h=480');
+  assert.equal(stillMetaUrl('clip-01', 12.5, '2'), '/api/library/clip-01/still-meta?t=12.500&m=2&h=480');
+  assert.equal(
+    stillUrl('clip-01', 12.5, '2', 480, 'upper', 'R'),
+    '/api/library/clip-01/still?t=12.500&m=2&h=480&crop=upper&side=R',
+  );
+  assert.equal(
+    stillMetaUrl('clip-01', 12.5, '2', 480, 'upper', 'R'),
+    '/api/library/clip-01/still-meta?t=12.500&m=2&h=480&crop=upper&side=R',
+  );
+  assert.equal(
+    stillUrl('clip-01', 12.5, '2', 360, 'upper'),
+    '/api/library/clip-01/still?t=12.500&m=2&h=360&crop=upper',
+  );
 });

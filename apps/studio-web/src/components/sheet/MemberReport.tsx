@@ -1,11 +1,13 @@
 'use client';
 
 import type { KcSheetV1 } from '@kc/shared-domain';
+import { habitMajorityTiming, singleCountArmTiming, type SlipTiming } from '@/lib/sheet/feedback';
 import { GRADE_STEPS, instruction, memberReport } from '@/lib/sheet/grade';
 import { memberSlips, type FloorView } from '@/lib/sheet/formation';
 import type { CropsManifest } from '@/lib/sheet/overlay';
 import { exemplarAt, spriteStyle } from '@/lib/sheet/photos';
 import { legSlipText, rowsOfBar, shapeKo, type Bar } from '@/lib/sheet/shapes';
+import { ClockIcon } from './ClockIcon';
 import s from './sheet.module.css';
 
 const sideKo = (x: 'L' | 'R') => (x === 'L' ? '왼팔' : '오른팔');
@@ -78,26 +80,32 @@ export function MemberReport({
             <p className={s.allClear}>두 번 넘게 반복된 실수는 없어요.</p>
           ) : (
             <ol className={s.habits}>
-              {habits.map((h) => (
-                <li key={`${h.side}${h.ref}${h.mine}`} className={s.habit}>
-                  <HabitPhotos clipId={clipId} crops={crops} sheet={sheet} member={member} at={h.at[0]} />
-                  <div>
-                    <p className={s.fixDo}>
-                      {sideKo(h.side)}을 <b>{instruction(h.ref)}</b>
-                    </p>
-                    <p className={s.fixNow}>
-                      {shapeKo(h.mine)} 동작으로 {h.times}회 했어요
-                    </p>
-                    <p className={s.habitBars}>
-                      {h.bars.map((b, k) => (
-                        <button key={b} type="button" className={s.chip} onClick={() => onSeek(h.at[k] ?? h.at[0])}>
-                          {b}번째
-                        </button>
-                      ))}
-                    </p>
-                  </div>
-                </li>
-              ))}
+              {habits.map((h) => {
+                const singleFirst = h.to ? h.to[0] === h.at[0] : true;
+                const photoTiming = singleFirst ? singleCountArmTiming(sheet, h.at[0], member, h.side) : null;
+                const summaryTiming = habitMajorityTiming(sheet, member, h.side, h.at, h.to);
+                return (
+                  <li key={`${h.side}${h.ref}${h.mine}`} className={s.habit}>
+                    <HabitPhotos clipId={clipId} crops={crops} sheet={sheet} member={member} at={h.at[0]} timing={photoTiming} />
+                    <div>
+                      <p className={s.fixDo}>
+                        {sideKo(h.side)}을 <b>{instruction(h.ref)}</b>
+                      </p>
+                      <p className={s.fixNow}>
+                        {shapeKo(h.mine)} 동작으로 {h.times}회 했어요
+                        {summaryTiming ? ' · 한 카운트 늦거나 빠른 것 같아요' : ''}
+                      </p>
+                      <p className={s.habitBars}>
+                        {h.bars.map((b, k) => (
+                          <button key={b} type="button" className={s.chip} onClick={() => onSeek(h.at[k] ?? h.at[0])}>
+                            {b}번째
+                          </button>
+                        ))}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
           )}
           {legHabits.length > 0 && (
@@ -172,7 +180,21 @@ export function MemberReport({
 }
 
 /** The first time a habit happened: someone in the part doing it right, and the member, at that count. */
-function HabitPhotos({ clipId, crops, sheet, member, at }: { clipId: string; crops: CropsManifest | null; sheet: KcSheetV1; member: string; at: number }) {
+function HabitPhotos({
+  clipId,
+  crops,
+  sheet,
+  member,
+  at,
+  timing = null,
+}: {
+  clipId: string;
+  crops: CropsManifest | null;
+  sheet: KcSheetV1;
+  member: string;
+  at: number;
+  timing?: SlipTiming | null;
+}) {
   const c = sheet.counts[at];
   if (!c) return null;
   const part = rowsOfBar(sheet, c.bar).find((g) => g.members.includes(member))?.members ?? sheet.members;
@@ -185,8 +207,14 @@ function HabitPhotos({ clipId, crops, sheet, member, at }: { clipId: string; cro
         <span className={s.photo} style={modelPhoto ?? undefined} data-empty={!modelPhoto} />
         <figcaption>{model ? `${model}번` : '대표 동작'}</figcaption>
       </figure>
-      <figure data-mark="off">
-        <span className={s.photo} style={minePhoto ?? undefined} data-empty={!minePhoto} />
+      <figure data-mark="off" data-timing={timing ?? undefined}>
+        <span className={s.photo} style={minePhoto ?? undefined} data-empty={!minePhoto}>
+          {timing && (
+            <span className={s.timingBadge} aria-hidden="true">
+              <ClockIcon size={10} />
+            </span>
+          )}
+        </span>
         <figcaption>{member}번</figcaption>
       </figure>
     </div>

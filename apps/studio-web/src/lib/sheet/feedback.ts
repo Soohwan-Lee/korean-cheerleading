@@ -9,7 +9,7 @@ import {
 } from '@kc/shared-domain';
 import { memberSlips } from './formation.ts';
 import { gradeOf, instruction, type Grade } from './grade.ts';
-import { barPhase, barsOf, legSlipText, shapeKo } from './shapes.ts';
+import { barPhase, barsOf, legSlipText, shapeKo, type Fix } from './shapes.ts';
 
 /**
  * Pure coaching-feedback derivation over a parsed `kc-sheet-v1` (no React).
@@ -176,6 +176,13 @@ function cellArmRel(cell: SheetCell | undefined, side: ArmSide): SheetCell['relL
   return cell ? (side === 'L' ? cell.relL : cell.relR) : null;
 }
 
+function isAdjacentCount(a: SheetCount, b: SheetCount): boolean {
+  if (a.bar === b.bar) return Math.abs(a.count - b.count) === 1;
+  if (b.bar === a.bar + 1) return a.count === 8 && b.count === 1;
+  if (a.bar === b.bar + 1) return b.count === 8 && a.count === 1;
+  return false;
+}
+
 /**
  * Whether the off arm of `member` at sheet count `i` is the part's shape of the neighbouring count (one count late
  * or early), or null when it is simply a different shape. Neighbours must be the adjacent counts of the same song
@@ -190,9 +197,7 @@ export function armSlipTiming(sheet: KcSheetV1, i: number, member: string, side:
   const neighbourRef = (j: number): SheetShape | null => {
     const c = sheet.counts[j];
     if (!c || c.phase) return null;
-    // only the next/previous count of the same 8-count, or across a bar line (8 -> 1)
-    const adjacent = Math.abs(c.count - cnt.count) === 1 || (c.count === 1 && cnt.count === 8) || (c.count === 8 && cnt.count === 1);
-    return adjacent ? cellArmRef(c.cells[member], side) : null;
+    return isAdjacentCount(cnt, c) ? cellArmRef(c.cells[member], side) : null;
   };
   const prev = neighbourRef(i - 1);
   const next = neighbourRef(i + 1);
@@ -201,6 +206,91 @@ export function armSlipTiming(sheet: KcSheetV1, i: number, member: string, side:
   if (prev && prev !== ref && prev === mine) return 'late';
   if (next && next !== ref && next === mine) return 'early';
   return null;
+}
+
+/**
+ * Like `armSlipTiming`, but returns `null` when count `i` is part of a multi-count consecutive run
+ * of the same off arm slip (including across bar boundaries: count 8 -> next bar count 1).
+ */
+export function singleCountArmTiming(sheet: KcSheetV1, i: number, member: string, side: ArmSide): SlipTiming | null {
+  const cnt = sheet.counts[i];
+  const cell = cnt?.cells[member];
+  const mine = cellArmShape(cell, side);
+  const ref = cellArmRef(cell, side);
+  if (!cnt || cnt.phase || !mine || !ref || cellArmRel(cell, side) !== 'off') return null;
+  const sameRun = (j: number): boolean => {
+    const c = sheet.counts[j];
+    if (!c || c.phase || !isAdjacentCount(cnt, c)) return false;
+    const nc = c.cells[member];
+    return cellArmRel(nc, side) === 'off' && cellArmShape(nc, side) === mine && cellArmRef(nc, side) === ref;
+  };
+  if (sameRun(i - 1) || sameRun(i + 1)) return null;
+  return armSlipTiming(sheet, i, member, side);
+}
+
+/**
+ * Whether strictly more than half of a habit's occurrences (`at`..`to`) are single-count timing
+ * candidates (`'late'` or `'early'`). Used by `MemberReport` summary wording.
+ */
+export function habitMajorityTiming(
+  sheet: KcSheetV1,
+  member: string,
+  side: ArmSide,
+  at: readonly number[],
+  to?: readonly number[],
+): boolean {
+  if (at.length === 0) return false;
+  let hits = 0;
+  for (let k = 0; k < at.length; k++) {
+    const single = to ? to[k] === at[k] : true;
+    if (single && singleCountArmTiming(sheet, at[k]!, member, side) !== null) {
+      hits++;
+    }
+  }
+  return hits * 2 > at.length;
+}
+
+/** Timing candidate for a `Fix` run: only non-near single-count runs (`from === to`) qualify. */
+export function fixTiming(sheet: KcSheetV1, fix: Fix): SlipTiming | null {
+  if (fix.near || fix.from !== fix.to) return null;
+  return singleCountArmTiming(sheet, fix.from, fix.member, fix.side);
+}
+
+export type MergedFix = Fix & { members: string[]; timing: SlipTiming | null };
+
+/**
+ * Merges fixes that represent the exact same slip at the same counts and with the same timing
+ * state into one item ("1·2번"), never combining members whose timing state differs.
+ */
+export function mergeFixes(sheet: KcSheetV1, fixes: readonly Fix[]): MergedFix[] {
+  const out = new Map<string, MergedFix>();
+  for (const f of fixes) {
+    const timing = fixTiming(sheet, f);
+    const key = `${f.from}|${f.to}|${f.side}|${f.ref}|${f.mine}|${f.near}|${timing ?? ''}`;
+    const hit = out.get(key);
+    if (hit) hit.members.push(f.member);
+    else out.set(key, { ...f, members: [f.member], timing });
+  }
+  return [...out.values()];
+}
+
+/**
+ * Whether every `'off'` arm of `member` at sheet count `i` is a one-count timing slip (previous or
+ * next count's part shape). Returns `'late'` or `'early'` when at least one arm is `'off'` and no
+ * `'off'` arm is a plain wrong shape; returns `null` otherwise.
+ */
+export function cellTimingSlip(sheet: KcSheetV1, i: number, member: string): SlipTiming | null {
+  const cnt = sheet.counts[i];
+  const cell = cnt?.cells[member];
+  if (!cnt || cnt.phase || !cell) return null;
+  const offL = cell.relL === 'off';
+  const offR = cell.relR === 'off';
+  if (!offL && !offR) return null;
+  const tL = offL ? singleCountArmTiming(sheet, i, member, 'L') : null;
+  const tR = offR ? singleCountArmTiming(sheet, i, member, 'R') : null;
+  if (offL && !tL) return null;
+  if (offR && !tR) return null;
+  return tL ?? tR;
 }
 
 /** The timing more than half of these slips share, or null (a tie is no answer). */
@@ -516,7 +606,7 @@ export function teamMoments(sheet: KcSheetV1, max = 3): TeamMoment[] {
         timing: majorityTiming(
           slips
             .filter((s) => s.side === topPair.what.side && s.from === topPair.what.from && s.to === topPair.what.to)
-            .map((s) => armSlipTiming(sheet, s.countIdx, s.member, s.side)),
+            .map((s) => singleCountArmTiming(sheet, s.countIdx, s.member, s.side)),
         ),
       },
     });
@@ -656,7 +746,9 @@ export function memberHabits(sheet: KcSheetV1, member: string, max = 3): MemberH
         spots,
         refMember: bestRef,
         instruction: armInstruction(entry.side, entry.to),
-        timing: majorityTiming(entry.runs.map((r) => armSlipTiming(sheet, r.countIdxs[0]!, member, entry.side))),
+        timing: majorityTiming(
+          entry.runs.map((r) => (r.countIdxs.length === 1 ? singleCountArmTiming(sheet, r.countIdxs[0]!, member, entry.side) : null)),
+        ),
       },
     });
   }

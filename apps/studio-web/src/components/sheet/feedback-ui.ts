@@ -1,10 +1,34 @@
 import type { KcSheetV1 } from '@kc/shared-domain';
 import type { SlipTiming } from '../../lib/sheet/feedback.ts';
 import { shapeKo } from '../../lib/sheet/shapes.ts';
+import type { StillCropMode, StillSide } from '../../lib/sheet/still.ts';
+
+function stillQuery(t: number, member: string, h: number, crop: StillCropMode = 'full', side?: StillSide | null): string {
+  const base = `t=${t.toFixed(3)}&m=${encodeURIComponent(member)}&h=${h}`;
+  const c = crop !== 'full' ? `&crop=${crop}` : '';
+  const s = side ? `&side=${side}` : '';
+  return `${base}${c}${s}`;
+}
 
 /** URL of a sharp still of one member at a video time (cut from the source video, cached on the server). */
-export const stillUrl = (clipId: string, t: number, member: string, h = 480) =>
-  `/api/library/${encodeURIComponent(clipId)}/still?t=${t.toFixed(3)}&m=${encodeURIComponent(member)}&h=${h}`;
+export const stillUrl = (
+  clipId: string,
+  t: number,
+  member: string,
+  h = 480,
+  crop: StillCropMode = 'full',
+  side?: StillSide | null,
+) => `/api/library/${encodeURIComponent(clipId)}/still?${stillQuery(t, member, h, crop, side)}`;
+
+/** URL of exact frame, crop, output pixel size, and normalised keypoints matching `stillUrl`. */
+export const stillMetaUrl = (
+  clipId: string,
+  t: number,
+  member: string,
+  h = 480,
+  crop: StillCropMode = 'full',
+  side?: StillSide | null,
+) => `/api/library/${encodeURIComponent(clipId)}/still-meta?${stillQuery(t, member, h, crop, side)}`;
 
 /** URL of a clear front-facing photo of one member, for picking yourself. */
 export const portraitUrl = (clipId: string, member: string) =>

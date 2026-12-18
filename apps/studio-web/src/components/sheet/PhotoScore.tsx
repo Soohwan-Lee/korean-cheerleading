@@ -3,8 +3,10 @@
 import { useState } from 'react';
 import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import type { CropsManifest } from '@/lib/sheet/overlay';
+import { cellTimingSlip } from '@/lib/sheet/feedback';
 import { cellLegNote, cellNote, modelRowOfBar, partitionBarMembers, spriteStyle } from '@/lib/sheet/photos';
 import { rowsOfBar, type Bar } from '@/lib/sheet/shapes';
+import { ClockIcon } from './ClockIcon';
 import s from './sheet.module.css';
 
 interface Props {
@@ -109,11 +111,31 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
                   const i = bar.idx[k];
                   const note = cellNote(c.cells[m]);
                   const legText = cellLegNote(c.cells[m], c.phase);
+                  // When a leg error is present in the cell, red error style wins (no orange timing badge or note).
+                  const timing = note.mark === 'off' && !legText ? cellTimingSlip(sheet, i, m) : null;
                   const st = note.mark === 'unseen' ? null : spriteStyle(crops, clipId, bar.bar, m, c.count);
-                  const aria = [note.text, legText].filter(Boolean).join(', ') || (note.mark === 'unsure' ? '판정 보류' : '맞음');
+                  const timingLabel = timing ? '한 카운트 늦거나 빠른 것 같아요' : null;
+                  const aria = [note.text, timingLabel, legText].filter(Boolean).join(', ') || (note.mark === 'unsure' ? '판정 보류' : '맞음');
                   return (
-                    <button key={k} type="button" className={s.cell} data-now={i === ci} data-mark={note.mark} data-leg={legText ? 'off' : undefined} onClick={() => onPick(i)} aria-label={`${m}번 ${c.count}카운트 ${aria}`}>
-                      <span className={s.photo} style={st ?? undefined} data-empty={!st} />
+                    <button
+                      key={k}
+                      type="button"
+                      className={s.cell}
+                      data-now={i === ci}
+                      data-mark={note.mark}
+                      data-timing={timing ?? undefined}
+                      data-leg={legText ? 'off' : undefined}
+                      onClick={() => onPick(i)}
+                      aria-label={`${m}번 ${c.count}카운트 ${aria}`}
+                      title={timingLabel ?? undefined}
+                    >
+                      <span className={s.photo} style={st ?? undefined} data-empty={!st}>
+                        {timing && (
+                          <span className={s.timingBadge} aria-hidden="true">
+                            <ClockIcon size={11} />
+                          </span>
+                        )}
+                      </span>
                       {(note.text || !legText) && <span className={s.note}>{note.text || '\u00A0'}</span>}
                       {legText && (
                         <span className={s.legNote}>
@@ -155,6 +177,10 @@ export function PhotoScore({ clipId, sheet, crops, bar, ci, who, onPick }: Props
 
       <p className={s.scoreKey}>
         <span data-mark="off" /> 파트와 다른 팔
+        <span data-mark="timing" className={s.scoreKeyClock} aria-hidden="true">
+          <ClockIcon size={11} />
+        </span>{' '}
+        주황 시계: 한 카운트 늦거나 빠른 것 같아요 (틀림으로 셉니다)
         <span data-mark="near" /> 거의 같음
         <span data-mark="unsure" /> 판정 보류
         <span data-mark="unseen" /> 영상에서 안 보임

@@ -76,6 +76,8 @@ export interface Habit {
   bars: number[];
   /** first count index of each time, to jump to */
   at: number[];
+  /** last count index of each run (same length as `at`), so callers can tell single-count runs (`at[k] === to[k]`) */
+  to?: number[];
 }
 
 /** One kind of coarse leg slip a member keeps making: doing `mine` where the part does `ref`. */
@@ -90,6 +92,8 @@ export interface LegHabit {
   bars: number[];
   /** first count index of each time, to jump to */
   at: number[];
+  /** last count index of each run (same length as `at`), so callers can tell single-count runs (`at[k] === to[k]`) */
+  to?: number[];
 }
 
 /** Member's overall arm score (`matchOrNear`), or `null` when role-exempt or 0 arms were judged. */
@@ -152,11 +156,12 @@ export function memberReport(sheet: KcSheetV1, member: string): MemberReport {
     const fixes: Fix[] = fixesInBar(sheet, bar).filter((f) => f.member === member && !f.near);
     for (const f of fixes) {
       const key = `${f.side}|${f.ref}|${f.mine}`;
-      const h = byKey.get(key) ?? { side: f.side, ref: f.ref, mine: f.mine, times: 0, counts: 0, bars: [], at: [] };
+      const h = byKey.get(key) ?? { side: f.side, ref: f.ref, mine: f.mine, times: 0, counts: 0, bars: [], at: [], to: [] };
       h.times++;
       h.counts += bar.idx.indexOf(f.to) - bar.idx.indexOf(f.from) + 1;
       if (!h.bars.includes(bar.bar)) h.bars.push(bar.bar);
       h.at.push(f.from);
+      h.to!.push(f.to);
       byKey.set(key, h);
     }
     let k = 0;

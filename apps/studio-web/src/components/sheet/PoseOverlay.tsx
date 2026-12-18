@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { isRoleExemptMember, type KcSheetV1, type SheetCell } from '@kc/shared-domain';
+import { cellTimingSlip, singleCountArmTiming } from '@/lib/sheet/feedback';
 import { decodeOverlay, parseOverlayHeader, type DecodedOverlay, type OverlayPoint } from '@/lib/sheet/overlay';
 import { cellMark } from '@/lib/sheet/shapes';
 import s from './sheet.module.css';
@@ -9,8 +10,15 @@ import s from './sheet.module.css';
 /** Ink for a body on video: light so it reads on any background, with a dark edge underneath. */
 const BODY = 'rgba(255,255,255,0.92)';
 const EDGE = 'rgba(10,14,22,0.55)';
-const ARM: Record<string, string> = { off: '#ff5a4d', near: '#ffc21a', ok: '#3fd17f' };
-const TAG: Record<string, string> = { off: '#d2463a', near: '#c98a1b', ok: '#2e9e5b', unsure: '#4a5263', unseen: '#4a5263' };
+const ARM: Record<string, string> = { off: '#ff5a4d', timing: '#e8820c', near: '#ffc21a', ok: '#3fd17f' };
+const TAG: Record<string, string> = {
+  off: '#d2463a',
+  timing: '#c96a00',
+  near: '#c98a1b',
+  ok: '#2e9e5b',
+  unsure: '#4a5263',
+  unseen: '#4a5263',
+};
 
 /** Bones as joint-name pairs; arms are listed per side so each arm can carry its own colour. */
 const TRUNK: [string, string][] = [
@@ -42,9 +50,28 @@ const ARMS: Record<'L' | 'R', [string, string][]> = {
   ],
 };
 
-function armTone(c: SheetCell | undefined, side: 'L' | 'R'): string | null {
+function armTone(sheet: KcSheetV1, ci: number, member: string, c: SheetCell | undefined, side: 'L' | 'R'): string | null {
   const r = side === 'L' ? c?.relL : c?.relR;
-  return r === 'off' || r === 'near' ? ARM[r] : r === 'match' ? ARM.ok : null;
+  if (r === 'off') return singleCountArmTiming(sheet, ci, member, side) ? ARM.timing : ARM.off;
+  if (r === 'near') return ARM.near;
+  return r === 'match' ? ARM.ok : null;
+}
+
+function drawMiniClock(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number) {
+  ctx.save();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = Math.max(1.2, radius * 0.32);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - radius * 0.55);
+  ctx.lineTo(cx, cy);
+  ctx.lineTo(cx + radius * 0.45, cy + radius * 0.25);
+  ctx.stroke();
+  ctx.restore();
 }
 
 /** Where the picture sits inside the element (the video keeps its aspect; bars fill the rest). */
@@ -171,7 +198,7 @@ export function PoseOverlay({
         for (const [a, b] of trunk) seg(a, b, BODY, width);
         const c = cells[m];
         for (const side of ['L', 'R'] as const) {
-          const tone = faded || exempt ? null : armTone(c, side);
+          const tone = faded || exempt ? null : armTone(sheet, ci, m, c, side);
           for (const [a, b] of arms[side]) if (a >= 0 && b >= 0) seg(a, b, tone ?? BODY, tone ? width * 1.5 : width);
         }
 
@@ -182,13 +209,17 @@ export function PoseOverlay({
         if (!anchor) continue;
         const fs = Math.max(11, Math.round(unit * 6.5));
         const label = m;
+        const mark = cellMark(c);
+        const timingCell = !faded && !exempt && mark === 'off' ? cellTimingSlip(sheet, ci, m) : null;
+        const clockR = timingCell ? fs * 0.34 : 0;
+        const clockPad = timingCell ? clockR * 2 + fs * 0.28 : 0;
         ctx.font = `800 ${fs}px 'Wanted Sans Variable', system-ui, sans-serif`;
         const tw = ctx.measureText(label).width;
-        const bw = Math.max(fs * 1.5, tw + fs * 0.9);
+        const bw = Math.max(fs * 1.5 + clockPad, tw + clockPad + fs * 0.9);
         const bh = fs * 1.45;
         const bx = anchor[0] - bw / 2;
         const by = anchor[1] - fs * 3.2;
-        ctx.fillStyle = faded ? 'rgba(26,33,48,0.75)' : exempt ? TAG.unsure : TAG[cellMark(c)];
+        ctx.fillStyle = faded ? 'rgba(26,33,48,0.75)' : exempt ? TAG.unsure : timingCell ? TAG.timing : TAG[mark];
         ctx.beginPath();
         ctx.roundRect(bx, by, bw, bh, bh / 2);
         ctx.fill();
@@ -197,10 +228,21 @@ export function PoseOverlay({
           ctx.lineWidth = 2;
           ctx.stroke();
         }
-        ctx.fillStyle = '#fff';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, anchor[0], by + bh / 2 + 0.5);
+        const cy = by + bh / 2;
+        if (timingCell) {
+          const totalW = clockPad + tw;
+          const startX = anchor[0] - totalW / 2;
+          drawMiniClock(ctx, startX + clockR, cy, clockR);
+          ctx.fillStyle = '#fff';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, startX + clockPad, cy + 0.5);
+        } else {
+          ctx.fillStyle = '#fff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, anchor[0], cy + 0.5);
+        }
       }
       ctx.globalAlpha = 1;
     };

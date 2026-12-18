@@ -5,14 +5,14 @@ import { getMemberStill } from '@/lib/server/still-frame';
 export const dynamic = 'force-dynamic';
 
 /**
- * `GET /api/library/[clipId]/still?t=<sec>&m=<member>&h=480`:
+ * `GET /api/library/[clipId]/still?t=<sec>&m=<member>&h=480&crop=full|upper&side=L|R`:
  * Sharp native-resolution portrait JPEG of one member around time `t`, cached under
- * `$KC_MEDIA_ROOT/library/<clipId>/stills/<t>_<m>_<h>.jpg`.
+ * `$KC_MEDIA_ROOT/library/<clipId>/stills/`.
  */
 export async function GET(req: Request, { params }: { params: Promise<{ clipId: string }> }) {
   const { clipId } = await params;
   const q = new URL(req.url).searchParams;
-  const result = await getMemberStill(clipId, q.get('t'), q.get('m'), q.get('h'));
+  const result = await getMemberStill(clipId, q.get('t'), q.get('m'), q.get('h'), q.get('crop'), q.get('side'));
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: result.status });
   }

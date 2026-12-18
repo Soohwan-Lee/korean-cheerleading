@@ -62,7 +62,17 @@ test('bar score counts off arms against judged arms; the report finds the repeat
   assert.equal(r.grade, 'fair');
   assert.equal(r.habits.length, 1);
   assert.deepEqual([r.habits[0].side, r.habits[0].ref, r.habits[0].mine, r.habits[0].times], ['L', 'hand on hip', 'fist at chest', 2]);
+  assert.deepEqual(r.habits[0].at, [1, 4]);
+  assert.deepEqual(r.habits[0].to, [1, 4]);
   assert.equal(r.worst[0].bar.bar, 1);
+
+  // Multi-count run (counts 2 and 3) records at[0] < to[0] so MemberReport knows it is not a single-count timing slip
+  const multi = tiny();
+  multi.counts[2].cells['2'].L = 'fist at chest';
+  multi.counts[2].cells['2'].relL = 'off';
+  const rm = memberReport(multi, '2');
+  assert.deepEqual(rm.habits[0].at, [1, 4]);
+  assert.deepEqual(rm.habits[0].to, [2, 4]);
 });
 
 test('scoring and fixes ignore entrance/exit phase counts even when relL/relR are set', () => {
