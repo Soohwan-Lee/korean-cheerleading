@@ -82,41 +82,60 @@ npm run typecheck -w @kc/studio-web && npm run build -w @kc/studio-web
 
 Imports inside `apps/studio-web/src/lib` use explicit `.ts` extensions so the node tests can load them.
 
-## 5. State at this handoff
+## 5. State at this handoff (2026-12-18)
 
 Done and pushed (details and numbers in LOG.md, newest at the bottom):
 
-- Evaluation: photo count sheet, joint lines on the video, lenient leg judgement, role-exempt members (2026-12-17).
-  2026-12-17/18: look-alike arm pairs grade as near; arms whose own evidence also supports the team shape grade as
-  unsure (grey), not off (pooled off cells 2,408 -> 799 on the five standard windows; AI photo checks only).
-- Feedback-first analysis page (`/analyze/<clip>`): pick a member by photo or the team; at most three team moments
-  with an instruction, a reference photo and the members who slipped at the same instant (one photo row per count),
-  "2카운트 전부터 천천히 반복"; member view with one strength and up to three habits. One-count timing slips are
-  worded as a guess ("앞 카운트 동작이 남아 있는 것 같아요"), still graded off.
-- Generation: `generate4.py` default path picks contiguous real lower-body clips and real standing. Opt-in
-  `--phrase-first` (studio `/create` step 4 "실제 동작 기반 (시험 중)") writes in-place half-bars as whole real 4-count
-  phrases (private catalogue built by `phrases.py`), with a support-foot join filter and root alignment so planted
-  feet move less at joins (smoother, not free of discontinuities). Measured on one song section only.
-- Reviews: every big task got a Gemini carbon code review (AI) and, for visuals, a Codex Astra 6.3 check (AI opinion);
-  findings were reproduced before fixing. No human (club member) check of anything yet.
+- **Direction — selective correction:** Feature expansion is paused so we can run human validation. Track A centers on
+  **selective visual feedback**: show a visual fix only when we are confident, and otherwise ask the dancer to check the
+  video instead of risking a wrong instruction.
+- **Evaluation & feedback UI (`/analyze/<clip>`):**
+  - Look-alike arm pairs grade as `near`, and ambiguous arms grade as grey `unsure` instead of red `off` (pooled `off`
+    cells on the five standard windows: 2,408 -> 799, `unsure` 522, pooled match-or-near 93.99%; AI photo checks only).
+  - Feedback-first page: photo member picker or team view; up to 3 team moments with one photo row per count, a
+    same-instant reference photo, and a "2카운트 전부터 천천히 반복" 0.5x loop; member view with 1 strength and up to 3
+    habits.
+  - On the member's own photo: red own arm, plus a green reference arm and dashed white arrow **only when confident**
+    (five straight in-plane shapes, 2D reference within 30°, own arm neither contradicts its label nor already sits on
+    target; `clip-36`: 5 of 29 photos, with a hide/show button). One-count timing candidates (189 of 799 off cells, 24%)
+    show in orange with a clock icon and hedged wording (no green arm, still graded off). Lenient legs and role-exempt
+    members stay in place. Photos where our own 2D reading of the member is doubtful get a neutral grey "영상 확인" look instead of red.
+- **Generation (`/create`, `generate4.py`):** Default style is `기본` (`classic`, count-by-count with contiguous
+  lower-body clips and real standing). Opt-in `실제 동작 기반 (시험 중)` (`--phrase-first`) builds in-place half-bars
+  from whole real 4-count phrases (691 clean instances, 415 distinct), adds support-foot join filtering + root
+  alignment, and widens/staggers formations to reduce neighbour arm clashes (`clip-75` bars 3–10, 20 seeds CPU proxy:
+  arm-clash frames 7.75% -> 3.56%, travel 26.6% -> 8.8%). Measured on one song section only.
+- **Human-check kits ready locally (private, never uploaded):** Two local browser kits — experienced-member judgement
+  (205 items) and blind generator A/B (6 pairs, rendered after the arm-clash fix) — were smoke-tested over local
+  `http://` (start, answer, reload resume, save, decode). Opening via `file://` on actual participant devices is not
+  checked yet.
+- **Reviews & validation:** Code got Gemini carbon reviews and visuals got Codex Astra checks (all AI opinions). **No
+  human or club-member validation has been run yet.**
 
 ## 6. Next tasks
 
-Strategic Reviewer (Codex, AI) priorities after 1776f9a; the user's own wishes come first:
+User's own wishes come first; current priorities (2026-12-18):
 
-0. Waiting on the user: (a) one-count timing slips in orange with a clock icon (still graded off)? (b) build a local
-   blind A/B kit (old vs phrase-first, 3 songs x 2 seeds; a choreographer + 2 juniors; never uploaded)?
-1. **Generator arm clashes**: pelvis spacing in a 7+ single line is ~1.05 m vs a ~1.6 m side-arm span. Measure arm
-   capsule distances first (Gemini task `gen-armclash`, private), then widen only the affected formation or pick a
-   staggered 2-row; constrain arms only during short travel moments. Do not forbid T arms or shorten arms.
-2. **Track A with people**: stratified sample (off / timing candidate / unsure / near / match) from the five windows,
-   judged by experienced members on the original video; first-time junior test of the feedback page (find yourself,
-   the thing to fix, the practice loop). Do not optimise for fewer red cells.
-3. Generator expressiveness, measured before tuning: landing dip/recovery, weight shift over the support foot, arm
-   fold->extend distance and peak speed, arm-stop vs landing timing. Then a video-level hold-out and more songs.
-   Do not add random timing/joint noise or force knee bend everywhere.
-4. Older items still open: travel turns/toe runs in the clip library, tighter crops in crowded footage, a UI toggle
-   for role-exempt members, user testing, README/screenshot refresh.
+1. **Human checks first (before adding new features):**
+   - Pre-release checks on the local kits: verify offline playback/resume/save on participant devices, keep answer keys
+     separate from distribution folders, confirm anonymous IDs/consent/video rules with the user, and lock kit +
+     analysis-plan versions.
+   - Track A rating: 2+ experienced members independently rate the stratified sample (in 40–50 item chunks; third
+     reviewer resolves disagreements).
+   - Track A usability: 5–8 first-time juniors try the feedback page (same photo/wording with vs without the green line)
+     to measure fix-direction accuracy, decision time, and misleading-correction rate.
+   - Track B blind A/B: choreographer + 2 juniors compare `기본` vs `실제 동작 기반` on the 6 local blind pairs.
+2. **Keep improving formations, travel and waves (user request, 2026-12-18), without touching the A/B kit:** the kit's
+   renders are fixed files made after the arm-clash fix (`3d7b0d6`), so later generator changes do not change what
+   participants see; record which commit any new render comes from. A formation/travel/wave audit (private
+   `formation-audit`) found: a hidden member turned 18 broken-symmetry bars of clip-75 into a green "symmetric" note;
+   `wave.py` finds both known waves with no false alarms but is not exported to the sheet; the phrase-first generator
+   rarely changes formation (4 of 20 seeds), only walks straight lines, and never makes a wave. After A/B: test
+   non-catalogue songs and a video-level hold-out.
+3. **Hold Track A guardrails:** Do not loosen the 30° green-arm threshold and do not expand 2D overlays to folded shapes
+   yet (test highlighting the reference photo first for folded moves like hand on hip or beside ear).
+4. **Older items parked for later:** travel turns/toe runs, tighter crops in crowded footage, UI toggle for role-exempt
+   members, web-triggered `posebench`.
 
 ## 7. How work was organised (optional to keep)
 
