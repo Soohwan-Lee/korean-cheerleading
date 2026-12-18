@@ -282,6 +282,9 @@ Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (
       }
     }
   },
+  "waves": [                                     // optional; omitted when no wave bars are detected (wave.py)
+    { "bar": 19, "direction": "left_to_right", "stepBeats": 1.23, "order": ["1", "2", "3", "4"], "offBeats": { "1": -0.44, "2": 0.09, "3": 0.09, "4": -0.09 } }
+  ],
   "summary": {                                   // role-exempt members are omitted from summary and all team averages
     "4": { "judged": 358, "match": 0.796, "matchOrNear": 0.86, "unsure": 12 } // `unsure` optional: arm cells downgraded off -> unsure
   }
@@ -289,6 +292,8 @@ Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (
 ```
 
 Role-exempt members (members performing a different role from the squad) are configured privately per posebench window in `$KC_MEDIA_ROOT/posebench/roles.json` (`{ "<window_id>": { "roleExempt": ["3"], "why": "..." } }`; posebench never reads `kc-ids` `ids.json` because member numbering differs). Exempt members are excluded from part clustering, arm/leg majority voting, reference member selection, formation symmetry pairs (their floor position stays visible in `formation[bar].positions`, unjudged), and `summary`; their cells keep decoded arm/leg labels (`L`, `R`, `leg`, `box`) with `refL/refR/relL/relR/refLeg = null` and `legGrade = "none"`. `parseKcSheetV1` normalises `members[]` into `members: string[]` plus optional `roleExempt?: string[]`.
+
+Optional `waves[]` lists 8-count bars where `wave.py` detects a wave (`bar`, `direction`, signed `stepBeats`, left-to-right `order` of graded seen members, and per-member `offBeats` centred on the squad's median where `+` is late), leaving arm and leg cells on those bars unjudged (`relL`/`relR`/`refL`/`refR`/`refLeg = null`, `legGrade = "none"`) so dancers are not marked `off` for not moving in unison. As a known v1 trade-off, both arms are neutralised for the whole 8-count wave bar even when a wave only uses one arm or part of the bar.
 
 Internal posebench canon cache (`$KC_MEDIA_ROOT/posebench/notation/<wid>_canon.json`): carries top-level `canon_v: 3`, `trim`, `role_exempt`, and per-member count records with `scores: { "L": { <shape>: <mean_ll> }, "R": { ... } }` storing all observed held-shape mean emission log-likelihoods over `ok` frames in landing frame `+-0.14 s` (`+-2` frames at 15 fps, `+-4` at 30 fps; unobserved NaN spots are penalized below `TRANSIT_LL` in Viterbi and omitted from `scores` nanmean; empty `{}` for transit/2D/edge counts). `canon_eval.load_canon_doc` invalidates caches whose `canon_v` (or missing `scores`), `trim.active_range`, or `role_exempt` do not match the current session.
 

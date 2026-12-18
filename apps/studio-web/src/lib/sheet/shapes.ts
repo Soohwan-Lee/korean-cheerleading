@@ -1,5 +1,6 @@
 import { gradedMembers, isRoleExemptMember, type KcSheetV1, type SheetCell, type SheetCount, type SheetCountPhase, type SheetLeg, type SheetShape } from '@kc/shared-domain';
 import { symmetrize } from './grade.ts';
+import { waveBarNote, waveOf } from './wave.ts';
 
 /** Korean names of the arm shapes, as a coach would say them. */
 export const SHAPE_KO: Record<string, string> = {
@@ -249,6 +250,8 @@ export function barLead(sheet: KcSheetV1, bar: number): string {
   const ph = barPhase(sheet, bar);
   if (ph === 'entrance') return '단원들이 들어오는 구간이에요. 채점하지 않아요.';
   if (ph === 'exit') return '단원들이 나가는 구간이에요. 채점하지 않아요.';
+  const w = waveOf(sheet, bar);
+  if (w) return waveBarNote(w);
   const p = sheet.parts[String(bar)];
   if (!p) return '모두 같은 동작을 하는 8카운트예요.';
   const names = (ms: string[]) => `${ms.join('·')}번`;

@@ -5,6 +5,7 @@ import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { scoreWords, teamHabits, teamMoments } from '@/lib/sheet/feedback';
 import { isJudgeableShape } from '@/lib/sheet/ghost-arm';
 import { shapeKo } from '@/lib/sheet/shapes';
+import { waveSummary } from '@/lib/sheet/wave';
 import {
   GREEN_LEGEND_TEXT_TEAM,
   UNSURE_LEGEND_TEXT,
@@ -57,6 +58,7 @@ export function TeamFeedback({
     [all],
   );
   const habits = useMemo(() => teamHabits(sheet, 2), [sheet]);
+  const waves = sheet.waves ?? [];
   const pct = teamAvg === null ? null : Math.round(teamAvg * 100);
   const unsure = useMemo(
     () => Object.entries(sheet.summary).reduce((a, [m, x]) => a + (isRoleExemptMember(sheet, m) ? 0 : (x.unsure ?? 0)), 0),
@@ -101,6 +103,24 @@ export function TeamFeedback({
                 &lsquo;{shapeKo(h.intended)}&rsquo; 자리에서 &lsquo;{shapeKo(h.instead)}&rsquo;(으)로 — {h.members.length}명, {h.bars.length}개 8카운트
               </li>
             ))}
+          </ul>
+        </div>
+      )}
+
+      {waves.length > 0 && (
+        <div className={f.notes}>
+          <p className={f.notesTitle}>파도타기 구간</p>
+          <ul>
+            {waves.map((w) => {
+              const summary = waveSummary(sheet, w.bar, null);
+              if (!summary) return null;
+              return (
+                <li key={w.bar}>
+                  <b>{w.bar}번째 8카운트</b> · {summary.barText}
+                  {summary.timingLine && <span className={f.waveMemberInline}> ({summary.timingLine})</span>}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

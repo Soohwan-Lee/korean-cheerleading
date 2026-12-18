@@ -66,6 +66,9 @@ export type FormationAxis = (typeof FORMATION_AXES)[number];
 export const FORMATION_DIRECTIONS = ['left', 'right', 'front', 'back'] as const;
 export type FormationDirection = (typeof FORMATION_DIRECTIONS)[number];
 
+export const SHEET_WAVE_DIRECTIONS = ['left_to_right', 'right_to_left'] as const;
+export type SheetWaveDirection = (typeof SHEET_WAVE_DIRECTIONS)[number];
+
 export interface SheetVideo {
   width: number;
   height: number;
@@ -142,6 +145,17 @@ export interface SheetBarFormation {
   worstOffender?: SheetFormationOffender;
 }
 
+export interface SheetWave {
+  bar: number;
+  direction: SheetWaveDirection;
+  /** Signed even delay step between adjacent dancers in beats (+ = left to right, - = right to left). */
+  stepBeats: number;
+  /** Participating member IDs ordered left to right as seen on screen. */
+  order: string[];
+  /** Per-member delay error relative to the even step in beats (+ = late, - = early). */
+  offBeats: Record<string, number>;
+}
+
 export interface SheetMemberSummary {
   judged: number;
   match: number;
@@ -172,6 +186,8 @@ export interface KcSheetV1 {
   parts: Record<string, SheetBarParts>;
   /** Optional per-bar floor formation symmetry & member floor positions, keyed by bar number. */
   formation?: Record<string, SheetBarFormation>;
+  /** Optional 8-count bars detected as waves (파도타기) by `wave.py`. */
+  waves?: SheetWave[];
   /** Optional seconds trimmed at start/end for entrance/exit segments. */
   trim?: SheetTrim;
   summary: Record<string, SheetMemberSummary>;
@@ -434,6 +450,58 @@ function parseFormation(value: unknown, memberIds: Set<string>): Record<string, 
   return out;
 }
 
+function parseWaves(
+  value: unknown,
+  memberIds: Set<string>,
+  exemptIds: Set<string>,
+  counts: SheetCount[],
+): SheetWave[] {
+  const countBars = new Set<number>();
+  const edgeBars = new Set<number>();
+  for (const c of counts) {
+    countBars.add(c.bar);
+    if (c.phase === 'entrance' || c.phase === 'exit') edgeBars.add(c.bar);
+  }
+  const seenBars = new Set<number>();
+  return arr(value, 'waves').map((item, i): SheetWave => {
+    const p = `waves[${i}]`;
+    const w = obj(item, p);
+    const bar = nonNegInt(w.bar, `${p}.bar`);
+    if (seenBars.has(bar)) fail(`${p}.bar`, `duplicate wave bar ${bar}`);
+    if (!countBars.has(bar)) fail(`${p}.bar`, `wave bar ${bar} is not present in counts`);
+    if (edgeBars.has(bar)) fail(`${p}.bar`, `wave bar ${bar} is an entrance/exit bar`);
+    seenBars.add(bar);
+    const direction = oneOf(w.direction, SHEET_WAVE_DIRECTIONS, `${p}.direction`);
+    const stepBeats = num(w.stepBeats, `${p}.stepBeats`);
+    if (stepBeats === 0) fail(`${p}.stepBeats`, 'must be non-zero');
+    if (direction === 'left_to_right' && stepBeats < 0) fail(`${p}.stepBeats`, 'must be > 0 for left_to_right');
+    if (direction === 'right_to_left' && stepBeats > 0) fail(`${p}.stepBeats`, 'must be < 0 for right_to_left');
+    const orderRaw = arr(w.order, `${p}.order`);
+    if (orderRaw.length < 3) fail(`${p}.order`, 'must list at least 3 members');
+    const orderSet = new Set<string>();
+    const order = orderRaw.map((id, mi) => {
+      const m = nonEmptyStr(id, `${p}.order[${mi}]`);
+      if (!memberIds.has(m)) fail(`${p}.order[${mi}]`, 'unknown member id');
+      if (exemptIds.has(m)) fail(`${p}.order[${mi}]`, `role-exempt member ${JSON.stringify(m)} cannot be in wave order`);
+      if (orderSet.has(m)) fail(`${p}.order[${mi}]`, `duplicate member id ${JSON.stringify(m)}`);
+      orderSet.add(m);
+      return m;
+    });
+    const offRaw = obj(w.offBeats, `${p}.offBeats`);
+    const offBeats: Record<string, number> = {};
+    for (const [id, rawVal] of Object.entries(offRaw)) {
+      const op = `${p}.offBeats.${id}`;
+      if (!memberIds.has(id)) fail(op, 'unknown member id');
+      if (!orderSet.has(id)) fail(op, 'member not in wave order');
+      offBeats[id] = num(rawVal, op);
+    }
+    for (const m of order) {
+      if (!(m in offBeats)) fail(`${p}.offBeats`, `missing offBeats entry for member ${JSON.stringify(m)}`);
+    }
+    return { bar, direction, stepBeats, order, offBeats };
+  });
+}
+
 function parseSummary(
   value: unknown,
   memberIds: Set<string>,
@@ -532,6 +600,9 @@ export function parseKcSheetV1(input: unknown): KcSheetV1 {
   }
   if (o.formation !== undefined) {
     sheet.formation = parseFormation(o.formation, memberIds);
+  }
+  if (o.waves !== undefined) {
+    sheet.waves = parseWaves(o.waves, memberIds, exemptIds, sheet.counts);
   }
   if (o.trim !== undefined && o.trim !== null) {
     const tr = obj(o.trim, 'trim');

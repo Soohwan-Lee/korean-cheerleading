@@ -5,6 +5,7 @@ import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { singleCountArmTiming, memberDoneWell, memberHabits, scoreWords, type MemberArmHabit } from '@/lib/sheet/feedback';
 import { isJudgeableShape } from '@/lib/sheet/ghost-arm';
 import { shapeKo } from '@/lib/sheet/shapes';
+import { memberWaveBars } from '@/lib/sheet/wave';
 import {
   GREEN_LEGEND_TEXT,
   UNSURE_LEGEND_TEXT,
@@ -44,9 +45,10 @@ export function MemberFeedback({
 }) {
   const habits = useMemo(() => memberHabits(sheet, member, 3), [sheet, member]);
   const good = useMemo(() => memberDoneWell(sheet, member), [sheet, member]);
+  const waveNotes = useMemo(() => memberWaveBars(sheet, member), [sheet, member]);
   const sum = sheet.summary[member];
   const score = sum && sum.judged > 0 ? sum.matchOrNear : null;
-  const otherNotes = Boolean(habits.legs?.length || habits.formation);
+  const otherNotes = Boolean(habits.legs?.length || habits.formation || waveNotes.length);
 
   if (isRoleExemptMember(sheet, member)) {
     return (
@@ -95,6 +97,11 @@ export function MemberFeedback({
           <ul>
             {habits.legs?.map((l) => <li key={`${l.from}|${l.to}`}>{l.text}</li>)}
             {habits.formation && <li>{habits.formation.text}</li>}
+            {waveNotes.map((w) => (
+              <li key={w.bar} className={f.waveMemberItem}>
+                {w.bar}번째 8카운트: {w.text}
+              </li>
+            ))}
           </ul>
         </div>
       )}

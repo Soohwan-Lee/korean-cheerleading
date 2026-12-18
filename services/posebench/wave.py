@@ -19,10 +19,11 @@ from __future__ import annotations
 import itertools
 import os
 import sys
+from collections.abc import Iterable
 
 import numpy as np
 
-from clips import media_root
+from clips import load_role_exempt, media_root
 from pilot_eval import angle, load_session
 
 ARM_SEGS = ("L upper arm", "L forearm", "R upper arm", "R forearm")
@@ -67,48 +68,81 @@ def member_x(S: dict, m: int, f0: int, f1: int) -> float:
     return float(np.median(xs)) if xs else np.nan
 
 
-def find_waves(S: dict) -> list[dict]:
+def find_waves(S: dict, role_exempt: Iterable[str | int] | None = None) -> list[dict]:
     fps, beat_s, M = S["fps"], S["beat_s"], S["M"]
+    exempt = {str(x) for x in (role_exempt or ())}
+    active = [m for m in range(M) if str(m + 1) not in exempt]
+    if len(active) < MIN_MEMBERS:
+        return []
     inside = np.where(S["beats_in"])[0]
     counts = [S["counts"][b] for b in inside]
     land = S["beat_idx"][inside]
     bars: dict[int, list[int]] = {}
     for i, c in enumerate(counts):
         bars.setdefault(c["bar"], []).append(i)
-    max_lag = round(MAX_LAG_BEATS * beat_s * fps)
     n = len(S["t"])
+    global_x = {m: member_x(S, m, 0, n) for m in active}
     out = []
     for bar, idx in sorted(bars.items()):
         if len(idx) < 8:
             continue
         f0, f1 = int(land[idx[0]]), int(land[idx[-1]] + beat_s * fps)
-        # members seen (arms estimated) on most of the 8-count; the others sit this one out of the check
-        seen = [m for m in range(M) if np.isfinite(S["dirs"][m]["L upper arm"][f0:f1, 0]).mean() >= MIN_SEEN]
-        xs = [(member_x(S, m, f0, f1), m) for m in seen]
-        row = [m for x, m in sorted(xs) if np.isfinite(x)]
+        bar_x = {m: member_x(S, m, f0, f1) for m in active}
+        # Left-to-right slot order across the whole non-exempt line (fall back to clip-wide x when occluded)
+        line_xs = [
+            (bar_x[m] if np.isfinite(bar_x[m]) else global_x[m], m)
+            for m in active
+            if np.isfinite(bar_x[m]) or np.isfinite(global_x[m])
+        ]
+        line = [m for _, m in sorted(line_xs)]
+        slot_of = {m: pos for pos, m in enumerate(line)}
+        # Members seen (arms estimated) on most of the 8-count; the others sit this one out of the check
+        seen = {
+            m
+            for m in active
+            if np.isfinite(S["dirs"][m]["L upper arm"][f0:f1, 0]).mean() >= MIN_SEEN and np.isfinite(bar_x[m])
+        }
+        row = [m for m in line if m in seen]
         if len(row) < MIN_MEMBERS:
             continue
+        slots = np.array([slot_of[m] for m in row], dtype=float)
+        slot_gaps = np.diff(slots)
         lags, gains = [], []
-        for a, b in itertools.pairwise(row):
-            L, d_best, d0 = best_lag(S["dirs"][a], S["dirs"][b], f0, f1, max_lag, n)
+        for (a, b), gap in zip(itertools.pairwise(row), slot_gaps):
+            pair_max_lag = round(min(MAX_LAG_BEATS * float(gap), 6.0) * beat_s * fps)
+            L, d_best, d0 = best_lag(S["dirs"][a], S["dirs"][b], f0, f1, pair_max_lag, n)
             lags.append(L / fps / beat_s)
             gains.append(d0 - d_best if np.isfinite(d0) and np.isfinite(d_best) else np.nan)
         lags_a, gains_a = np.array(lags), np.array(gains)
         if not np.isfinite(gains_a).all():
             continue
-        step = float(np.median(lags_a))
-        wave = (abs(step) >= MIN_STEP_BEATS and (np.sign(lags_a) == np.sign(step)).all()
-                and (gains_a >= GAIN_DEG).all()
-                and float(np.max(np.abs(lags_a - step))) <= EVEN_SHARE * abs(step) + 1.0 / fps / beat_s)
-        rec = {"bar": int(bar), "t": round(float(S["t"][f0]), 2), "order": [m + 1 for m in row],
-               "neighbour_delay_beats": [round(float(x), 2) for x in lags_a],
-               "gain_deg": [round(float(x), 1) for x in gains_a], "wave": bool(wave)}
+        per_slot = lags_a / slot_gaps
+        step = float(np.median(per_slot))
+        wave = (
+            abs(step) >= MIN_STEP_BEATS
+            and (np.sign(lags_a) == np.sign(step)).all()
+            and (gains_a >= GAIN_DEG).all()
+            and float(np.max(np.abs(per_slot - step))) <= EVEN_SHARE * abs(step) + 1.0 / fps / beat_s
+        )
+        rec = {
+            "bar": int(bar),
+            "t": round(float(S["t"][f0]), 2),
+            "order": [m + 1 for m in row],
+            "neighbour_delay_beats": [round(float(x), 2) for x in lags_a],
+            "gain_deg": [round(float(x), 1) for x in gains_a],
+            "wave": bool(wave),
+        }
         if wave:
             rec["direction"] = "left to right" if step > 0 else "right to left"
             rec["step_beats"] = round(step, 2)
-            exp = np.arange(len(row)) * step
+            exp = (slots - slots[0]) * step
             got = np.concatenate([[0.0], np.cumsum(lags_a)])
-            rec["off_beats"] = {str(m + 1): round(float(g - e), 2) for m, g, e in zip(row, got, exp)}
+            raw = got - exp
+            off = raw - float(np.median(raw))
+            rec["off_beats"] = {
+                str(m + 1): (0.0 if (v := round(float(o), 2)) == 0.0 else v)
+                for m, o in zip(row, off)
+            }
         out.append(rec)
     return out
 
@@ -120,7 +154,7 @@ def main() -> None:
         if want and wid not in want:
             continue
         S = load_session(wid, model, str(media_root() / audio.replace("\\", os.sep)), members)
-        recs = find_waves(S)
+        recs = find_waves(S, role_exempt=load_role_exempt(wid))
         waves = [r for r in recs if r["wave"]]
         print(f"{wid}: {len(recs)} 8-counts checked, {len(waves)} waves")
         for r in waves:

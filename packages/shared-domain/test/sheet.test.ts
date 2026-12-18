@@ -192,6 +192,42 @@ test('keeps old sheets without formation parsing cleanly', () => {
   assert.equal(parsed.formation, undefined);
 });
 
+test('accepts optional waves list, empty waves, and keeps old sheets without waves compatible', () => {
+  const oldParsed = parseKcSheetV1(JSON.parse(JSON.stringify(validSheet())));
+  assert.equal(oldParsed.waves, undefined);
+
+  const emptyWaves = { ...validSheet(), waves: [] };
+  const parsedEmpty = parseKcSheetV1(JSON.parse(JSON.stringify(emptyWaves)));
+  assert.deepEqual(parsedEmpty.waves, []);
+
+  const input = validSheet();
+  // Add bar 2 in counts so both bar 1 and bar 2 exist as non-edge bars
+  input.counts.push({
+    ...JSON.parse(JSON.stringify(input.counts[1])),
+    t: 3.5,
+    bar: 2,
+    count: 1,
+  });
+  input.waves = [
+    {
+      bar: 1,
+      direction: 'left_to_right',
+      stepBeats: 1.23,
+      order: ['1', '2', '3', '4'],
+      offBeats: { '1': -0.44, '2': 0.09, '3': 0.09, '4': -0.09 },
+    },
+    {
+      bar: 2,
+      direction: 'right_to_left',
+      stepBeats: -0.83,
+      order: ['4', '3', '2', '1'],
+      offBeats: { '4': 0, '3': -0.1, '2': 0.2, '1': -0.25 },
+    },
+  ];
+  const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(input)));
+  assert.deepEqual(parsed, input);
+});
+
 test('accepts optional leg, refLeg, and legGrade fields and preserves old sheets without them', () => {
   const oldParsed = parseKcSheetV1(JSON.parse(JSON.stringify(validSheet())));
   assert.equal(oldParsed.counts[0].cells['1'].leg, undefined);
@@ -457,6 +493,70 @@ test('rejects malformed kc-sheet-v1 inputs with readable paths', () => {
         },
       },
     }), /^formation\["1"\]\.positions\.1\[1\]:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 1, direction: 'left to right', stepBeats: 1.2, order: ['1', '2', '3'], offBeats: { '1': 0, '2': 0, '3': 0 } }],
+    }), /^waves\[0\]\.direction:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 1, direction: 'left_to_right', stepBeats: -1.2, order: ['1', '2', '3'], offBeats: { '1': 0, '2': 0, '3': 0 } }],
+    }), /^waves\[0\]\.stepBeats:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 1, direction: 'right_to_left', stepBeats: 0, order: ['1', '2', '3'], offBeats: { '1': 0, '2': 0, '3': 0 } }],
+    }), /^waves\[0\]\.stepBeats:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2'], offBeats: { '1': 0, '2': 0 } }],
+    }), /^waves\[0\]\.order:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '99'], offBeats: { '1': 0, '2': 0, '99': 0 } }],
+    }), /^waves\[0\]\.order\[2\]:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '2'], offBeats: { '1': 0, '2': 0 } }],
+    }), /^waves\[0\]\.order\[2\]:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '3'], offBeats: { '1': 0, '2': 0, '3': 0, '4': 0.2 } }],
+    }), /^waves\[0\]\.offBeats\.4:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '3'], offBeats: { '1': Number.NaN, '2': 0, '3': 0 } }],
+    }), /^waves\[0\]\.offBeats\.1:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '3'], offBeats: {} }],
+    }), /^waves\[0\]\.offBeats:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '3'], offBeats: { '1': 0, '2': 0 } }],
+    }), /^waves\[0\]\.offBeats:/],
+    [() => ({
+      ...clone(),
+      waves: [{ bar: 99, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '3'], offBeats: { '1': 0, '2': 0, '3': 0 } }],
+    }), /^waves\[0\]\.bar:/],
+    [() => {
+      const s = clone();
+      (s.counts as Record<string, unknown>[])[0].phase = 'entrance';
+      (s.counts as Record<string, unknown>[])[1].phase = 'entrance';
+      s.waves = [{ bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '3'], offBeats: { '1': 0, '2': 0, '3': 0 } }];
+      return s;
+    }, /^waves\[0\]\.bar:/],
+    [() => ({
+      ...clone(),
+      members: ['1', { id: '2', roleExempt: true }, '3', '4'],
+      refMember: '1',
+      waves: [{ bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '3'], offBeats: { '1': 0, '2': 0, '3': 0 } }],
+    }), /^waves\[0\]\.order\[1\]:/],
+    [() => ({
+      ...clone(),
+      waves: [
+        { bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '3'], offBeats: { '1': 0, '2': 0, '3': 0 } },
+        { bar: 1, direction: 'left_to_right', stepBeats: 1.0, order: ['1', '2', '3'], offBeats: { '1': 0, '2': 0, '3': 0 } },
+      ],
+    }), /^waves\[1\]\.bar:/],
   ];
 
   for (const [make, re] of cases) {

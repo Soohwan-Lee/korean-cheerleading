@@ -15,6 +15,7 @@ import math
 import re
 from collections import Counter
 from pathlib import Path
+from wave import find_waves
 
 import numpy as np
 
@@ -85,6 +86,52 @@ def map_relation(raw_rel: str) -> str:
 
 def sort_member_ids(member_ids: list[str]) -> list[str]:
     return sorted(member_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
+
+
+def build_sheet_waves(
+    S: dict,
+    member_ids: list[str],
+    exclude_bars: set[int] | None = None,
+    valid_bars: set[int] | None = None,
+    role_exempt: set[str] | None = None,
+) -> list[dict]:
+    """Run `wave.find_waves(S, role_exempt=...)` and format detected waves for `kc-sheet-v1`."""
+    exempt = {str(m) for m in (role_exempt or ())}
+    allowed = set(member_ids) - exempt
+    excluded = exclude_bars or set()
+    waves: list[dict] = []
+    for rec in find_waves(S, role_exempt=exempt):
+        if not rec.get("wave"):
+            continue
+        bar = int(rec["bar"])
+        if bar in excluded or (valid_bars is not None and bar not in valid_bars):
+            continue
+        order = [str(m) for m in rec["order"] if str(m) in allowed]
+        if len(order) < 3:
+            continue
+        step = round(float(rec["step_beats"]), 2)
+        if step == 0.0:
+            continue
+        direction = "left_to_right" if step > 0 else "right_to_left"
+        raw_off = rec.get("off_beats") or {}
+        off_beats: dict[str, float] = {}
+        for m_id in order:
+            if m_id in raw_off:
+                val = round(float(raw_off[m_id]), 2)
+                off_beats[m_id] = 0.0 if val == 0.0 else val
+        if len(off_beats) != len(order):
+            continue
+        waves.append(
+            {
+                "bar": bar,
+                "direction": direction,
+                "stepBeats": step,
+                "order": order,
+                "offBeats": off_beats,
+            }
+        )
+    waves.sort(key=lambda w: w["bar"])
+    return waves
 
 
 def classify_sheet_formation_verdict(
@@ -271,6 +318,16 @@ def export_sheet(
         eval_members[m_id] = recs
 
     part_refs, found_parts = part_references(eval_members, ref_key, role_exempt=role_exempt)
+    waves_out = build_sheet_waves(
+        S,
+        member_ids,
+        exclude_bars=full_excluded_bars,
+        valid_bars=set(bar_idx.keys()),
+        role_exempt=role_exempt,
+    )
+    wave_bars = {w["bar"] for w in waves_out}
+    for wb in wave_bars:
+        found_parts.pop(wb, None)
     excl_mask, _ = excluded_count_mask(eval_members)
     outside = outside_part_assignments(eval_members, found_parts, excl_mask, role_exempt=role_exempt)
     leg_refs = leg_references(eval_members, found_parts, excl_mask, outside_part=outside, role_exempt=role_exempt)
@@ -291,6 +348,7 @@ def export_sheet(
         t_sec = round(float(S["t"][base_fi]), 3) if base_fi is not None and 0 <= base_fi < len(S["t"]) else round(float(base["t"]), 3)
         phase = phases[i]
         is_edge = phase in ("entrance", "exit")
+        is_wave = (not is_edge) and (int(base["bar"]) in wave_bars)
         cells: dict[str, dict] = {}
         for m_id in member_ids:
             is_exempt = m_id in role_exempt
@@ -298,10 +356,17 @@ def export_sheet(
             ref = part_refs[m_id][i]
             rels: dict[str, str | None] = {}
             level_ok: list[bool] = []
+            # Wave bars run at fractional-beat delays (e.g. +1.23 beats on clip-36 bar 19, -0.83 beats on
+            # clip-100 bar 32), whereas `sheet.counts` only samples integer counts (1..8). Re-grading on a
+            # rounded-count shifted consensus mis-samples continuous arm motion between beats and introduces
+            # false `off` cells (including on the wave starter), while `wave.py` already evaluates continuous
+            # per-member wave timing at frame resolution (`waves[].offBeats`). Leave wave-bar arm cells neutral
+            # (`rel=None`, `ref=None`, excluded from `judged` and `unsure`) so dancers are never marked `off`
+            # for not moving in unison during a wave.
             for side in "LR":
                 mine = rec[side]
                 r_shape = ref[side]
-                if is_edge or is_exempt or r_shape is None or kind(mine) == "none":
+                if is_edge or is_exempt or is_wave or r_shape is None or kind(mine) == "none":
                     rels[side] = None
                 else:
                     raw_rel = relation(mine, r_shape)
@@ -320,17 +385,17 @@ def export_sheet(
             else:
                 box = None
             m_leg = None if is_edge else rec.get("leg")
-            r_leg = None if (is_edge or is_exempt) else leg_refs[m_id][i]
-            l_grade = "none" if (is_edge or is_exempt) else grade_leg(m_leg, rec.get("leg_conf"), r_leg, rec.get("leg_low_peak"))
+            r_leg = None if (is_edge or is_exempt or is_wave) else leg_refs[m_id][i]
+            l_grade = "none" if (is_edge or is_exempt or is_wave) else grade_leg(m_leg, rec.get("leg_conf"), r_leg, rec.get("leg_low_peak"))
             raw_leg_grades[m_id].append(l_grade)
             raw_legs[m_id].append(m_leg)
             raw_ref_legs[m_id].append(r_leg)
-            raw_arm_ok[m_id].append((not is_edge) and (not is_exempt) and bool(level_ok) and all(level_ok))
+            raw_arm_ok[m_id].append((not is_edge) and (not is_exempt) and (not is_wave) and bool(level_ok) and all(level_ok))
             cell: dict = {
                 "L": rec["L"],
                 "R": rec["R"],
-                "refL": None if (is_edge or is_exempt) else ref["L"],
-                "refR": None if (is_edge or is_exempt) else ref["R"],
+                "refL": None if (is_edge or is_exempt or is_wave) else ref["L"],
+                "refR": None if (is_edge or is_exempt or is_wave) else ref["R"],
                 "relL": rels["L"],
                 "relR": rels["R"],
                 "box": box,
@@ -374,12 +439,16 @@ def export_sheet(
         count_bars=count_bars,
     )
     for i, cnt_entry in enumerate(counts_out):
-        if cnt_entry.get("phase") in ("entrance", "exit"):
+        if cnt_entry.get("phase") in ("entrance", "exit") or cnt_entry["bar"] in wave_bars:
             continue
         for m_id in member_ids:
             cnt_entry["cells"][m_id]["legGrade"] = adj_leg_grades[m_id][i]
 
-    parts_out = {str(bar): found_parts[bar] for bar in sorted(found_parts) if bar not in full_excluded_bars}
+    parts_out = {
+        str(bar): found_parts[bar]
+        for bar in sorted(found_parts)
+        if bar not in full_excluded_bars and bar not in wave_bars
+    }
     summary_out: dict[str, dict] = {}
     for m_id in member_ids:
         if m_id in role_exempt:
@@ -417,6 +486,8 @@ def export_sheet(
         sheet["trim"] = {"startSec": trim_s, "endSec": trim_e}
     if formation_out is not None:
         sheet["formation"] = formation_out
+    if waves_out:
+        sheet["waves"] = waves_out
     return sheet, source_kind, S["dup_frames"], len(S.get("track_cuts", []))
 
 
@@ -442,6 +513,9 @@ def main() -> None:
         f_asym = sum(v["verdict"] == "asymmetric" for v in f_vals)
         f_unk = sum(v["verdict"] == "unknown" for v in f_vals)
         print(f"  formation: {len(f_vals)} bars (symmetric={f_sym}, broken={f_brk}, asymmetric={f_asym}, unknown={f_unk})")
+    if "waves" in sheet:
+        w_desc = ", ".join(f"bar {w['bar']}:{w['direction']}({w['stepBeats']:+.2f}b)" for w in sheet["waves"])
+        print(f"  waves: {len(sheet['waves'])} bars ({w_desc})")
     print(f"  tracklet cuts: {n_cuts}, duplicate frames per member: {dup_frames} (total {sum(dup_frames)})")
     for entry in sheet["members"]:
         m_id = entry["id"] if isinstance(entry, dict) else str(entry)

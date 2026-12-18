@@ -7,6 +7,7 @@ import { memberSlips, type FloorView } from '@/lib/sheet/formation';
 import type { CropsManifest } from '@/lib/sheet/overlay';
 import { exemplarAt, spriteStyle } from '@/lib/sheet/photos';
 import { legSlipText, rowsOfBar, shapeKo, type Bar } from '@/lib/sheet/shapes';
+import { memberWaveBars } from '@/lib/sheet/wave';
 import { ClockIcon } from './ClockIcon';
 import s from './sheet.module.css';
 
@@ -58,6 +59,7 @@ export function MemberReport({
   const habits = r.habits.filter((h) => h.times >= 2).slice(0, 3);
   const legHabits = r.legHabits.filter((h) => h.times >= 2).slice(0, 3);
   const slips = memberSlips(sheet, member, view);
+  const waveBars = memberWaveBars(sheet, member);
   const firstCount = (bar: number) => Math.max(0, sheet.counts.findIndex((c) => c.bar === bar));
   return (
     <section className={s.report} aria-label={`${member}번 리포트`}>
@@ -150,6 +152,21 @@ export function MemberReport({
                 ))}
               </p>
               <p className={s.more}>{view === 'dancer' ? '무대에서 관객석을 바라볼 때' : '관객석에서 볼 때'}의 왼쪽, 오른쪽이에요.</p>
+            </div>
+          )}
+          {waveBars.length > 0 && (
+            <div className={s.reportForm}>
+              <p className={s.label}>파도타기</p>
+              <p className={s.waveFix} data-tone="orange">
+                {waveBars.length === 1 ? `${waveBars[0].bar}번째 8카운트: ${waveBars[0].text}` : `파도타기 박자가 어긋난 8카운트가 ${waveBars.length}개 있어요.`}
+              </p>
+              <p className={s.habitBars}>
+                {waveBars.map((w) => (
+                  <button key={w.bar} type="button" className={s.chip} title={w.barText} onClick={() => onSeek(firstCount(w.bar))}>
+                    {w.bar}번째 · {w.short}
+                  </button>
+                ))}
+              </p>
             </div>
           )}
         </div>

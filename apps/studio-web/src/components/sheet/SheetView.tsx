@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { barScore } from '@/lib/sheet/grade';
 import { barLead, barPhase, barsOf, countAt, fixesInBar, stageOrder, stagePositions, type Bar } from '@/lib/sheet/shapes';
+import { waveSummary } from '@/lib/sheet/wave';
 import { parseCropsManifest, type CropsManifest } from '@/lib/sheet/overlay';
 import { firstFullBar } from '@/lib/sheet/photos';
 import { BarStrip } from './BarStrip';
@@ -243,6 +244,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
   }, [bars, loopNo, sheet, spanLoop]);
 
   if (!cur || !bar) return null;
+  const curWave = waveSummary(sheet, bar.bar, who);
   const { main, sub } = splitTitle(title ?? clipId);
   const span = sheet.counts[sheet.counts.length - 1].t - sheet.counts[0].t;
   const playX = ((bi + (ci - bar.idx[0] + 0.5) / bar.idx.length) / bars.length) * 100;
@@ -334,6 +336,12 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
           <p className={f.nowLine} aria-live={playing ? 'off' : 'polite'}>
             지금 <b>{bar.bar}번째 8카운트</b>의 <b>{cur.count}카운트</b>
           </p>
+          {curWave && (
+            <div className={s.waveBanner} data-place="stage" data-tone={curWave.tone} aria-live={playing ? 'off' : 'polite'}>
+              <p className={s.waveBannerText}>{curWave.barText}</p>
+              {curWave.timingLine && <p className={s.waveBannerTiming}>{curWave.timingLine}</p>}
+            </div>
+          )}
           <BarStrip sheet={sheet} bars={bars} bi={bi} playX={playX} who={who} onBar={goBar} />
         </div>
 
@@ -371,7 +379,7 @@ export function SheetView({ clipId, sheet, title }: { clipId: string; sheet: KcS
             </div>
             <p className={s.lead}>{barLead(sheet, bar.bar)}</p>
             <p className={s.label}>{who ? `${who}번이 확인할 동작` : '확인할 동작'}</p>
-            <FixList clipId={clipId} crops={crops} sheet={sheet} fixes={fixes} who={who} shown={who ? 4 : 3} phase={barPhase(sheet, bar.bar)} onSeek={seekCount} />
+            <FixList clipId={clipId} crops={crops} sheet={sheet} fixes={fixes} who={who} shown={who ? 4 : 3} barNum={bar.bar} phase={barPhase(sheet, bar.bar)} onSeek={seekCount} />
             {nextOff && (
               <button type="button" className={s.jump} onClick={() => goBar(nextOff)}>
                 {who ? `${who}번이 ` : ''}다음에 어긋난 곳으로 ({nextOff.bar}번째 8카운트)

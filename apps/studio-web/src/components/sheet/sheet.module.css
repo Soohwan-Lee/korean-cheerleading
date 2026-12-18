@@ -188,6 +188,18 @@
   border-radius: 1px;
   background: var(--color-fg);
 }
+.stripWave {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  height: 3px;
+  border-radius: 1px;
+  background: #6b7485;
+}
+.stripWave[data-tone='orange'] {
+  background: #c96a00;
+}
 .playhead {
   position: absolute;
   top: -5px;
@@ -297,6 +309,62 @@
   border-bottom: 1px solid var(--color-line2);
   font-size: 14.5px;
   color: var(--color-muted);
+}
+.waveFixList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.waveFix {
+  margin: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--color-line2);
+  border-bottom: 1px solid var(--color-line2);
+  border-left: 3px solid #6b7485;
+  background: #f4f6f9;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--color-fg);
+}
+.waveFix[data-tone='orange'] {
+  border-left-color: #c96a00;
+  background: #fff8f0;
+  color: #9a4d00;
+}
+.waveFixList .waveFix + .waveFix {
+  border-top: 0;
+}
+.waveBanner {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid #d5dae3;
+  border-left: 3px solid #6b7485;
+  border-radius: 6px;
+  background: #f4f6f9;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-fg);
+}
+.waveBanner[data-place='stage'] {
+  margin: 8px 0 0;
+  padding: 9px 12px;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.waveBanner[data-tone='orange'] {
+  border-color: #f0cfa8;
+  border-left-color: #c96a00;
+  background: #fff8f0;
+}
+.waveBannerText {
+  margin: 0;
+  font-weight: 600;
+}
+.waveBannerTiming {
+  margin: 4px 0 0;
+  font-weight: 600;
+  color: #9a4d00;
 }
 .more {
   margin: 10px 0 0;
@@ -781,6 +849,13 @@
 .gradeKey i.keySplit {
   height: 3px;
   background: var(--color-fg);
+}
+.gradeKey i.keyWave {
+  height: 3px;
+  background: #6b7485;
+}
+.gradeKey i.keyWave[data-tone='orange'] {
+  background: #c96a00;
 }
 
 /* ---------- stage prompt ---------- */

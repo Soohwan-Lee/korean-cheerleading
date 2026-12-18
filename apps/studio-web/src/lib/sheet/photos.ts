@@ -2,6 +2,7 @@ import { isRoleExemptMember, type KcSheetV1, type SheetCell, type SheetCountPhas
 import type { CropsManifest } from './overlay.ts';
 import { instruction } from './grade.ts';
 import { cellMark, legKo, legSlipText, shapeKo, type Bar, type CellMark } from './shapes.ts';
+import { waveOf } from './wave.ts';
 
 /**
  * Real photos instead of drawn figures: every member, cut out of the video at each count of an 8-count, comes in one
@@ -132,6 +133,7 @@ export function partitionBarMembers(sheet: KcSheetV1, bar: Bar, members: string[
   const unsure: string[] = [];
   const unseen: string[] = [];
   const exempt: string[] = [];
+  const isWave = waveOf(sheet, bar.bar) !== null;
   for (const m of members) {
     if (isRoleExemptMember(sheet, m)) {
       exempt.push(m);
@@ -139,10 +141,12 @@ export function partitionBarMembers(sheet: KcSheetV1, bar: Bar, members: string[
     }
     const cells = bar.idx.map((i) => sheet.counts[i]?.cells[m]);
     const marks = cells.map((c) => cellMark(c));
-    const hasLegOff = bar.idx.some((i) => {
-      const cnt = sheet.counts[i];
-      return !cnt?.phase && cnt?.cells[m]?.legGrade === 'off';
-    });
+    const hasLegOff =
+      !isWave &&
+      bar.idx.some((i) => {
+        const cnt = sheet.counts[i];
+        return !cnt?.phase && cnt?.cells[m]?.legGrade === 'off';
+      });
     if (marks.some((mk) => mk === 'off' || mk === 'near') || hasLegOff) {
       rows.push(m);
     } else if (bar.idx.length > 0 && marks.every((mk) => mk === 'unseen')) {

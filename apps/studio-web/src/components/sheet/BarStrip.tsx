@@ -4,6 +4,7 @@ import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { GRADE_STEPS, barScore, gradeOf } from '@/lib/sheet/grade';
 import { formationOf, isSlip } from '@/lib/sheet/formation';
 import { barPhase, type Bar } from '@/lib/sheet/shapes';
+import { waveDirectionKo, waveSummary } from '@/lib/sheet/wave';
 import s from './sheet.module.css';
 
 /**
@@ -40,10 +41,26 @@ export function BarStrip({
   const hasSlips = slips.some(Boolean);
   const phases = bars.map((b) => barPhase(sheet, b.bar));
   const hasPhase = phases.some((p) => p !== null);
+  const waves = bars.map((b) => waveSummary(sheet, b.bar, who));
+  const hasWaves = waves.some(Boolean);
+  const hasWaveOff = waves.some((w) => w?.tone === 'orange');
   const label = (k: number) => {
     if (phases[k] === 'entrance') return `${bars[k].bar}번째 8카운트: 들어오는 중, 채점 안 함`;
     if (phases[k] === 'exit') return `${bars[k].bar}번째 8카운트: 나가는 중, 채점 안 함`;
     if (whoExempt) return `${bars[k].bar}번째 8카운트: 역할 예외 · 채점 안 함`;
+    const w = waves[k];
+    if (w) {
+      const detail = who
+        ? w.notes[0]
+          ? `, ${w.notes[0].text}`
+          : w.unseen
+            ? ', 잘 보이지 않음'
+            : ''
+        : w.notes.length > 0
+          ? `, 박자 어긋남 ${w.notes.length}명`
+          : '';
+      return `${bars[k].bar}번째 8카운트: 파도타기 (${waveDirectionKo(w.wave.direction)})${detail}${slips[k] ? ', 대형 자리 어긋남' : ''}`;
+    }
     const sc = scores[k];
     if (sc.score === null) return `${bars[k].bar}번째 8카운트: 판단할 칸 없음`;
     return `${bars[k].bar}번째 8카운트: ${Math.round(sc.score * 100)}% 맞음, 어긋난 팔 ${sc.off}개${slips[k] ? ', 대형 자리 어긋남' : ''}`;
@@ -59,12 +76,14 @@ export function BarStrip({
             type="button"
             className={s.stripCol}
             data-now={k === bi}
+            aria-current={k === bi ? 'step' : undefined}
             data-grade={gradeOf(scores[k].score)}
             onClick={() => onBar(b)}
             title={label(k)}
             aria-label={`${label(k)}. 누르면 이동`}
           >
             {sheet.parts[String(b.bar)] && <span className={s.stripSplit} />}
+            {waves[k] && <span className={s.stripWave} data-tone={waves[k].tone} />}
             {slips[k] && <span className={s.stripForm} />}
             {tick(k) && <span className={s.stripTick}>{b.bar}</span>}
           </button>
@@ -85,6 +104,12 @@ export function BarStrip({
           <i className={s.keySplit} />
           파트가 나뉨
         </span>
+        {hasWaves && (
+          <span>
+            <i className={s.keyWave} data-tone={hasWaveOff ? 'orange' : 'neutral'} />
+            파도타기
+          </span>
+        )}
         {hasSlips && (
           <span>
             <i className={s.keyForm} />

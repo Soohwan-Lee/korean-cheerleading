@@ -559,6 +559,11 @@
 .nowLine b {
   color: var(--color-fg);
 }
+.waveMemberInline,
+.waveMemberItem {
+  font-weight: 600;
+  color: #9a4d00;
+}
 @media (max-width: 1100px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);

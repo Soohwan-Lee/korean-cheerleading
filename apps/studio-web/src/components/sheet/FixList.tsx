@@ -6,6 +6,7 @@ import { instruction } from '@/lib/sheet/grade';
 import type { CropsManifest } from '@/lib/sheet/overlay';
 import { exemplarAt, spriteStyle } from '@/lib/sheet/photos';
 import { rowsOfBar, shapeKo, type Fix } from '@/lib/sheet/shapes';
+import { waveSummary } from '@/lib/sheet/wave';
 import { ClockIcon } from './ClockIcon';
 import s from './sheet.module.css';
 
@@ -22,6 +23,7 @@ export function FixList({
   fixes,
   who,
   shown,
+  barNum,
   phase,
   onSeek,
 }: {
@@ -31,12 +33,38 @@ export function FixList({
   fixes: Fix[];
   who: string | null;
   shown: number;
+  barNum?: number;
   phase?: SheetCountPhase | null;
   onSeek: (i: number) => void;
 }) {
   if (phase) return <p className={s.allClear}>단원들이 들어오거나 나가는 구간이라 채점하지 않아요.</p>;
   if (who && isRoleExemptMember(sheet, who)) {
     return <p className={s.allClear}>{who}번은 역할 예외 · 채점 안 함이에요.</p>;
+  }
+  const wave = barNum !== undefined ? waveSummary(sheet, barNum, who) : null;
+  if (wave) {
+    if (who) {
+      if (wave.notes[0]) {
+        return (
+          <p className={s.waveFix} data-tone="orange">
+            {who}번: {wave.notes[0].text}
+          </p>
+        );
+      }
+      return <p className={s.allClear}>{wave.statusLine}</p>;
+    }
+    if (wave.notes.length > 0) {
+      return (
+        <ul className={s.waveFixList}>
+          {wave.notes.map((n) => (
+            <li key={n.member} className={s.waveFix} data-tone="orange">
+              {n.member}번: {n.text}
+            </li>
+          ))}
+        </ul>
+      );
+    }
+    return <p className={s.allClear}>{wave.statusLine}</p>;
   }
   const items = mergeFixes(sheet, fixes);
   if (!items.length) return <p className={s.allClear}>이 8카운트는 {who ? `${who}번이` : '모두'} 자기 파트 대표 동작과 맞았어요.</p>;
