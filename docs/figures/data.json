@@ -1,0 +1,427 @@
+{
+  "_about": "Every plotted number, with its source in docs/rebuild/LOG.md (entry heading + an exact quoted phrase). make_figures.py refuses to run if a quote is not found verbatim in LOG.md.",
+  "fig2": {
+    "title": "Selective correction: reference arm drawn only when confident (clip-36)",
+    "values": {
+      "clip": "clip-36",
+      "photos": 29,
+      "green_before": 18,
+      "green_after": 5
+    },
+    "sources": [
+      {
+        "entry": "2026-12-18 — feedback photos: the reference arm only when confident (Gemini overlay-trust, checked by Claude; Strategic Reviewer)",
+        "quote": "On clip-36, photos with a green arm went from 18 to 5 of 29 (an earlier version of this entry said clip-54 by mistake); most of the drop is folded target shapes."
+      },
+      {
+        "entry": "2026-12-18 — feedback photos: a neutral \"check the video\" look when our own reading is doubtful (Claude design; Gemini overlay-unsure; Strategic Reviewer P0)",
+        "quote": "clip-36 still 5 green arms and no unsure photo"
+      }
+    ],
+    "not_in_log": "The per-reason breakdown of the 29 photos (drawn / timing / not-judgeable / transfer-failed / no-ref) is not written in LOG.md, so it is not plotted."
+  },
+  "fig3": {
+    "title": "2D plausibility check of straight-arm sheet labels",
+    "values": {
+      "labels_checked": 5799,
+      "labels_contradict": 353,
+      "labels_contradict_pct": 6.1,
+      "off_cells_checkable": 73,
+      "off_cells_own_label_contradicts": 4
+    },
+    "sources": [
+      {
+        "entry": "2026-12-18 — feedback photos: the correct arm drawn on the member's own photo (Claude design; Gemini photo-overlay, overlay-fix, overlay-fix2)",
+        "quote": "Across 5 clips, 6.1 % (353/5799) of straight-arm sheet labels contradict the 2D keypoints at the count instant"
+      },
+      {
+        "entry": "2026-12-18 — feedback photos: the correct arm drawn on the member's own photo (Claude design; Gemini photo-overlay, overlay-fix, overlay-fix2)",
+        "quote": "Among the 73 `off` cells this check can judge, the member's own label contradicted 2D in 4"
+      }
+    ]
+  },
+  "fig4": {
+    "title": "Generator realism vs real squads (clip-75 bars 3-10, CPU)",
+    "columns": [
+      "Real squads (5 windows)",
+      "Old generator",
+      "Phrase-first (seed 1)"
+    ],
+    "metrics": [
+      {
+        "key": "lean_p90",
+        "label": "Torso lean p90 (deg)",
+        "values": [
+          19.0,
+          5.8,
+          9.6
+        ],
+        "phrase_20seeds": 10.8,
+        "quote": "torso lean median/p90 6.7/19.0° / 2.2/5.8° / 4.2/9.6° [5.1/10.8°]",
+        "decimals": 1
+      },
+      {
+        "key": "twist_p90",
+        "label": "Torso twist p90 (deg)",
+        "values": [
+          22.9,
+          5.3,
+          15.6
+        ],
+        "phrase_20seeds": 19.1,
+        "quote": "torso twist 6.7/22.9° / 1.5/5.3° / 4.5/15.6° [4.7/19.1°]",
+        "decimals": 1
+      },
+      {
+        "key": "pelvis_p90",
+        "label": "Pelvis turn in 4 counts, p90 (deg)",
+        "values": [
+          127.9,
+          31.4,
+          58.8
+        ],
+        "phrase_20seeds": 61.1,
+        "quote": "pelvis turn range in 4 counts 29.4/127.9° / 8.5/31.4° / 29.7/58.8° [26.0/61.1°]",
+        "decimals": 1
+      },
+      {
+        "key": "jumps",
+        "label": "Jumps per 8 counts",
+        "values": [
+          1.17,
+          0.5,
+          1.5
+        ],
+        "phrase_20seeds": null,
+        "quote": "jumps per 8 counts 1.17 / 0.50 / 1.50",
+        "decimals": 2
+      },
+      {
+        "key": "accent_corr",
+        "label": "Arm-leg accent correlation",
+        "values": [
+          0.53,
+          0.27,
+          0.46
+        ],
+        "phrase_20seeds": null,
+        "quote": "arm–leg accent correlation 0.53 / 0.27 / 0.46",
+        "decimals": 2
+      },
+      {
+        "key": "knee20",
+        "label": "Counts with knee bend > 20 deg (%)",
+        "values": [
+          85.5,
+          71.9,
+          96.9
+        ],
+        "phrase_20seeds": null,
+        "quote": "knee > 20° 85.5 % / 71.9 % / 96.9 %",
+        "decimals": 1
+      }
+    ],
+    "sources": [
+      {
+        "entry": "2026-12-18 — phrase-first generator from real whole-body 4-count phrases (Gemini gen-wholebody 1–2 + fix, checked by Claude)",
+        "quote": "Measured on clip-75 bars 3–10 (CPU; real 5 standard windows / old generator / phrase-first seed 1, 20-seed values in brackets)"
+      },
+      {
+        "entry": "2026-12-18 — phrase-first generator from real whole-body 4-count phrases (Gemini gen-wholebody 1–2 + fix, checked by Claude)",
+        "quote": "All numbers are from one song section (clip-75 bars 3–10); 20 seeds test randomness, not other songs"
+      }
+    ]
+  },
+  "fig5": {
+    "title": "Generator fixes, before -> after (clip-75 bars 3-10, CPU proxies)",
+    "panels": [
+      {
+        "key": "noncontig",
+        "label": "Non-contiguous\njoins (%)",
+        "note": "non-travel, seed 1",
+        "before": 74,
+        "after": 38,
+        "unit": "%",
+        "entry": "2026-12-18 — generator: contiguous lower-body phrases, real standing, snappier arms (Gemini gen-phrase + gen-phrase-fix, checked by Claude)",
+        "quote": "Measured on clip-75 bars 3–10, seed 1, 8 members (CPU): non-travel non-contiguous joins 74 % -> 38 %",
+        "decimals": 0
+      },
+      {
+        "key": "foot_unanch",
+        "label": "Support foot moved\nat a join (unanchored)",
+        "note": "20 seeds",
+        "before": 129,
+        "after": 66,
+        "of": 229,
+        "unit": "",
+        "entry": "2026-12-18 — phrase-first: fewer support-foot discontinuities at half-bar joins (Gemini gen-seams, review fixes by Claude)",
+        "quote": "joins that move the support foot 129 → 66 of 229 unanchored and 34 → 12 anchored",
+        "decimals": 0
+      },
+      {
+        "key": "foot_anch",
+        "label": "Support foot moved\nat a join (anchored)",
+        "note": "20 seeds",
+        "before": 34,
+        "after": 12,
+        "of": 229,
+        "unit": "",
+        "entry": "2026-12-18 — phrase-first: fewer support-foot discontinuities at half-bar joins (Gemini gen-seams, review fixes by Claude)",
+        "quote": "joins that move the support foot 129 → 66 of 229 unanchored and 34 → 12 anchored",
+        "decimals": 0
+      },
+      {
+        "key": "side_swaps",
+        "label": "Support-side\nswaps at joins",
+        "note": "20 seeds",
+        "before": 12,
+        "after": 0,
+        "unit": "",
+        "entry": "2026-12-18 — phrase-first: fewer support-foot discontinuities at half-bar joins (Gemini gen-seams, review fixes by Claude)",
+        "quote": "side swaps 12 → 0",
+        "decimals": 0
+      },
+      {
+        "key": "clash_all",
+        "label": "Frames with an\narm clash (%)",
+        "note": "20 seeds",
+        "before": 7.75,
+        "after": 3.56,
+        "unit": "%",
+        "entry": "2026-12-18 — phrase-first: fewer arm clashes between neighbours (Gemini gen-armclash, checked by Claude)",
+        "quote": "frames with an arm clash 7.75 % → 3.56 %, during travel 26.6 % → 8.8 %",
+        "decimals": 2
+      },
+      {
+        "key": "clash_travel",
+        "label": "Arm-clash frames\nduring travel (%)",
+        "note": "20 seeds",
+        "before": 26.6,
+        "after": 8.8,
+        "unit": "%",
+        "entry": "2026-12-18 — phrase-first: fewer arm clashes between neighbours (Gemini gen-armclash, checked by Claude)",
+        "quote": "frames with an arm clash 7.75 % → 3.56 %, during travel 26.6 % → 8.8 %",
+        "decimals": 1
+      }
+    ],
+    "sources": [
+      {
+        "entry": "2026-12-18 — phrase-first: fewer support-foot discontinuities at half-bar joins (Gemini gen-seams, review fixes by Claude)",
+        "quote": "Measured on a CPU keypoint proxy (20 seeds; not the rendered mesh)"
+      },
+      {
+        "entry": "2026-12-18 — phrase-first: fewer support-foot discontinuities at half-bar joins (Gemini gen-seams, review fixes by Claude)",
+        "quote": "So the joins are smoother, not free of discontinuities."
+      },
+      {
+        "entry": "2026-12-18 — phrase-first: fewer arm clashes between neighbours (Gemini gen-armclash, checked by Claude)",
+        "quote": "seed 1: 17.9 % → 1.9 % (CPU proxy; not re-rendered yet)"
+      }
+    ]
+  },
+  "fig6": {
+    "title": "Arm grading: from strict to lenient-with-unsure (five standard windows)",
+    "stages": [
+      "Strict",
+      "Look-alike\n= near",
+      "+ Unsure\n(v2)",
+      "+ Unsure\nfixes (v3)"
+    ],
+    "pooled_off": [
+      2408,
+      1373,
+      903,
+      799
+    ],
+    "pooled_unsure": [
+      0,
+      0,
+      470,
+      522
+    ],
+    "pooled_match_or_near_after_unsure": [
+      0.9009,
+      0.9325,
+      0.9399
+    ],
+    "per_clip_off": {
+      "stages": [
+        "Strict",
+        "Look-alike\n= near",
+        "+ Unsure\n(v2)"
+      ],
+      "clip-54": [
+        380,
+        183,
+        109
+      ],
+      "clip-37": [
+        360,
+        182,
+        111
+      ],
+      "clip-36": [
+        362,
+        202,
+        118
+      ],
+      "clip-76": [
+        558,
+        337,
+        221
+      ],
+      "clip-75": [
+        748,
+        469,
+        344
+      ]
+    },
+    "ai_checks": [
+      {
+        "label": "Calibration: AI 'different' stays off",
+        "agree": 19,
+        "n": 21,
+        "judge": "Gemini (AI)",
+        "quote": "19/21 (90.5%) AI-`different` cells remain `off`"
+      },
+      {
+        "label": "Calibration: AI 'same/sloppy' becomes unsure",
+        "agree": 12,
+        "n": 19,
+        "judge": "Gemini (AI)",
+        "quote": "12/19 (63.2%) AI-`same`/`sloppy` cells become `unsure`"
+      },
+      {
+        "label": "Hold-out: off -> unsure, AI 'same'",
+        "agree": 28,
+        "n": 34,
+        "judge": "Codex Astra 6.3 (AI)",
+        "quote": "Cells moved off -> unsure: 28 of 34 readable were the same shape (82 %), 6 different"
+      },
+      {
+        "label": "Hold-out: still off, AI 'different'",
+        "agree": 8,
+        "n": 14,
+        "judge": "Codex Astra 6.3 (AI)",
+        "quote": "Cells still off: 8 of 14 readable were different, 6 were the same or sloppy"
+      }
+    ],
+    "sources": [
+      {
+        "entry": "2026-12-17 — lenient arm grading for camera look-alike shapes (user: \"almost the same but marked wrong\"; Claude)",
+        "quote": "Audit of the 2,408 `off` arm-cells on the five standard windows (13,848 judged)"
+      },
+      {
+        "entry": "2026-12-17 — lenient arm grading for camera look-alike shapes (user: \"almost the same but marked wrong\"; Claude)",
+        "quote": "arm `off` cells 2,408 -> 1,373 (clip-54 380 -> 183, clip-37 360 -> 182, clip-36 362 -> 202, clip-76 558 -> 337, clip-75 748 -> 469)"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "pooled arm `off` cells dropped 1,373 -> 903 with 470 `unsure`"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "`clip-54`: judged 2,565 -> 2,491, off 183 -> 109, unsure 74"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "`clip-75`: 3,818 -> 3,693, off 469 -> 344, unsure 125"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "`clip-37`: 2,392 -> 2,321, off 182 -> 111, unsure 71"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "`clip-36`: 2,108 -> 2,024, off 202 -> 118, unsure 84"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "`clip-76`: 2,965 -> 2,849, off 337 -> 221, unsure 116"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "pooled matchOrNear 0.9009 -> 0.9325"
+      },
+      {
+        "entry": "2026-12-18 — review fixes for unsure grading and role exemptions (Gemini unsure-fix, checked by Claude)",
+        "quote": "off 903 -> 799, unsure 470 -> 522, matchOrNear 0.9325 -> 0.9399"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "19/21 (90.5%) AI-`different` cells remain `off`"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "12/19 (63.2%) AI-`same`/`sloppy` cells become `unsure`"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "Cells moved off -> unsure: 28 of 34 readable were the same shape (82 %), 6 different"
+      },
+      {
+        "entry": "2026-12-18 — unsure arm grading for unclear decoding (Gemini eval-unsure, checked by Claude)",
+        "quote": "Cells still off: 8 of 14 readable were different, 6 were the same or sloppy"
+      }
+    ],
+    "not_in_log": "Per-clip off counts after the unsure fixes (v3) are not in LOG.md (only pooled 903 -> 799), so the per-clip panel stops at v2. No human labels exist; agreement is with AI judges only."
+  },
+  "fig7": {
+    "title": "Pose models on the same hard frames (label-free stability metrics)",
+    "models": [
+      {
+        "name": "SAM 3D Body",
+        "swaps": 11.33,
+        "blinks": 4.05,
+        "quote": "| **SAM 3D Body** | **11.33** | **4.05** |",
+        "decimals": 2
+      },
+      {
+        "name": "Sapiens2-1B (flip TTA)",
+        "swaps": 37.39,
+        "blinks": 28.46,
+        "quote": "| Sapiens2-1B (flip TTA) | 37.39 | 28.46 |",
+        "decimals": 2
+      },
+      {
+        "name": "ViTPose++-H",
+        "swaps": 43.37,
+        "blinks": 13.91,
+        "quote": "| ViTPose++-H | 43.37 | 13.91 |",
+        "decimals": 2
+      },
+      {
+        "name": "RTMPose-l + flip TTA (v3)",
+        "swaps": 51.75,
+        "blinks": 17.87,
+        "quote": "| rtmpose-l + flip TTA (v3) | 51.75 | 17.87 |",
+        "decimals": 2
+      },
+      {
+        "name": "RTMW-x",
+        "swaps": 53.41,
+        "blinks": 21.18,
+        "quote": "| RTMW-x | 53.41 | 21.18 |",
+        "decimals": 2
+      },
+      {
+        "name": "RTMW3D-x",
+        "swaps": 74.22,
+        "blinks": 32.51,
+        "quote": "| RTMW3D-x | 74.22 | 32.51 |",
+        "decimals": 2
+      }
+    ],
+    "sources": [
+      {
+        "entry": "2026-12-15 · v4 P1 · pose-model comparison (services/posebench)",
+        "quote": "6 hard windows"
+      },
+      {
+        "entry": "2026-12-15 · v4 P1 · pose-model comparison (services/posebench)",
+        "quote": "15 fps, 10,859 person-frames per model"
+      }
+    ],
+    "not_plotted": "The '+stab' rows are not plotted: LOG says swaps/blinks after the stabiliser are partly circular."
+  }
+}
