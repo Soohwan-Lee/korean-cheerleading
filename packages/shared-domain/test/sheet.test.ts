@@ -167,11 +167,24 @@ test('accepts optional formation data per bar and round-trips through JSON', () 
         '4': [1.8, 1.5],
       },
     },
+    '4': {
+      verdict: 'unknown',
+      moving: false,
+      rows: [['1', '2', '4']],
+      centreX: 0.02,
+      positions: {
+        '1': [-1.9, -0.8],
+        '2': [-0.4, -0.8],
+        '4': [1.8, -0.85],
+      },
+    },
   };
   const parsed = parseKcSheetV1(JSON.parse(JSON.stringify(input)));
   assert.deepEqual(parsed, input);
   assert.equal(parsed.formation?.['2'].worstOffender?.direction, 'left');
   assert.equal(parsed.formation?.['1'].worstOffender, undefined);
+  assert.equal(parsed.formation?.['4'].verdict, 'unknown');
+  assert.equal(parsed.formation?.['4'].worstOffender, undefined);
 });
 
 test('keeps old sheets without formation parsing cleanly', () => {

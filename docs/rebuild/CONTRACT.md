@@ -272,7 +272,7 @@ Conventions: `t` in **seconds of the source video**; `box` normalised **0..1** (
   },
   "formation": {                                 // optional; keyed by bar number (formation_check.py)
     "27": {
-      "verdict": "broken",                       // "symmetric" | "broken" | "asymmetric"
+      "verdict": "broken",                       // "symmetric" | "broken" | "asymmetric" | "unknown"
       "moving": false,
       "rows": [["1", "2", "3", "4", "5", "6", "7"]],  // front to back, each left to right
       "centreX": -0.02,                          // stage metres, audience view (+x = right, +y = back)

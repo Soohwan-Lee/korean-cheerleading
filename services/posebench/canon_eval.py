@@ -688,7 +688,13 @@ def main() -> None:
     if tr_path.exists():
         tr = json.loads(tr_path.read_text(encoding="utf-8"))
         bar_slots = load_bar_symmetry_slots(
-            a.wid, S, float(tr["size"][0]), float(tr["size"][1]), exclude_bars=excl_bars, role_exempt=exempt
+            a.wid,
+            S,
+            float(tr["size"][0]),
+            float(tr["size"][1]),
+            exclude_bars=excl_bars,
+            role_exempt=exempt,
+            member_legs=doc["members"],
         )
     res = evaluate(doc, ref, role_exempt=exempt, bar_slots=bar_slots)
     p = work_root() / "notation" / f"{a.wid}_canon_eval.json"

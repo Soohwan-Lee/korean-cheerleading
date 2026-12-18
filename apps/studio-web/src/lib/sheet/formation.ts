@@ -38,6 +38,7 @@ export function isSlip(f: SheetBarFormation | null): boolean {
 export function formationNote(f: SheetBarFormation | null, view: FloorView = 'audience'): FormationNote | null {
   if (!f) return null;
   if (f.moving) return { tone: 'neutral', text: '자리를 옮기는 중이라 대형은 보지 않았어요.' };
+  if (f.verdict === 'unknown') return { tone: 'neutral', text: '가려진 단원이 있어서 대형은 판정하지 않았어요.' };
   if (isSlip(f)) {
     const o = f.worstOffender!;
     const dir = view === 'dancer' ? FLIP[o.direction] : o.direction;

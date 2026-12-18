@@ -49,6 +49,30 @@ test('unpaired, moving and symmetric bars blame nobody', () => {
   assert.equal(formationNote(null), null);
 });
 
+test('unknown bars show a neutral note and moving copy takes precedence without blaming anyone', () => {
+  const hidden = line({ verdict: 'unknown', moving: false });
+  const movingUnknown = line({ verdict: 'unknown', moving: true });
+  const movingSym = line({ verdict: 'symmetric', moving: true });
+
+  assert.equal(isSlip(hidden), false);
+  const nh = formationNote(hidden)!;
+  assert.equal(nh.tone, 'neutral');
+  assert.equal(nh.text, '가려진 단원이 있어서 대형은 판정하지 않았어요.');
+  assert.equal(nh.off, undefined);
+
+  for (const bar of [movingUnknown, movingSym]) {
+    assert.equal(isSlip(bar), false);
+    const nm = formationNote(bar)!;
+    assert.equal(nm.tone, 'neutral');
+    assert.equal(nm.text, '자리를 옮기는 중이라 대형은 보지 않았어요.');
+    assert.equal(nm.off, undefined);
+  }
+
+  const sheet = { formation: { '10': hidden, '17': movingUnknown } } as unknown as KcSheetV1;
+  assert.deepEqual(memberSlips(sheet, '1'), []);
+  assert.deepEqual(memberSlips(sheet, '3'), []);
+});
+
 test('floor extent is centred on the stage and has some depth', () => {
   const sheet = { formation: { '1': line(), '2': sideways } } as unknown as KcSheetV1;
   const e = floorExtent(sheet)!;

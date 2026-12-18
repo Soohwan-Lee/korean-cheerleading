@@ -57,7 +57,7 @@ export type SheetCountPhase = (typeof SHEET_COUNT_PHASES)[number];
 export const PART_RELATION_KINDS = ['different', 'canon', 'mirror'] as const;
 export type PartRelationKind = (typeof PART_RELATION_KINDS)[number];
 
-export const FORMATION_VERDICTS = ['symmetric', 'broken', 'asymmetric'] as const;
+export const FORMATION_VERDICTS = ['symmetric', 'broken', 'asymmetric', 'unknown'] as const;
 export type FormationVerdict = (typeof FORMATION_VERDICTS)[number];
 
 export const FORMATION_AXES = ['x', 'y', 'unpaired'] as const;

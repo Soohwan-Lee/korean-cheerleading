@@ -33,7 +33,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from clips import load_role_exempt, media_root
+from clips import load_role_exempt, media_root, work_root
+from geom3d import L_ANK, L_KNE, R_ANK, R_KNE
 from notation import source_row
 from pilot_eval import load_session
 
@@ -85,6 +86,13 @@ MIN_BAR_MEMBERS = 3
 SYM_PAIR_COVERAGE_MIN = 0.65  # share of observed members covered by pairs/centre to call formation symmetric
 SYM_PAIR_HOLD_MIN = 0.50  # at least half of mirrored pairs must hold for broken_symmetry (else asymmetric)
 
+# Kneel-bar keypoint floor-point alignment: max plausible `(box_bottom - support_kp_y) / box_h`
+# when calibrating the standing offset from 2D ankle/knee joints to the bounding-box ground plane.
+KNEEL_PAD_MAX_BOX_FRAC = 0.40
+KNEEL_KP_MIN_SCORE = 0.3  # minimum 2D keypoint score to trust a knee/ankle support joint
+KNEEL_MIN_OBS_COUNTS = 2  # minimum observed leg counts for a member to vote on a bar's kneel status
+KNEEL_MIN_OBS_MEMBERS = 2  # minimum members with observed leg counts to call a bar a kneel bar
+
 
 def video_id_from_window(wid: str) -> str:
     """Strip the `_SSS-EEE[_fNN]` posebench window suffix to recover the library video ID."""
@@ -133,6 +141,290 @@ def project_members_to_floor(S: dict, H: np.ndarray, width: float, height: float
         proj = cv2.perspectiveTransform(pts, H).reshape(-1, 2)
         xy[fis, m] = proj
     return xy
+
+
+def _kneel_bars_from_observed(bar_member_legs: dict[int, dict[str, list[str]]]) -> set[int]:
+    """Return bars where a strict majority of members with >=2 observed leg counts kneel on >=half of them."""
+    kneel_bars: set[int] = set()
+    for b, mdict in bar_member_legs.items():
+        obs_members = [legs for legs in mdict.values() if len(legs) >= KNEEL_MIN_OBS_COUNTS]
+        if len(obs_members) < KNEEL_MIN_OBS_MEMBERS:
+            continue
+        kneeling_members = sum(1 for legs in obs_members if sum(lg == "kneel" for lg in legs) * 2 >= len(legs))
+        if kneeling_members * 2 > len(obs_members):
+            kneel_bars.add(b)
+    return kneel_bars
+
+
+def kneel_bars_from_member_legs(
+    member_legs: dict[str, list[dict]],
+    role_exempt: set[str] | None = None,
+    exclude_bars: set[int] | None = None,
+) -> set[int]:
+    """Return bars where strictly more than half of observed non-exempt members spend >= half their observed counts kneeling."""
+    exempt = set(role_exempt or ())
+    skip_bars = set(exclude_bars or ())
+    bar_member_legs: dict[int, dict[str, list[str]]] = {}
+    for mid, recs in member_legs.items():
+        if str(mid) in exempt:
+            continue
+        for rec in recs:
+            if rec.get("phase") in ("entrance", "exit"):
+                continue
+            b = int(rec["bar"])
+            if b in skip_bars:
+                continue
+            lg = rec.get("leg")
+            if lg in (None, "unknown"):
+                continue
+            bar_member_legs.setdefault(b, {}).setdefault(str(mid), []).append(str(lg))
+    return _kneel_bars_from_observed(bar_member_legs)
+
+
+def kneel_bars_from_sheet_counts(
+    counts: list[dict],
+    role_exempt: set[str] | None = None,
+    exclude_bars: set[int] | None = None,
+) -> set[int]:
+    """Same majority-kneel rule as `kneel_bars_from_member_legs`, reading `kc-sheet-v1` count cells."""
+    exempt = set(role_exempt or ())
+    skip_bars = set(exclude_bars or ())
+    bar_member_legs: dict[int, dict[str, list[str]]] = {}
+    for cnt in counts:
+        if cnt.get("phase") in ("entrance", "exit"):
+            continue
+        b = int(cnt["bar"])
+        if b in skip_bars:
+            continue
+        cells = cnt.get("cells") or {}
+        for mid, cell in cells.items():
+            if str(mid) in exempt:
+                continue
+            lg = cell.get("leg")
+            if lg in (None, "unknown"):
+                continue
+            bar_member_legs.setdefault(b, {}).setdefault(str(mid), []).append(str(lg))
+    return _kneel_bars_from_observed(bar_member_legs)
+
+
+def _load_cached_kneel_bars(
+    wid: str,
+    role_exempt: set[str] | None = None,
+    exclude_bars: set[int] | None = None,
+) -> set[int]:
+    """Load existing leg labels from cached posebench `<wid>_canon.json` or library `sheet.json`."""
+    canon_p = work_root() / "notation" / f"{wid}_canon.json"
+    if canon_p.exists():
+        try:
+            doc = json.loads(canon_p.read_text(encoding="utf-8"))
+            members = doc.get("members")
+            if isinstance(members, dict) and members:
+                return kneel_bars_from_member_legs(members, role_exempt=role_exempt, exclude_bars=exclude_bars)
+        except (OSError, json.JSONDecodeError, KeyError, TypeError):
+            pass
+    sheet_p = media_root() / "library" / video_id_from_window(wid) / "sheet.json"
+    if sheet_p.exists():
+        try:
+            sheet = json.loads(sheet_p.read_text(encoding="utf-8"))
+            if sheet.get("window") == wid:
+                counts = sheet.get("counts")
+                if isinstance(counts, list) and counts:
+                    return kneel_bars_from_sheet_counts(counts, role_exempt=role_exempt, exclude_bars=exclude_bars)
+        except (OSError, json.JSONDecodeError, KeyError, TypeError):
+            pass
+    return set()
+
+
+def _load_session_k2(S: dict) -> np.ndarray | None:
+    """Load member-stitched 2D keypoints `(F, M, K, 3)` for a posebench session when available."""
+    d = S.get("d")
+    if d is None:
+        return None
+    d = Path(d)
+    raw_tids = S.get("tids")
+    expected_tids = [int(x) for x in raw_tids] if raw_tids is not None else None
+    kp_raw: np.ndarray | None = None
+
+    model = S.get("model")
+    p = (d / f"pose_{model}.npz") if model else None
+    if p is not None and p.exists():
+        with np.load(p) as z:
+            tids_ok = expected_tids is None or "tids" not in z.files or [int(x) for x in z["tids"]] == expected_tids
+            if tids_ok and "kp" in z.files:
+                kp_raw = np.array(z["kp"])
+
+    if kp_raw is None and expected_tids is not None:
+        for cand in sorted(d.glob("pose_*+stab.npz")):
+            with np.load(cand) as z:
+                if "tids" not in z.files or [int(x) for x in z["tids"]] != expected_tids:
+                    continue
+                if "kp" in z.files:
+                    kp_raw = np.array(z["kp"])
+                    break
+
+    if kp_raw is None:
+        return None
+    pieces = S.get("member_pieces")
+    if pieces is not None:
+        from track_split import stitch_member_array
+
+        return stitch_member_array(kp_raw, pieces)
+    k2 = np.full((kp_raw.shape[0], S["M"], kp_raw.shape[2], 3), np.nan, np.float32)
+    for m, cols in enumerate(S.get("member_cols", [])):
+        for c in cols:
+            has = ~np.isnan(kp_raw[:, c, 0, 0])
+            k2[has, m] = kp_raw[has, c]
+    return k2
+
+
+def _hidden_at(hidden: np.ndarray | None, fi: int, m: int) -> np.ndarray | bool | None:
+    """Slice optional `S['hidden']` mask (`(F, M, K)` or `(F, M)`) for frame `fi` and member `m`."""
+    if hidden is None:
+        return None
+    if hidden.ndim >= 2 and 0 <= fi < hidden.shape[0] and 0 <= m < hidden.shape[1]:
+        return hidden[fi, m]
+    return None
+
+
+def kneel_support_point_2d(
+    kp_frame: np.ndarray,
+    hidden_frame: np.ndarray | bool | None = None,
+    *,
+    min_score: float = KNEEL_KP_MIN_SCORE,
+) -> tuple[float, float] | None:
+    """2D `(x, y)` ground-contact point in pixels from knee/ankle keypoints (`L_KNE, R_KNE, L_ANK, R_ANK`).
+
+    When a dancer kneels (even with one boot stretched forward toward the camera), the supporting
+    knee sits at or below the tucked ankle (`max_knee_y >= min_ankle_y` in image coordinates), so
+    taking `max_knee_y` ignores a stretched-forward boot that drags the bounding-box bottom down.
+    When standing (both ankles below both knees), uses `max_ankle_y`. Horizontal `x` is the mean
+    of all valid knee/ankle keypoints. Requires keypoint score `>= min_score` and respects optional
+    `hidden_frame` occlusion masks (scalar frame mask or per-joint `(K,)` mask).
+    """
+    if kp_frame.ndim != 2 or kp_frame.shape[0] <= max(L_KNE, R_KNE, L_ANK, R_ANK) or kp_frame.shape[1] < 3:
+        return None
+    hid_k = np.zeros(2, dtype=bool)
+    hid_a = np.zeros(2, dtype=bool)
+    if hidden_frame is not None:
+        h_arr = np.asarray(hidden_frame, dtype=bool)
+        if h_arr.ndim == 0:
+            if bool(h_arr):
+                return None
+        elif h_arr.ndim == 1 and h_arr.shape[0] > max(L_KNE, R_KNE, L_ANK, R_ANK):
+            hid_k = h_arr[[L_KNE, R_KNE]]
+            hid_a = h_arr[[L_ANK, R_ANK]]
+    kne = kp_frame[[L_KNE, R_KNE]]
+    ank = kp_frame[[L_ANK, R_ANK]]
+    ok_k = np.isfinite(kne[:, 0]) & np.isfinite(kne[:, 1]) & np.isfinite(kne[:, 2]) & (kne[:, 2] >= min_score) & ~hid_k
+    ok_a = np.isfinite(ank[:, 0]) & np.isfinite(ank[:, 1]) & np.isfinite(ank[:, 2]) & (ank[:, 2] >= min_score) & ~hid_a
+    if not ok_k.any() and not ok_a.any():
+        return None
+    pts = np.concatenate([kne[ok_k, :2], ank[ok_a, :2]], axis=0)
+    px = float(np.mean(pts[:, 0]))
+    if ok_k.any() and ok_a.any():
+        max_k = float(np.max(kne[ok_k, 1]))
+        min_a = float(np.min(ank[ok_a, 1]))
+        max_a = float(np.max(ank[ok_a, 1]))
+        py = max_k if max_k >= min_a else max_a
+        return px, py
+    if ok_k.any():
+        return px, float(np.max(kne[ok_k, 1]))
+    return px, float(np.max(ank[ok_a, 1]))
+
+
+def _estimate_kp_box_pad_y(
+    S: dict,
+    k2: np.ndarray,
+    bars_map: dict[int, list[int]],
+    kneel_bars: set[int],
+) -> float:
+    """Median standing vertical offset `box_bottom - support_kp_y` (pixels) across non-kneel bars.
+
+    Aligns 2D knee/ankle keypoints onto the same calibrated ground plane as standing bounding-box
+    bottoms without depending on any kneeling bounding box.
+    """
+    boxes = S.get("boxes")
+    tids = S.get("tids")
+    pieces = S.get("member_pieces")
+    if not boxes or not tids or not pieces:
+        return 0.0
+    hidden = S.get("hidden")
+    n_frames, M = k2.shape[0], min(S["M"], k2.shape[1])
+    diffs: list[float] = []
+    for bar, fis in bars_map.items():
+        if bar in kneel_bars:
+            continue
+        for fi in fis:
+            if fi < 0 or fi >= n_frames:
+                continue
+            for m in range(M):
+                sp = kneel_support_point_2d(k2[fi, m], hidden_frame=_hidden_at(hidden, fi, m))
+                if sp is None:
+                    continue
+                bx = None
+                for col, frames in pieces[m]:
+                    if fi in frames:
+                        bx = boxes[tids[col]].get(fi)
+                        if bx is not None:
+                            break
+                if bx is None:
+                    continue
+                bh = float(bx[3]) - float(bx[1])
+                if bh <= 10.0:
+                    continue
+                d = float(bx[3]) - sp[1]
+                if 0.0 <= d <= KNEEL_PAD_MAX_BOX_FRAC * bh:
+                    diffs.append(d)
+    return float(np.median(diffs)) if diffs else 0.0
+
+
+def project_kneel_floor_points(
+    S: dict,
+    H: np.ndarray,
+    width: float,
+    height: float,
+    k2: np.ndarray,
+    bars_map: dict[int, list[int]],
+    kneel_bars: set[int],
+    base_xy: np.ndarray,
+    *,
+    pad_y: float | None = None,
+) -> np.ndarray:
+    """Return a copy of `base_xy` whose frames inside `kneel_bars` use 2D knee/ankle floor projection.
+
+    Non-kneel bars are never touched (bit-identical to `base_xy`). Within each kneel bar, if a member
+    has `>= MIN_MEMBER_BAR_FRAMES` valid 2D support frames, only those frames are kept (remaining
+    frames in that bar are set to NaN so `base_xy` is never mixed with 2D support points); otherwise
+    the member falls back to `base_xy` for the whole bar.
+    """
+    xy_k = base_xy.copy()
+    if not kneel_bars:
+        return xy_k
+    y_off = _estimate_kp_box_pad_y(S, k2, bars_map, kneel_bars) if pad_y is None else float(pad_y)
+    hidden = S.get("hidden")
+    n_frames = min(xy_k.shape[0], k2.shape[0])
+    M = min(xy_k.shape[1], k2.shape[1])
+    for b in sorted(kneel_bars):
+        fis = bars_map.get(b)
+        if not fis:
+            continue
+        f0, f1 = max(0, min(fis)), min(n_frames, max(fis) + 1)
+        if f0 >= f1:
+            continue
+        for m in range(M):
+            fis_ok: list[int] = []
+            pts_norm: list[tuple[float, float]] = []
+            for fi in range(f0, f1):
+                sp = kneel_support_point_2d(k2[fi, m], hidden_frame=_hidden_at(hidden, fi, m))
+                if sp is None:
+                    continue
+                fis_ok.append(fi)
+                pts_norm.append((sp[0] / width, (sp[1] + y_off) / height))
+            if len(fis_ok) >= MIN_MEMBER_BAR_FRAMES:
+                xy_k[f0:f1, m] = np.nan
+                pts = np.array(pts_norm, dtype=np.float64).reshape(-1, 1, 2)
+                xy_k[fis_ok, m] = cv2.perspectiveTransform(pts, H).reshape(-1, 2)
+    return xy_k
 
 
 def edge_excluded_bars(S: dict) -> set[int]:
@@ -840,6 +1132,10 @@ def analyze_session(
     gap_m: float = ROW_GAP_M,
     exclude_bars: set[int] | None = None,
     role_exempt: set[str] | None = None,
+    *,
+    k2: np.ndarray | None = None,
+    member_legs: dict[str, list[dict]] | None = None,
+    kneel_bars: set[int] | None = None,
 ) -> dict:
     """Run row-aware floor symmetry analysis on an already-loaded posebench session."""
     H, floor_meta = load_floor_homography(analysis_path)
@@ -854,11 +1150,27 @@ def analyze_session(
         bars_map, xy, noise, gap_m=gap_m, ground_band_m=ground_band_m, exempt_ids=exempt_ids
     )
 
+    if kneel_bars is not None:
+        raw_kneel = set(kneel_bars)
+    elif member_legs is not None:
+        raw_kneel = kneel_bars_from_member_legs(member_legs, role_exempt=exempt, exclude_bars=exclude_bars)
+    else:
+        raw_kneel = _load_cached_kneel_bars(wid, role_exempt=exempt, exclude_bars=exclude_bars)
+    active_kneel_bars = raw_kneel & set(bars_map.keys())
+    xy_kneel: np.ndarray | None = None
+    if active_kneel_bars:
+        k2_use = k2 if k2 is not None else _load_session_k2(S)
+        if k2_use is not None:
+            xy_kneel = project_kneel_floor_points(S, H, width, height, k2_use, bars_map, active_kneel_bars, xy)
+        else:
+            active_kneel_bars = set()
+
+    # Non-kneel bars receive the untouched `xy`, `noise`, `ground_band_m`, and `priors` (bit-identical).
     bar_reports = [
         evaluate_bar(
             bar,
             fis,
-            xy,
+            xy_kneel if (xy_kneel is not None and bar in active_kneel_bars) else xy,
             S["t"],
             noise,
             gap_m=gap_m,
@@ -896,6 +1208,7 @@ def analyze_session(
             "broken_symmetry": n_brk,
             "asymmetric": n_asym,
             "transition_bars": n_mov,
+            "kneel_bars": sorted(active_kneel_bars),
             "pairs_hold": p_hold,
             "pairs_total": p_tot,
             "pair_hold_rate": round(p_hold / max(p_tot, 1), 3),
@@ -929,6 +1242,8 @@ def load_bar_symmetry_slots(
     *,
     exclude_bars: set[int] | None = None,
     role_exempt: set[str] | None = None,
+    k2: np.ndarray | None = None,
+    member_legs: dict[str, list[dict]] | None = None,
 ) -> dict[int, tuple[set[str], list[tuple[str, str]]]] | None:
     """Compute per-bar formation `(centers, pairs)` when `analysis.json` with a floor homography exists."""
     vid = video_id_from_window(wid)
@@ -944,6 +1259,8 @@ def load_bar_symmetry_slots(
             analysis_path,
             exclude_bars=exclude_bars,
             role_exempt=role_exempt,
+            k2=k2,
+            member_legs=member_legs,
         )
     except ValueError:
         return None
@@ -955,6 +1272,7 @@ def analyze_window(wid: str, analysis_path: Path | None = None, gap_m: float = R
     row = source_row(wid)
     audio_path = str(media_root() / row["audio"].replace("\\", "/"))
     S = load_session(wid, row["model"], audio_path, row["members"])
+    S["model"] = row["model"]
     tr = json.loads((S["d"] / "tracks.json").read_text(encoding="utf-8"))
     width, height = float(tr["size"][0]), float(tr["size"][1])
 

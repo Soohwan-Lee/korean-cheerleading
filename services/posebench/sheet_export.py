@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 from collections import Counter
 from pathlib import Path
@@ -86,6 +87,45 @@ def sort_member_ids(member_ids: list[str]) -> list[str]:
     return sorted(member_ids, key=lambda x: (0, int(x)) if x.isdigit() else (1, x))
 
 
+def classify_sheet_formation_verdict(
+    raw_verdict: str,
+    *,
+    moving: bool,
+    missing: list | tuple,
+    worst_offender: dict | None,
+    unpaired: list | tuple = (),
+) -> str:
+    """Map raw `formation_check` bar verdict to `kc-sheet-v1` verdict.
+
+    Never promotes an occluded/moving `broken_symmetry` bar, a `symmetric` bar whose missing members
+    leave a visible dancer without a mirror partner (excused unpaired), a NaN/missing offset, or an
+    unexpected raw verdict to `"symmetric"`; emits `"unknown"` instead so the studio stays neutral.
+    """
+    if raw_verdict == "asymmetric":
+        return "asymmetric"
+    if raw_verdict == "symmetric":
+        if len(missing) > 0 and len(unpaired) > 0:
+            return "unknown"
+        return "symmetric"
+    if raw_verdict == "broken_symmetry":
+        if moving or len(missing) > 0:
+            return "unknown"
+        if not isinstance(worst_offender, dict) or worst_offender.get("offset_m") is None:
+            return "unknown"
+        try:
+            offset_m = float(worst_offender["offset_m"])
+        except (TypeError, ValueError):
+            return "unknown"
+        if not math.isfinite(offset_m):
+            return "unknown"
+        if offset_m >= FORMATION_BROKEN_MIN_M:
+            return "broken"
+        # Tolerance decision: nobody is missing and the bar is not moving, and the finite worst
+        # offset is below FORMATION_BROKEN_MIN_M, so keep "symmetric" as inside tolerance.
+        return "symmetric"
+    return "unknown"
+
+
 def build_sheet_formation(
     wid: str,
     S: dict,
@@ -94,6 +134,9 @@ def build_sheet_formation(
     member_ids: list[str],
     exclude_bars: set[int] | None = None,
     role_exempt: set[str] | None = None,
+    *,
+    k2: np.ndarray | None = None,
+    member_legs: dict[str, list[dict]] | None = None,
 ) -> tuple[dict[str, dict] | None, dict[int, tuple[set[str], list[tuple[str, str]]]] | None]:
     """Compute optional per-bar floor formation symmetry & positions when floor homography exists."""
     vid = video_id_from_window(wid)
@@ -109,6 +152,8 @@ def build_sheet_formation(
             analysis_path,
             exclude_bars=exclude_bars,
             role_exempt=role_exempt,
+            k2=k2,
+            member_legs=member_legs,
         )
     except ValueError:
         return None, None
@@ -122,19 +167,13 @@ def build_sheet_formation(
         moving = bool(b["moving"])
         missing = b["missing_members"]
         wo = b["worst_offender"]
-        emit_broken = (
-            raw_verdict == "broken_symmetry"
-            and not moving
-            and len(missing) == 0
-            and wo is not None
-            and float(wo["offset_m"]) >= FORMATION_BROKEN_MIN_M
+        verdict = classify_sheet_formation_verdict(
+            raw_verdict,
+            moving=moving,
+            missing=missing,
+            worst_offender=wo,
+            unpaired=b.get("unpaired") or (),
         )
-        if raw_verdict == "asymmetric":
-            verdict = "asymmetric"
-        elif emit_broken:
-            verdict = "broken"
-        else:
-            verdict = "symmetric"
 
         rows: list[list[str]] = []
         positions: dict[str, list[float]] = {}
@@ -312,7 +351,15 @@ def export_sheet(
         counts_out.append(cnt_entry)
 
     formation_out, formation_slots = build_sheet_formation(
-        wid, S, width, height, member_ids, exclude_bars=full_excluded_bars, role_exempt=role_exempt
+        wid,
+        S,
+        width,
+        height,
+        member_ids,
+        exclude_bars=full_excluded_bars,
+        role_exempt=role_exempt,
+        k2=k2,
+        member_legs=eval_members,
     )
     # Reclassify intentional centre/mirror-pair level differences from "off" -> "level"; exempt stays "none".
     count_bars = [int(c["bar"]) for c in base_counts]
@@ -393,7 +440,8 @@ def main() -> None:
         f_sym = sum(v["verdict"] == "symmetric" for v in f_vals)
         f_brk = sum(v["verdict"] == "broken" for v in f_vals)
         f_asym = sum(v["verdict"] == "asymmetric" for v in f_vals)
-        print(f"  formation: {len(f_vals)} bars (symmetric={f_sym}, broken={f_brk}, asymmetric={f_asym})")
+        f_unk = sum(v["verdict"] == "unknown" for v in f_vals)
+        print(f"  formation: {len(f_vals)} bars (symmetric={f_sym}, broken={f_brk}, asymmetric={f_asym}, unknown={f_unk})")
     print(f"  tracklet cuts: {n_cuts}, duplicate frames per member: {dup_frames} (total {sum(dup_frames)})")
     for entry in sheet["members"]:
         m_id = entry["id"] if isinstance(entry, dict) else str(entry)
