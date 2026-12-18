@@ -3171,7 +3171,7 @@ def main() -> None:
             formation = canon_grammar.plan_formation(
                 rng_form, model, routine, bars, section_of,
                 n_members=a.members, dur_min=dur_min,
-                fixed_slots=travel_slots, simplify_arms=False,
+                fixed_slots=travel_slots, simplify_arms=False, arm_clear=True,
             )
         else:
             routine = canon_grammar.write_routine(rng, model, bars, section_of)

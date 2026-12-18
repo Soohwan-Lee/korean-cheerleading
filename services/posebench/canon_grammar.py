@@ -82,6 +82,12 @@ TRAVEL_MAX_STEP_M = 0.28  # max floor travel per count so natural strides cover 
 TRAVEL_MIN_DIST_M = 0.50  # min net member displacement to count as a travel segment
 MIN_PAIR_DIST_M = 0.45  # minimum pelvis-to-pelvis distance (m) between any two members on any travel frame
 PLAN_MIN_PAIR_DIST_M = 0.55  # planning safety margin above MIN_PAIR_DIST_M for nonlinear step paths
+# Phrase-first arm-clearance bounds (MHR neutral T-arm wingspan ~1.70 m):
+# single_line needs >= 1.80 m spacing to clear outstretched arms; when that exceeds stage width (n >= 6),
+# phrase-first omits single_line in favour of staggered 2-row formations instead of widening the whole stage.
+LINE_ARM_CLEAR_STEP_M = 1.80
+LINE_MAX_WIDTH_M = 8.0
+V_ARM_CLEAR_INNER_M = 0.90  # even-n v_shape/inv_v center pair gap = 1.80 m (vs 1.56 m < 1.70 m span)
 _VOCAB_CACHE: dict | None = None
 # folds as a coach teaches them (generate4.BENT_CANON, blind-reviewed before): the reference dancer's own IK folds
 # put the fist inside the belly once the arm is placed on another torso (AI review of the first learned routine)
@@ -1877,11 +1883,25 @@ def shape_table(S: dict, m: int) -> dict:
     return table
 
 
-def formation_coords(name: str, n_members: int, x_shift: float = 0.0) -> list[tuple[float, float]]:
+def single_line_fits_arm_clear(n_members: int) -> bool:
+    """Whether `n_members` fit in a single line at arm-clear spacing within `LINE_MAX_WIDTH_M`."""
+    return (max(int(n_members), 1) - 1) * LINE_ARM_CLEAR_STEP_M <= LINE_MAX_WIDTH_M + 1e-9
+
+
+def formation_coords(
+    name: str,
+    n_members: int,
+    x_shift: float = 0.0,
+    *,
+    arm_clear: bool = False,
+) -> list[tuple[float, float]]:
     """Symmetric stage-floor `(x, z)` in metres (MHR coords: +x viewer right, +z audience front, -z back).
 
     Always preserves left-to-right ordering `x_0 < ... < x_{n-1}` (no crossing paths) and exact
     mirrored pairs `(m, n - 1 - m)` with `(x[m] - x_shift) == -(x[n - 1 - m] - x_shift)` and `z[m] == z[n - 1 - m]`.
+    When `arm_clear=True` (opt-in for `--phrase-first`), `single_line` uses arm-clear spacing when the squad fits
+    within `LINE_MAX_WIDTH_M` (else delegates to staggered `two_rows`), and even-`n` `v_shape`/`inv_v` widen only
+    their same-row centre pair to `2 * V_ARM_CLEAR_INNER_M` (`1.80 m`). Other formations stay unchanged.
     """
     n = int(n_members)
     if n <= 1:
@@ -1893,7 +1913,12 @@ def formation_coords(name: str, n_members: int, x_shift: float = 0.0) -> list[tu
     zs = [0.0] * n
 
     if name == "single_line":
-        step = 1.05 if n >= 7 else 1.25
+        if arm_clear:
+            if not single_line_fits_arm_clear(n):
+                return formation_coords("two_rows", n, x_shift=x_shift, arm_clear=True)
+            step = LINE_ARM_CLEAR_STEP_M
+        else:
+            step = 1.05 if n >= 7 else 1.25
         for k in range(half):
             mag = (k + (1.0 if has_center else 0.5)) * step
             xs[half + (1 if has_center else 0) + k] = mag
@@ -1917,7 +1942,7 @@ def formation_coords(name: str, n_members: int, x_shift: float = 0.0) -> list[tu
             xs[l_idx], zs[l_idx] = -mag, z
     elif name in ("v_shape", "inv_v"):
         sign = 1.0 if name == "v_shape" else -1.0
-        inner = 0.78 if not has_center else 1.02
+        inner = (V_ARM_CLEAR_INNER_M if arm_clear else 0.78) if not has_center else 1.02
         step = 0.98 if n >= 7 else 1.08
         max_k = max(half - 1, 1)
         if has_center:
@@ -1948,7 +1973,7 @@ def formation_coords(name: str, n_members: int, x_shift: float = 0.0) -> list[tu
             xs[r_idx], zs[r_idx] = mag, z
             xs[l_idx], zs[l_idx] = -mag, z
     else:
-        return formation_coords("two_rows", n, x_shift=x_shift)
+        return formation_coords("two_rows", n, x_shift=x_shift, arm_clear=arm_clear)
 
     return [(round(x + x_shift, 3), round(z, 3)) for x, z in zip(xs, zs)]
 
@@ -2150,6 +2175,7 @@ def plan_formation(
     dur_min: float | None = None,
     fixed_slots: list[tuple[int, int, int]] | None = None,
     simplify_arms: bool = True,
+    arm_clear: bool = False,
 ) -> dict:
     """Attach a squad formation & travel track to a written routine.
 
@@ -2203,7 +2229,11 @@ def plan_formation(
                 _simplify_travel_half_arms(rng_slot, model, routine, bi, hi + h_off)
 
     # 2. Choose start formation and collision-free transitions using rng_coord
-    avail_forms = [f for f in FORMATION_TYPES if f != "three_rows" or n_members >= 7]
+    avail_forms = [
+        f for f in FORMATION_TYPES
+        if (f != "three_rows" or n_members >= 7)
+        and (not arm_clear or f != "single_line" or single_line_fits_arm_clear(n_members))
+    ]
     start_weights = {
         "two_rows": 0.40,
         "single_line": 0.25,
@@ -2215,7 +2245,7 @@ def plan_formation(
     sw /= sw.sum()
     cur_form = avail_forms[int(rng_coord.choice(len(avail_forms), p=sw))]
     cur_xshift = 0.0
-    cur_coords = formation_coords(cur_form, n_members, cur_xshift)
+    cur_coords = formation_coords(cur_form, n_members, cur_xshift, arm_clear=arm_clear)
     start_form = cur_form
     start_coords = list(cur_coords)
 
@@ -2271,14 +2301,14 @@ def plan_formation(
                 other_forms = [f for f in avail_forms if f != cur_form]
                 valid_next = [
                     f_cand for f_cand in other_forms
-                    if _travel_ok(cur_coords, formation_coords(f_cand, n_members, 0.0), ev_cnt)
+                    if _travel_ok(cur_coords, formation_coords(f_cand, n_members, 0.0, arm_clear=arm_clear), ev_cnt)
                 ]
                 # If a 4-count count-1 slot only has wider formation changes, expand 4 -> 8 counts when
                 # the second half is already upright stand (keeps routine arms/legs invariant to n_members)
                 if not valid_next and _can_expand_to_8(bi, hi, ci, ev_cnt):
                     valid_next = [
                         f_cand for f_cand in other_forms
-                        if _travel_ok(cur_coords, formation_coords(f_cand, n_members, 0.0), 8)
+                        if _travel_ok(cur_coords, formation_coords(f_cand, n_members, 0.0, arm_clear=arm_clear), 8)
                     ]
                     if valid_next:
                         ev_cnt = 8
@@ -2294,7 +2324,7 @@ def plan_formation(
                 nxt_form = cur_form
                 if cur_xshift != 0.0:
                     # Apply the same step-cap, 8-count extension, and collision rules to return moves
-                    cand_coords = formation_coords(cur_form, n_members, 0.0)
+                    cand_coords = formation_coords(cur_form, n_members, 0.0, arm_clear=arm_clear)
                     if _travel_ok(cur_coords, cand_coords, ev_cnt):
                         nxt_xshift = 0.0
                         valid_event = True
@@ -2313,13 +2343,13 @@ def plan_formation(
                         cand_xshift = round(cur_xshift - float(np.sign(cur_xshift)) * step_mag, 3)
                         if abs(cand_xshift) < 1e-6:
                             cand_xshift = 0.0
-                        if _travel_ok(cur_coords, formation_coords(cur_form, n_members, cand_xshift), ev_cnt):
+                        if _travel_ok(cur_coords, formation_coords(cur_form, n_members, cand_xshift, arm_clear=arm_clear), ev_cnt):
                             nxt_xshift = cand_xshift
                             valid_event = True
                 else:
                     shift_mag = 0.80 if ev_cnt == 4 else 1.25
                     cand_xshift = float(rng_coord.choice([-shift_mag, shift_mag]))
-                    if _travel_ok(cur_coords, formation_coords(cur_form, n_members, cand_xshift), ev_cnt):
+                    if _travel_ok(cur_coords, formation_coords(cur_form, n_members, cand_xshift, arm_clear=arm_clear), ev_cnt):
                         nxt_xshift = cand_xshift
                         valid_event = True
 
@@ -2329,7 +2359,7 @@ def plan_formation(
                 ci += 1
                 continue
 
-            nxt_coords = formation_coords(nxt_form, n_members, nxt_xshift)
+            nxt_coords = formation_coords(nxt_form, n_members, nxt_xshift, arm_clear=arm_clear)
             deltas = [
                 (round(nxt_coords[m][0] - cur_coords[m][0], 3), round(nxt_coords[m][1] - cur_coords[m][1], 3))
                 for m in range(n_members)

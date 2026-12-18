@@ -1928,6 +1928,49 @@ def test_phrase_first_stage2():
         clr = gen4.check_composed_arm_clearance(K_r)
         assert clr["torso_penetrations"] == 0 and clr["head_penetrations"] == 0, clr
 
+    # --- 6. Phrase-first arm-clear formation spacing (default path unchanged) ---
+    # Default (non-phrase-first) formation_coords must remain unchanged
+    def_line8 = cg.formation_coords("single_line", 8)
+    assert abs((def_line8[1][0] - def_line8[0][0]) - 1.05) < 1e-6, def_line8
+    def_v8 = cg.formation_coords("v_shape", 8)
+    assert abs((def_v8[4][0] - def_v8[3][0]) - 1.56) < 1e-6, def_v8
+    # arm_clear=True: small squads (<= 5) widen single_line to 1.80 m; large squads (>= 6) delegate to two_rows
+    for nm_ac in (4, 5):
+        assert cg.single_line_fits_arm_clear(nm_ac)
+        ac_line = cg.formation_coords("single_line", nm_ac, arm_clear=True)
+        gaps = [round(ac_line[i + 1][0] - ac_line[i][0], 3) for i in range(nm_ac - 1)]
+        assert all(abs(g - cg.LINE_ARM_CLEAR_STEP_M) < 1e-6 for g in gaps), (nm_ac, gaps)
+    for nm_ac in (6, 7, 8, 9, 10):
+        assert not cg.single_line_fits_arm_clear(nm_ac)
+        assert cg.formation_coords("single_line", nm_ac, arm_clear=True) == cg.formation_coords("two_rows", nm_ac)
+    # Even-n v_shape / inv_v widen only their same-row centre pair to >= 1.80 m; two_rows / three_rows unchanged
+    for nm_ac in (4, 6, 8, 10):
+        for fn_v in ("v_shape", "inv_v"):
+            vc = cg.formation_coords(fn_v, nm_ac, arm_clear=True)
+            mid_gap = vc[nm_ac // 2][0] - vc[nm_ac // 2 - 1][0]
+            assert mid_gap >= 2.0 * cg.V_ARM_CLEAR_INNER_M - 1e-6, (fn_v, nm_ac, mid_gap)
+    assert cg.formation_coords("two_rows", 8, arm_clear=True) == cg.formation_coords("two_rows", 8)
+    assert cg.formation_coords("three_rows", 8, arm_clear=True) == cg.formation_coords("three_rows", 8)
+    # plan_formation(..., arm_clear=True) never picks single_line for n >= 6 and keeps 0 check_formation violations
+    fake_routine = [[{"pair": ("T side", "T side"), "move": "hold", "leg": "stand", "leg_side": None, "jump": False} for _ in range(8)] for _ in range(8)]
+    fake_bars = list(range(1, 9))
+    fake_sec = {b: ("V" if b <= 4 else "C", (b - 1) % 4) for b in fake_bars}
+    for nm_ac in (4, 5, 6, 8, 10):
+        for s_ac in range(1, 6):
+            r_ac = copy.deepcopy(fake_routine)
+            rf_ac = np.random.default_rng(np.random.SeedSequence([s_ac, 1007]))
+            ts_ac = cg.plan_travel_slots(np.random.default_rng(s_ac), fake_bars, fake_sec, n_members=nm_ac, dur_min=0.41)
+            form_ac = cg.plan_formation(
+                rf_ac, {"pairs": {}}, r_ac, fake_bars, fake_sec,
+                n_members=nm_ac, dur_min=0.41, fixed_slots=ts_ac, simplify_arms=False, arm_clear=True,
+            )
+            if nm_ac >= 6:
+                assert form_ac["start_formation"] != "single_line"
+                assert all(ev["to_formation"] != "single_line" for ev in form_ac["events"])
+            cf_ac = cg.check_formation(form_ac, dur_min=0.41)
+            assert cf_ac["collision_violations"] == 0 and cf_ac["step_violations"] == 0 and cf_ac["mirrored_pair_violations"] == 0, cf_ac
+            assert cf_ac["max_m_per_count"] <= cg.TRAVEL_MAX_STEP_M + 1e-6, cf_ac
+
     print("  [PASS] phrase-first Stage 2 guards (continuity, mirror A', hard-filter joins, chorus, snap timing, arm clearance)")
 
 
