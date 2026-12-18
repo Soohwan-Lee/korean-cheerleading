@@ -88,6 +88,28 @@ PLAN_MIN_PAIR_DIST_M = 0.55  # planning safety margin above MIN_PAIR_DIST_M for 
 LINE_ARM_CLEAR_STEP_M = 1.80
 LINE_MAX_WIDTH_M = 8.0
 V_ARM_CLEAR_INNER_M = 0.90  # even-n v_shape/inv_v center pair gap = 1.80 m (vs 1.56 m < 1.70 m span)
+THREE_ROWS_ARM_CLEAR_INNER_M = 0.90  # even-n three_rows front-row center pair gap = 1.80 m (vs 1.624 m < 1.70 m)
+TRAVEL_NARROW_SHAPES = (
+    "hand on hip",
+    "fist at chest",
+    "up",
+    "front low",
+    "down",
+    "over face",
+    "front",
+    "front high",
+)
+# MHR neutral body arm-capsule geometry used to check per-member-pair travel arm clearance (matches gen-armclash)
+ARM_CAP_SHO_HALF_M = 0.170
+ARM_CAP_UPPER_M = 0.291
+ARM_CAP_FOREARM_M = 0.246
+ARM_CAP_HAND_M = 0.154
+ARM_CAP_RADIUS_M = 0.045
+TORSO_CAP_RADIUS_M = 0.140
+ARM_CAP_MARGIN_M = 0.045  # clearance buffer for step-plan lateral sway (3-6 cm) and torso yaw during travel
+TRAVEL_CAP_YAWS_DEG = (-25.0, 0.0, 25.0)  # torso/pelvis yaw envelope on travel clips (measured 19.5-24.2 deg)
+_ARM_UF_CACHE: dict[str, tuple[np.ndarray, np.ndarray]] | None = None
+_ARM_CAP_CACHE: dict[tuple[str, str], np.ndarray] = {}
 _VOCAB_CACHE: dict | None = None
 # folds as a coach teaches them (generate4.BENT_CANON, blind-reviewed before): the reference dancer's own IK folds
 # put the fist inside the belly once the arm is placed on another torso (AI review of the first learned routine)
@@ -1900,8 +1922,8 @@ def formation_coords(
     Always preserves left-to-right ordering `x_0 < ... < x_{n-1}` (no crossing paths) and exact
     mirrored pairs `(m, n - 1 - m)` with `(x[m] - x_shift) == -(x[n - 1 - m] - x_shift)` and `z[m] == z[n - 1 - m]`.
     When `arm_clear=True` (opt-in for `--phrase-first`), `single_line` uses arm-clear spacing when the squad fits
-    within `LINE_MAX_WIDTH_M` (else delegates to staggered `two_rows`), and even-`n` `v_shape`/`inv_v` widen only
-    their same-row centre pair to `2 * V_ARM_CLEAR_INNER_M` (`1.80 m`). Other formations stay unchanged.
+    within `LINE_MAX_WIDTH_M` (else delegates to staggered `two_rows`), and even-`n` `v_shape`/`inv_v`/`three_rows`
+    widen only their same-row centre pair to `1.80 m`. Other formations stay unchanged.
     """
     n = int(n_members)
     if n <= 1:
@@ -1968,6 +1990,8 @@ def formation_coords(
             z = row_cycle[k % 3]
             persp = 1.0 - 0.08 * z
             mag = (k + 1) * h * persp
+            if arm_clear and not has_center and k == 0:
+                mag = max(mag, THREE_ROWS_ARM_CLEAR_INNER_M)
             r_idx = half + (1 if has_center else 0) + k
             l_idx = half - 1 - k
             xs[r_idx], zs[r_idx] = mag, z
@@ -2070,6 +2094,457 @@ def min_travel_pair_dist(
             d = float(np.linalg.norm(dp0 + t * dv))
             best = min(best, d)
     return best
+
+
+def _seg_seg_dist_3d(p0: np.ndarray, p1: np.ndarray, q0: np.ndarray, q1: np.ndarray) -> np.ndarray:
+    """Exact vectorized 3D minimum distance between line segments p0->p1 and q0->q1 (Ericson Sec. 5.1.9)."""
+    eps = 1e-12
+    u = p1 - p0
+    v = q1 - q0
+    w = p0 - q0
+    a = np.sum(u * u, axis=-1)
+    b = np.sum(u * v, axis=-1)
+    c = np.sum(v * v, axis=-1)
+    d = np.sum(u * w, axis=-1)
+    e = np.sum(v * w, axis=-1)
+    denom = a * c - b * b
+
+    s_d = np.where(denom < eps, 1.0, denom)
+    t_d = np.where(denom < eps, c, denom)
+    s_n = np.where(denom < eps, 0.0, b * e - c * d)
+    t_n = np.where(denom < eps, e, a * e - b * d)
+
+    neg_s = s_n < 0.0
+    s_n = np.where(neg_s, 0.0, s_n)
+    t_n = np.where(neg_s, e, t_n)
+    t_d = np.where(neg_s, c, t_d)
+
+    gt_s = s_n > s_d
+    s_n = np.where(gt_s, s_d, s_n)
+    t_n = np.where(gt_s, e + b, t_n)
+    t_d = np.where(gt_s, c, t_d)
+
+    neg_t = (t_n < 0.0) | (c < eps)
+    t_n = np.where(neg_t, 0.0, t_n)
+    s_n = np.where(neg_t, np.where(-d < 0.0, 0.0, np.where(-d > a, s_d, -d)), s_n)
+    s_d = np.where(neg_t, np.where((-d >= 0.0) & (-d <= a), a, s_d), s_d)
+
+    gt_t = (~neg_t) & (t_n > t_d)
+    t_n = np.where(gt_t, t_d, t_n)
+    nb = -d + b
+    s_n = np.where(gt_t, np.where(nb < 0.0, 0.0, np.where(nb > a, s_d, nb)), s_n)
+    s_d = np.where(gt_t, np.where((nb >= 0.0) & (nb <= a), a, s_d), s_d)
+
+    sc = np.where((np.abs(s_n) < eps) | (np.abs(s_d) < eps), 0.0, np.clip(s_n / np.where(np.abs(s_d) < eps, 1.0, s_d), 0.0, 1.0))
+    tc = np.where((np.abs(t_n) < eps) | (np.abs(t_d) < eps), 0.0, np.clip(t_n / np.where(np.abs(t_d) < eps, 1.0, t_d), 0.0, 1.0))
+    return np.linalg.norm(w + sc[..., None] * u - tc[..., None] * v, axis=-1)
+
+
+def _canonical_arm_uf(name: str) -> tuple[np.ndarray, np.ndarray]:
+    """Outward-frame unit `(upper_arm, forearm)` directions for a cheer arm shape in MHR neutral coords."""
+    global _ARM_UF_CACHE
+    if _ARM_UF_CACHE is None:
+        from cheer_canon import STRAIGHT
+        from generate4 import BENT_CANON
+        from notation import from_el_az
+
+        def _u(vec: np.ndarray) -> np.ndarray:
+            arr = np.asarray(vec, dtype=float)
+            n = float(np.linalg.norm(arr))
+            return arr / n if n > 1e-9 else np.array([0.0, -1.0, 0.0], dtype=float)
+
+        cache: dict[str, tuple[np.ndarray, np.ndarray]] = {
+            n: (_u(from_el_az(el, az)), _u(from_el_az(el, az)))
+            for n, (el, az) in STRAIGHT.items()
+        }
+        for n, c_key in COACH_FOLDS.items():
+            u_v, f_v = BENT_CANON[c_key]
+            cache[n] = (_u(u_v), _u(f_v))
+        # Remaining folds (kept inside shoulder width: hand in front of face / neck / opposite shoulder / ear)
+        cache.setdefault("over face", (_u([0.0, -0.15, 0.98]), _u([-0.55, 0.80, -0.22])))
+        cache.setdefault("hand at neck", (_u([0.20, -0.35, 0.91]), _u([-0.50, 0.80, -0.33])))
+        cache.setdefault("hand on opposite shoulder", (_u([-0.15, -0.40, 0.90]), _u([-0.75, 0.60, -0.28])))
+        cache.setdefault("hand beside opposite ear / back of head", (_u([0.45, 0.85, 0.25]), _u([-0.85, 0.45, -0.25])))
+        _ARM_UF_CACHE = cache
+    return _ARM_UF_CACHE.get(name, _ARM_UF_CACHE["T side"])
+
+
+def _canonical_arm_capsules(pair: tuple[str, str]) -> np.ndarray:
+    """Return `(6, 2, 3)` local MHR-neutral arm segments `[L_up, L_fa, L_hand, R_up, R_fa, R_hand]`."""
+    cached = _ARM_CAP_CACHE.get(pair)
+    if cached is not None:
+        return cached
+    segs = np.zeros((6, 2, 3), dtype=np.float64)
+    for si, (shape_name, sign_x) in enumerate(((pair[0], 1.0), (pair[1], -1.0))):
+        u_out, f_out = _canonical_arm_uf(shape_name)
+        u_m = np.array([sign_x * u_out[0], u_out[1], u_out[2]], dtype=np.float64)
+        f_m = np.array([sign_x * f_out[0], f_out[1], f_out[2]], dtype=np.float64)
+        sho = np.array([sign_x * ARM_CAP_SHO_HALF_M, 1.40, 0.0], dtype=np.float64)
+        elb = sho + ARM_CAP_UPPER_M * u_m
+        wri = elb + ARM_CAP_FOREARM_M * f_m
+        tip = wri + ARM_CAP_HAND_M * f_m
+        base = si * 3
+        segs[base + 0] = (sho, elb)
+        segs[base + 1] = (elb, wri)
+        segs[base + 2] = (wri, tip)
+    _ARM_CAP_CACHE[pair] = segs
+    return segs
+
+
+def _rotate_capsules_y(segs: np.ndarray, yaw_deg: float) -> np.ndarray:
+    """Rotate `(..., 3)` local MHR segments around the vertical Y axis by `yaw_deg`."""
+    if abs(yaw_deg) < 1e-9:
+        return segs
+    th = float(np.radians(yaw_deg))
+    c, s = float(np.cos(th)), float(np.sin(th))
+    out = segs.copy()
+    x, z = segs[..., 0], segs[..., 2]
+    out[..., 0] = c * x + s * z
+    out[..., 2] = -s * x + c * z
+    return out
+
+
+def _snap_sweep_pairs(prev_pair: tuple[str, str], next_pair: tuple[str, str]) -> tuple[tuple[str, str], ...]:
+    """Horizontal sweep poses (`T side`) crossed by snaps whose arm elevation changes sign laterally."""
+    sweeps = [False, False]
+    for s in (0, 1):
+        a, b = prev_pair[s], next_pair[s]
+        if a == b:
+            continue
+        ua, fa = _canonical_arm_uf(a)
+        ub, fb = _canonical_arm_uf(b)
+        if ua[1] * ub[1] < -1e-4 and (max(float(fa[0]), float(fb[0])) > 0.30 or {a, b} == {"up", "down"}):
+            sweeps[s] = True
+    if not (sweeps[0] or sweeps[1]):
+        return ()
+    if sweeps[0] and sweeps[1]:
+        return (("T side", "T side"),)
+    if sweeps[0]:
+        cands = [("T side", prev_pair[1])]
+        if next_pair[1] != prev_pair[1]:
+            cands.append(("T side", next_pair[1]))
+        return tuple(cands)
+    cands = [(prev_pair[0], "T side")]
+    if next_pair[0] != prev_pair[0]:
+        cands.append((next_pair[0], "T side"))
+    return tuple(cands)
+
+
+def travel_clashing_pairs(
+    from_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    to_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    pair: tuple[str, str],
+    *,
+    margin_m: float = ARM_CAP_MARGIN_M,
+    n_samples: int = 17,
+    yaws_deg: tuple[float, ...] = TRAVEL_CAP_YAWS_DEG,
+) -> list[tuple[int, int]]:
+    """Return 1-based member pairs `(i+1, j+1)` whose 3D arm/torso capsules clash along `from_coords -> to_coords`.
+
+    Checks the union of torso yaw angles `yaws_deg` (default `-25°, 0°, +25°`) to cover travel-clip pelvis/shoulder
+    turn, with `margin_m` covering lateral step sway.
+    """
+    a = np.asarray(from_coords, dtype=np.float64)
+    b = np.asarray(to_coords, dtype=np.float64)
+    n = len(a)
+    if n < 2:
+        return []
+    alphas = np.linspace(0.0, 1.0, max(int(n_samples), 2), dtype=np.float64)
+    # (S, N, 2) floor positions
+    pos = a[None, :, :] * (1.0 - alphas[:, None, None]) + b[None, :, :] * alphas[:, None, None]
+    arm_base = _canonical_arm_capsules(pair)  # (6, 2, 3)
+    arm_yaws = np.stack([_rotate_capsules_y(arm_base, float(y)) for y in yaws_deg], axis=0)  # (Y, 6, 2, 3)
+    torso_loc = np.array([[0.0, 0.90, 0.0], [0.0, 1.40, 0.0]], dtype=np.float64)  # (2, 3)
+    aa_thresh = 2.0 * ARM_CAP_RADIUS_M + float(margin_m)
+    at_thresh = ARM_CAP_RADIUS_M + TORSO_CAP_RADIUS_M + float(margin_m)
+    # Max radial extent from hip center is ~0.90 m per member, so > 2.0 m horizontal separation can never clash
+    bound_2d = 2.0 + float(margin_m)
+
+    clashes: list[tuple[int, int]] = []
+    for i in range(n):
+        for j in range(i + 1, n):
+            diff_xz = pos[:, j] - pos[:, i]  # (S, 2)
+            if float(np.linalg.norm(diff_xz, axis=-1).min()) > bound_2d:
+                continue
+            # Unison shifts keep constant pairwise offset across all samples -> evaluate once instead of S times
+            if np.allclose(diff_xz, diff_xz[0], atol=1e-9):
+                diff_xz = diff_xz[:1]
+            off = np.zeros((len(diff_xz), 3), dtype=np.float64)
+            off[:, 0] = diff_xz[:, 0]
+            off[:, 2] = diff_xz[:, 1]
+            # Vectorized over (Y, S, 6, 3): shift j's rotated capsules into i's local frame at matching yaw
+            aj0 = arm_yaws[:, None, :, 0, :] + off[None, :, None, :]
+            aj1 = arm_yaws[:, None, :, 1, :] + off[None, :, None, :]
+            ai0 = np.broadcast_to(arm_yaws[:, None, :, 0, :], aj0.shape)
+            ai1 = np.broadcast_to(arm_yaws[:, None, :, 1, :], aj1.shape)
+            d_aa = _seg_seg_dist_3d(
+                ai0[:, :, :, None, :], ai1[:, :, :, None, :],
+                aj0[:, :, None, :, :], aj1[:, :, None, :, :],
+            )
+            if float(d_aa.min()) < aa_thresh:
+                clashes.append((i + 1, j + 1))
+                continue
+            tj0 = torso_loc[None, 0, :] + off  # (S, 3)
+            tj1 = torso_loc[None, 1, :] + off
+            ti0 = np.broadcast_to(torso_loc[None, 0, :], tj0.shape)
+            ti1 = np.broadcast_to(torso_loc[None, 1, :], tj1.shape)
+            d_at1 = _seg_seg_dist_3d(ai0, ai1, tj0[None, :, None, :], tj1[None, :, None, :])
+            d_at2 = _seg_seg_dist_3d(aj0, aj1, ti0[None, :, None, :], ti1[None, :, None, :])
+            if min(float(d_at1.min()), float(d_at2.min())) < at_thresh:
+                clashes.append((i + 1, j + 1))
+    return clashes
+
+
+def travel_pair_arm_clear(
+    from_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    to_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    pair: tuple[str, str],
+    *,
+    margin_m: float = ARM_CAP_MARGIN_M,
+    n_samples: int = 17,
+    yaws_deg: tuple[float, ...] = TRAVEL_CAP_YAWS_DEG,
+) -> bool:
+    """Whether `pair` is free of 3D arm/torso capsule clashes across ALL member pairs along `from_coords -> to_coords`."""
+    return len(travel_clashing_pairs(from_coords, to_coords, pair, margin_m=margin_m, n_samples=n_samples, yaws_deg=yaws_deg)) == 0
+
+
+def travel_seq_arm_clear(
+    from_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    to_coords: list[tuple[float, float]] | list[list[float]] | np.ndarray,
+    seq: list[tuple[str, str]],
+    *,
+    prev_pair: tuple[str, str] | None = None,
+    next_pair: tuple[str, str] | None = None,
+    margin_m: float = ARM_CAP_MARGIN_M,
+    n_samples: int = 17,
+    yaws_deg: tuple[float, ...] = TRAVEL_CAP_YAWS_DEG,
+) -> bool:
+    """Whether every held pair in `seq` AND every lateral sign-changing snap sweep (`prev->seq[0]..seq[-1]->next`) is clean."""
+    if not seq:
+        return True
+    needed: set[tuple[str, str]] = set(seq)
+    chain: list[tuple[str, str]] = []
+    if prev_pair is not None:
+        chain.append(prev_pair)
+    chain.extend(seq)
+    if next_pair is not None:
+        chain.append(next_pair)
+    for pa, pb in itertools.pairwise(chain):
+        needed.update(_snap_sweep_pairs(pa, pb))
+    return all(
+        travel_pair_arm_clear(from_coords, to_coords, p, margin_m=margin_m, n_samples=n_samples, yaws_deg=yaws_deg)
+        for p in needed
+    )
+
+
+def _fix_travel_event_arms_arm_clear(
+    rng,
+    model: dict,
+    routine: list[list[dict]],
+    c0: int,
+    c1: int,
+    from_coords: list[tuple[float, float]] | list[list[float]],
+    to_coords: list[tuple[float, float]] | list[list[float]],
+) -> bool:
+    """Replace a travel event's arm sequence ONLY when a member pair clashes along `from_coords -> to_coords`.
+
+    Evaluates 3D arm/torso capsule clearance per member pair `(i, j)` across the travel yaw envelope and
+    sign-changing snap sweeps (`prev -> seq[0] ... seq[-1] -> next`). If the event's existing arms and sweeps
+    are already capsule-clean across all pairs, returns False without touching `routine`. Otherwise picks a legal
+    `(0, 0, 0, 0)` arm sequence from capsule-clean pairs (preferring real-squad narrow body-width shapes such as
+    hand on hip, fist at chest, up, front low) while preserving all non-travel counts unchanged.
+    """
+    allowed = model.get("allowed")
+    pair_counts = model.get("pairs")
+    if not allowed or not pair_counts:
+        return False
+
+    flat_pairs = [tuple(c["pair"]) for bar in routine for c in bar]
+    n_counts = len(flat_pairs)
+    ev_len = c1 - c0
+    if ev_len <= 0 or c0 < 0 or c1 > n_counts:
+        return False
+
+    cur_seq = flat_pairs[c0:c1]
+    prev_p = flat_pairs[c0 - 1] if c0 > 0 else None
+    next_p = flat_pairs[c1] if c1 < n_counts else None
+    # Fast per-member-pair check on already-chosen holds AND snap sweeps: keep untouched if already clean
+    if travel_seq_arm_clear(from_coords, to_coords, cur_seq, prev_pair=prev_p, next_pair=next_p):
+        return False
+
+    from cheer_canon import STRAIGHT
+
+    # Restrict to shapes guaranteed to exist in shape_table() (STRAIGHT + COACH_FOLDS + shapes already in routine)
+    safe_shapes = set(STRAIGHT) | set(COACH_FOLDS) | {s for p in flat_pairs for s in p}
+    narrow_set = set(TRAVEL_NARROW_SHAPES)
+    pref_narrow = {
+        HIP_PAIR,
+        ("fist at chest", "fist at chest"),
+        ("up", "up"),
+        ("front low", "front low"),
+        ("down", "down"),
+        ("hand on hip", "fist at chest"),
+        ("fist at chest", "hand on hip"),
+    }
+
+    bar0 = c0 // 8
+    bar1 = (c1 - 1) // 8
+    prev_tail = flat_pairs[: bar0 * 8]
+    bar0_prefix = flat_pairs[bar0 * 8 : c0]
+    bar1_suffix = flat_pairs[c1 : (bar1 + 1) * 8]
+    bar1_suffix_hip = sum(x == HIP_PAIR for x in bar1_suffix)
+    bar1_suffix_set = frozenset(bar1_suffix)
+    hist_before_c0 = flat_pairs[max(0, c0 - MAX_HOLD) : c0]
+    tail_after_c1 = flat_pairs[c1 : c1 + MAX_HOLD]
+
+    # Candidate pairs sorted by real-squad preference: narrow body-width shapes first, then capsule-clean travel holds
+    all_valid_pairs = [
+        p for p, _ in pair_counts.most_common()
+        if p[0] in safe_shapes and p[1] in safe_shapes and not one_step_apart(p[0], p[1])
+    ]
+    if not all_valid_pairs:
+        return False
+
+    for margin_try in (ARM_CAP_MARGIN_M, 0.0):
+        clear_cache: dict[tuple[str, str], bool] = {}
+
+        def _is_clear(pair_: tuple[str, str], _m: float = margin_try, _cache: dict = clear_cache) -> bool:
+            hit = _cache.get(pair_)
+            if hit is None:
+                hit = travel_pair_arm_clear(from_coords, to_coords, pair_, margin_m=_m)
+                _cache[pair_] = hit
+            return hit
+
+        def _sweep_clashes(pa_: tuple[str, str] | None, pb_: tuple[str, str] | None) -> bool:
+            if pa_ is None or pb_ is None:
+                return False
+            return any(not _is_clear(sp) for sp in _snap_sweep_pairs(pa_, pb_))
+
+        clean_pairs = [p for p in all_valid_pairs if _is_clear(p)]
+        if not clean_pairs:
+            continue
+        cur_holds_clean = all(_is_clear(p) for p in set(cur_seq))
+        cur_chain = ([prev_p] if prev_p is not None else []) + cur_seq + ([next_p] if next_p is not None else [])
+        cur_sweep_bad = sum(1 for pa_, pb_ in itertools.pairwise(cur_chain) if _sweep_clashes(pa_, pb_))
+
+        # Rank pairs so folded/body-width travel holds win ties cleanly while preserving variety via small RNG jitter
+        jitter = {p: float(rng.uniform(0.0, 0.40)) for p in clean_pairs}
+        clean_pairs.sort(
+            key=lambda p: (
+                0 if p in pref_narrow else (1 if (p[0] in narrow_set and p[1] in narrow_set) else (2 if p in TRAVEL_SIMPLE_PAIRS else 3)),
+                -float(np.log1p(pair_counts.get(p, 1))) + jitter[p],
+            )
+        )
+        rank_of = {p: idx for idx, p in enumerate(clean_pairs)}
+
+        for allow_boundary_sweep in (False, True):
+            beam: list[tuple[float, list[tuple[str, str]]]] = [(0.0, [])]
+            beam_w = 64
+            for step_i in range(ev_len):
+                abs_i = c0 + step_i
+                bi_cur = abs_i // 8
+                in_bar_i = abs_i % 8
+                is_last = step_i == ev_len - 1
+                raw_beam: list[tuple[float, tuple, list[tuple[str, str]]]] = []
+                for sc, seq in beam:
+                    prev = seq[-1] if seq else prev_p
+                    hist = hist_before_c0 + seq
+                    # Pairs already in current 8-count bar (including untouched bar1 suffix when in bar1)
+                    bar_start = bi_cur * 8
+                    cur_bar_so_far = (
+                        (bar0_prefix if bi_cur == bar0 else [])
+                        + seq[max(0, bar_start - c0) :]
+                    )
+                    hip_in_bar = sum(x == HIP_PAIR for x in cur_bar_so_far) + (bar1_suffix_hip if bi_cur == bar1 else 0)
+                    for p in clean_pairs:
+                        if prev is not None and (p[0] not in allowed.get(prev[0], ()) or p[1] not in allowed.get(prev[1], ())):
+                            continue
+                        if p == HIP_PAIR and hip_in_bar >= MAX_BAR_HIP:
+                            continue
+                        sweep_pen = 0.0
+                        if _sweep_clashes(prev, p):
+                            if step_i > 0 or not allow_boundary_sweep:
+                                continue
+                            sweep_pen += 15.0
+                        if is_last and next_p is not None:
+                            if next_p[0] not in allowed.get(p[0], ()) or next_p[1] not in allowed.get(p[1], ()):
+                                continue
+                            if _sweep_clashes(p, next_p):
+                                if not allow_boundary_sweep:
+                                    continue
+                                sweep_pen += 15.0
+                        run_seq = hist + [p] + (tail_after_c1 if is_last else [])
+                        r_any, r_hip = _max_runs(run_seq)
+                        if r_any > MAX_HOLD or r_hip > MAX_HIP_HOLD:
+                            continue
+                        bar_shapes = frozenset(cur_bar_so_far) | {p} | (bar1_suffix_set if bi_cur == bar1 else frozenset())
+                        if (in_bar_i == 7 or is_last) and len(bar_shapes) < MIN_BAR_PAIRS:
+                            continue
+                        cand = seq + [p]
+                        tr_run = _trailing_run(hist + [p])
+                        sig = (p, tr_run, bar_shapes, hip_in_bar + int(p == HIP_PAIR))
+                        # Smooth natural travel phrasing: slight reward for 2-count holds (avoid 1-count flicker), narrow preference
+                        step_cost = sweep_pen
+                        if p in pref_narrow:
+                            step_cost -= 1.2
+                        elif p[0] in narrow_set and p[1] in narrow_set:
+                            step_cost -= 0.7
+                        elif p in TRAVEL_SIMPLE_PAIRS:
+                            step_cost -= 0.3
+                        if prev == p and tr_run == 2:
+                            step_cost -= 0.35
+                        elif prev != p:
+                            step_cost += 0.15
+                        step_cost += 0.08 * rank_of[p]
+                        raw_beam.append((sc + step_cost, sig, cand))
+                if not raw_beam:
+                    beam = []
+                    break
+                # Deduplicate AFTER sorting by cost so lower-cost paths always win their signature
+                raw_beam.sort(key=lambda x: x[0])
+                seen: set[tuple] = set()
+                beam = []
+                for tot_sc, sig, cand in raw_beam:
+                    if sig in seen:
+                        continue
+                    seen.add(sig)
+                    beam.append((tot_sc, cand))
+                    if len(beam) >= beam_w:
+                        break
+
+            for _, seq in beam:
+                if len(seq) != ev_len:
+                    continue
+                if cur_holds_clean:
+                    new_chain = ([prev_p] if prev_p is not None else []) + seq + ([next_p] if next_p is not None else [])
+                    new_sweep_bad = sum(1 for pa_, pb_ in itertools.pairwise(new_chain) if _sweep_clashes(pa_, pb_))
+                    if new_sweep_bad >= cur_sweep_bad:
+                        continue
+                trial_flat = flat_pairs[:c0] + seq + flat_pairs[c1:]
+                # Strictly verify every touched bar AND the immediately following bar keep (0, 0, 0, 0) arm score
+                check_end_bar = min(len(routine) - 1, bar1 + 1)
+                ok_all = True
+                for bi_chk in range(bar0, check_end_bar + 1):
+                    b_pairs = trial_flat[bi_chk * 8 : (bi_chk + 1) * 8]
+                    b_tail = trial_flat[: bi_chk * 8] if bi_chk > bar0 else prev_tail
+                    if _arm_bar_score(model, b_pairs, b_tail) != (0, 0, 0, 0):
+                        ok_all = False
+                        break
+                if not ok_all:
+                    continue
+                # Commit replacement into routine and refresh move flags cleanly (preserving circle/swing at c1)
+                for idx_k in range(c0, c1):
+                    bi_k, j_k = idx_k // 8, idx_k % 8
+                    p_k = trial_flat[idx_k]
+                    pp_k = trial_flat[idx_k - 1] if idx_k > 0 else None
+                    routine[bi_k][j_k]["pair"] = p_k
+                    routine[bi_k][j_k]["move"] = "hold" if p_k == pp_k else "snap"
+                if c1 < n_counts:
+                    bi_n, j_n = c1 // 8, c1 % 8
+                    if routine[bi_n][j_n].get("move") not in ("circle", "swing"):
+                        routine[bi_n][j_n]["move"] = "hold" if trial_flat[c1] == trial_flat[c1 - 1] else "snap"
+                return True
+    return False
 
 
 def _travel_step_labels(kind: str, deltas: list[tuple[float, float]], ev_cnt: int, nxt_xshift: float, cur_xshift: float) -> list[str]:
@@ -2239,7 +2714,7 @@ def plan_formation(
         "single_line": 0.25,
         "v_shape": 0.20,
         "three_rows": 0.15,
-        "inv_v": 0.0,
+        "inv_v": 0.06 if arm_clear else 0.0,
     }
     sw = np.array([start_weights.get(f, 0.05) for f in avail_forms], float)
     sw /= sw.sum()
@@ -2268,11 +2743,25 @@ def plan_formation(
             and min_travel_pair_dist(from_cc, to_cc) >= PLAN_MIN_PAIR_DIST_M
         )
 
-    def _can_expand_to_8(bi_: int, hi_: int, ci_: int, ev_cnt_: int) -> bool:
+    # Identify bars belonging to a repeated musical section (same non-None `section_of[bar]` key appearing
+    # more than once in `bars`, matching `write_phrase_routine`/`write_routine`'s `written_sec` repeat key).
+    # Case B must not expand a repeated-section bar so chorus/section repeats stay identical.
+    sec_keys_by_bar = [section_of.get(b) if section_of else None for b in bars[:n_bars]]
+    sec_key_counts = Counter(k for k in sec_keys_by_bar if k is not None)
+    repeated_sec_bars = {
+        bi_s for bi_s, k_s in enumerate(sec_keys_by_bar) if k_s is not None and sec_key_counts[k_s] > 1
+    }
+
+    def _can_expand_to_8(bi_: int, hi_: int, ci_: int, ev_cnt_: int, *, for_fc: bool = False) -> bool:
+        if ev_cnt_ != 4 or ci_ + 8 > n_counts or hi_ != 0:
+            return False
         if fixed_slots is not None:
-            return False
-        if ev_cnt_ != 4 or hi_ != 0:
-            return False
+            if not (arm_clear and for_fc):
+                return False
+            if bi_ in repeated_sec_bars:
+                return False
+        # Join the second half of the same bar only when it is already an upright stand without jumps
+        # (never rewrite the choreography's legs to make room for travel)
         if not all(c.get("leg") == "stand" and not c.get("jump") for c in routine[bi_][4:8]):
             return False
         next_ci = min((k for k in slot_idx_map if k > ci_), default=n_counts + 16)
@@ -2280,16 +2769,25 @@ def plan_formation(
 
     slot_idx_map = {bi * 8 + hi * 4: (bi, hi, n_cnt) for bi, hi, n_cnt in chosen_slots}
     has_fc = False
+    min_next_ci = -1
     ci = 0
     while ci < n_counts:
         if ci in slot_idx_map:
+            # Guard against back-to-back travel with 0 rest when hand-written fixed_slots are adjacent
+            if ci < min_next_ci:
+                count_form_label[ci] = cur_form
+                per_count_coords[ci + 1] = list(cur_coords)
+                ci += 1
+                continue
             bi, hi, ev_cnt = slot_idx_map[ci]
-            # Calibrate formation_change rate to real 1.68/min (+-20% = 1.34..2.02/min):
-            # no forced FC on every 24s routine; ~58% FC on first centered event, ~35% on subsequent centered events.
+            # Calibrate formation_change rate:
+            # - default path (arm_clear=False): ~1.68/min (58% first, 35% subsequent)
+            # - arm_clear=True (phrase-first): stay within real squad strict FC range (~0.021..0.047 per 8 counts)
+            #   while allowing 8-count transitions so inv_v / three_rows are reachable.
             if cur_xshift != 0.0 or n_members < 4:
                 do_unison = True
             else:
-                p_fc = 0.35 if has_fc else 0.58
+                p_fc = (0.18 if has_fc else 0.35) if arm_clear else (0.35 if has_fc else 0.58)
                 do_unison = bool(rng_coord.random() >= p_fc)
 
             nxt_form = cur_form
@@ -2303,14 +2801,15 @@ def plan_formation(
                     f_cand for f_cand in other_forms
                     if _travel_ok(cur_coords, formation_coords(f_cand, n_members, 0.0, arm_clear=arm_clear), ev_cnt)
                 ]
-                # If a 4-count count-1 slot only has wider formation changes, expand 4 -> 8 counts when
-                # the second half is already upright stand (keeps routine arms/legs invariant to n_members)
-                if not valid_next and _can_expand_to_8(bi, hi, ci, ev_cnt):
-                    valid_next = [
+                # If a 4-count slot only has wider formation changes (e.g. inv_v / three_rows), expand 4 -> 8 counts
+                # when legal (merging consecutive travel half-bars or joining a leg-safe second half)
+                if not valid_next and _can_expand_to_8(bi, hi, ci, ev_cnt, for_fc=True):
+                    cand8 = [
                         f_cand for f_cand in other_forms
                         if _travel_ok(cur_coords, formation_coords(f_cand, n_members, 0.0, arm_clear=arm_clear), 8)
                     ]
-                    if valid_next:
+                    if cand8:
+                        valid_next = cand8
                         ev_cnt = 8
                 if valid_next:
                     nxt_form = valid_next[int(rng_coord.integers(len(valid_next)))]
@@ -2398,11 +2897,27 @@ def plan_formation(
                 "min_pair_dist_m": round(float(min_pd), 3) if np.isfinite(min_pd) else None,
             })
             cur_form, cur_xshift, cur_coords = nxt_form, nxt_xshift, nxt_coords
+            min_next_ci = ci + ev_cnt + 4
             ci += ev_cnt
         else:
             count_form_label[ci] = cur_form
             per_count_coords[ci + 1] = list(cur_coords)
             ci += 1
+
+    # Per-member-pair travel arm clearance (arm_clear=True only): when a planned travel event brings any member
+    # pair within arm-span capsule distance, replace only that travel event's arms with capsule-clean shapes
+    # (preferring folded/body-width shapes like hand on hip, fist at chest, up); leave clean travel events untouched.
+    if arm_clear and events and model.get("allowed") and model.get("pairs"):
+        for ev in events:
+            _fix_travel_event_arms_arm_clear(
+                rng_coord,
+                model,
+                routine,
+                int(ev["count_start"]),
+                int(ev["count_end"]),
+                ev["from_coords"],
+                ev["to_coords"],
+            )
 
     # Annotate every count dict in routine
     for bi, bar in enumerate(routine):
