@@ -110,7 +110,7 @@ test('wording: direction and size from the signed error, plain Korean particles,
   // (the analysis carries signed errors when any arm error is negative)
   const high = card(make((m, bar, count) => (m === 'm1' && bar === 1 && count >= 2 && count <= 4 ? { arm: ['PERFECT', 'MISS'], armErr: 31 } : m === 'm2' && bar === 5 && count === 1 ? { armErr: -3 } : null))).issues[0];
   assert.equal(high.title, '오른팔이 다른 멤버들보다 높아요');
-  const ref = card(make(spec), 'm1', { basis: 'reference', refTitle: '질풍가도 원본' }).issues[0];
+  const ref = card(make(spec), 'm1', { basis: 'reference', refTitle: '푸른함성 원본' }).issues[0];
   assert.equal(ref.title, '왼팔이 기준 안무보다 낮아요');
   const both = card(make((m, bar, count) => (m === 'm1' && bar === 3 && count >= 1 && count <= 4 ? { arm: ['MISS', 'MISS'], armErr: -40 } : null))).issues[0];
   assert.equal(both.title, '양팔이 다른 멤버들보다 낮아요');

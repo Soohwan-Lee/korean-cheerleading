@@ -102,7 +102,7 @@ test("exportRoutineSheet includes all bars, section/formation info, and canon ta
 test("generateRoutineFromAudio adapts sections, energy, and locks matching chorus motifs", () => {
   const audio: AudioAnalysisResult = {
     schema: "kc-audio-analysis-v1",
-    title: "질풍가도",
+    title: "푸른함성",
     bpm: 152,
     startSeconds: 0.35,
     durationSeconds: 30,

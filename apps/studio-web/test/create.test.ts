@@ -98,8 +98,8 @@ test('beats.json parsing and song ids reject bad input', () => {
   assert.equal(ok.counts.length, 1);
   assert.throws(() => parseBeats({ bpm: 0, beats: [], counts: [] }), /bpm/);
   assert.throws(() => parseBeats({ bpm: 120, beats: [], counts: [{ t: 1, bar: 0, count: 9 }] }), /counts\[0\]/);
-  assert.equal(slugify('질풍가도 (Live).mp3'.replace('.mp3', '')), '질풍가도-live');
-  assert.equal(isValidSongId('질풍가도'), true);
+  assert.equal(slugify('푸른함성 (Live).mp3'.replace('.mp3', '')), '푸른함성-live');
+  assert.equal(isValidSongId('푸른함성'), true);
   assert.equal(isValidSongId('../etc'), false);
 });
 

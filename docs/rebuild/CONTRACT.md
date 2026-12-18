@@ -162,7 +162,7 @@ Normalization: COCO-17 keypoints, root = hip midpoint at (0,0), y **up**, unit =
   "schema": "kc-motion-lib-v1",
   "createdAt": "2026-12-13T00:00:00Z",
   "stepsPerBeat": 12,
-  "sources": [ { "clipId": "clip-36", "title": "Club B — 질풍가도", "bpm": 158.2 } ],
+  "sources": [ { "clipId": "clip-36", "title": "Club B — song A", "bpm": 158.2 } ],
   "moves": [
     { "id": "dagger-hold",                    // stable slug
       "label": "대거",                         // Korean display name (16-pose vocabulary when matched, else "동작 7")

@@ -240,7 +240,7 @@ test('assignFormationSlots eliminates crossed paths and minimizes total travel d
 test('validates kc-audio-analysis-v1 contracts cleanly', () => {
   const valid = {
     schema: 'kc-audio-analysis-v1',
-    title: '질풍가도',
+    title: '푸른함성',
     bpm: 152,
     startSeconds: 0.35,
     durationSeconds: 30,

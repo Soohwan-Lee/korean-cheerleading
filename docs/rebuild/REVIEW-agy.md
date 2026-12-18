@@ -50,7 +50,7 @@
    - `majority_side()`가 `None`을 반환해도 `any(x is False)`만 걸러내므로, 4카운트 전부 평가 판정이 없는(`None`) 단위가 **전체 통과 단위의 40.5%(401/990)**에 달했다 (`clip-36` 31/274, `clip-37` 96/208, `clip-100` 59/155, `clip-101` 215/353).
 2. **이웃 홀드 간격 상한 부재의 실측 영향 (`pilot_eval.py:568-581`)**:
    - `clip-36`(1/19건)과 `clip-100`(1/11건)에서 **5카운트 떨어진 두 홀드**가 이웃으로 묶여 `off`로 승격되었다.
-3. **`arm plane` slight 사유 오표기 (`pilot_eval.py:651-658`)**:
+3. **`arm plane` slight 원인 오표기 (`pilot_eval.py:651-658`)**:
    - `arm_rel`에는 `arm plane` 비율이 포함되어 `s=1`을 일으키지만, `worst` 문자열 생성 루프(`657-658`)는 `SEGMENTS`(`upper arm`/`forearm`)만 조회한다. 실제로 4클립 382건의 `slight` 중 `worst`에 `arm plane`이 표기된 사례는 1건뿐이었다.
 4. **2분할 대형에서 정상 멤버의 `outside` 오누적 (`pilot_eval.py:456-458, 506`)**:
    - 대칭/레벨 대형으로 2개 이상의 정상 그룹이 생겨도 `groups[0]` 외 멤버는 모두 `outside`가 증가한다. `clip-101`에서는 4명(#7, #8, #9, #10)이 `outside > 0.30`이었으나 `top` 1명(#9)만 제외되었다.
