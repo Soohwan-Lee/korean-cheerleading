@@ -1650,6 +1650,207 @@ def test_phrase_first_stage2():
     th_circ = ph.window_front_turn(k_front_syn, np.ones(40, dtype=bool), up=ph.CAM_UP)
     assert abs(np.degrees(th_circ) + 5.0) < 1.0, f"circular window front failed: {np.degrees(th_circ):.2f} deg"
 
+    # --- 3e. Support-foot teleport hard filter, mirror-twin side fix, prep recovery & root alignment ---
+    def _set_bp_feet(bp: dict, l_xz: tuple[float, float], r_xz: tuple[float, float], gL: bool, gR: bool, pt: float = 0.0) -> None:
+        arr = np.asarray(bp["lower_feat"], dtype=float).reshape(6, 3)
+        arr[4] = [l_xz[0], 0.82 if gL else 0.65, l_xz[1]]
+        arr[5] = [r_xz[0], 0.82 if gR else 0.65, r_xz[1]]
+        bp["lower_feat"] = [round(float(x), 4) for x in arr.reshape(-1)]
+        bp["fc"] = [bool(gL), bool(gR)]
+        bp["sup"] = "both" if (gL and gR) else ("L" if gL else ("R" if gR else "air"))
+        bp["pelvis_turn_deg"] = float(pt)
+
+    arms_a = [("T side", "T side"), ("high diagonal out", "high diagonal out"), ("low diagonal out", "low diagonal out"), ("T side", "T side")]
+    arms_b = [("low diagonal out", "low diagonal out"), ("T side", "T side"), ("high diagonal out", "high diagonal out"), ("low diagonal out", "low diagonal out")]
+    p_end_L = _mk_phrase("ENDL", arms_a, ["stand"] * 4, [None] * 4, [False] * 4)
+    _set_bp_feet(p_end_L["representative"]["end_pose"], (0.15, 0.0), (-0.15, 0.40), True, False)
+    p_end_L["mirror"] = ph.mirror_phrase(p_end_L["representative"])
+
+    p_tele_L = _mk_phrase("TELEL", arms_b, ["stand"] * 4, [None] * 4, [False] * 4)
+    _set_bp_feet(p_tele_L["representative"]["start_pose"], (-0.25, 0.20), (-0.15, 0.40), True, False)
+    p_tele_L["mirror"] = ph.mirror_phrase(p_tele_L["representative"])
+
+    p_bn = _mk_phrase("BNAR", arms_a, ["stand"] * 4, [None] * 4, [False] * 4)
+    _set_bp_feet(p_bn["representative"]["end_pose"], (0.10, 0.0), (-0.10, 0.0), True, True)
+    p_bn["mirror"] = ph.mirror_phrase(p_bn["representative"])
+
+    p_bw = _mk_phrase("BWID", arms_b, ["stand"] * 4, [None] * 4, [False] * 4)
+    _set_bp_feet(p_bw["representative"]["start_pose"], (0.45, 0.0), (-0.45, 0.0), True, True)
+    p_bw["mirror"] = ph.mirror_phrase(p_bw["representative"])
+
+    p_end_R = _mk_phrase("ENDR", arms_a, ["stand", "stand", "stand", "heel kick"], [None, None, None, "L"], [False] * 4)
+    _set_bp_feet(p_end_R["representative"]["start_pose"], (0.12, 0.0), (-0.12, 0.0), True, True)
+    _set_bp_feet(p_end_R["representative"]["end_pose"], (0.05, 0.45), (-0.18, 0.0), False, True)
+    p_end_R["mirror"] = ph.mirror_phrase(p_end_R["representative"])
+
+    p_wrong_side = _mk_phrase("WSIDE", arms_b, ["stand", "heel kick", "stand", "stand"], [None, "R", None, None], [False] * 4)
+    _set_bp_feet(p_wrong_side["representative"]["start_pose"], (0.18, 0.0), (-0.05, 0.45), True, False)
+    _set_bp_feet(p_wrong_side["representative"]["end_pose"], (0.12, 0.0), (-0.12, 0.0), True, True)
+    p_wrong_side["mirror"] = ph.mirror_phrase(p_wrong_side["representative"])
+
+    sf_cands = {c["id"]: c for c in cg._build_phrase_cands([p_end_L, p_tele_L, p_bn, p_bw, p_end_R, p_wrong_side], model, v_shapes)}
+    assert not cg._phrase_support_join_ok(sf_cands["ENDL"], sf_cands["TELEL"]), "same-support teleport must be rejected"
+    assert not cg._phrase_support_join_ok(sf_cands["BNAR"], sf_cands["BWID"]), "both-planted stance jump must be rejected"
+    assert not cg._phrase_support_join_ok(sf_cands["ENDR"], sf_cands["WSIDE"]), "opposite-side single-leg teleport must be rejected"
+    assert cg._phrase_support_join_ok(sf_cands["ENDR"], sf_cands["WSIDE_M"]), "mirror twin fixing support side must pass"
+
+    # Planner must reject teleporting side and pick the mirror twin that fixes the support foot
+    r_mir_fix = cg.write_phrase_routine(
+        np.random.default_rng(3), {"catalogue": [p_end_R, p_wrong_side], "core": []},
+        model, [1, 2], {}, travel_slots=[], valid_shapes=v_shapes,
+    )
+    for bar in r_mir_fix:
+        for hi in (0, 1):
+            assert bar[hi * 4]["phrase_ref"] is not None
+    # Every adjacent half-bar pair in the written routine must pass the strict support-foot filter
+    flat_halves = [bar[hi * 4]["phrase_ref"]["id"] for bar in r_mir_fix for hi in (0, 1)]
+    for i_h in range(len(flat_halves) - 1):
+        assert cg._phrase_support_join_ok(sf_cands[flat_halves[i_h]], sf_cands[flat_halves[i_h + 1]]), (
+            f"routine picked teleporting join {flat_halves[i_h]} -> {flat_halves[i_h + 1]}"
+        )
+
+    # Prep/recovery preference when NO strict candidate survives (no mirror twins; all end far at L=(+0.55,+0.30))
+    p_far = _mk_phrase("FAR", arms_a, ["stand"] * 4, [None] * 4, [False] * 4, source="base", lean_vals=(18.0, 18.0, 18.0, 18.0))
+    _set_bp_feet(p_far["representative"]["start_pose"], (0.12, 0.0), (-0.12, 0.0), True, True)
+    _set_bp_feet(p_far["representative"]["end_pose"], (0.55, 0.30), (-0.15, 0.45), True, False)
+    p_bad_s = _mk_phrase(
+        "BADS", arms_b, ["heel kick", "stand", "stand", "stand"], ["R", None, None, None], [False] * 4,
+        source="base", lean_vals=(18.0, 18.0, 18.0, 18.0),
+    )
+    _set_bp_feet(p_bad_s["representative"]["start_pose"], (0.35, 0.30), (-0.15, 0.45), True, False)
+    _set_bp_feet(p_bad_s["representative"]["end_pose"], (0.55, 0.30), (-0.15, 0.45), True, False)
+    p_prep_b = _mk_phrase("PREPB", arms_b, ["stand"] * 4, [None] * 4, [False] * 4, source="tutorial", lean_vals=(2.0, 2.0, 2.0, 2.0))
+    _set_bp_feet(p_prep_b["representative"]["start_pose"], (0.10, 0.0), (-0.10, 0.0), True, True)
+    _set_bp_feet(p_prep_b["representative"]["end_pose"], (0.55, 0.30), (-0.15, 0.45), True, False)
+    # Single-orientation catalogue where NO strict join exists (all end at L=(0.55,0.30)):
+    # even though BADS is closer (0.20 m) and base/lean=18, Tier 2 must pick PREPB (both-feet stand prep)!
+    r_rec = cg.write_phrase_routine(
+        np.random.default_rng(1),
+        {"catalogue": [
+            {"id": "FAR", "representative": p_far["representative"]},
+            {"id": "BADS", "representative": p_bad_s["representative"]},
+            {"id": "PREPB", "representative": p_prep_b["representative"]},
+        ], "core": []},
+        model, [1], {}, travel_slots=[], valid_shapes=v_shapes,
+    )
+    assert r_rec[0][4]["phrase_ref"]["id"] in ("FAR", "PREPB"), (
+        f"expected prep/recovery phrase (both feet / stand) for H2 when no strict join exists, got {r_rec[0][4]['phrase_ref']['id']}"
+    )
+    assert r_rec[0][4]["phrase_ref"]["id"] != "BADS", "must prefer both-feet stand recovery over single-leg teleport"
+
+    # Root alignment in _align_phrase_roots_xz + lower_body_from_clips keeps shared support foot put across crossfade
+    def _mk_clip(wid_c: str, l_xz: tuple[float, float], r_xz: tuple[float, float], gL: bool = True, gR: bool = False) -> dict:
+        k_c = np.zeros((15, 25, 3), dtype=np.float32)
+        k_c[:, 11] = [0.10, 0.0, 0.0]
+        k_c[:, 12] = [-0.10, 0.0, 0.0]
+        k_c[:, 15] = [l_xz[0], 0.85 if gL else 0.70, l_xz[1]]
+        k_c[:, 16] = [r_xz[0], 0.85 if gR else 0.70, r_xz[1]]
+        return {
+            "wid": wid_c, "m": 0, "f0": 0, "f1": 14, "fps": 30.0, "source": "base",
+            "lg0": "stand", "s0": None, "lg1": "stand", "s1": None, "has_flight": False,
+            "mirrored": False, "reversed": False, "stand_ok": True,
+            "k": k_c, "g": np.zeros((15, 3), np.float32), "b": np.zeros((15, 133), np.float32),
+            "air": np.zeros(15, bool), "th_med": 0.0,
+        }
+
+    c_al_a = _mk_clip("synA", (0.18, 0.05), (-0.18, 0.25), gL=True, gR=False)
+    c_al_b = _mk_clip("synB", (0.06, -0.04), (-0.22, 0.10), gL=True, gR=False)
+    plan_al = [c_al_a, c_al_b]
+    gen4._align_phrase_roots_xz(plan_al, [False, False], [False, False])
+    assert np.allclose(c_al_b["root_xz"], (0.12, 0.09), atol=1e-5), f"wrong root_xz: {c_al_b.get('root_xz')}"
+    bt_al = np.array([0.40, 0.80], dtype=float)
+    tout_al = np.arange(0.0, 0.80, 1.0 / gen4.OUT_FPS)
+    J_al, _, _, air_al = gen4.lower_body_from_clips(
+        plan_al, [False, False], bt_al, tout_al, travel_mask=[False, False], dth_override=np.zeros(2),
+    )
+    # In J_al (unanchored), shared support foot L stays completely put across the join crossfade!
+    l_al_spd = np.linalg.norm(np.diff(J_al[:, 15, [0, 2]], axis=0), axis=1) * gen4.OUT_FPS
+    assert float(np.max(l_al_spd)) < 1e-4, f"root-aligned support foot moved in J: max={np.max(l_al_spd):.5f} m/s"
+    # And stays consistent through place() + _anchor_feet()
+    kp_al = np.zeros((len(tout_al), 70, 3), dtype=np.float32)
+    for ci_a, mi_a in enumerate(_GMAP):
+        if ci_a < J_al.shape[1]:
+            kp_al[:, mi_a] = J_al[:, ci_a] * np.array([1.0, -1.0, -1.0], dtype=np.float32)
+    v_al = _place(kp_al.copy(), kp_al.copy(), np.array([0.0, 1.0, 0.0]))
+    v_al_anc = gen4._anchor_feet(v_al, kp_al, air_al)
+    l_anc_spd = np.linalg.norm(np.diff(v_al_anc[:, _GMAP[15], [0, 2]], axis=0), axis=1) * gen4.OUT_FPS
+    assert float(np.max(l_anc_spd)) < 1e-3, f"anchored aligned support foot moved: max={np.max(l_anc_spd):.5f} m/s"
+    v_al_tr = _place(kp_al.copy(), kp_al.copy(), np.array([0.0, 1.0, 0.0]), track=kp_al)
+    v_al_tr_anc = gen4._anchor_feet(v_al_tr, kp_al, air_al, track=kp_al)
+    assert np.array_equal(v_al_tr_anc, v_al_anc), "explicit track=kp must equal the default track"
+
+    # place()/_anchor_feet() with an un-offset `track` keep a baked-in root step exactly (no ~1 s ramp)
+    kp_st = np.zeros((60, 70, 3), dtype=np.float32)
+    kp_st_off = kp_st.copy()
+    kp_st_off[30:, :, 0] += 0.20
+    v_st = _place(kp_st_off.copy(), kp_st_off.copy(), np.array([0.0, 1.0, 0.0]), track=kp_st)
+    assert np.allclose(v_st[:30, :, 0], 0.0) and np.allclose(v_st[30:, :, 0], 0.20), "root step must be kept as-is"
+
+    # Tier-2 helpers: pelvis turn rotation is sign-symmetric and clamped to the 35-deg diagonal
+    def _bp_rot_deg(pt_deg: float) -> float:
+        feat = np.zeros((6, 3))
+        feat[4] = [0.20, 0.82, 0.0]
+        feat[5] = [-0.20, 0.82, 0.0]
+        p_pt = {"start_pose": {"lower_feat": feat.reshape(-1).tolist(), "pelvis_turn_deg": pt_deg, "fc": [True, True]},
+                "counts": [{"pelvis_turn_deg": pt_deg}] * 4}
+        ank_pt, fc_pt = cg._boundary_feet_playback_xz(p_pt, "start")
+        assert fc_pt == (True, True)
+        assert abs(float(np.linalg.norm(ank_pt[0])) - 0.20) < 1e-5, "rotation must preserve foot distance"
+        return float(np.degrees(np.arctan2(ank_pt[0][1], ank_pt[0][0])))
+
+    assert abs(_bp_rot_deg(0.0)) < 1e-4
+    assert abs(_bp_rot_deg(20.0) - 20.0) < 1e-3 and abs(_bp_rot_deg(-20.0) + 20.0) < 1e-3, "unclamped turn"
+    assert abs(_bp_rot_deg(45.0) - 35.0) < 1e-3 and abs(_bp_rot_deg(-45.0) + 35.0) < 1e-3, "35-deg diagonal clamp"
+
+    # One side airborne: the grounded side's foot is still checked against the airborne pose
+    def _sj(end_fc, end_ank, start_fc, start_ank) -> tuple[dict, dict]:
+        return ({"end_fc": end_fc, "end_ank_xz": np.asarray(end_ank, dtype=float)},
+                {"start_fc": start_fc, "start_ank_xz": np.asarray(start_ank, dtype=float)})
+
+    u_air, v_far = _sj((False, False), [[0.0, 0.0], [-0.2, 0.0]], (True, False), [[0.30, 0.0], [-0.2, 0.3]])
+    assert cg._phrase_support_join_metrics(u_air, v_far)[2] == "L"
+    assert not cg._phrase_support_join_ok(u_air, v_far), "landing 0.30 m away from the airborne foot must be rejected"
+    u_air, v_near = _sj((False, False), [[0.0, 0.0], [-0.2, 0.0]], (True, False), [[0.05, 0.0], [-0.2, 0.3]])
+    assert cg._phrase_support_join_ok(u_air, v_near), "landing 0.05 m away must pass"
+    u_both_air, v_both_air = _sj((False, False), [[0.0, 0.0], [-0.2, 0.0]], (False, False), [[0.9, 0.0], [0.5, 0.0]])
+    assert cg._phrase_support_join_metrics(u_both_air, v_both_air)[2] == "air"
+
+    # Travel -> static: alignment stays continuous for members who stay put (no snap of the offset to 0)
+    c_tr_a = _mk_clip("trA", (0.18, 0.05), (-0.18, 0.25))
+    c_tr_b = _mk_clip("trB", (0.06, -0.04), (-0.22, 0.10))
+    c_tr_t = _mk_clip("trT", (0.00, 0.00), (-0.20, 0.20))
+    c_tr_s = _mk_clip("trS", (0.10, 0.10), (-0.10, 0.30))
+    plan_tr = [c_tr_a, c_tr_b, c_tr_t, c_tr_s]
+    tm_tr = [False, False, True, False]
+    gen4._align_phrase_roots_xz(plan_tr, [False] * 4, tm_tr)
+    bt_tr = np.array([0.40, 0.80, 1.20, 1.60], dtype=float)
+    tout_tr = np.arange(0.0, 1.60, 1.0 / gen4.OUT_FPS)
+    J_tr, _, _, _ = gen4.lower_body_from_clips(plan_tr, [False] * 4, bt_tr, tout_tr, travel_mask=tm_tr, dth_override=np.zeros(4))
+    tr_spd = np.linalg.norm(np.diff(J_tr[:, 15, [0, 2]], axis=0), axis=1) * gen4.OUT_FPS
+    assert float(np.max(tr_spd)) < 0.2, f"static-track support foot jumps at travel boundary: {np.max(tr_spd):.3f} m/s"
+
+    # Both sides airborne: the offset recentres by at most ROOT_PULL_AIR_M (never snaps to 0)
+    c_air_a = _mk_clip("airA", (0.18, 0.05), (-0.18, 0.25))
+    c_air_b = _mk_clip("airB", (0.06, -0.04), (-0.22, 0.10))
+    c_air_b["air"] = np.r_[np.zeros(14, bool), True]
+    c_air_c = _mk_clip("airC", (0.30, 0.30), (0.10, 0.30))
+    c_air_c["air"] = np.ones(15, bool)
+    gen4._align_phrase_roots_xz([c_air_a, c_air_b, c_air_c], [False, True, True], [False] * 3)
+    r_b, r_c = np.asarray(c_air_b["root_xz"]), np.asarray(c_air_c["root_xz"])
+    assert abs(float(np.linalg.norm(r_b)) - float(np.linalg.norm(r_c)) - gen4.ROOT_PULL_AIR_M) < 1e-6, (r_b, r_c)
+    assert float(np.dot(r_b, r_c)) > 0.0, "air recentring must keep the direction"
+
+    # Repeated one-way steps: the offset stays bounded (no random-walk drift into the _anchor_feet clamp)
+    plan_walk = [_mk_clip(f"walk{i}", (0.20, 0.0) if i % 2 == 0 else (0.0, 0.0), (-0.1, 0.3)) for i in range(12)]
+    for i_w, c_w in enumerate(plan_walk):
+        c_w["k"][:, 15, 0] = 0.20 if i_w % 2 == 0 else 0.0
+        c_w["k"][-1, 15, 0] = 0.20
+        c_w["k"][0, 15, 0] = 0.0
+    gen4._align_phrase_roots_xz(plan_walk, [False] * 12, [False] * 12)
+    walk_n = [float(np.linalg.norm(c_w["root_xz"])) for c_w in plan_walk]
+    assert max(walk_n) <= gen4.ROOT_ALIGN_HARD_M + 1e-9, f"root offset not bounded: {max(walk_n):.3f}"
+    assert max(walk_n) > gen4.ROOT_ALIGN_SOFT_M, "test should actually push past the soft bound"
+
     # --- 4. Wrist-peak snap timing [0.48, 0.72] in arm_track ---
     from cheer_canon import STRAIGHT as _STR_TEST
     from notation import from_el_az as _from_el_az

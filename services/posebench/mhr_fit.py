@@ -118,9 +118,12 @@ def member_params(S: dict, m: int, model: str) -> tuple[np.ndarray, np.ndarray, 
     return smooth_global_rot(g, valid), smooth_params(b, valid), valid
 
 
-def place(verts: np.ndarray, kp: np.ndarray, up: np.ndarray) -> np.ndarray:
+def place(verts: np.ndarray, kp: np.ndarray, up: np.ndarray, track: np.ndarray | None = None) -> np.ndarray:
     """Model-frame vertices -> scene: camera tilt removed (dancer's median up = +y), hips centred with a
-    slow track (keeps sway and travel within the frame), lowest point of the sequence on the floor."""
+    slow track (keeps sway and travel within the frame), lowest point of the sequence on the floor.
+
+    `track` (default `kp`) gives the keypoints whose hip midpoint defines the slow track, so a deliberate
+    root offset baked into `verts`/`kp` (phrase-join alignment) is kept instead of being smoothed away."""
     from scipy.ndimage import uniform_filter1d
     y = up / np.linalg.norm(up)
     x = np.array([1.0, 0.0, 0.0]) - y[0] * y
@@ -128,7 +131,7 @@ def place(verts: np.ndarray, kp: np.ndarray, up: np.ndarray) -> np.ndarray:
     zax = np.cross(x, y)
     R = np.stack([x, y, zax])
     v = np.einsum("ij,fvj->fvi", R, verts)
-    k = np.einsum("ij,fvj->fvi", R, kp)
+    k = np.einsum("ij,fvj->fvi", R, kp if track is None else track)
     hip = (k[:, 9] + k[:, 10]) / 2
     slow = uniform_filter1d(hip, size=31, axis=0, mode="nearest")
     v[..., 0] -= slow[:, None, 0]

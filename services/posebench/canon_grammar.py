@@ -751,6 +751,34 @@ _VTH_PAIRS = frozenset({
     HIP_PAIR,
 })
 
+# Hard threshold (m) for planted support-foot displacement / double-support stance-vector change across a half-bar join.
+# Grounded in real squad phrases (185 base reps): p90 of 0.20 s (2*LEG_JOIN_S) planted-foot displacement = 0.155 m,
+# p90 of consecutive-count double-support stance-vector change = 0.154 m and max(dL, dR) = 0.157 m (~p78 of all counts).
+SUPPORT_JOIN_MAX_M = 0.15
+PREP_STANCE_MAX_M = 0.45
+
+
+def _boundary_feet_playback_xz(p: dict, which: str) -> tuple[np.ndarray, tuple[bool, bool]]:
+    """Playback-frame (window-front) pelvis-relative ankle XZ `shape (2, 2)` for [L, R] and ground contact `(gL, gR)`."""
+    bp = p.get(f"{which}_pose", {})
+    feat = np.asarray(bp.get("lower_feat", np.zeros(18)), dtype=float).reshape(6, 3)
+    ank_loc = feat[4:6, [0, 2]]  # (2, 2): [L_ANK, R_ANK] in count-local front-facing (x, z)
+    pt = float(bp.get("pelvis_turn_deg", 0.0))
+    pts_c = [float(c.get("pelvis_turn_deg", 0.0)) for c in p.get("counts", [])]
+    pt_med = float(np.median(pts_c)) if pts_c else pt
+    off_deg = (pt_med - float(np.sign(pt_med)) * 35.0) if abs(pt_med) > 35.0 else 0.0
+    th = float(np.radians(pt - off_deg))
+    c0, s0 = float(np.cos(th)), float(np.sin(th))
+    rot_m = np.array([[c0, s0], [-s0, c0]], dtype=float)
+    ank_pb = (ank_loc @ rot_m).astype(np.float32)
+    fc = bp.get("fc")
+    if isinstance(fc, (list, tuple)) and len(fc) == 2:
+        gL, gR = bool(fc[0]), bool(fc[1])
+    else:
+        sup = bp.get("sup", "both")
+        gL, gR = (sup in ("L", "both")), (sup in ("R", "both"))
+    return ank_pb, (gL, gR)
+
 
 def _edge_runs(seq: list) -> tuple[int, int]:
     """(leading run length, trailing run length) of identical items in a non-empty sequence."""
@@ -873,6 +901,11 @@ def _build_travel_phrase_cands(model: dict, valid_shapes: set[str]) -> list[dict
             "end_feat": z_feat,
             "start_sup": "both",
             "end_sup": "both",
+            "start_fc": (True, True),
+            "end_fc": (True, True),
+            "start_ank_xz": np.zeros((2, 2), dtype=np.float32),
+            "end_ank_xz": np.zeros((2, 2), dtype=np.float32),
+            "is_prep_start": True,
             "start_h": 0.85,
             "end_h": 0.85,
             "start_pt": 0.0,
@@ -975,6 +1008,18 @@ def _build_phrase_cands(phrase_catalog: dict | list[dict], model: dict, valid_sh
             # Also check global scale harmony (avoid extreme arm-only or leg-only imbalance)
             scale_gap = abs(float(np.mean(canon_chg)) / 70.0 - float(np.mean(lm_arr)) / 120.0)
             idx = len(cands)
+            st_ank, st_fc = _boundary_feet_playback_xz(p, "start")
+            en_ank, en_fc = _boundary_feet_playback_xz(p, "end")
+            st_stance_m = float(np.linalg.norm(st_ank[1] - st_ank[0]))
+            is_kn = all(lg == "kneel" for lg in legs)
+            is_prep = bool(
+                st_fc[0]
+                and st_fc[1]
+                and legs[0] == "stand"
+                and (not jumps[0])
+                and (not is_kn)
+                and st_stance_m <= PREP_STANCE_MAX_M
+            )
             cands.append({
                 "cid": idx,
                 "id": f"{gid}{'_M' if is_mir else ''}",
@@ -997,6 +1042,11 @@ def _build_phrase_cands(phrase_catalog: dict | list[dict], model: dict, valid_sh
                 "first_leg_mag": float(lm_arr[0]),
                 "start_sup": sp.get("sup", "both"),
                 "end_sup": ep.get("sup", "both"),
+                "start_fc": st_fc,
+                "end_fc": en_fc,
+                "start_ank_xz": st_ank,
+                "end_ank_xz": en_ank,
+                "is_prep_start": is_prep,
                 "start_h": float(sp.get("pelvis_height_m", 0.85)),
                 "end_h": float(ep.get("pelvis_height_m", 0.85)),
                 "start_pt": float(sp.get("pelvis_turn_deg", 0.0)),
@@ -1005,7 +1055,7 @@ def _build_phrase_cands(phrase_catalog: dict | list[dict], model: dict, valid_sh
                 "end_lean": float(ep.get("torso_lean_deg", 0.0)),
                 "mirror_idx": -1,
                 "n_jumps": sum(jumps),
-                "is_kneel": all(lg == "kneel" for lg in legs),
+                "is_kneel": is_kn,
                 "has_step": bool(p.get("has_step", False)),
                 "has_non_stand": bool(p.get("has_non_stand", False)),
                 "mean_lean": float(np.mean(leans)),
@@ -1033,7 +1083,92 @@ def _build_phrase_cands(phrase_catalog: dict | list[dict], model: dict, valid_sh
     return cands
 
 
-def _phrase_join_ok(u: dict, v: dict, model: dict, same_bar: bool) -> bool:
+def _is_contiguous_phrase_pair(u: dict, v: dict) -> bool:
+    """True when `v` is the exact same-dancer contiguous 4-count continuation of `u`."""
+    ru, rv = u.get("raw"), v.get("raw")
+    return bool(
+        ru is not None
+        and rv is not None
+        and ru["wid"] == rv["wid"]
+        and ru["member"] == rv["member"]
+        and bool(ru.get("mirrored", False)) == bool(rv.get("mirrored", False))
+        and ru["frames"][-1] == rv["frames"][0]
+    )
+
+
+def _phrase_support_join_metrics(u: dict, v: dict) -> tuple[float, float, str]:
+    """Measure planted support-foot displacement and required root shift across join `u.end -> v.start`.
+
+    Returns `(foot_disp_m, root_shift_m, kind)`:
+      - `both`: both feet planted on both sides -> `(stance_vector_change_m, midpoint_shift_m, "both")`
+      - `L` / `R`: single shared planted foot -> `(shared_foot_disp_m, shared_foot_disp_m, "L"|"R")`
+      - `swap`: opposite single-foot swap (L->R or R->L, no air) -> `(max(dL, dR), midpoint_shift_m, "swap")`
+      - `air` / `travel` / `contiguous`: no shared planted-foot teleport constraint -> `(0.0, 0.0, kind)`
+    """
+    if u.get("is_travel") or v.get("is_travel"):
+        return 0.0, 0.0, "travel"
+    if _is_contiguous_phrase_pair(u, v):
+        return 0.0, 0.0, "contiguous"
+    gLu, gRu = u.get("end_fc", (u.get("end_sup", "both") in ("L", "both"), u.get("end_sup", "both") in ("R", "both")))
+    gLv, gRv = v.get("start_fc", (v.get("start_sup", "both") in ("L", "both"), v.get("start_sup", "both") in ("R", "both")))
+    has_u = bool(gLu or gRu)
+    has_v = bool(gLv or gRv)
+    if not has_u and not has_v:
+        return 0.0, 0.0, "air"
+
+    au = u.get("end_ank_xz")
+    av = v.get("start_ank_xz")
+    if au is None or av is None:
+        return 0.0, 0.0, "air"
+    Lu, Ru = au[0], au[1]
+    Lv, Rv = av[0], av[1]
+    dL = float(np.linalg.norm(Lv - Lu))
+    dR = float(np.linalg.norm(Rv - Ru))
+    if not has_u or not has_v:
+        # One side is airborne and the other is grounded: during the grounded half of the crossfade,
+        # the grounded foot(s) still blend against the airborne side's boundary pose.
+        gL_g = bool(gLu or gLv)
+        gR_g = bool(gRu or gRv)
+        if gL_g and gR_g:
+            d_stance = float(np.linalg.norm((Rv - Lv) - (Ru - Lu)))
+            d_mid = float(np.linalg.norm(0.5 * ((Lu - Lv) + (Ru - Rv))))
+            return d_stance, d_mid, "both"
+        if gL_g:
+            return dL, dL, "L"
+        return dR, dR, "R"
+    sL = bool(gLu and gLv)
+    sR = bool(gRu and gRv)
+    if sL and sR:
+        d_stance = float(np.linalg.norm((Rv - Lv) - (Ru - Lu)))
+        d_mid = float(np.linalg.norm(0.5 * ((Lu - Lv) + (Ru - Rv))))
+        return d_stance, d_mid, "both"
+    if sL:
+        return dL, dL, "L"
+    if sR:
+        return dR, dR, "R"
+    # Opposite single-foot swap (L -> R or R -> L) without flight
+    d_mid = float(np.linalg.norm(0.5 * ((Lu - Lv) + (Ru - Rv))))
+    return max(dL, dR), d_mid, "swap"
+
+
+def _phrase_support_join_ok(u: dict, v: dict, max_disp: float = SUPPORT_JOIN_MAX_M) -> bool:
+    """Hard filter rejecting half-bar joins that would teleport a planted support foot (or both planted feet)."""
+    disp, pshift, kind = _phrase_support_join_metrics(u, v)
+    if kind in ("travel", "contiguous", "air"):
+        return True
+    if kind == "both":
+        return (disp <= max_disp) and (pshift <= max_disp)
+    return disp <= max_disp
+
+
+def _phrase_join_ok(
+    u: dict,
+    v: dict,
+    model: dict,
+    same_bar: bool,
+    check_support: bool = True,
+    max_support_disp: float = SUPPORT_JOIN_MAX_M,
+) -> bool:
     """Hard rule check for placing 4-count candidate `v` directly after `u`."""
     allowed = model["allowed"]
     ua, va = u["arms"][-1], v["arms"][0]
@@ -1058,7 +1193,9 @@ def _phrase_join_ok(u: dict, v: dict, model: dict, same_bar: bool) -> bool:
         return False
     if ul == vl == "lunge" and (u["trail_leg_run"] + v["lead_leg_run"]) > MAX_LUNGE_RUN:
         return False
-    return not (v["jumps"][0] and ul not in JUMP_ALLOWED_PREV)
+    if v["jumps"][0] and ul not in JUMP_ALLOWED_PREV:
+        return False
+    return (not check_support) or _phrase_support_join_ok(u, v, max_disp=max_support_disp)
 
 
 def _phrase_join_cost(u: dict, v: dict, model: dict) -> float:
@@ -1072,18 +1209,11 @@ def _phrase_join_cost(u: dict, v: dict, model: dict) -> float:
         return arm_c + lean_c
 
     # Reward exact same-dancer contiguous 4-count -> 4-count continuation
-    ru, rv = u["raw"], v["raw"]
-    if (
-        ru is not None
-        and rv is not None
-        and ru["wid"] == rv["wid"]
-        and ru["member"] == rv["member"]
-        and bool(ru.get("mirrored", False)) == bool(rv.get("mirrored", False))
-        and ru["frames"][-1] == rv["frames"][0]
-    ):
+    if _is_contiguous_phrase_pair(u, v):
         return arm_c - 1.50
 
     d_feat = float(np.linalg.norm(v["start_feat"] - u["end_feat"]))
+    d_foot, d_pshift, _ = _phrase_support_join_metrics(u, v)
     su, sv = u["end_sup"], v["start_sup"]
     d_sup = 0.0 if su == sv else (0.25 if "both" in (su, sv) else 0.55)
     d_h = 2.0 * abs(v["start_h"] - u["end_h"])
@@ -1097,7 +1227,7 @@ def _phrase_join_cost(u: dict, v: dict, model: dict) -> float:
         ctx_c += 0.45
     if ua == va and v["jumps"][0]:
         ctx_c += 0.60
-    return d_feat + d_sup + d_h + d_ang + arm_c + ctx_c
+    return d_feat + 1.5 * d_foot + 0.5 * d_pshift + d_sup + d_h + d_ang + arm_c + ctx_c
 
 
 def _can_join_from_recs(prev_recs: list[dict], v: dict, model: dict) -> bool:
@@ -1276,21 +1406,31 @@ def write_phrase_routine(
             hh = hi + h_off
             travel_halves.add((bi + hh // 2, hh % 2))
 
-    # Precompute hard-filter adjacency lists and join-cost lookup across all candidates
+    # Precompute hard-filter adjacency lists (strict = arm/leg + no support-foot teleport;
+    # relaxed = arm/leg rules only, consulted solely for preparation/recovery if strict pool is empty).
     adj_bar: list[list[int]] = [[] for _ in range(n_all)]
     adj_cross: list[list[int]] = [[] for _ in range(n_all)]
+    adj_bar_rel: list[list[int]] = [[] for _ in range(n_all)]
+    adj_cross_rel: list[list[int]] = [[] for _ in range(n_all)]
     join_cache: dict[tuple[int, int], float] = {}
     for i in range(n_all):
         ci = all_cands[i]
         for j in range(n_all):
             cj = all_cands[j]
-            if _phrase_join_ok(ci, cj, model, same_bar=False):
-                adj_cross[i].append(j)
-                if _phrase_join_ok(ci, cj, model, same_bar=True):
-                    adj_bar[i].append(j)
+            if _phrase_join_ok(ci, cj, model, same_bar=False, check_support=False):
+                adj_cross_rel[i].append(j)
+                same_rel = _phrase_join_ok(ci, cj, model, same_bar=True, check_support=False)
+                if same_rel:
+                    adj_bar_rel[i].append(j)
                 join_cache[(i, j)] = _phrase_join_cost(ci, cj, model)
+                if _phrase_support_join_ok(ci, cj):
+                    adj_cross[i].append(j)
+                    if same_rel:
+                        adj_bar[i].append(j)
 
     adj_cross_set = [set(x) for x in adj_cross]
+    adj_cross_rel_set = [set(x) for x in adj_cross_rel]
+    adj_bar_set = [set(x) for x in adj_bar]
 
     # Full backward reachability + discounted Viterbi future join cost across all half-bars (0 .. 2*n_bars-1)
     half_pools: list[list[int]] = [
@@ -1436,6 +1576,113 @@ def write_phrase_routine(
                 cur_p = pair
         return bar_out, cur_p if cur_p is not None else bar_out[-1]["pair"]
 
+    def _solve_pair(
+        bi_cur: int,
+        h1_cur: int,
+        mode_cur: str,
+        prev_cur: int | None,
+        nxt_reach_cur: set[int],
+        jit1_cur: dict[int, float],
+        jit2_cur: dict[int, float],
+        emit1_cur: dict[int, float],
+        emit2_cur: dict[int, float],
+        p1_use: list[int],
+        p2_use: list[int],
+        edges_bar: list[list[int]],
+        require_strict_in: bool,
+        require_strict_bar: bool,
+    ) -> tuple[tuple[int, int] | None, str]:
+        p2_s = set(p2_use)
+        if not p1_use or not p2_s:
+            return None, mode_cur
+        j1 = {u: jit1_cur.get(u, float(rng.uniform(0.0, 0.30))) for u in p1_use}
+        j2 = {v: jit2_cur.get(v, float(rng.uniform(0.0, 0.30))) for v in p2_use}
+        e1 = {u: emit1_cur.get(u, _emit_cost(u, bi_cur, 0, j1[u])) for u in p1_use}
+        e2_map = {v: emit2_cur.get(v, _emit_cost(v, bi_cur, 1, j2[v])) for v in p2_use}
+        lc: dict[int, float] = {}
+        for v in p2_use:
+            if v in bwd_cost[h1_cur]:
+                lc[v] = 0.25 * bwd_cost[h1_cur][v]
+            elif nxt_reach_cur:
+                nxts = adj_cross_set[v] & nxt_reach_cur
+                lc[v] = 0.25 * min((join_cache[(v, w)] for w in nxts), default=0.0)
+            else:
+                lc[v] = 0.0
+
+        b_pair: tuple[int, int] | None = None
+        b_cost = float("inf")
+        b_rel = mode_cur
+        for u in p1_use:
+            if prev_cur is None:
+                jc_in = 0.0
+            else:
+                if require_strict_in and u not in adj_cross_set[prev_cur]:
+                    continue
+                jc_in = join_cache[(prev_cur, u)]
+                if u not in adj_cross_set[prev_cur]:
+                    d_in, _, _ = _phrase_support_join_metrics(all_cands[prev_cur], all_cands[u])
+                    jc_in += 8.0 * d_in + (0.0 if all_cands[u].get("is_prep_start") else 3.0)
+            cu = jc_in + e1[u]
+            cand_u = all_cands[u]
+            mir_u = cand_u["mirror_idx"]
+            for v in edges_bar[u]:
+                if v not in p2_s:
+                    continue
+                if require_strict_bar and v not in adj_bar_set[u]:
+                    continue
+                cand_v = all_cands[v]
+                is_rep = (u == v)
+                is_mir = (v == mir_u) and (v != u) and (
+                    cand_v["arms"] != cand_u["arms"] or cand_v["sides"] != cand_u["sides"]
+                )
+                arr_c = 0.0
+                rel = "new"
+                if mode_cur == "repeat":
+                    if is_rep:
+                        arr_c = -4.5
+                        rel = "repeat"
+                    else:
+                        arr_c = 1.5
+                elif mode_cur == "mirror":
+                    if is_mir:
+                        arr_c = -4.5
+                        rel = "mirror"
+                    else:
+                        arr_c = 1.5
+                elif mode_cur == "new":
+                    if (
+                        is_rep
+                        or is_mir
+                        or (cand_u["group_id"] == cand_v["group_id"])
+                        or (cand_u["arms"] == cand_v["arms"] and cand_u["legs"] == cand_v["legs"])
+                    ):
+                        arr_c = 2.5
+                    elif (
+                        not cand_u["is_travel"]
+                        and not cand_v["is_travel"]
+                        and cand_u["n_jumps"] == 0
+                        and (cand_v["n_jumps"] > 0 or cand_v["has_non_stand"])
+                    ):
+                        arr_c = -0.35
+                else:
+                    rel = "travel"
+
+                e2 = e2_map[v]
+                if rel in ("repeat", "mirror"):
+                    e2 = e1[u] + (j2[v] - j1[u])
+
+                jc_bar = join_cache[(u, v)]
+                if v not in adj_bar_set[u]:
+                    d_b, _, _ = _phrase_support_join_metrics(cand_u, cand_v)
+                    jc_bar += 8.0 * d_b + (0.0 if cand_v.get("is_prep_start") else 3.0)
+
+                tot = cu + jc_bar + arr_c + e2 + lc[v]
+                if tot < b_cost:
+                    b_cost = tot
+                    b_pair = (u, v)
+                    b_rel = rel
+        return b_pair, b_rel
+
     for bi, b in enumerate(bars):
         h0 = 2 * bi
         h1 = h0 + 1
@@ -1518,89 +1765,58 @@ def write_phrase_routine(
             p2_pin = {v for v in pool2 if bool(adj_cross_set[v] & chorus_pin_next)}
             if any(v in p2_pin for u in pool1 for v in adj_bar[u]):
                 pool2 = [v for v in pool2 if v in p2_pin]
-        pool2_set = set(pool2)
 
         jit1 = {u: float(rng.uniform(0.0, 0.30)) for u in pool1}
         jit2 = {v: float(rng.uniform(0.0, 0.30)) for v in pool2}
         emit1 = {u: _emit_cost(u, bi, 0, jit1[u]) for u in pool1}
         emit2 = {v: _emit_cost(v, bi, 1, jit2[v]) for v in pool2}
 
-        # Step 0: cost to enter u from previous bar
-        c1: dict[int, float] = {}
-        for u in pool1:
-            jc = 0.0 if prev_id is None else join_cache[(prev_id, u)]
-            c1[u] = jc + emit1[u]
-
-        # Step 1: joint optimization over (u, v) with bar arrangement mode & full-horizon Viterbi lookahead
+        # Step 1: joint optimization over (u, v) with bar arrangement mode & full-horizon Viterbi lookahead.
+        # Strict support-foot-filtered graph first; if no candidate survives, prefer a preparation/recovery
+        # phrase (starts from both feet together / stand) before relaxing further or falling back.
         mode = "travel" if (tr0 or tr1) else bar_modes[bi]
-        best_pair: tuple[int, int] | None = None
-        best_cost = float("inf")
-        best_rel = mode
 
-        look_cost: dict[int, float] = {}
-        for v in pool2:
-            if v in bwd_cost[h1]:
-                look_cost[v] = 0.25 * bwd_cost[h1][v]
-            elif nxt_reach:
-                nxts = adj_cross_set[v] & nxt_reach
-                look_cost[v] = 0.25 * min((join_cache[(v, w)] for w in nxts), default=0.0)
-            else:
-                look_cost[v] = 0.0
+        # Tier 1: strict support-foot hard filter (mirror twins fixing the side are already in pool1/pool2)
+        best_pair, best_rel = _solve_pair(
+            bi, h1, mode, prev_id, nxt_reach, jit1, jit2, emit1, emit2,
+            pool1, pool2, adj_bar, require_strict_in=True, require_strict_bar=True,
+        )
 
-        for u, cu in c1.items():
-            cand_u = all_cands[u]
-            mir_u = cand_u["mirror_idx"]
-            for v in adj_bar[u]:
-                if v not in pool2_set:
-                    continue
-                cand_v = all_cands[v]
-                is_rep = (u == v)
-                is_mir = (v == mir_u) and (v != u) and (
-                    cand_v["arms"] != cand_u["arms"] or cand_v["sides"] != cand_u["sides"]
+        # Tier 2: if no strict candidate exists, prefer a preparation/recovery step (both feet together / stand)
+        if best_pair is None:
+            p1_rel = list(half_pools[h0])
+            if prev_id is not None:
+                p1_rel = [u for u in p1_rel if u in adj_cross_rel_set[prev_id]]
+            elif prev_recs is not None:
+                p1_rel = [u for u in p1_rel if _can_join_from_recs(prev_recs, all_cands[u], model)]
+            if prev_id is None and prev_recs is None:
+                # same opening guard as Tier 1: no kneel / mid-air count 1 on bar 1 when avoidable
+                calm_rel = [
+                    u for u in p1_rel
+                    if not all_cands[u]["is_kneel"] and all_cands[u]["legs"][0] == "stand"
+                    and not all_cands[u]["jumps"][0]
+                ]
+                p1_rel = calm_rel or [u for u in p1_rel if not all_cands[u]["is_kneel"]] or p1_rel
+            p2_rel = list(half_pools[h1])
+            p1_strict = [u for u in p1_rel if prev_id is None or u in adj_cross_set[prev_id]]
+            p1_prep = [u for u in p1_rel if all_cands[u].get("is_prep_start", False)]
+            p2_prep = [v for v in p2_rel if all_cands[v].get("is_prep_start", False)]
+            # Keep one join strict for as long as possible before relaxing both
+            for cand_p1, cand_p2, cand_edges, req_in, req_bar in (
+                (p1_strict, p2_prep, adj_bar_rel, True, False),
+                (p1_prep, p2_rel, adj_bar, False, True),
+                (p1_strict, p2_rel, adj_bar_rel, True, False),
+                (p1_rel, p2_rel, adj_bar, False, True),
+                (p1_prep, p2_prep, adj_bar_rel, False, False),
+                (p1_prep, p2_rel, adj_bar_rel, False, False),
+                (p1_rel, p2_rel, adj_bar_rel, False, False),
+            ):
+                best_pair, best_rel = _solve_pair(
+                    bi, h1, mode, prev_id, nxt_reach, jit1, jit2, emit1, emit2,
+                    cand_p1, cand_p2, cand_edges, req_in, req_bar,
                 )
-                arr_c = 0.0
-                rel = "new"
-                if mode == "repeat":
-                    if is_rep:
-                        arr_c = -4.5
-                        rel = "repeat"
-                    else:
-                        arr_c = 1.5
-                elif mode == "mirror":
-                    if is_mir:
-                        arr_c = -4.5
-                        rel = "mirror"
-                    else:
-                        arr_c = 1.5
-                elif mode == "new":
-                    if (
-                        is_rep
-                        or is_mir
-                        or (cand_u["group_id"] == cand_v["group_id"])
-                        or (cand_u["arms"] == cand_v["arms"] and cand_u["legs"] == cand_v["legs"])
-                    ):
-                        arr_c = 2.5
-                    elif (
-                        not cand_u["is_travel"]
-                        and not cand_v["is_travel"]
-                        and cand_u["n_jumps"] == 0
-                        and (cand_v["n_jumps"] > 0 or cand_v["has_non_stand"])
-                    ):
-                        # A+B contrast: if H1 is calm/prep, gently boost H2 accent/jump/non-stand
-                        arr_c = -0.35
-                else:
-                    rel = "travel"
-
-                # Do not double-penalize deliberate repeat/mirror inside the same bar
-                e2 = emit2[v]
-                if rel in ("repeat", "mirror"):
-                    e2 = emit1[u] + (jit2[v] - jit1[u])
-
-                tot = cu + join_cache[(u, v)] + arr_c + e2 + look_cost[v]
-                if tot < best_cost:
-                    best_cost = tot
-                    best_pair = (u, v)
-                    best_rel = rel
+                if best_pair is not None:
+                    break
 
         if best_pair is None:
             # No phrase pair can satisfy this bar: fall back cleanly to a rule-checked generated bar.

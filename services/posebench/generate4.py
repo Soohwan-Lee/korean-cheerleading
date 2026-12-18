@@ -1745,6 +1745,11 @@ def lower_body_from_clips(
         if abs(dth) > 1e-6:
             kj = Rot.from_rotvec(cam_up * dth).apply(kj.reshape(-1, 3)).reshape(kj.shape)
             rot_g = Rot.from_rotvec(mod_up * dth) * rot_g
+        rxz = c.get("root_xz")
+        if rxz is not None:
+            kj = kj.copy()
+            kj[..., 0] += float(rxz[0])
+            kj[..., 2] += float(rxz[1])
         J[sel] += w[sel, None, None] * kj
         q = rot_g.as_quat()
         prev = Q[sel]
@@ -1846,6 +1851,77 @@ def _pick_filler_clip(
     idx = int(rng.integers(min(5, len(pool)))) if rng is not None else 0
     pool.sort(key=lambda c: -float(c.get("clarity", 0.0)))
     return dict(pool[idx], th_med=0.0)
+
+
+ROOT_ALIGN_SOFT_M = 0.25  # beyond this, a grounded join pulls the phrase-root offset back towards 0 ...
+ROOT_PULL_GROUND_M = 0.03  # ... by at most this much (a <=3 cm support-foot nudge spread over the crossfade)
+ROOT_PULL_AIR_M = 0.08  # both sides airborne: nothing is planted, recentre by up to this much per join
+ROOT_ALIGN_HARD_M = 0.35  # never let the offset exceed this (matches `_anchor_feet` max_xz)
+
+
+def _shrink_xz(r: np.ndarray, step: float) -> np.ndarray:
+    """Move a 2-vector towards 0 by at most `step` (never past 0)."""
+    nrm = float(np.linalg.norm(r))
+    return r * max(0.0, 1.0 - step / nrm) if nrm > 1e-9 else r
+
+
+def _align_phrase_roots_xz(
+    clip_plan: list[dict],
+    want_jumps: list[bool],
+    travel_mask: list[bool],
+) -> None:
+    """Assign a per-clip horizontal `root_xz` (cam coords) so each non-contiguous 1-count join translates
+    clip B by the shared support-foot offset at the join, keeping the planted support foot put across the
+    crossfade while leaving every clip's hip-centred `k` untouched.
+
+    The offset `cur_r` is carried through travel half-bars and their static fillers (members who do not move
+    in a formation change play the static track, so it must stay continuous there too) and never snaps to 0:
+    it recentres by at most `ROOT_PULL_AIR_M` at airborne joins and `ROOT_PULL_GROUND_M` at grounded joins
+    once beyond `ROOT_ALIGN_SOFT_M`, and is clipped at `ROOT_ALIGN_HARD_M`. `travel_mask` is accepted for
+    call-site symmetry with `lower_body_from_clips`; the alignment itself treats every join the same way.
+    """
+    from geom3d import L_ANK, R_ANK
+
+    del travel_mask
+    cur_r = np.zeros(2, dtype=np.float64)
+    for i in range(len(clip_plan)):
+        if i == 0 or _clips_contiguous(clip_plan[i - 1], clip_plan[i]):
+            clip_plan[i]["root_xz"] = (float(cur_r[0]), float(cur_r[1]))
+            continue
+
+        kA = clip_plan[i - 1]["k"][-1]
+        kB = clip_plan[i]["k"][0]
+        airA = bool(clip_plan[i - 1]["air"][-1]) and bool(want_jumps[i - 1])
+        airB = bool(clip_plan[i]["air"][0]) and bool(want_jumps[i])
+        fyA = max(float(kA[L_ANK, 1]), float(kA[R_ANK, 1]))
+        gLA = (not airA) and ((fyA - float(kA[L_ANK, 1])) <= GROUND_H_M)
+        gRA = (not airA) and ((fyA - float(kA[R_ANK, 1])) <= GROUND_H_M)
+        fyB = max(float(kB[L_ANK, 1]), float(kB[R_ANK, 1]))
+        gLB = (not airB) and ((fyB - float(kB[L_ANK, 1])) <= GROUND_H_M)
+        gRB = (not airB) and ((fyB - float(kB[R_ANK, 1])) <= GROUND_H_M)
+
+        dL = kA[L_ANK, [0, 2]].astype(np.float64) + cur_r - kB[L_ANK, [0, 2]].astype(np.float64)
+        dR = kA[R_ANK, [0, 2]].astype(np.float64) + cur_r - kB[R_ANK, [0, 2]].astype(np.float64)
+        has_A = bool(gLA or gRA)
+        has_B = bool(gLB or gRB)
+        if not has_A and not has_B:
+            cur_r = _shrink_xz(cur_r, ROOT_PULL_AIR_M)
+        else:
+            if not has_A or not has_B:
+                # one side airborne: pin whichever foot (feet) the grounded side stands on
+                sL, sR = bool(gLA or gLB), bool(gRA or gRB)
+            else:
+                sL, sR = bool(gLA and gLB), bool(gRA and gRB)
+                if not (sL or sR):
+                    sL = sR = True
+            cur_r = 0.5 * (dL + dR) if (sL and sR) else (dL if sL else dR)
+            excess = float(np.linalg.norm(cur_r)) - ROOT_ALIGN_SOFT_M
+            if excess > 0.0:
+                cur_r = _shrink_xz(cur_r, min(excess, ROOT_PULL_GROUND_M))
+        nrm = float(np.linalg.norm(cur_r))
+        if nrm > ROOT_ALIGN_HARD_M:
+            cur_r = cur_r * (ROOT_ALIGN_HARD_M / nrm)
+        clip_plan[i]["root_xz"] = (float(cur_r[0]), float(cur_r[1]))
 
 
 def lower_body_from_phrases(
@@ -2041,6 +2117,7 @@ def lower_body_from_phrases(
         t_mask = [bool(c.get("travel", False)) for c in flat_routine] + [False]
     else:
         t_mask = list(travel_mask)
+    _align_phrase_roots_xz(clip_plan, want_jumps, t_mask)
     J, G0, B0, air_out = lower_body_from_clips(
         clip_plan, want_jumps, beat_t, t_out,
         travel_mask=t_mask, dth_override=np.zeros(len(clip_plan), dtype=float),
@@ -2057,6 +2134,7 @@ def _anchor_feet(
     max_step: float = 0.06,
     sym_step: float = 0.033,
     recenter_step: float = 0.012,
+    track: np.ndarray | None = None,
 ) -> np.ndarray:
     """Shift the body horizontally so the more stationary planted foot stays pinned while grounded, keeping the
     other foot's relative motion on wide steps/lunges.
@@ -2067,11 +2145,13 @@ def _anchor_feet(
     - Per-frame foot moves above `max_step` (~1.8 m/s at 30 fps) are treated as splice seams, not steps.
     - While airborne, on seams, or with no foot planted, the offset relaxes towards 0 at a capped speed
       (`recenter_step` m/frame), never with a proportional snap; the offset is clamped to `max_xz`.
+    - `track` must be the same keypoints `place()` used for its slow hip track (default `kp`).
     """
     from scipy.ndimage import uniform_filter1d
 
     from run_pose import G_MAP
-    hip = (kp[:, 9] + kp[:, 10]) / 2
+    trk = kp if track is None else track
+    hip = (trk[:, 9] + trk[:, 10]) / 2
     slow = uniform_filter1d(hip, size=31, axis=0, mode="nearest")
     la = kp[:, G_MAP[15]] - slow
     ra = kp[:, G_MAP[16]] - slow
@@ -3189,11 +3269,24 @@ def main() -> None:
     from mhr_fit import place
     if a.writer == "learned":
         from avatar import floor_contact
+        kp_place = kp
+        if a.phrase_first:
+            # Propagate phrase-join root XZ alignment from J into verts & kp so shared support feet stay pinned
+            # across joins consistently with CPU keypoints and _anchor_feet()
+            root_j_m = 0.5 * (J[:, L_HIP] + J[:, R_HIP]) * CAM_TO_MODEL
+            verts = verts_raw.copy()
+            kp_place = kp.copy()
+            verts[..., 0] += root_j_m[:, None, 0]
+            verts[..., 2] += root_j_m[:, None, 2]
+            kp_place[..., 0] += root_j_m[:, None, 0]
+            kp_place[..., 2] += root_j_m[:, None, 2]
         # Clips were already leveled to canonical y-up; place() centres hips gently, floor_contact() plants
         # grounded frames on y=0 and gives jump frames a ballistic arc, _anchor_feet() reduces stance-foot slide
-        verts = place(verts, kp, np.array([0.0, 1.0, 0.0]))
+        # The slow hip track comes from the un-offset fit (`kp`): the bounded phrase-join root offset stays
+        # exactly in place instead of being smoothed away over ~1 s (which slid the planted foot)
+        verts = place(verts, kp_place, np.array([0.0, 1.0, 0.0]), track=kp)
         verts = floor_contact(verts, air_out, t_out)
-        verts = _anchor_feet(verts, kp, air_out)
+        verts = _anchor_feet(verts, kp_place, air_out, track=kp)
         shift_static = (verts[:, 0, :] - verts_raw[:, 0, :]).astype(np.float32)
     else:
         up = np.median((kp[:, 5] + kp[:, 6]) / 2 - (kp[:, 9] + kp[:, 10]) / 2, axis=0)
@@ -3258,6 +3351,9 @@ def main() -> None:
     )  # to re-render or inspect
 
     max_abs_x = float(np.max(np.abs(member_pos[:, :, 0]))) if member_pos.size else 2.5
+    if a.writer == "learned" and a.phrase_first and shift_static is not None:
+        # phrase-join root offset + foot anchoring move every member sideways by up to ~0.8 m: keep them framed
+        max_abs_x += float(np.max(np.abs(shift_static[:, 0])))
     back = max(1.0, (2.0 * max_abs_x + 2.0) / (4 * 1.45 + 1.8))
     eye_y = (2.15 if (formation is not None and n >= 5) else 1.6) * back
     r = Renderer(body.faces, eye=(0, eye_y, 8.2 * back), target=(0, 0.85, -0.25))
