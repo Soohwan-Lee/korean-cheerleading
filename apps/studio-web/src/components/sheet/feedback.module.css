@@ -264,6 +264,47 @@
 .still {
   margin: 0;
 }
+.stillWrap {
+  position: relative;
+}
+.refToggle {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  min-width: 36px;
+  max-width: calc(100% - 8px);
+  padding: 0 7px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 7px;
+  background: rgba(15, 20, 30, 0.8);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 1px 4px rgba(10, 14, 22, 0.45);
+}
+.refToggle:hover {
+  background: rgba(15, 20, 30, 0.94);
+}
+.refToggle:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.refToggle[data-shown='false'] {
+  background: rgba(18, 115, 60, 0.94);
+  border-color: rgba(255, 255, 255, 0.5);
+}
 .stillBox {
   display: block;
   position: relative;

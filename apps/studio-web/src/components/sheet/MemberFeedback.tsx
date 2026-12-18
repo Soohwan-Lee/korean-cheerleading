@@ -5,7 +5,16 @@ import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { singleCountArmTiming, memberDoneWell, memberHabits, scoreWords, type MemberArmHabit } from '@/lib/sheet/feedback';
 import { isJudgeableShape } from '@/lib/sheet/ghost-arm';
 import { shapeKo } from '@/lib/sheet/shapes';
-import { clock, countIndex, practiceSpan, stillUrl, timingWords } from './feedback-ui';
+import {
+  GREEN_LEGEND_TEXT,
+  WHITE_ARROW_LEGEND_TEXT,
+  clock,
+  countIndex,
+  overlayLegendFlags,
+  practiceSpan,
+  stillUrl,
+  timingWords,
+} from './feedback-ui';
 import { ClockIcon } from './ClockIcon';
 import { OverlayStill, type OverlayStatus } from './OverlayStill';
 import { Still, StillPlaceholder } from './Still';
@@ -13,7 +22,7 @@ import { memberRefCandidates } from './team-card';
 import f from './feedback.module.css';
 
 const NUM = ['①', '②', '③'];
-const EMPTY_STATUS: OverlayStatus = { kind: 'none', arrow: false, refMember: null, refRejected: false };
+const EMPTY_STATUS: OverlayStatus = { kind: 'none', arrow: false, reason: 'no-ref', refMember: null, refRejected: false };
 
 /**
  * Feedback for one member: one thing done well, then at most three habits to fix. Each habit is an instruction,
@@ -72,7 +81,7 @@ export function MemberFeedback({
           <p className={f.listTitle}>고칠 점 {habits.arms.length}가지</p>
           <ol className={f.cards}>
             {habits.arms.map((h, k) => (
-              <HabitCard key={`${h.side}|${h.from}|${h.to}`} k={k} h={h} clipId={clipId} sheet={sheet} member={member} onPractise={onPractise} />
+              <HabitCard key={`${member}|${h.side}|${h.from}|${h.to}`} k={k} h={h} clipId={clipId} sheet={sheet} member={member} onPractise={onPractise} />
             ))}
           </ol>
         </>
@@ -131,6 +140,7 @@ function HabitCard({
         cur &&
         cur.kind === next.kind &&
         cur.arrow === next.arrow &&
+        cur.reason === next.reason &&
         cur.refMember === next.refMember &&
         cur.refRejected === next.refRejected
       ) {
@@ -145,6 +155,7 @@ function HabitCard({
   const spotTiming = i >= 0 ? singleCountArmTiming(sheet, i, member, h.side) : null;
   const cell = i >= 0 ? sheet.counts[i].cells[member] : undefined;
   const target = (h.side === 'L' ? cell?.refL : cell?.refR) ?? h.to;
+  const ownShape = (h.side === 'L' ? cell?.L : cell?.R) ?? h.from;
   // ordered comparison teammates (same part, holding the target shape at this count, max 4)
   const refCandidates = useMemo(
     () => memberRefCandidates(sheet, i, member, h.side, target, h.refMember, 4),
@@ -158,7 +169,10 @@ function HabitCard({
       : awaitingVerdict
         ? null
         : (settledStatus?.refMember ?? (settledStatus?.refRejected ? null : (refCandidates[0] ?? null)));
-  const expectsOverlayFooter = spotTiming !== null || refCandidates.length > 0;
+  const legend = overlayLegendFlags([
+    { timing: spotTiming !== null, kind: overlayStatus.kind, arrow: overlayStatus.arrow },
+  ]);
+  const expectsOverlayFooter = true;
 
   return (
     <li className={f.card}>
@@ -180,6 +194,7 @@ function HabitCard({
           member={member}
           refCandidates={refCandidates}
           target={target}
+          ownShape={ownShape}
           side={h.side}
           crop="upper"
           timing={spotTiming !== null}
@@ -207,28 +222,35 @@ function HabitCard({
                 주황: 한 카운트 늦거나 빠른 것 같아요 (틀림으로 셉니다). 앞뒤 카운트를 영상으로 확인해 보세요
               </span>
             </p>
-          ) : overlayStatus.kind === 'shape' ? (
-            <p className={f.overlayLegend}>
-              <span className={f.legendItem}>
-                <i className={f.swatch} data-kind="right" aria-hidden="true" />
-                초록 선: 기준 동작을 내 몸 비율에 맞춘 팔
-              </span>
-              <span className={f.legendSep} aria-hidden="true">·</span>
-              <span className={f.legendItem}>
-                <i className={f.swatch} data-kind="me" aria-hidden="true" />
-                빨간 선: 지금 내 팔
-              </span>
-              {overlayStatus.arrow && (
-                <>
-                  <span className={f.legendSep} aria-hidden="true">·</span>
-                  <span className={f.legendItem}>흰 화살표: 손을 옮길 곳</span>
-                </>
-              )}
-            </p>
           ) : (
-            overlayStatus.refRejected && (
-              <p className={f.overlayNote}>기준 사진의 팔 모양이 확실하지 않아 초록 선을 그리지 않았어요.</p>
-            )
+            <>
+              {overlayStatus.refRejected && !legend.showGreen && (
+                <p className={f.overlayNote}>기준 사진의 팔 모양이 확실하지 않아 초록 선을 그리지 않았어요.</p>
+              )}
+              {(legend.showGreen || legend.showRed) && (
+                <p className={f.overlayLegend}>
+                  {legend.showGreen && (
+                    <span className={f.legendItem}>
+                      <i className={f.swatch} data-kind="right" aria-hidden="true" />
+                      {GREEN_LEGEND_TEXT}
+                    </span>
+                  )}
+                  {legend.showGreen && legend.showRed && <span className={f.legendSep} aria-hidden="true">·</span>}
+                  {legend.showRed && (
+                    <span className={f.legendItem}>
+                      <i className={f.swatch} data-kind="me" aria-hidden="true" />
+                      빨간 선: 지금 내 팔
+                    </span>
+                  )}
+                  {legend.showArrow && (
+                    <>
+                      <span className={f.legendSep} aria-hidden="true">·</span>
+                      <span className={f.legendItem}>{WHITE_ARROW_LEGEND_TEXT}</span>
+                    </>
+                  )}
+                </p>
+              )}
+            </>
           )}
         </div>
       )}

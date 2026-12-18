@@ -1,6 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { OverlayReason } from '@/lib/sheet/ghost-arm';
 import { ClockIcon } from './ClockIcon';
 import f from './feedback.module.css';
 
@@ -18,6 +19,8 @@ export function Still({
   tone,
   size = 'md',
   overlay,
+  overlayReason,
+  cornerAction,
   onOpen,
   openLabel,
 }: {
@@ -26,20 +29,27 @@ export function Still({
   tone?: StillTone;
   size?: StillSize;
   overlay?: ReactNode;
+  overlayReason?: OverlayReason | null;
+  cornerAction?: ReactNode;
   onOpen?: () => void;
   openLabel?: string;
 }) {
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const imgReady = loadedSrc === src;
   // a new src is a new photo: remount the box so a loading / failed state never carries over to another photo
-  const box = <StillBox key={src} src={src} tone={tone} overlay={overlay} />;
+  const box = <StillBox key={src} src={src} tone={tone} overlay={overlay} onReady={() => setLoadedSrc(src)} />;
   return (
-    <figure className={f.still} data-tone={tone} data-size={size}>
-      {onOpen ? (
-        <button type="button" className={f.photoBtn} onClick={onOpen} aria-label={openLabel ?? caption}>
-          {box}
-        </button>
-      ) : (
-        box
-      )}
+    <figure className={f.still} data-tone={tone} data-size={size} data-overlay-reason={overlayReason ?? undefined}>
+      <div className={f.stillWrap}>
+        {onOpen ? (
+          <button type="button" className={f.photoBtn} onClick={onOpen} aria-label={openLabel ?? caption}>
+            {box}
+          </button>
+        ) : (
+          box
+        )}
+        {imgReady && cornerAction}
+      </div>
       <figcaption>
         {tone === 'timing' && <ClockIcon size={12} className={f.captionClock} />}
         {caption}
@@ -69,19 +79,45 @@ export function StillPlaceholder({
   );
 }
 
-function StillBox({ src, tone, overlay }: { src: string; tone?: StillTone; overlay?: ReactNode }) {
+function StillBox({
+  src,
+  tone,
+  overlay,
+  onReady,
+}: {
+  src: string;
+  tone?: StillTone;
+  overlay?: ReactNode;
+  onReady?: () => void;
+}) {
   const img = useRef<HTMLImageElement>(null);
   const [state, setState] = useState<'loading' | 'ok' | 'fail'>('loading');
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   // a cached image can finish before hydration and never fire onLoad: read its state once mounted
   useLayoutEffect(() => {
     const el = img.current;
-    if (el?.complete) setState(el.naturalWidth > 0 ? 'ok' : 'fail');
+    if (el?.complete) {
+      const ok = el.naturalWidth > 0;
+      setState(ok ? 'ok' : 'fail');
+      if (ok) onReadyRef.current?.();
+    }
   }, []);
   return (
     <span className={f.stillBox} data-state={state} title={tone === 'timing' ? '한 카운트 늦거나 빠른 것 같아요' : undefined}>
       {state !== 'fail' ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img ref={img} src={src} alt="" loading="lazy" onLoad={() => setState('ok')} onError={() => setState('fail')} />
+        <img
+          ref={img}
+          src={src}
+          alt=""
+          loading="lazy"
+          onLoad={() => {
+            setState('ok');
+            onReadyRef.current?.();
+          }}
+          onError={() => setState('fail')}
+        />
       ) : (
         <span className={f.stillFail}>사진을 못 만들었어요</span>
       )}

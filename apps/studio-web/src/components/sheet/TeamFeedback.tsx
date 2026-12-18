@@ -5,7 +5,15 @@ import { isRoleExemptMember, type KcSheetV1 } from '@kc/shared-domain';
 import { scoreWords, teamHabits, teamMoments } from '@/lib/sheet/feedback';
 import { isJudgeableShape } from '@/lib/sheet/ghost-arm';
 import { shapeKo } from '@/lib/sheet/shapes';
-import { clock, countIndex, practiceSpan, stillUrl } from './feedback-ui';
+import {
+  GREEN_LEGEND_TEXT_TEAM,
+  WHITE_ARROW_LEGEND_TEXT,
+  clock,
+  countIndex,
+  overlayLegendFlags,
+  practiceSpan,
+  stillUrl,
+} from './feedback-ui';
 import { ClockIcon } from './ClockIcon';
 import { OverlayStill, resolveReference, type OverlayStatus, type ResolvedReference } from './OverlayStill';
 import { countLabel, describeMoment, whyLine, type Moment } from './team-card';
@@ -133,14 +141,16 @@ function MomentCard({
   // every green arm in a row comes from the exact teammate shown in that row's shared reference photo.
   const rowSpecs = useMemo(
     () =>
-      rows
-        .filter(({ g }) => g.refCandidates.length > 0)
-        .map(({ g }) => ({
-          key: `${clipId}|${g.count}|${g.t}|${mo.what.side}|${mo.what.to}|${g.refCandidates.join(',')}`,
-          t: g.t,
-          candidates: g.refCandidates,
-        })),
-    [clipId, mo.what.side, mo.what.to, rows],
+      judgeable
+        ? rows
+            .filter(({ g }) => g.refCandidates.length > 0)
+            .map(({ g }) => ({
+              key: `${clipId}|${g.count}|${g.t}|${mo.what.side}|${mo.what.to}|${g.refCandidates.join(',')}`,
+              t: g.t,
+              candidates: g.refCandidates,
+            }))
+        : [],
+    [clipId, judgeable, mo.what.side, mo.what.to, rows],
   );
   const [rowRefs, setRowRefs] = useState<Record<string, ResolvedReference>>({});
 
@@ -160,7 +170,13 @@ function MomentCard({
         if (cancelled) return;
         setRowRefs((prev) => {
           const cur = prev[spec.key];
-          if (cur && cur.member === res.member && cur.verdict === res.verdict && cur.rejected === res.rejected) {
+          if (
+            cur &&
+            cur.member === res.member &&
+            cur.verdict === res.verdict &&
+            cur.diffDeg === res.diffDeg &&
+            cur.rejected === res.rejected
+          ) {
             return prev;
           }
           return { ...prev, [spec.key]: res };
@@ -180,6 +196,7 @@ function MomentCard({
         cur &&
         cur.kind === next.kind &&
         cur.arrow === next.arrow &&
+        cur.reason === next.reason &&
         cur.refMember === next.refMember &&
         cur.refRejected === next.refRejected
       ) {
@@ -189,22 +206,27 @@ function MomentCard({
     });
   }, []);
 
-  const activePhotoKeys = rows.flatMap(({ g, shown }) => shown.map((d) => `${g.count}|${d.member}`));
-  const shownDoers = rows.flatMap((r) => r.shown);
-  const hasTiming = shownDoers.some((d) => d.timing !== null);
-  const hasShape = activePhotoKeys.some((key) => statuses[key]?.kind === 'shape');
-  const hasArrow = activePhotoKeys.some((key) => statuses[key]?.kind === 'shape' && statuses[key]?.arrow);
+  const legend = overlayLegendFlags(
+    rows.flatMap(({ g, shown }) =>
+      shown.map((d) => {
+        const st = statuses[`${g.count}|${d.member}`];
+        return { timing: d.timing !== null, kind: st?.kind ?? 'none', arrow: Boolean(st?.arrow) };
+      }),
+    ),
+  );
+  const hasTiming = legend.showTiming;
   const hasRejectedRow = rows.some(({ g, shown }) => {
     const hasNonTiming = shown.some((d) => d.timing === null);
-    if (!hasNonTiming || g.refCandidates.length === 0) return false;
+    if (!judgeable || !hasNonTiming || g.refCandidates.length === 0) return false;
     const rowKey = `${clipId}|${g.count}|${g.t}|${mo.what.side}|${mo.what.to}|${g.refCandidates.join(',')}`;
     const rowRef = rowRefs[rowKey];
     if (!rowRef?.rejected) return false;
     const rowHasShape = shown.some((d) => statuses[`${g.count}|${d.member}`]?.kind === 'shape');
     return !rowHasShape;
   });
-  const hasNonTimingCard = rows.some(({ g, shown }) => shown.some((d) => d.timing === null) && g.refCandidates.length > 0);
+  const hasNonTimingCard = rows.some(({ shown }) => shown.some((d) => d.timing === null));
   const expectsOverlayFooter = hasTiming || hasNonTimingCard;
+  const showLegend = legend.showGreen || legend.showRed || legend.showTiming;
 
   return (
     <li className={f.card}>
@@ -218,20 +240,22 @@ function MomentCard({
         {others > 0 && <span className={f.whyMore}> · 다른 동작 어긋남 {others}명</span>}
       </p>
       {rows.map(({ g, shown }) => {
-        const needsCheck = g.refCandidates.length > 0;
+        const needsCheck = judgeable && g.refCandidates.length > 0;
         const rowKey = `${clipId}|${g.count}|${g.t}|${mo.what.side}|${mo.what.to}|${g.refCandidates.join(',')}`;
         const rowRef = needsCheck ? (rowRefs[rowKey] ?? null) : null;
         const refPending = needsCheck && rowRef === null;
-        const awaitingVerdict = refPending && judgeable;
+        const awaitingVerdict = refPending;
         const shownRef = !needsCheck
-          ? g.ref
+          ? (g.refCandidates[0] ?? g.ref)
           : rowRef === null
-            ? judgeable
-              ? null
-              : (g.refCandidates[0] ?? null)
+            ? null
             : (rowRef.member ?? (rowRef.rejected ? null : (g.refCandidates[0] ?? null)));
-        const rowCandidates = !refPending && rowRef?.member ? [rowRef.member] : EMPTY_CANDIDATES;
-        const rowRejected = !refPending && Boolean(rowRef?.rejected);
+        const rowCandidates = !judgeable
+          ? g.refCandidates.slice(0, 1)
+          : !refPending && rowRef?.member
+            ? [rowRef.member]
+            : EMPTY_CANDIDATES;
+        const rowRejected = needsCheck && !refPending && Boolean(rowRef?.rejected);
 
         return (
           <div key={g.count}>
@@ -265,6 +289,7 @@ function MomentCard({
                     refPending={!isTiming && refPending}
                     refRejected={!isTiming && rowRejected}
                     target={mo.what.to}
+                    ownShape={mo.what.from}
                     side={mo.what.side}
                     crop="upper"
                     timing={isTiming}
@@ -285,30 +310,30 @@ function MomentCard({
           {hasRejectedRow && (
             <p className={f.overlayNote}>기준 사진의 팔 모양이 확실하지 않아 초록 선을 그리지 않았어요.</p>
           )}
-          {(hasShape || hasTiming) && (
+          {showLegend && (
             <p className={f.overlayLegend}>
-              {hasShape && (
+              {legend.showGreen && (
+                <span className={f.legendItem}>
+                  <i className={f.swatch} data-kind="right" aria-hidden="true" />
+                  {GREEN_LEGEND_TEXT_TEAM}
+                </span>
+              )}
+              {legend.showGreen && legend.showRed && <span className={f.legendSep} aria-hidden="true">·</span>}
+              {legend.showRed && (
+                <span className={f.legendItem}>
+                  <i className={f.swatch} data-kind="me" aria-hidden="true" />
+                  빨간 선: 지금 팔
+                </span>
+              )}
+              {legend.showArrow && (
                 <>
-                  <span className={f.legendItem}>
-                    <i className={f.swatch} data-kind="right" aria-hidden="true" />
-                    초록 선: 기준 동작을 그 사람 몸 비율에 맞춘 팔
-                  </span>
                   <span className={f.legendSep} aria-hidden="true">·</span>
-                  <span className={f.legendItem}>
-                    <i className={f.swatch} data-kind="me" aria-hidden="true" />
-                    빨간 선: 지금 팔
-                  </span>
-                  {hasArrow && (
-                    <>
-                      <span className={f.legendSep} aria-hidden="true">·</span>
-                      <span className={f.legendItem}>흰 화살표: 손을 옮길 곳</span>
-                    </>
-                  )}
+                  <span className={f.legendItem}>{WHITE_ARROW_LEGEND_TEXT}</span>
                 </>
               )}
-              {hasTiming && (
+              {legend.showTiming && (
                 <>
-                  {hasShape && <span className={f.legendSep} aria-hidden="true">·</span>}
+                  {(legend.showGreen || legend.showRed) && <span className={f.legendSep} aria-hidden="true">·</span>}
                   <span className={f.legendItem}>
                     <ClockIcon size={12} className={f.legendClock} />
                     주황: 한 카운트 늦거나 빠른 것 같아요 (틀림으로 셉니다)

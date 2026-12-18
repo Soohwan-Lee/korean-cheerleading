@@ -92,3 +92,52 @@ export function timingWords(timing: SlipTiming | null, from: string): string {
   if (timing === 'early') return `다음 카운트 동작(${shape})을 미리 한 것 같아요`;
   return `${shape}(으)로 보여요`;
 }
+
+export const GREEN_LEGEND_TEXT = '초록 선: 같은 카운트의 참고 자세 (내 몸 비율로 다시 그림)';
+/** Team cards show several members, so the green line is re-drawn at each one's own proportions. */
+export const GREEN_LEGEND_TEXT_TEAM = '초록 선: 같은 카운트의 참고 자세 (각자 몸 비율로 다시 그림)';
+export const WHITE_ARROW_LEGEND_TEXT = '흰 화살표: 손을 옮길 곳';
+
+export interface RefPoseToggleState {
+  shown: boolean;
+  /** An action label that names what a click does; no `aria-pressed`, which would read inverted. */
+  label: '참고 자세 숨기기' | '참고 자세 보이기';
+}
+
+/** Pure state for the reference-pose visibility toggle on overlaid photos (default shown). */
+export function refPoseToggleState(shown: boolean): RefPoseToggleState {
+  return {
+    shown,
+    label: shown ? '참고 자세 숨기기' : '참고 자세 보이기',
+  };
+}
+
+export function nextRefPoseShown(shown: boolean): boolean {
+  return !shown;
+}
+
+export interface OverlayLegendPhoto {
+  timing: boolean;
+  kind: 'none' | 'own' | 'shape';
+  arrow: boolean;
+}
+
+export interface OverlayLegendFlags {
+  showGreen: boolean;
+  showRed: boolean;
+  showArrow: boolean;
+  showTiming: boolean;
+}
+
+/**
+ * Decides which overlay legend entries a card should display from its photos' settled statuses.
+ * The green reference-pose item (and white arrow) appear only when at least one photo actually
+ * draws a green arm.
+ */
+export function overlayLegendFlags(photos: readonly OverlayLegendPhoto[]): OverlayLegendFlags {
+  const showGreen = photos.some((p) => !p.timing && p.kind === 'shape');
+  const showRed = photos.some((p) => !p.timing && (p.kind === 'shape' || p.kind === 'own'));
+  const showArrow = photos.some((p) => !p.timing && p.kind === 'shape' && p.arrow);
+  const showTiming = photos.some((p) => p.timing);
+  return { showGreen, showRed, showArrow, showTiming };
+}

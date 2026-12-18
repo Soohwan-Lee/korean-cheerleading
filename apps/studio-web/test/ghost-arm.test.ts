@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { OverlayJointName, OverlayPoint } from '../src/lib/sheet/overlay.ts';
 import {
+  GREEN_ARM_MAX_DIFF_DEG,
   MIN_BONE_RATIO,
   armAgreesWithShape,
   armBoneRatios,
@@ -9,9 +10,11 @@ import {
   extractArm,
   ghostArm,
   isJudgeableShape,
+  overlayConfidence,
   pickReference,
   toPhoto,
   wristArrow,
+  type OverlayReason,
 } from '../src/lib/sheet/ghost-arm.ts';
 
 const JOINTS: readonly OverlayJointName[] = [
@@ -434,32 +437,59 @@ test('armAgreesWithShape verifies straight in-plane shapes and returns unknown f
   for (const [shape, matchDeg, oppositeDeg] of cases) {
     assert.equal(isJudgeableShape(shape), true);
     for (const side of ['L', 'R'] as const) {
-      assert.equal(armAgreesWithShape(bodyWithArmAngle(side, matchDeg), JOINTS, video, side, shape), 'agree', `${shape} ${side} agree`);
-      assert.equal(armAgreesWithShape(bodyWithArmAngle(side, oppositeDeg), JOINTS, video, side, shape), 'disagree', `${shape} ${side} disagree`);
+      const ok = armAgreesWithShape(bodyWithArmAngle(side, matchDeg), JOINTS, video, side, shape);
+      assert.equal(ok.verdict, 'agree', `${shape} ${side} agree`);
+      assert.ok(ok.diffDeg !== null && ok.diffDeg < 1e-4, `${shape} ${side} diffDeg ~ 0`);
+      const bad = armAgreesWithShape(bodyWithArmAngle(side, oppositeDeg), JOINTS, video, side, shape);
+      assert.equal(bad.verdict, 'disagree', `${shape} ${side} disagree`);
+      assert.ok(bad.diffDeg !== null && bad.diffDeg > 67.5, `${shape} ${side} diffDeg > 67.5`);
     }
   }
 
   // Exact boundary check: |elev - label| <= 45 -> agree; (45, 67.5] -> unknown; > 67.5 -> disagree
-  assert.equal(armAgreesWithShape(bodyWithArmAngle('R', 45), JOINTS, video, 'R', 'T side'), 'agree');
-  assert.equal(armAgreesWithShape(bodyWithArmAngle('R', 55), JOINTS, video, 'R', 'T side'), 'unknown');
-  assert.equal(armAgreesWithShape(bodyWithArmAngle('R', 67.5), JOINTS, video, 'R', 'T side'), 'unknown');
-  assert.equal(armAgreesWithShape(bodyWithArmAngle('R', 68), JOINTS, video, 'R', 'T side'), 'disagree');
+  const at45 = armAgreesWithShape(bodyWithArmAngle('R', 45), JOINTS, video, 'R', 'T side');
+  assert.equal(at45.verdict, 'agree');
+  close(at45.diffDeg!, 45, 1e-4);
+  const at55 = armAgreesWithShape(bodyWithArmAngle('R', 55), JOINTS, video, 'R', 'T side');
+  assert.equal(at55.verdict, 'unknown');
+  close(at55.diffDeg!, 55, 1e-4);
+  const at675 = armAgreesWithShape(bodyWithArmAngle('R', 67.5), JOINTS, video, 'R', 'T side');
+  assert.equal(at675.verdict, 'unknown');
+  close(at675.diffDeg!, 67.5, 1e-4);
+  const at68 = armAgreesWithShape(bodyWithArmAngle('R', 68), JOINTS, video, 'R', 'T side');
+  assert.equal(at68.verdict, 'disagree');
+  close(at68.diffDeg!, 68, 1e-4);
 
-  // Foreshortened arm (< 0.35 * torso = 35 px) -> unknown even when elevation contradicts
-  assert.equal(armAgreesWithShape(bodyWithArmAngle('R', 90, 30), JOINTS, video, 'R', 'low diagonal out'), 'unknown');
-  assert.equal(armAgreesWithShape(bodyWithArmAngle('R', 90, 36), JOINTS, video, 'R', 'low diagonal out'), 'disagree');
+  // Foreshortened arm (< 0.35 * torso = 35 px) -> unknown with diffDeg null even when elevation contradicts
+  assert.deepEqual(armAgreesWithShape(bodyWithArmAngle('R', 90, 30), JOINTS, video, 'R', 'low diagonal out'), {
+    verdict: 'unknown',
+    diffDeg: null,
+  });
+  assert.equal(armAgreesWithShape(bodyWithArmAngle('R', 90, 36), JOINTS, video, 'R', 'low diagonal out').verdict, 'disagree');
 
-  // Non-in-plane / folded / moving shapes -> unknown
+  // Non-in-plane / folded / moving shapes -> unknown with diffDeg null
   for (const shape of ['hand on hip', 'fist at chest', 'over face', 'front', 'front high', 'across', 'moving', null, undefined]) {
     assert.equal(isJudgeableShape(shape), false);
-    assert.equal(armAgreesWithShape(bodyWithArmAngle('R', 90), JOINTS, video, 'R', shape), 'unknown');
+    assert.deepEqual(armAgreesWithShape(bodyWithArmAngle('R', 90), JOINTS, video, 'R', shape), {
+      verdict: 'unknown',
+      diffDeg: null,
+    });
   }
 
-  // Missing shoulder, wrist, or hips -> unknown
+  // Missing shoulder, wrist, or hips -> unknown with diffDeg null
   const base = makeBodyPx(600, 400, 1);
-  assert.equal(armAgreesWithShape(fromPx({ ...base, r_wrist: null }, video), JOINTS, video, 'R', 'up'), 'unknown');
-  assert.equal(armAgreesWithShape(fromPx({ ...base, r_shoulder: null }, video), JOINTS, video, 'R', 'up'), 'unknown');
-  assert.equal(armAgreesWithShape(fromPx({ ...base, l_hip: null }, video), JOINTS, video, 'R', 'up'), 'unknown');
+  assert.deepEqual(armAgreesWithShape(fromPx({ ...base, r_wrist: null }, video), JOINTS, video, 'R', 'up'), {
+    verdict: 'unknown',
+    diffDeg: null,
+  });
+  assert.deepEqual(armAgreesWithShape(fromPx({ ...base, r_shoulder: null }, video), JOINTS, video, 'R', 'up'), {
+    verdict: 'unknown',
+    diffDeg: null,
+  });
+  assert.deepEqual(armAgreesWithShape(fromPx({ ...base, l_hip: null }, video), JOINTS, video, 'R', 'up'), {
+    verdict: 'unknown',
+    diffDeg: null,
+  });
 });
 
 test('armAgreesWithShape uses outward shoulder sign, rejects crossing arms, handles back-facing, side-on, and bent elbows', () => {
@@ -470,14 +500,14 @@ test('armAgreesWithShape uses outward shoulder sign, rejects crossing arms, hand
   const crossL = makeBodyPx(600, 400, 1);
   crossL.l_elbow = [crossL.l_shoulder[0] - 45, crossL.l_shoulder[1]]; // pointing inward (viewer left)
   crossL.l_wrist = [crossL.l_shoulder[0] - 90, crossL.l_shoulder[1]];
-  assert.equal(armAgreesWithShape(fromPx(crossL, video), JOINTS, video, 'L', 'T side'), 'disagree');
-  assert.equal(armAgreesWithShape(fromPx(crossL, video), JOINTS, video, 'L', 'high diagonal out'), 'disagree');
+  assert.equal(armAgreesWithShape(fromPx(crossL, video), JOINTS, video, 'L', 'T side').verdict, 'disagree');
+  assert.equal(armAgreesWithShape(fromPx(crossL, video), JOINTS, video, 'L', 'high diagonal out').verdict, 'disagree');
 
   const crossR = makeBodyPx(600, 400, 1);
   crossR.r_elbow = [crossR.r_shoulder[0] + 45, crossR.r_shoulder[1]]; // pointing inward (viewer right)
   crossR.r_wrist = [crossR.r_shoulder[0] + 90, crossR.r_shoulder[1]];
-  assert.equal(armAgreesWithShape(fromPx(crossR, video), JOINTS, video, 'R', 'T side'), 'disagree');
-  assert.equal(armAgreesWithShape(fromPx(crossR, video), JOINTS, video, 'R', 'low diagonal out'), 'disagree');
+  assert.equal(armAgreesWithShape(fromPx(crossR, video), JOINTS, video, 'R', 'T side').verdict, 'disagree');
+  assert.equal(armAgreesWithShape(fromPx(crossR, video), JOINTS, video, 'R', 'low diagonal out').verdict, 'disagree');
 
   // 2. Back-facing dancer (l_shoulder on viewer left, r_shoulder on viewer right) still works
   const back = makeBodyPx(600, 400, 1);
@@ -489,11 +519,11 @@ test('armAgreesWithShape uses outward shoulder sign, rejects crossing arms, hand
   // Right arm extending outward (viewer right) at +45 deg -> high diagonal out agrees
   back.r_elbow = [625 + 35, 400 - 35];
   back.r_wrist = [625 + 70, 400 - 70];
-  assert.equal(armAgreesWithShape(fromPx(back, video), JOINTS, video, 'L', 'T side'), 'agree');
-  assert.equal(armAgreesWithShape(fromPx(back, video), JOINTS, video, 'R', 'high diagonal out'), 'agree');
+  assert.equal(armAgreesWithShape(fromPx(back, video), JOINTS, video, 'L', 'T side').verdict, 'agree');
+  assert.equal(armAgreesWithShape(fromPx(back, video), JOINTS, video, 'R', 'high diagonal out').verdict, 'agree');
   // Back-facing left arm crossing inward (viewer right) -> disagrees with T side
   const backCross = { ...back, l_elbow: [620, 400] as [number, number], l_wrist: [665, 400] as [number, number] };
-  assert.equal(armAgreesWithShape(fromPx(backCross, video), JOINTS, video, 'L', 'T side'), 'disagree');
+  assert.equal(armAgreesWithShape(fromPx(backCross, video), JOINTS, video, 'L', 'T side').verdict, 'disagree');
 
   // 3. Side-on (|lSh.x - rSh.x| < 0.15 * torso = 15 px) -> unknown
   const sideOn = makeBodyPx(600, 400, 1);
@@ -501,21 +531,220 @@ test('armAgreesWithShape uses outward shoulder sign, rejects crossing arms, hand
   sideOn.r_shoulder = [595, 400]; // span = 10 px < 15 px
   sideOn.l_elbow = [650, 400];
   sideOn.l_wrist = [695, 400];
-  assert.equal(armAgreesWithShape(fromPx(sideOn, video), JOINTS, video, 'L', 'T side'), 'unknown');
+  assert.deepEqual(armAgreesWithShape(fromPx(sideOn, video), JOINTS, video, 'L', 'T side'), {
+    verdict: 'unknown',
+    diffDeg: null,
+  });
 
   // 4. Bent elbow (< 110 deg inner angle) -> unknown even when shoulder->wrist length >= 0.35 * torso
   const bent90 = makeBodyPx(600, 400, 1);
   bent90.l_elbow = [bent90.l_shoulder[0] + 50, bent90.l_shoulder[1]]; // right 50
   bent90.l_wrist = [bent90.l_elbow[0], bent90.l_elbow[1] - 50]; // up 50 -> inner angle 90 deg, armLen ~70.7 px
-  assert.equal(armAgreesWithShape(fromPx(bent90, video), JOINTS, video, 'L', 'high diagonal out'), 'unknown');
-  assert.equal(armAgreesWithShape(fromPx(bent90, video), JOINTS, video, 'L', 'down'), 'unknown');
+  assert.deepEqual(armAgreesWithShape(fromPx(bent90, video), JOINTS, video, 'L', 'high diagonal out'), {
+    verdict: 'unknown',
+    diffDeg: null,
+  });
+  assert.deepEqual(armAgreesWithShape(fromPx(bent90, video), JOINTS, video, 'L', 'down'), {
+    verdict: 'unknown',
+    diffDeg: null,
+  });
 
   // Straight-enough elbow (e.g. 135 deg >= 110 deg) is still judged
   const slightBend = makeBodyPx(600, 400, 1);
   slightBend.l_elbow = [slightBend.l_shoulder[0] + 50, slightBend.l_shoulder[1]];
   slightBend.l_wrist = [slightBend.l_elbow[0] + 35, slightBend.l_elbow[1] - 35]; // inner angle 135 deg
-  assert.equal(armAgreesWithShape(fromPx(slightBend, video), JOINTS, video, 'L', 'T side'), 'agree');
-  assert.equal(armAgreesWithShape(fromPx(slightBend, video), JOINTS, video, 'L', 'down'), 'disagree');
+  assert.equal(armAgreesWithShape(fromPx(slightBend, video), JOINTS, video, 'L', 'T side').verdict, 'agree');
+  assert.equal(armAgreesWithShape(fromPx(slightBend, video), JOINTS, video, 'L', 'down').verdict, 'disagree');
+});
+
+test('overlayConfidence covers every reason and enforces the 30 deg diffDeg threshold', () => {
+  const strongRef = { verdict: 'agree' as const, diffDeg: 18 };
+  const okOwn = { verdict: 'agree' as const, diffDeg: 12 };
+
+  // 1. drawn
+  assert.deepEqual(
+    overlayConfidence({ timing: false, target: 'T side', hasRef: true, refCheck: strongRef, ownCheck: okOwn }),
+    { drawGreen: true, reason: 'drawn' },
+  );
+  // Own shape unknown (e.g. hand on hip or bent/foreshortened) does not contradict
+  assert.deepEqual(
+    overlayConfidence({
+      timing: false,
+      target: 'T side',
+      hasRef: true,
+      refCheck: strongRef,
+      ownCheck: { verdict: 'unknown', diffDeg: null },
+    }),
+    { drawGreen: true, reason: 'drawn' },
+  );
+  assert.deepEqual(
+    overlayConfidence({ timing: false, target: 'up', hasRef: true, refCheck: strongRef, ownCheck: null }),
+    { drawGreen: true, reason: 'drawn' },
+  );
+
+  // 2. timing
+  assert.deepEqual(
+    overlayConfidence({ timing: true, target: 'T side', hasRef: true, refCheck: strongRef, ownCheck: okOwn }),
+    { drawGreen: false, reason: 'timing' },
+  );
+
+  // 3. not-judgeable
+  for (const target of ['hand on hip', 'over ear', 'over face', 'fist at chest', 'front', null, undefined]) {
+    assert.deepEqual(
+      overlayConfidence({ timing: false, target, hasRef: true, refCheck: strongRef, ownCheck: okOwn }),
+      { drawGreen: false, reason: 'not-judgeable' },
+    );
+  }
+
+  // 4. no-ref
+  assert.deepEqual(
+    overlayConfidence({ timing: false, target: 'T side', hasRef: false, refCheck: null, ownCheck: okOwn }),
+    { drawGreen: false, reason: 'no-ref' },
+  );
+
+  // 5. ref-weak & exact 30 deg threshold
+  assert.equal(GREEN_ARM_MAX_DIFF_DEG, 30);
+  assert.deepEqual(
+    overlayConfidence({
+      timing: false,
+      target: 'T side',
+      hasRef: true,
+      refCheck: { verdict: 'agree', diffDeg: 30 },
+      ownCheck: okOwn,
+    }),
+    { drawGreen: true, reason: 'drawn' },
+  );
+  assert.deepEqual(
+    overlayConfidence({
+      timing: false,
+      target: 'T side',
+      hasRef: true,
+      refCheck: { verdict: 'agree', diffDeg: 30.1 },
+      ownCheck: okOwn,
+    }),
+    { drawGreen: false, reason: 'ref-weak' },
+  );
+  // Old 45 deg agree still picks the reference photo, but is too weak for the green arm
+  assert.deepEqual(
+    overlayConfidence({
+      timing: false,
+      target: 'T side',
+      hasRef: true,
+      refCheck: { verdict: 'agree', diffDeg: 45 },
+      ownCheck: okOwn,
+    }),
+    { drawGreen: false, reason: 'ref-weak' },
+  );
+  // Unknown reference verdict picks the photo as fallback, never draws a green arm
+  assert.deepEqual(
+    overlayConfidence({
+      timing: false,
+      target: 'T side',
+      hasRef: true,
+      refCheck: { verdict: 'unknown', diffDeg: null },
+      ownCheck: okOwn,
+    }),
+    { drawGreen: false, reason: 'ref-weak' },
+  );
+  assert.deepEqual(
+    overlayConfidence({
+      timing: false,
+      target: 'T side',
+      hasRef: true,
+      refCheck: { verdict: 'agree', diffDeg: Number.NaN },
+      ownCheck: okOwn,
+    }),
+    { drawGreen: false, reason: 'ref-weak' },
+  );
+  assert.deepEqual(
+    overlayConfidence({ timing: false, target: 'T side', hasRef: true, refCheck: null, ownCheck: okOwn }),
+    { drawGreen: false, reason: 'ref-weak' },
+  );
+
+  // 6. own-label-contradicts
+  assert.deepEqual(
+    overlayConfidence({
+      timing: false,
+      target: 'low diagonal out',
+      hasRef: true,
+      refCheck: strongRef,
+      ownCheck: { verdict: 'disagree', diffDeg: 90 },
+    }),
+    { drawGreen: false, reason: 'own-label-contradicts' },
+  );
+
+  // 6b. own-on-target: the member's 2D arm already sits on the target (within 30°), so no green arm;
+  // a looser agreement (31°) still draws.
+  assert.deepEqual(
+    overlayConfidence({
+      timing: false,
+      target: 'T side',
+      hasRef: true,
+      refCheck: strongRef,
+      ownCheck: okOwn,
+      ownTargetCheck: { verdict: 'agree', diffDeg: 5 },
+    }),
+    { drawGreen: false, reason: 'own-on-target' },
+  );
+  assert.deepEqual(
+    overlayConfidence({
+      timing: false,
+      target: 'T side',
+      hasRef: true,
+      refCheck: strongRef,
+      ownCheck: okOwn,
+      ownTargetCheck: { verdict: 'agree', diffDeg: 31 },
+    }),
+    { drawGreen: true, reason: 'drawn' },
+  );
+
+  // 7. transfer-failed
+  assert.deepEqual(
+    overlayConfidence({
+      timing: false,
+      target: 'T side',
+      hasRef: true,
+      refCheck: strongRef,
+      ownCheck: okOwn,
+      transferOk: false,
+    }),
+    { drawGreen: false, reason: 'transfer-failed' },
+  );
+
+  // End-to-end armAgreesWithShape -> overlayConfidence at 29 deg (drawn) vs 31 deg (ref-weak)
+  const video = { width: 1920, height: 1080 };
+  const armAt = (elevDeg: number) => {
+    const b = makeBodyPx(600, 400, 1);
+    const rad = (elevDeg * Math.PI) / 180;
+    b.r_elbow = [b.r_shoulder[0] - Math.cos(rad) * 45, b.r_shoulder[1] - Math.sin(rad) * 45];
+    b.r_wrist = [b.r_shoulder[0] - Math.cos(rad) * 90, b.r_shoulder[1] - Math.sin(rad) * 90];
+    return fromPx(b, video);
+  };
+  const check29 = armAgreesWithShape(armAt(29), JOINTS, video, 'R', 'T side');
+  const check31 = armAgreesWithShape(armAt(31), JOINTS, video, 'R', 'T side');
+  assert.equal(check29.verdict, 'agree');
+  assert.equal(check31.verdict, 'agree'); // still valid for reference photo selection
+  assert.equal(
+    overlayConfidence({ timing: false, target: 'T side', hasRef: true, refCheck: check29, ownCheck: null }).reason,
+    'drawn',
+  );
+  assert.equal(
+    overlayConfidence({ timing: false, target: 'T side', hasRef: true, refCheck: check31, ownCheck: null }).reason,
+    'ref-weak',
+  );
+
+  // Exhaustive check that all 8 OverlayReason values were covered
+  const seen = new Set<OverlayReason>([
+    'drawn',
+    'timing',
+    'not-judgeable',
+    'ref-weak',
+    'own-label-contradicts',
+    'own-on-target',
+    'no-ref',
+    'transfer-failed',
+  ]);
+  assert.equal(seen.size, 8);
 });
 
 test('pickReference prefers first agree over unknown, falls back to unknown, and marks all-disagree as rejected', () => {

@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { KcSheetV1, SheetCount } from '@kc/shared-domain';
-import { clock, localCountLength, practiceSpan, stillMetaUrl, stillUrl } from '../src/components/sheet/feedback-ui.ts';
+import {
+  GREEN_LEGEND_TEXT,
+  GREEN_LEGEND_TEXT_TEAM,
+  WHITE_ARROW_LEGEND_TEXT,
+  clock,
+  localCountLength,
+  nextRefPoseShown,
+  overlayLegendFlags,
+  practiceSpan,
+  refPoseToggleState,
+  stillMetaUrl,
+  stillUrl,
+} from '../src/components/sheet/feedback-ui.ts';
 
 /** A sheet with only count times: `times[i]` is count i (bars of 8). */
 function sheetAt(times: number[]): KcSheetV1 {
@@ -53,5 +65,66 @@ test('stillUrl and stillMetaUrl pass crop and side query parameters consistently
   assert.equal(
     stillUrl('clip-01', 12.5, '2', 360, 'upper'),
     '/api/library/clip-01/still?t=12.500&m=2&h=360&crop=upper',
+  );
+});
+
+test('refPoseToggleState defaults shown and toggles cleanly with an action label (no aria-pressed)', () => {
+  const initial = refPoseToggleState(true);
+  assert.deepEqual(initial, { shown: true, label: '참고 자세 숨기기' });
+
+  const afterFirstClick = refPoseToggleState(nextRefPoseShown(initial.shown));
+  assert.deepEqual(afterFirstClick, { shown: false, label: '참고 자세 보이기' });
+
+  const afterSecondClick = refPoseToggleState(nextRefPoseShown(afterFirstClick.shown));
+  assert.deepEqual(afterSecondClick, { shown: true, label: '참고 자세 숨기기' });
+});
+
+test('overlayLegendFlags shows the green item only when at least one green arm is drawn and uses reference-pose wording', () => {
+  assert.equal(GREEN_LEGEND_TEXT, '초록 선: 같은 카운트의 참고 자세 (내 몸 비율로 다시 그림)');
+  assert.doesNotMatch(GREEN_LEGEND_TEXT, /정답|기준 동작/);
+  assert.equal(GREEN_LEGEND_TEXT_TEAM, '초록 선: 같은 카운트의 참고 자세 (각자 몸 비율로 다시 그림)');
+  assert.doesNotMatch(GREEN_LEGEND_TEXT_TEAM, /정답|기준 동작|내 몸/);
+  assert.equal(WHITE_ARROW_LEGEND_TEXT, '흰 화살표: 손을 옮길 곳');
+
+  // Own red arm only (e.g. not-judgeable / ref-weak / own-label-contradicts / no-ref) -> no green item, no arrow
+  assert.deepEqual(
+    overlayLegendFlags([{ timing: false, kind: 'own', arrow: false }]),
+    { showGreen: false, showRed: true, showArrow: false, showTiming: false },
+  );
+
+  // Mixed timing + own red arm (no green arm drawn) -> red + timing, no green item
+  assert.deepEqual(
+    overlayLegendFlags([
+      { timing: true, kind: 'own', arrow: false },
+      { timing: false, kind: 'own', arrow: false },
+    ]),
+    { showGreen: false, showRed: true, showArrow: false, showTiming: true },
+  );
+
+  // At least one non-timing photo with green arm drawn -> green item appears
+  assert.deepEqual(
+    overlayLegendFlags([
+      { timing: false, kind: 'own', arrow: false },
+      { timing: false, kind: 'shape', arrow: true },
+    ]),
+    { showGreen: true, showRed: true, showArrow: true, showTiming: false },
+  );
+
+  // Green arm drawn without arrow (wrists too close) -> green + red, no arrow
+  assert.deepEqual(
+    overlayLegendFlags([{ timing: false, kind: 'shape', arrow: false }]),
+    { showGreen: true, showRed: true, showArrow: false, showTiming: false },
+  );
+
+  // Timing only -> timing only
+  assert.deepEqual(
+    overlayLegendFlags([{ timing: true, kind: 'own', arrow: false }]),
+    { showGreen: false, showRed: false, showArrow: false, showTiming: true },
+  );
+
+  // Missing keypoints (kind: 'none') -> nothing shown
+  assert.deepEqual(
+    overlayLegendFlags([{ timing: false, kind: 'none', arrow: false }]),
+    { showGreen: false, showRed: false, showArrow: false, showTiming: false },
   );
 });

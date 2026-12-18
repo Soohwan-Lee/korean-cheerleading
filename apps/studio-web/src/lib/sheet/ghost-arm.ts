@@ -42,6 +42,46 @@ export interface WristArrow {
 
 export type ShapeVerdict = 'agree' | 'disagree' | 'unknown';
 
+export interface ShapeCheckResult {
+  verdict: ShapeVerdict;
+  /** Circular elevation difference in degrees `[0, 180]` when 2D geometry is measurable, else `null`. */
+  diffDeg: number | null;
+}
+
+export type OverlayReason =
+  | 'drawn'
+  | 'timing'
+  | 'not-judgeable'
+  | 'ref-weak'
+  | 'own-label-contradicts'
+  | 'own-on-target'
+  | 'no-ref'
+  | 'transfer-failed';
+
+export interface OverlayConfidenceInput {
+  timing: boolean;
+  target: string | null | undefined;
+  /** Whether a usable reference member was found (false when no candidates, all rejected, or ref meta missing). */
+  hasRef: boolean;
+  /** 2D check of the chosen reference's arm against `target`, or `null` when no reference was evaluated. */
+  refCheck: ShapeCheckResult | null;
+  /** 2D check of the member's own arm against their own sheet label (`cell.L` / `cell.R`), or `null` when unavailable. */
+  ownCheck: ShapeCheckResult | null;
+  /**
+   * 2D check of the member's own arm against `target` (omitted or `null` when unavailable). When it
+   * already agrees within `GREEN_ARM_MAX_DIFF_DEG`, the photo shows no visible slip, and a green arm
+   * drawn over a near-identical red one would only confuse.
+   */
+  ownTargetCheck?: ShapeCheckResult | null;
+  /** Whether `ghostArm` succeeded in transferring the reference arm onto the member (defaults to `true`). */
+  transferOk?: boolean;
+}
+
+export interface OverlayConfidenceResult {
+  drawGreen: boolean;
+  reason: OverlayReason;
+}
+
 export interface PickReferenceResult {
   member: string | null;
   verdict: ShapeVerdict | null;
@@ -72,6 +112,8 @@ const SIDE_ON_SHOULDER_RATIO = 0.15;
 const MIN_STRAIGHT_ELBOW_DEG = 110;
 const SHAPE_AGREE_DEG = 45;
 const SHAPE_DISAGREE_DEG = 67.5;
+/** Strict 2D angle tolerance required on the chosen reference before drawing a green arm overlay. */
+export const GREEN_ARM_MAX_DIFF_DEG = 30;
 
 const MIN_SCALE = 0.5;
 const MAX_SCALE = 2;
@@ -289,13 +331,15 @@ function circularAngleDiffDeg(a: number, b: number): number {
  * Checks whether a member's 2D arm keypoints agree with a straight, in-plane target shape.
  *
  * - Only the five straight in-plane shapes are judged (`up` 90°, `high diagonal out` 45°,
- *   `T side` 0°, `low diagonal out` -45°, `down` -90°); everything else returns `'unknown'`.
+ *   `T side` 0°, `low diagonal out` -45°, `down` -90°); everything else returns
+ *   `{ verdict: 'unknown', diffDeg: null }`.
  * - Side-on poses (`|l_shoulder.x - r_shoulder.x| < 0.15 * torso`), foreshortened 2D arms
  *   (`|wrist - shoulder| < 0.35 * torso`), bent elbows (2D inner angle < 110°), or missing joints
- *   return `'unknown'`.
+ *   return `{ verdict: 'unknown', diffDeg: null }`.
  * - Uses outward-signed horizontal offset from the shoulders so an arm crossing the chest does not
  *   masquerade as `T side` / `diagonal out`, and handles back-facing dancers automatically.
- * - Circular difference `<= 45°` -> `'agree'`; `> 67.5°` -> `'disagree'`; in between -> `'unknown'`.
+ * - Circular difference `<= 45°` -> `'agree'`; `> 67.5°` -> `'disagree'`; in between -> `'unknown'`
+ *   (with `diffDeg` reported whenever geometry was measurable).
  */
 export function armAgreesWithShape(
   points: readonly OverlayPoint[],
@@ -303,14 +347,14 @@ export function armAgreesWithShape(
   video: { width: number; height: number },
   side: 'L' | 'R',
   shape: string | null | undefined,
-): ShapeVerdict {
+): ShapeCheckResult {
   if (!shape || !Object.prototype.hasOwnProperty.call(STRAIGHT_IN_PLANE_ELEVATION_DEG, shape)) {
-    return 'unknown';
+    return { verdict: 'unknown', diffDeg: null };
   }
   const targetDeg = STRAIGHT_IN_PLANE_ELEVATION_DEG[shape]!;
   const { width, height } = video;
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
-    return 'unknown';
+    return { verdict: 'unknown', diffDeg: null };
   }
   const byName = toSourceMap(points, joints, width, height);
   const lSh = byName.get('l_shoulder');
@@ -320,16 +364,16 @@ export function armAgreesWithShape(
   const shoulder = side === 'L' ? lSh : rSh;
   const wrist = byName.get(`${prefix}wrist`);
   if (!lSh || !rSh || !shoulder || !wrist || torso === null) {
-    return 'unknown';
+    return { verdict: 'unknown', diffDeg: null };
   }
   if (Math.abs(lSh[0] - rSh[0]) < SIDE_ON_SHOULDER_RATIO * torso) {
-    return 'unknown';
+    return { verdict: 'unknown', diffDeg: null };
   }
   const dx = wrist[0] - shoulder[0];
   const dy = wrist[1] - shoulder[1];
   const armLen = Math.hypot(dx, dy);
   if (armLen < FORESHORTENED_ARM_RATIO * torso) {
-    return 'unknown';
+    return { verdict: 'unknown', diffDeg: null };
   }
   const elbow = byName.get(`${prefix}elbow`);
   if (elbow) {
@@ -343,7 +387,7 @@ export function armAgreesWithShape(
       const cosTheta = Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (lu * lv)));
       const elbowDeg = (Math.acos(cosTheta) * 180) / Math.PI;
       if (elbowDeg < MIN_STRAIGHT_ELBOW_DEG) {
-        return 'unknown';
+        return { verdict: 'unknown', diffDeg: null };
       }
     }
   }
@@ -351,9 +395,56 @@ export function armAgreesWithShape(
   const outDx = dx * outSign;
   const elevDeg = (Math.atan2(-dy, outDx) * 180) / Math.PI;
   const diff = circularAngleDiffDeg(elevDeg, targetDeg);
-  if (diff <= SHAPE_AGREE_DEG) return 'agree';
-  if (diff > SHAPE_DISAGREE_DEG) return 'disagree';
-  return 'unknown';
+  if (diff <= SHAPE_AGREE_DEG) return { verdict: 'agree', diffDeg: diff };
+  if (diff > SHAPE_DISAGREE_DEG) return { verdict: 'disagree', diffDeg: diff };
+  return { verdict: 'unknown', diffDeg: diff };
+}
+
+/**
+ * Decides whether a feedback photo is confident enough to draw the transferred green reference arm.
+ *
+ * Reference photo selection stays permissive (`pickReference`: first non-`'disagree'` candidate),
+ * while drawing the green arm requires all of:
+ * - non-timing slip;
+ * - target shape is one of the five straight, in-plane shapes verifiable in 2D;
+ * - a usable reference exists whose 2D check is `'agree'` with `diffDeg <= GREEN_ARM_MAX_DIFF_DEG` (30°);
+ * - the member's own 2D arm does not contradict their own sheet label (`ownCheck.verdict !== 'disagree'`);
+ * - the member's own 2D arm is not already on the target (`ownTargetCheck` agree within 30°);
+ * - 2D transfer (`ghostArm`) succeeded.
+ */
+export function overlayConfidence(input: OverlayConfidenceInput): OverlayConfidenceResult {
+  if (input.timing) {
+    return { drawGreen: false, reason: 'timing' };
+  }
+  if (!isJudgeableShape(input.target)) {
+    return { drawGreen: false, reason: 'not-judgeable' };
+  }
+  if (!input.hasRef) {
+    return { drawGreen: false, reason: 'no-ref' };
+  }
+  if (
+    !input.refCheck ||
+    input.refCheck.verdict !== 'agree' ||
+    input.refCheck.diffDeg === null ||
+    !Number.isFinite(input.refCheck.diffDeg) ||
+    input.refCheck.diffDeg > GREEN_ARM_MAX_DIFF_DEG
+  ) {
+    return { drawGreen: false, reason: 'ref-weak' };
+  }
+  if (input.ownCheck?.verdict === 'disagree') {
+    return { drawGreen: false, reason: 'own-label-contradicts' };
+  }
+  if (
+    input.ownTargetCheck?.verdict === 'agree' &&
+    input.ownTargetCheck.diffDeg !== null &&
+    input.ownTargetCheck.diffDeg <= GREEN_ARM_MAX_DIFF_DEG
+  ) {
+    return { drawGreen: false, reason: 'own-on-target' };
+  }
+  if (input.transferOk === false) {
+    return { drawGreen: false, reason: 'transfer-failed' };
+  }
+  return { drawGreen: true, reason: 'drawn' };
 }
 
 /**

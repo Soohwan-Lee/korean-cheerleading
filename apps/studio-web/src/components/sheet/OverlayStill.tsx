@@ -3,22 +3,25 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { SheetShape } from '@kc/shared-domain';
 import {
+  GREEN_ARM_MAX_DIFF_DEG,
   armAgreesWithShape,
   armToPhoto,
   extractArm,
   ghostArm,
   isJudgeableShape,
+  overlayConfidence,
   pickReference,
   wristArrow,
   type Arm,
   type BodyBones,
   type GhostArmResult,
+  type OverlayReason,
   type Point2D,
   type ShapeVerdict,
 } from '@/lib/sheet/ghost-arm';
 import type { OverlayPoint } from '@/lib/sheet/overlay';
 import type { PixelCrop, StillCropMode } from '@/lib/sheet/still';
-import { stillMetaUrl, stillUrl } from './feedback-ui';
+import { nextRefPoseShown, refPoseToggleState, stillMetaUrl, stillUrl } from './feedback-ui';
 import { Still, type StillSize, type StillTone } from './Still';
 import f from './feedback.module.css';
 
@@ -27,6 +30,8 @@ export type OverlayKind = 'none' | 'own' | 'shape';
 export interface OverlayStatus {
   kind: OverlayKind;
   arrow: boolean;
+  /** Decision reason for whether the green reference arm was drawn. */
+  reason: OverlayReason;
   /** The chosen 2D-verified reference member id (kept even if transfer to this member fails), else `null`. */
   refMember: string | null;
   /** True when reference candidates were checked and every evaluated candidate disagreed in 2D. */
@@ -46,6 +51,7 @@ export interface StillMetaPayload {
 export interface ResolvedReference {
   member: string | null;
   verdict: ShapeVerdict | null;
+  diffDeg: number | null;
   /** True when at least one candidate had valid metadata and every evaluated candidate disagreed in 2D. */
   rejected: boolean;
   meta: StillMetaPayload | null;
@@ -58,6 +64,7 @@ interface ResolvedOverlay {
   out: { width: number; height: number };
   me: Arm | null;
   right: Arm | null;
+  reason: OverlayReason;
   refMember: string | null;
   refRejected: boolean;
 }
@@ -118,12 +125,18 @@ export function fetchStillMeta(url: string): Promise<StillMetaPayload | null> {
   return promise;
 }
 
+/** A 2D agreement close enough to draw the green arm from this reference. */
+function isStrongAgree(verdict: ShapeVerdict | null, diffDeg: number | null): boolean {
+  return verdict === 'agree' && diffDeg !== null && diffDeg <= GREEN_ARM_MAX_DIFF_DEG;
+}
+
 /**
  * Picks one reference candidate from `candidates` using only their 2D `still-meta` keypoints,
- * independent of any target member's joints or body scale. Prefers the first `'agree'`, falls back
- * to the first `'unknown'`, and marks `rejected: true` only when every evaluated candidate truly
- * disagreed in 2D.
+ * independent of any target member's joints or body scale. Prefers the first `'agree'` within
+ * `GREEN_ARM_MAX_DIFF_DEG`, then the first looser `'agree'`, then the first `'unknown'`, and marks
+ * `rejected: true` only when every evaluated candidate truly disagreed in 2D.
  */
+
 export async function resolveReference({
   clipId,
   t,
@@ -142,24 +155,32 @@ export async function resolveReference({
   crop?: StillCropMode;
 }): Promise<ResolvedReference> {
   if (candidates.length === 0) {
-    return { member: null, verdict: null, rejected: false, meta: null };
+    return { member: null, verdict: null, diffDeg: null, rejected: false, meta: null };
   }
   const judgeable = isJudgeableShape(target);
   const verdicts: Record<string, ShapeVerdict | null> = {};
+  const diffs = new Map<string, number | null>();
   const metas = new Map<string, StillMetaPayload>();
   for (const cand of candidates) {
     const refMeta = await fetchStillMeta(stillMetaUrl(clipId, t, cand, h, crop, side));
     if (!refMeta || refMeta.joints.length === 0) continue;
-    const verdict = armAgreesWithShape(refMeta.points, refMeta.joints, refMeta.video, side, target);
-    verdicts[cand] = verdict;
+    const check = armAgreesWithShape(refMeta.points, refMeta.joints, refMeta.video, side, target);
+    verdicts[cand] = check.verdict;
+    diffs.set(cand, check.diffDeg);
     metas.set(cand, refMeta);
-    // Stop fetching at the first 'agree' (or first valid candidate when target is not a straight in-plane shape).
-    if (verdict === 'agree' || !judgeable) break;
+    // Stop fetching at the first candidate close enough for a green arm (or the first valid
+    // candidate when the target is not a straight in-plane shape); a looser 'agree' keeps looking.
+    if (!judgeable || isStrongAgree(check.verdict, check.diffDeg)) break;
   }
-  const picked = pickReference(candidates, verdicts);
+  // Prefer a candidate close enough for a green arm, then pickReference's order (agree, unknown).
+  const strong = candidates.find((c) => isStrongAgree(verdicts[c] ?? null, diffs.get(c) ?? null));
+  const picked = strong
+    ? { member: strong, verdict: 'agree' as const, rejected: false }
+    : pickReference(candidates, verdicts);
   return {
     member: picked.member,
     verdict: picked.verdict,
+    diffDeg: picked.member ? (diffs.get(picked.member) ?? null) : null,
     rejected: picked.rejected,
     meta: picked.member ? (metas.get(picked.member) ?? null) : null,
   };
@@ -217,13 +238,13 @@ function ArmPathGroup({
  * Wraps `Still` and draws on the member's own photo:
  * - when `timing` is true: fetches only this member's metadata and draws only their own arm in orange
  *   (no reference metadata fetch, no green arm, no arrow);
- * - when `timing` is false and `refCandidates` is non-empty: checks candidate metas in order against
- *   `target` in 2D (`armAgreesWithShape`), preferring the first `'agree'` over `'unknown'` (stopping
- *   at the first `'agree'`). If every candidate disagrees, draws only this member's own arm in red
- *   and reports `kind: 'own'` + `refRejected: true`.
+ * - when `timing` is false: picks the reference photo via `pickReference` (first non-`'disagree'`),
+ *   and draws the green reference arm + arrow ONLY when `overlayConfidence` returns `drawGreen: true`
+ *   (target is judgeable in 2D, chosen ref `'agree'` with `diffDeg <= 30°`, member's own arm does not
+ *   contradict `ownShape` in 2D, and 2D transfer succeeds). Otherwise only the red own arm stays.
  *
- * Reports what actually rendered (`kind`, `arrow`, `refMember`, `refRejected`) via `onStatus` so
- * parent legends and the comparison photo stay in sync with the green arm.
+ * Reports what actually rendered (`kind`, `arrow`, `reason`, `refMember`, `refRejected`) via `onStatus`
+ * and exposes `data-overlay-reason` on `<figure>` for debugging/tests.
  */
 export function OverlayStill({
   clipId,
@@ -233,6 +254,7 @@ export function OverlayStill({
   refPending = false,
   refRejected: refRejectedProp = false,
   target = null,
+  ownShape = null,
   side,
   crop = 'full',
   caption,
@@ -253,6 +275,8 @@ export function OverlayStill({
   /** True when a parent already checked all row candidates and every candidate disagreed in 2D. */
   refRejected?: boolean;
   target?: SheetShape | null;
+  /** The member's own sheet label on `side` (`cell.L` / `cell.R`) for 2D contradiction screening. */
+  ownShape?: SheetShape | null;
   side: 'L' | 'R';
   crop?: StillCropMode;
   caption: string;
@@ -269,17 +293,21 @@ export function OverlayStill({
   const src = stillUrl(clipId, t, member, h, crop, side);
   const meMetaUrl = stillMetaUrl(clipId, t, member, h, crop, side);
   const candidateKey = refCandidates.join(',');
+  const judgeable = isJudgeableShape(target);
   const reqKey = timing
     ? `${meMetaUrl}|${side}|own`
     : refPending
       ? null
       : refRejectedProp
-        ? `${meMetaUrl}|${side}|rejected`
-        : refCandidates.length > 0
-          ? `${meMetaUrl}|${candidateKey}|${target ?? ''}|${side}|shape`
-          : null;
+        ? `${meMetaUrl}|${target ?? ''}|${side}|rejected`
+        : !judgeable
+          ? `${meMetaUrl}|${candidateKey}|${target ?? ''}|${side}|not-judgeable`
+          : refCandidates.length > 0
+            ? `${meMetaUrl}|${candidateKey}|${target ?? ''}|${ownShape ?? ''}|${side}|shape`
+            : `${meMetaUrl}|${target ?? ''}|${side}|no-ref`;
 
   const [resolved, setResolved] = useState<ResolvedOverlay | null>(null);
+  const [hiddenKey, setHiddenKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (refPending && !timing) {
@@ -291,20 +319,29 @@ export function OverlayStill({
     let cancelled = false;
     const candidates = candidateKey ? candidateKey.split(',') : [];
 
-    if (timing || refRejectedProp) {
+    if (timing || refRejectedProp || !judgeable || candidates.length === 0) {
       fetchStillMeta(meMetaUrl).then((meMeta) => {
         if (cancelled) return;
         const meArm = meMeta && meMeta.joints.length > 0 ? extractArm(meMeta.points, side, meMeta.joints, meMeta.video) : null;
+        const hasRef = !timing && !refRejectedProp && candidates.length > 0;
+        const conf = overlayConfidence({
+          timing,
+          target,
+          hasRef,
+          refCheck: null,
+          ownCheck: null,
+        });
         setResolved({
           key: reqKey,
           out: meMeta?.out ?? FALLBACK_OUT,
           me: meArm && meMeta ? armToPhoto(meArm, meMeta.crop, meMeta.out) : null,
           right: null,
-          refMember: null,
+          reason: conf.reason,
+          refMember: !timing && !refRejectedProp && !judgeable ? (candidates[0] ?? null) : null,
           refRejected: !timing && refRejectedProp,
         });
       });
-    } else if (candidates.length > 0) {
+    } else {
       (async () => {
         const [meMeta, refRes] = await Promise.all([
           fetchStillMeta(meMetaUrl),
@@ -313,7 +350,24 @@ export function OverlayStill({
         if (cancelled) return;
 
         const meValid = Boolean(meMeta && meMeta.joints.length > 0);
-        if (refRes.member !== null) {
+        const refCheck =
+          refRes.member !== null && refRes.verdict !== null
+            ? { verdict: refRes.verdict, diffDeg: refRes.diffDeg }
+            : null;
+        const ownCheck = meValid ? armAgreesWithShape(meMeta!.points, meMeta!.joints, meMeta!.video, side, ownShape) : null;
+        const ownTargetCheck = meValid
+          ? armAgreesWithShape(meMeta!.points, meMeta!.joints, meMeta!.video, side, target)
+          : null;
+        const pre = overlayConfidence({
+          timing: false,
+          target,
+          hasRef: refRes.member !== null,
+          refCheck,
+          ownCheck,
+          ownTargetCheck,
+        });
+
+        if (pre.drawGreen) {
           const arms: GhostArmResult | null =
             meValid && refRes.meta && refRes.meta.joints.length === meMeta!.joints.length
               ? ghostArm(meMeta!.points, refRes.meta.points, side, meMeta!.joints, meMeta!.video, {
@@ -321,24 +375,33 @@ export function OverlayStill({
                   ref: refRes.meta.bones ?? null,
                 })
               : null;
-          if (arms) {
+          const finalConf = overlayConfidence({
+            timing: false,
+            target,
+            hasRef: true,
+            refCheck,
+            ownCheck,
+            ownTargetCheck,
+            transferOk: Boolean(arms),
+          });
+          if (finalConf.drawGreen && arms) {
             setResolved({
               key: reqKey,
               out: meMeta!.out,
               me: armToPhoto(arms.me, meMeta!.crop, meMeta!.out),
               right: armToPhoto(arms.right, meMeta!.crop, meMeta!.out),
+              reason: finalConf.reason,
               refMember: refRes.member,
               refRejected: false,
             });
           } else {
-            // Candidate's 2D verdict is fine, but transfer to me failed (missing joints or scale out of range):
-            // keep the chosen reference photo, draw no green arm, and do not mark the reference as rejected.
             const meArm = meValid ? extractArm(meMeta!.points, side, meMeta!.joints, meMeta!.video) : null;
             setResolved({
               key: reqKey,
               out: meMeta?.out ?? FALLBACK_OUT,
               me: meArm && meMeta ? armToPhoto(meArm, meMeta.crop, meMeta.out) : null,
               right: null,
+              reason: finalConf.reason,
               refMember: refRes.member,
               refRejected: false,
             });
@@ -350,8 +413,9 @@ export function OverlayStill({
             out: meMeta?.out ?? FALLBACK_OUT,
             me: meArm && meMeta ? armToPhoto(meArm, meMeta.crop, meMeta.out) : null,
             right: null,
-            refMember: null,
-            refRejected: refRes.rejected,
+            reason: pre.reason,
+            refMember: refRes.member,
+            refRejected: refRes.member === null ? refRes.rejected : false,
           });
         }
       })();
@@ -359,7 +423,7 @@ export function OverlayStill({
     return () => {
       cancelled = true;
     };
-  }, [candidateKey, clipId, crop, h, meMetaUrl, refPending, refRejectedProp, reqKey, side, t, target, timing]);
+  }, [candidateKey, clipId, crop, h, judgeable, meMetaUrl, ownShape, refPending, refRejectedProp, reqKey, side, t, target, timing]);
 
   const active = resolved && resolved.key === reqKey ? resolved : null;
   const settled = (timing || !refPending) && (!reqKey || active !== null);
@@ -368,16 +432,28 @@ export function OverlayStill({
   const rightArm = !timing && active ? active.right : null;
   const arrow = active && meArm && rightArm ? wristArrow(meArm, rightArm, active.out) : null;
 
-  const kind: OverlayKind = meArm ? (rightArm ? 'shape' : 'own') : 'none';
-  const hasArrow = Boolean(arrow);
+  const refShown = hiddenKey !== reqKey;
+  const toggle = refPoseToggleState(refShown);
+  const drawRight = refShown ? rightArm : null;
+  const drawArrow = refShown ? arrow : null;
+
+  // A hide toggle is per photo: switching to another photo (or back) starts shown again.
+  useEffect(() => {
+    setHiddenKey((prev) => (prev === reqKey ? prev : null));
+  }, [reqKey]);
+
+  // Report what is actually drawn, so legends drop the green/arrow items while they are hidden.
+  const kind: OverlayKind = meArm ? (drawRight ? 'shape' : 'own') : 'none';
+  const hasArrow = Boolean(drawArrow);
+  const reason: OverlayReason = active?.reason ?? (timing ? 'timing' : 'no-ref');
   const chosenRef = !timing && active ? active.refMember : null;
   const refRejected = !timing && Boolean(active?.refRejected);
   const onStatusRef = useRef(onStatus);
   onStatusRef.current = onStatus;
   useEffect(() => {
     if (!settled) return;
-    onStatusRef.current?.({ kind, arrow: hasArrow, refMember: chosenRef, refRejected });
-  }, [settled, reqKey, kind, hasArrow, chosenRef, refRejected]);
+    onStatusRef.current?.({ kind, arrow: hasArrow, reason, refMember: chosenRef, refRejected });
+  }, [settled, reqKey, kind, hasArrow, reason, chosenRef, refRejected]);
 
   const svg =
     active && meArm ? (
@@ -395,20 +471,31 @@ export function OverlayStill({
         <g clipPath={`url(#${clipPathId})`}>
           {/* Casing pass: dark outline under both arms so outlines never cut across coloured strokes */}
           <ArmPathGroup arm={meArm} stroke={COLOR_OUTLINE} lineWidth={LINE_WIDTH + OUTLINE_EXTRA} dotSize={DOT_SIZE + OUTLINE_EXTRA} />
-          {rightArm && <ArmPathGroup arm={rightArm} stroke={COLOR_OUTLINE} lineWidth={LINE_WIDTH + OUTLINE_EXTRA} dotSize={DOT_SIZE + OUTLINE_EXTRA} />}
-          {/* Colour pass: member's own arm first, correct arm on top */}
+          {drawRight && <ArmPathGroup arm={drawRight} stroke={COLOR_OUTLINE} lineWidth={LINE_WIDTH + OUTLINE_EXTRA} dotSize={DOT_SIZE + OUTLINE_EXTRA} />}
+          {/* Colour pass: member's own arm first, reference arm on top */}
           <ArmPathGroup arm={meArm} stroke={meColor} lineWidth={LINE_WIDTH} dotSize={DOT_SIZE} />
-          {rightArm && <ArmPathGroup arm={rightArm} stroke={COLOR_RIGHT} lineWidth={LINE_WIDTH} dotSize={DOT_SIZE} />}
-          {arrow &&
+          {drawRight && <ArmPathGroup arm={drawRight} stroke={COLOR_RIGHT} lineWidth={LINE_WIDTH} dotSize={DOT_SIZE} />}
+          {drawArrow &&
             [COLOR_OUTLINE, '#ffffff'].map((stroke, k) => (
               <g key={stroke} fill="none" stroke={stroke} strokeWidth={k === 0 ? 5 : 2.5} strokeLinecap="round" strokeLinejoin="round">
-                <polyline points={polylineString(arrow.shaft)} strokeDasharray={k === 0 ? undefined : '5 4'} vectorEffect="non-scaling-stroke" />
-                <polyline points={polylineString(arrow.head)} vectorEffect="non-scaling-stroke" />
+                <polyline points={polylineString(drawArrow.shaft)} strokeDasharray={k === 0 ? undefined : '5 4'} vectorEffect="non-scaling-stroke" />
+                <polyline points={polylineString(drawArrow.head)} vectorEffect="non-scaling-stroke" />
               </g>
             ))}
         </g>
       </svg>
     ) : undefined;
+
+  const cornerAction = rightArm ? (
+    <button
+      type="button"
+      className={f.refToggle}
+      data-shown={toggle.shown ? 'true' : 'false'}
+      onClick={() => setHiddenKey((prev) => (nextRefPoseShown(prev !== reqKey) ? null : reqKey))}
+    >
+      {toggle.label}
+    </button>
+  ) : undefined;
 
   return (
     <Still
@@ -417,6 +504,8 @@ export function OverlayStill({
       tone={tone ?? (timing ? 'timing' : 'me')}
       size={size}
       overlay={svg}
+      overlayReason={active?.reason ?? null}
+      cornerAction={cornerAction}
       onOpen={onOpen}
       openLabel={openLabel}
     />
